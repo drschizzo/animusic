@@ -90,9 +90,10 @@ function ports(ensemble, o) {
       const alongBack = (s) => Math.abs(s.station.hit[0] - W1) / o.speed;
       const base = { instrument: k, ballRadius: row.ballRadius };
       // Les deux lignes plongent côte à côte près du bout de la rampe, du côté de l'alimentation ;
-      // sous l'estrade, la bille rejoint le pied de sa machine (l'élévateur d'alimentation, ou,
-      // pour le retour, l'autre bout de la rangée). Leurs départs restent voisins dans la salle
-      // des machines, où le retour recycle ses billes dans la réserve de l'alimentation.
+      // sous l'estrade, la bille rejoint à couvert le pied de sa machine (l'élévateur
+      // d'alimentation, ou, pour le retour, l'autre bout de la rangée). Leurs départs restent
+      // voisins dans la salle des machines, où le retour recycle ses billes dans la réserve de
+      // l'alimentation.
       const d = row.dir ?? 1;
       const zf = row.risers.feed[0][2];
       const [feedFoot, backFoot] = [[W0 - d * 0.5, 0, zf], [W0 - d * 0.25, 0, row.loop[0][2]]];
@@ -114,7 +115,9 @@ function ports(ensemble, o) {
 export function floorGrid(ensemble, o) {
   const cell = o.cell;
   // Pas plus loin que l'estrade la plus éloignée (et jamais hors de la scène).
-  const reach = Math.max(8, ...ensemble.instruments.filter((i) => i.footprint).map((i) => Math.hypot(...i.footprint.center) + Math.hypot(i.footprint.halfW, i.footprint.halfD) + 1.5));
+  // Estrades et coulisses posées sur le plateau (voir placeProps dans arranger.js).
+  const seated = [...ensemble.instruments, ...(ensemble.props ?? []).map((footprint) => ({ footprint }))];
+  const reach = Math.max(8, ...seated.filter((i) => i.footprint).map((i) => Math.hypot(...i.footprint.center) + Math.hypot(i.footprint.halfW, i.footprint.halfD) + 1.5));
   const half = Math.ceil(Math.min(ensemble.stageRadius - 0.6, reach) / cell);
   const size = 2 * half + 1;
   const blocked = new Uint8Array(size * size);
@@ -126,10 +129,10 @@ export function floorGrid(ensemble, o) {
     const n = Math.ceil(r / cell) + 1;
     for (let i = ci - n; i <= ci + n; i++) for (let j = cj - n; j <= cj + n; j++) if (inside(i, j) && Math.hypot(i * cell - x, j * cell - z) <= r) blocked[index(i, j)] = 1;
   };
-  for (const ins of ensemble.instruments) {
+  for (const ins of seated) {
     const g = ins.footprint;
     if (g) {
-      // Estrade : tout son encombrement déclaré, et une marge d'un demi-tuyau.
+      // Estrade (ou coulisse) : tout son encombrement déclaré, et une marge d'un demi-tuyau.
       const c = Math.cos(g.yaw);
       const s = Math.sin(g.yaw);
       const reach = Math.ceil((Math.hypot(g.halfW, g.halfD) + 0.3) / cell);
@@ -581,24 +584,30 @@ export function* planTrunkSteps(ensemble, options = {}) {
   const byFoot = [...all].sort((a, b) => Math.atan2(a.foot[0], -a.foot[1]) - Math.atan2(b.foot[0], -b.foot[1])); // foot = [x, z]
   const orders = [departureOrder(ensemble, all, o), byFoot];
   let best = null;
-  for (const order of orders) {
-    // Un tuyau posé ne se franchit pas : l'ordre du tracé décide de qui passe. Tant qu'une ligne n'arrive pas au pied de son estrade, on
-    // recommence en la traçant avant les autres, et on garde le meilleur essai.
-    // Premier essai, des bords vers le centre : la ligne la plus à droite tourne la première, sa
-    // voisine la contourne par l'extérieur, et ainsi de suite (idem à gauche).
-    const edge = (l) => Math.min(order.indexOf(l), order.length - 1 - order.indexOf(l));
-    let sequence = [...all].sort((a, b) => edge(a) - edge(b) || far(b) - far(a));
-    for (let round = 0; round < o.rounds; round++) {
-      const attempt = yield* layoutSteps(ensemble, order, sequence, o);
-      if (!best || attempt.score > best.score) best = attempt;
-      const done = new Set(attempt.lines.filter((l) => l.arrived).map((l) => l.port));
-      if (done.size === all.length) break;
-      const late = sequence.filter((l) => !done.has(l));
-      const next = [...late, ...sequence.filter((l) => done.has(l))];
-      if (next.every((l, k) => l === sequence[k])) break; // même ordre : rien de nouveau à essayer
-      sequence = next;
+  // Réglages de négociation essayés tour à tour : le résultat en dépend beaucoup, et aucun ne
+  // l'emporte sur tous les morceaux. On s'arrête dès qu'il ne manque plus qu'une ligne au plus.
+  const enough = () => best && best.lines.filter((l) => l.arrived).length >= all.length - 1;
+  for (const tuning of [{}, { greed: 1.2 }, { pressureGrowth: 1.3, negotiate: 40, patience: 8 }]) {
+    if (enough()) break;
+    for (const order of orders) {
+      if (enough()) break;
+      // Un tuyau posé ne se franchit pas : l'ordre du tracé décide de qui passe. Tant qu'une ligne n'arrive pas au pied de son estrade, on
+      // recommence en la traçant avant les autres, et on garde le meilleur essai.
+      // Premier essai, des bords vers le centre : la ligne la plus à droite tourne la première, sa
+      // voisine la contourne par l'extérieur, et ainsi de suite (idem à gauche).
+      const edge = (l) => Math.min(order.indexOf(l), order.length - 1 - order.indexOf(l));
+      let sequence = [...all].sort((a, b) => edge(a) - edge(b) || far(b) - far(a));
+      for (let round = 0; round < o.rounds; round++) {
+        const attempt = yield* layoutSteps(ensemble, order, sequence, { ...o, ...tuning, ...options });
+        if (!best || attempt.score > best.score) best = attempt;
+        const done = new Set(attempt.lines.filter((l) => l.arrived).map((l) => l.port));
+        if (done.size === all.length) break;
+        const late = sequence.filter((l) => !done.has(l));
+        const next = [...late, ...sequence.filter((l) => done.has(l))];
+        if (next.every((l, k) => l === sequence[k])) break; // même ordre : rien de nouveau à essayer
+        sequence = next;
+      }
     }
-    if (best.lines.every((l) => l.arrived) && best.lines.length === all.length) break;
   }
   const { lines, grid, pipes, engine } = best;
   for (const l of lines) {

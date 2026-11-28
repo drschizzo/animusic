@@ -4,6 +4,8 @@
 
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { tex, mat, fx, base } from './materials.js';
 import { FINITE } from './glsl.js';
 import { WEBGPU, RAW, nodes, shared } from './gpu.js';
@@ -455,6 +457,8 @@ class StageShell {
 }
 
 const TRUSS_NODES = 64;
+const CHAIN_PITCH = 0.034; // pas des maillons de la chaîne des palans
+const CHAIN_MAX = 400;
 const BATTEN_MAX = 40;
 
 /**
@@ -475,7 +479,24 @@ class Rigging {
     // Une rotule sous la membrure basse, au-dessus de chaque projecteur.
     this.clamps = new THREE.InstancedMesh(new THREE.SphereGeometry(0.07, 12, 8), steel, 8);
     rig.add(...this.chords, this.struts, this.clamps);
-    for (const o of [this.pipes, this.cables, this.struts, this.clamps]) o.frustumCulled = false;
+    // Palans à chaîne : le pont n'est pas posé en l'air, il pend à quatre moteurs accrochés
+    // à sa membrure haute, dont la chaîne monte jusqu'aux porteuses ; un sac recueille le mou.
+    const body = new RoundedBoxGeometry(0.24, 0.34, 0.2, 3, 0.03);
+    const gear = new THREE.CylinderGeometry(0.075, 0.075, 0.2, 18);
+    gear.rotateZ(Math.PI / 2);
+    gear.translate(0, 0.06, 0);
+    const cap = new THREE.CylinderGeometry(0.05, 0.05, 0.05, 14);
+    cap.translate(0, 0.19, 0);
+    this.hoists = new THREE.InstancedMesh(mergeGeometries([body, gear, cap].map((g) => (g.index ? g.toNonIndexed() : g))), mat.enamel(0x17181b), 4);
+    const link = new THREE.TorusGeometry(0.016, 0.0055, 6, 12);
+    link.scale(1, 1.7, 1); // maillon allongé, dans le plan vertical
+    this.links = new THREE.InstancedMesh(link, mat.steel(), 4 * CHAIN_MAX);
+    this.bags = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.085, 0.095, 0.32, 16), mat.rubber(), 4);
+    root.add(this.hoists, this.links, this.bags);
+    for (const o of [this.pipes, this.cables, this.struts, this.clamps, this.hoists, this.links, this.bags]) {
+      o.frustumCulled = false;
+      o.castShadow = true;
+    }
   }
 
   /**
@@ -541,9 +562,22 @@ class Rigging {
       setPipe(this.pipes, count + k, new THREE.Vector3(x, grilY - 0.1, c.z - hook.z - 1), new THREE.Vector3(x, grilY - 0.1, c.z + hook.z + 1));
       [-1, 1].forEach((end, j) => {
         const z = c.z + end * hook.z;
-        setPipe(this.cables, k * 2 + j, new THREE.Vector3(x, c.y + HIGH + 0.035, z), new THREE.Vector3(x, grilY - 0.15, z));
+        const h = k * 2 + j;
+        // Élingue courte du pont au crochet du moteur, moteur, puis chaîne jusqu'à la porteuse.
+        const low = c.y + HIGH + 0.035;
+        const motorY = low + 0.42;
+        setPipe(this.cables, h, new THREE.Vector3(x, low, z), new THREE.Vector3(x, motorY - 0.17, z));
+        this.hoists.setMatrixAt(h, _m.makeTranslation(x, motorY, z));
+        this.bags.setMatrixAt(h, _m.makeTranslation(x + side * 0.19, motorY - 0.08, z));
+        const y0 = motorY + 0.215;
+        const n = Math.min(CHAIN_MAX, Math.max(0, Math.floor((grilY - 0.15 - y0) / CHAIN_PITCH)));
+        for (let i = 0; i < CHAIN_MAX; i++) {
+          if (i < n) _q.setFromAxisAngle(UP, i % 2 ? Math.PI / 2 : 0);
+          this.links.setMatrixAt(h * CHAIN_MAX + i, i < n ? _m.compose(_p.set(x, y0 + (i + 0.5) * CHAIN_PITCH, z), _q, _s.set(1, 1, 1)) : _m.makeScale(0, 0, 0));
+        }
       });
     });
+    for (const o of [this.hoists, this.links, this.bags]) o.instanceMatrix.needsUpdate = true;
     this.pipes.count = count + 2;
     this.pipes.instanceMatrix.needsUpdate = true;
     this.cables.instanceMatrix.needsUpdate = true;

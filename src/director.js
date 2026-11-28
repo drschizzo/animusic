@@ -97,6 +97,8 @@ const MELODIC = new Set(['balls', 'keys', 'plucked', 'bowed', 'winds', 'laser', 
  */
 export function obstaclesOf(ensemble) {
   const out = [];
+  // Coulisses posées sur le plateau : des boîtes, comme les estrades.
+  for (const f of ensemble.props ?? []) out.push({ type: 'box', cx: f.center[0], cz: f.center[1], c: Math.cos(f.yaw), s: Math.sin(f.yaw), hw: f.halfW, hd: f.halfD, top: f.top });
   for (const ins of ensemble.instruments) {
     const f = ins.footprint;
     if (f) out.push({ type: 'box', cx: f.center[0], cz: f.center[1], c: Math.cos(f.yaw), s: Math.sin(f.yaw), hw: f.halfW, hd: f.halfD, top: f.top });

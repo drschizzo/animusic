@@ -16,6 +16,7 @@ import { PostFX } from './postfx.js';
 import { hitPulse } from './drums.js';
 import { analyzeSong, deployAt, sectionAt } from './sections.js';
 import { floorHalo, riserBlock } from './parts.js';
+import { buildProps } from './backstage.js';
 import { lowerBound, drain, sliced, breathe } from './util.js';
 import { freezeStatic } from './freeze.js';
 import { WEBGPU, RAW, gpuRenderer, hideUnsupported, NodePostFX } from './gpu.js';
@@ -81,6 +82,8 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true } = 
       return { height: Number.isFinite(box.max.y) ? box.max.y + 0.1 : 4, halo: null };
     }
     const root = view.group ?? view.content;
+    // Coulisses posées sur l'estrade (coins avant) : dans le repère de l'instrument, elles montent avec lui.
+    if (inst.deckProps?.length) root.add(buildProps(inst.deckProps));
     const saved = [root.position.clone(), root.quaternion.clone()];
     root.position.set(0, 0, 0);
     root.quaternion.identity();
@@ -96,7 +99,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true } = 
     const riser = inst.riser ?? 0;
     if (riser > 0) {
       root.position.y += riser + 0.003;
-      const block = riserBlock(halfX + 0.2, halfZ + 0.2, riser, color);
+      const block = riserBlock(halfX + 0.2, halfZ + 0.2, riser, inst.estrade ?? 0);
       block.position.copy(center);
       block.quaternion.copy(root.quaternion);
       lifts[k].add(block);
@@ -128,6 +131,9 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true } = 
   yield;
   // Réseau de tuyaux de verre qui relie les instruments à la tour : fixe, dans le repère de la scène.
   const trunkView = ensemble.trunks?.lines.length ? yield* TrunksView.steps(ensemble.trunks, trackColors, content) : null;
+  // Coulisses sur le plateau : étagères, flight cases, palettes, établis (fixes, déjà fusionnés).
+  if (ensemble.props?.length) content.add(buildProps(ensemble.props));
+  yield;
   if (freeze && trunkView) {
     // Le réseau compte des centaines de pièces fixes (bâtis, capots, tuyaux) : fusionnées aussi.
     const t0 = Math.min(...ensemble.instruments.map((i) => i.start));
@@ -631,7 +637,7 @@ export function spreadOf(ensemble) {
   let halfX = 0;
   let zMin = Infinity;
   let zMax = -Infinity;
-  for (const inst of ensemble.instruments) {
+  for (const inst of [...ensemble.instruments, ...(ensemble.props ?? []).map((footprint) => ({ footprint }))]) {
     const f = inst.footprint;
     const [x, z] = f ? f.center : [inst.focus.center[0], inst.focus.center[2]];
     // Boîte de l'estrade tournée de son lacet (ou disque du foyer, sans estrade).

@@ -287,7 +287,7 @@ export function planPasses(ensemble, options = {}) {
       o.debug?.(`${recv.kind} ← ${send.kind} : portée ${range.toFixed(1)}, latéral ${(q[0] - mid).toFixed(1)}`);
       if (range < o.minRange || range > o.maxRange || Math.abs(Math.atan2(q[0] - mid, range)) > o.maxAzimuth) return;
       // Emplacement libre : hors de toute estrade, loin d'un autre canon.
-      const blocked = inst.some((other) => {
+      const blocked = [...inst, ...(ensemble.props ?? []).map((footprint) => ({ footprint }))].some((other) => {
         const g = other.footprint;
         if (!g) return false;
         const gc = Math.cos(g.yaw);
@@ -310,7 +310,7 @@ export function planPasses(ensemble, options = {}) {
     if (!best) return;
 
     // Rotule à la plus petite hauteur d'où la plupart des cibles sont atteignables.
-    const obstacles = inst.filter((other, i) => other.footprint && i !== k && i !== best.j).map((other) => other.footprint);
+    const obstacles = [...inst.filter((other, i) => other.footprint && i !== k && i !== best.j).map((other) => other.footprint), ...(ensemble.props ?? [])];
     obstacles.trunks = o.trunks;
     let stations = null;
     for (const above of best.hub ? [o.hubHeight] : o.pivotAbove) {

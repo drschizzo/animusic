@@ -6,6 +6,7 @@
 // dans un cor). Deux pistes ne partagent un instrument que si elles sont le même
 // instrument (pistes doublées) ou si la scène serait trop chargée.
 
+import { PROP_SIZES, BIG_PROPS, DECK_PROPS } from './props.js';
 import { buildChoreography } from './choreography.js';
 import { buildDrumKit } from './drums.js';
 import { planPasses } from './passes.js';
@@ -450,6 +451,27 @@ export const SEATS = {
 };
 
 const RISER_PAD = 0.35; // débord de l'estrade autour de l'instrument
+
+/** Pseudo-aléatoire déterministe (0..1) : la même scène pour le même morceau. */
+const hash = (k, salt) => {
+  const x = Math.sin(k * 12.9898 + salt * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+};
+/**
+ * Placement « à la main » de l'estrade n° k (style billes) : décalage en profondeur (dz), lacet
+ * (yaw, quelques degrés), écart de hauteur (dh) et facture de l'estrade (voir riserBlock).
+ */
+const handPlaced = (k) => ({
+  dz: (hash(k, 1) - 0.5) * 0.5,
+  yaw: (hash(k, 2) - 0.5) * 0.09,
+  dh: (hash(k, 3) - 0.5) * 0.16,
+  estrade: k % 3,
+});
+/** Ce que le lacet et le décalage ajoutent à la demi-profondeur d'une estrade. */
+const reachOfYaw = (it) => {
+  const j = handPlaced(it.index ?? 0);
+  return Math.abs(j.dz) + Math.abs(Math.sin(j.yaw)) * (it.seatW / 2);
+};
 // Allée entre deux gradins (et entre l'arc de lames et le premier) et espace entre deux estrades
 // voisines. Dans le style « billes », ils sont plus larges : c'est là que court le réseau de tuyaux.
 const SPACING = { arms: { aisle: 0.7, gap: 0.8 }, balls: { aisle: 1.5, gap: 1.5 } };
@@ -501,6 +523,104 @@ function fillTier(items, r, maxA, place) {
     } else left.push(it);
   }
   return left;
+}
+
+/** Deux rectangles orientés au sol ({ center, yaw, halfW, halfD }) se chevauchent-ils, à `gap` près ? */
+function overlaps(a, b, gap) {
+  const axes = [a.yaw, b.yaw].flatMap((y) => [[Math.cos(y), -Math.sin(y)], [Math.sin(y), Math.cos(y)]]);
+  const extent = (r, [ax, az]) => {
+    const ux = [Math.cos(r.yaw), -Math.sin(r.yaw)];
+    const uz = [Math.sin(r.yaw), Math.cos(r.yaw)];
+    const c = r.center[0] * ax + r.center[1] * az;
+    const e = Math.abs(ux[0] * ax + ux[1] * az) * r.halfW + Math.abs(uz[0] * ax + uz[1] * az) * r.halfD;
+    return [c - e, c + e];
+  };
+  return axes.every((axis) => {
+    const [a0, a1] = extent(a, axis);
+    const [b0, b1] = extent(b, axis);
+    return a0 < b1 + gap && b0 < a1 + gap;
+  });
+}
+
+// Profondeur des bandes de l'estrade qui portent les coulisses, devant et derrière l'instrument.
+const DECK_APRON = 0.9;
+
+/**
+ * Coulisses d'une estrade, sans régularité : de trois à six objets (tirage fixe d'après le
+ * numéro de l'instrument), surtout devant, chacun à sa place le long du bord, plus ou moins
+ * près de l'instrument, tourné de travers — les petits objets franchement, les grands un peu.
+ * @param halfW demi-largeur utile ; front distance du centre au bord de l'instrument ; apron profondeur des bandes
+ * @returns [{ kind, center: [x, z], yaw }] dans le repère de l'instrument
+ */
+function deckProps(index, halfW, front, apron) {
+  const h = (salt) => hash(index * 31 + salt, 11);
+  const count = 3 + Math.floor(h(1) * 4);
+  const placed = [];
+  for (let attempt = 0; placed.length < count && attempt < count * 6; attempt++) {
+    const r = (q) => h(100 + attempt * 7 + q);
+    const kind = DECK_PROPS[Math.floor(r(1) * DECK_PROPS.length)];
+    const k = PROP_SIZES[kind];
+    const small = k.halfW < 0.5;
+    let yaw = (r(2) - 0.5) * (small ? 1.6 : 0.5);
+    // Encombrement tourné ; on redresse l'objet tant qu'il ne tient pas dans la bande.
+    const ext = (y) => [Math.abs(Math.cos(y)) * k.halfW + Math.abs(Math.sin(y)) * k.halfD, Math.abs(Math.sin(y)) * k.halfW + Math.abs(Math.cos(y)) * k.halfD];
+    while (2 * ext(yaw)[1] > apron - 0.12 && Math.abs(yaw) > 0.01) yaw *= 0.6;
+    const [ex, ez] = ext(yaw);
+    if (2 * ez > apron - 0.12 || ex > halfW) continue;
+    const face = r(3) < 0.68 ? 1 : -1; // devant, plus souvent
+    const x = (r(4) * 2 - 1) * (halfW - ex);
+    const z = face * (front + 0.08 + ez + r(5) * (apron - 0.12 - 2 * ez));
+    const cand = { kind, center: [x, z], yaw, halfW: k.halfW, halfD: k.halfD };
+    if (placed.some((p) => overlaps(cand, p, 0.12))) continue;
+    placed.push(cand);
+  }
+  return placed.map(({ kind, center, yaw }) => ({ kind, center, yaw }));
+}
+
+/**
+ * Places des grandes coulisses au sol (étagère de pièces détachées, flight cases, palette,
+ * établi), six au plus : au bout des estrades, dans leur alignement, à une allée de distance.
+ * (Les petites sont sur les estrades elles-mêmes, à leurs coins avant : voir deckProps.)
+ * Une place est retenue si elle reste dans l'emprise de l'orchestre, hors de l'arc de lames
+ * (`keep`), et laisse une allée libre autour d'elle (les tapis du réseau y passent).
+ * @returns [{ kind, center: [x, z], yaw, halfW, halfD, top }]
+ */
+function placeProps(instruments, keep, free = () => true) {
+  const seats = instruments.map((i) => i.footprint).filter(Boolean);
+  if (!seats.length) return [];
+  const reach = Math.max(...seats.map((f) => Math.hypot(...f.center) + Math.max(f.halfW, f.halfD)));
+  const props = [];
+  const tryPlace = (kind, center, yaw) => {
+    const k = PROP_SIZES[kind];
+    const cand = { kind, center, yaw, halfW: k.halfW + 0.05, halfD: k.halfD + 0.05, top: k.top };
+    if (Math.hypot(...center) + Math.max(cand.halfW, cand.halfD) > reach + 0.5) return false;
+    if (Math.hypot(...center) - Math.hypot(cand.halfW, cand.halfD) < keep) return false;
+    if (seats.some((g) => overlaps(cand, g, 1.0)) || props.some((g) => overlaps(cand, g, 1.0))) return false;
+    // Pas de tapis du réseau sous l'objet (cercle qui le contient).
+    if (!free(center[0], center[1], Math.hypot(cand.halfW, cand.halfD))) return false;
+    props.push(cand);
+    return true;
+  };
+  // Repère d'une estrade : x le long de sa largeur, z vers le public.
+  const at = (f, lx, lz) => [f.center[0] + lx * Math.cos(f.yaw) + lz * Math.sin(f.yaw), f.center[1] - lx * Math.sin(f.yaw) + lz * Math.cos(f.yaw)];
+  // Bouts de rangée : les estrades du devant d'abord, ce sont les plus filmées.
+  const sorted = [...seats].sort((a, b) => b.center[1] - a.center[1]);
+  let big = 0;
+  let turn = 0;
+  for (const f of sorted)
+    for (const side of turn++ % 2 ? [1, -1] : [-1, 1]) {
+      if (big >= 6) break;
+      // Pas à tous les bouts, et jamais au même endroit : plus ou moins loin, avancé ou reculé, de biais.
+      const q = (salt) => hash(turn * 13 + side, salt);
+      if (q(20) < 0.25) continue;
+      const kind = BIG_PROPS[(big + Math.floor(hash(seats.length, 7) * BIG_PROPS.length)) % BIG_PROPS.length];
+      const k = PROP_SIZES[kind];
+      const yaw = f.yaw + (q(21) - 0.5) * 0.8;
+      const lx = side * (f.halfW + 1.5 + Math.hypot(k.halfW, k.halfD) + q(22) * 0.8);
+      const lz = (q(23) - 0.5) * Math.max(0, f.halfD - k.halfD);
+      if (tryPlace(kind, at(f, lx, lz), yaw)) big++;
+    }
+  return props;
 }
 
 /**
@@ -587,10 +707,18 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   // la gouttière et les entonnoirs de l'arc de lames pour le premier) ; dans un gradin,
   // ordre de la table SEATS, puis le plus fourni d'abord.
   const seatOf = (it) => ({ ...SEATS[it.kind], ...(it.seat ?? {}) });
+  others.forEach((it, k) => (it.index = k));
   for (const it of others) {
     const seat = seatOf(it);
     it.seatW = (seat.width ?? it.width + seat.extraW) + 2 * RISER_PAD;
     it.seatD = seat.depth + 2 * RISER_PAD;
+    // Style billes : des coulisses sur l'estrade, devant et derrière l'instrument (servante,
+    // fûts, caisses, flight case, bobine). L'estrade s'allonge d'autant devant et derrière
+    // (elle reste centrée sur l'instrument).
+    if (style === 'balls' && it.kind !== 'drums') {
+      it.deckProps = deckProps(it.index, it.seatW / 2 - RISER_PAD, seat.depth / 2, DECK_APRON);
+      it.seatD += 2 * DECK_APRON;
+    }
   }
   let outer = R + balls.options.troughGap + 0.9; // bord extérieur des entonnoirs et de leurs pieds
   let pending = [];
@@ -604,15 +732,17 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     const r = outer + AISLE + Math.max(...items.map((it) => it.seatD)) / 2;
     const placed = [];
     if (style === 'balls') {
-      // Style « billes » : des rangées droites, face au public, plutôt qu'un arc. Les estrades
-      // sont toutes parallèles au bord de scène, comme la grille des tuyaux qui les longent.
+      // Style « billes » : des rangées face au public, plutôt qu'un arc. Chaque estrade est posée
+      // « à la main » : un peu avancée ou reculée, tournée de quelques degrés, un peu plus haute
+      // ou plus basse que ses voisines (voir handPlaced).
       pending = fillTier(items, 1, ROW_HALF, (it, x) => {
-        it.origin = [x, 0, -r];
-        it.yaw = 0;
-        it.riser = tier.riser;
+        const j = handPlaced(it.index);
+        it.origin = [x, 0, -r + j.dz];
+        it.yaw = j.yaw;
+        it.riser = tier.riser + j.dh;
         placed.push(it);
       });
-      outer = Math.max(outer, r + Math.max(...items.map((it) => it.seatD)) / 2);
+      outer = Math.max(outer, r + Math.max(...items.map((it) => it.seatD / 2 + reachOfYaw(it))));
       lastTier = tier;
       return;
     }
@@ -649,7 +779,8 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     // Une estrade plus profonde que celle d'un clavier seul (machines du réseau) recule d'autant,
     // pour que son bord arrière reste à la même distance de la tourelle.
     it.origin = [x + left, 0, Math.max(3.36, R * 0.42) + Math.max(0, it.seatD / 2 - 2.1)];
-    it.yaw = 0;
+    // Au sol, sans estrade : seulement tourné de quelques degrés (style billes).
+    it.yaw = style === 'balls' ? handPlaced(it.index).yaw * 0.7 : 0;
     it.riser = 0;
     x += left + right + 0.8;
   }
@@ -688,6 +819,8 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       loud: it.loud ?? [],
       busy: it.busy,
       riser: it.riser,
+      estrade: style === 'balls' ? handPlaced(it.index).estrade : 0,
+      deckProps: it.deckProps,
       focus: { center: [o[0], it.riser + it.focusY, o[2]], radius: Math.max(2, it.width * 0.6) },
       footprint: { center: [o[0], o[2]], yaw: it.yaw, halfW: it.seatW / 2, halfD: it.seatD / 2, top: it.riser + seat.height },
       front: it.yaw,
@@ -699,18 +832,20 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
 
   const start = instruments.length ? Math.min(...instruments.map((i) => i.start)) : 0;
   const end = instruments.length ? Math.max(...instruments.map((i) => i.end)) : 0;
-  // Rayon de la scène : jusqu'au bord de l'instrument le plus éloigné.
-  const stageRadius = Math.max(
-    R + 6.2,
-    ...instruments.filter((i) => i.footprint).map((i) => Math.hypot(...i.footprint.center) + Math.max(i.footprint.halfW, i.footprint.halfD) + 0.8),
-  );
-  const ensemble = { instruments, start, end, radius: R, stageRadius };
+  // Rayon de la scène : jusqu'au bord de l'instrument (ou de l'objet) le plus éloigné.
+  const radiusOf = (seats) => Math.max(R + 6.2, ...seats.filter(Boolean).map((f) => Math.hypot(...f.center) + Math.max(f.halfW, f.halfD) + 0.8));
+  const ensemble = { instruments, start, end, radius: R, stageRadius: radiusOf(instruments.map((i) => i.footprint)), props: [] };
   // Échanges de billes entre instruments voisins (voir passes.js).
   // Réseau de tuyaux qui relie les instruments à la tour (voir trunks.js) ; les passes l'évitent.
   if (style === 'balls') {
     yield;
     ensemble.trunks = yield* planTrunkSteps(ensemble, passOptions.trunkOptions);
     yield;
+    // Grandes coulisses au sol (étagères, flight cases, palettes, établis), posées après le réseau,
+    // là où ne passe aucun tapis : elles ne lui barrent jamais la route.
+    const free = (x, z, r) => !ensemble.trunks.occupied(x, z, r);
+    ensemble.props = placeProps(instruments, R + balls.options.troughGap + 1.4, free);
+    ensemble.stageRadius = Math.max(ensemble.stageRadius, radiusOf(ensemble.props));
     ensemble.passes = planPasses(ensemble, { ...passOptions, trunks: ensemble.trunks });
     yield;
     // Tirs de la tourelle : ils puisent dans le réservoir d'air de la salle des machines.

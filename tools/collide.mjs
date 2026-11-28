@@ -294,6 +294,18 @@ function check(name, song, style) {
       probe(net, solids[k], `réseau ↔ ${v.inst.kind}#${k}`);
       if (problems.length === before) probe(solids[k], net, `${v.inst.kind}#${k} ↔ réseau`);
     });
+    // Coulisses posées sur le plateau, contre le réseau et contre chaque instrument.
+    const props = scene.children.find((c) => c.name === 'coulisses');
+    if (props) {
+      const grid2 = new Map();
+      const list2 = [];
+      collectTriangles(props, 'coulisses', grid2, list2);
+      const box2 = new THREE.Box3();
+      for (const e of list2) box2.expandByPoint(e.tri.a).expandByPoint(e.tri.b).expandByPoint(e.tri.c);
+      const set = { grid: grid2, list: list2, box: box2 };
+      probe(set, net, 'coulisses ↔ réseau');
+      views.forEach((v, k) => probe(set, solids[k], `coulisses ↔ ${v.inst.kind}#${k}`));
+    }
   }
   for (let a = 0; a < views.length; a++)
     for (let b = 0; b < views.length; b++) {
