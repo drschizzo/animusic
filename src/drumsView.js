@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { armAngles, hitPulse } from './drums.js';
 import { BallPool } from './ballPool.js';
-import { mat } from './materials.js';
+import { mat, twoSided } from './materials.js';
 import { nodes, shared as uniforms } from './gpu.js';
 import { lathe, ringOf, rod, V } from './parts.js';
 import { upperBound } from './util.js';
@@ -133,8 +133,10 @@ export class DrumKitView {
       maple: mat.paleWood(),
       chrome: mat.chrome(),
       robot: mat.shell(),
-      pipe: Object.assign(mat.steel(), { side: THREE.DoubleSide }),
-      horn: Object.assign(mat.brass(), { side: THREE.DoubleSide }),
+      // Tubes et pavillons ouverts : vus des deux faces, mais seules les faces arrière (vues de la
+      // lumière) vont dans les cartes d'ombres (voir twoSided dans materials.js).
+      pipe: twoSided(mat.steel()),
+      horn: twoSided(mat.brass()),
       bore: new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }),
       joint: mat.gunmetal(),
       rubber: mat.rubber(),
@@ -223,9 +225,10 @@ export class DrumKitView {
           // la peau frappée ; son cerclage chromé, collé dessus, suit la même déformation.
           const port = [R * 0.38, -R * 0.3, R * 0.26];
           const frontMat = membrane(mat.skin(), R * 0.985, 0);
-          // Peau de résonance noire, comme sur scène : blanche, elle se lisait comme une lampe.
-          frontMat.color.set(0x1c1c1f);
-          frontMat.roughness = 0.5;
+          // Peau de résonance sombre, comme sur scène : blanche, elle se lisait comme une lampe ;
+          // noire, elle disparaissait dans le fond. Gris chaud satiné : elle prend la lumière.
+          frontMat.color.set(0x5a524b);
+          frontMat.roughness = 0.42;
           const front = new THREE.Mesh(portedHeadGeometry(R * 0.985, port), frontMat);
           front.position.z = p.depth / 2;
           const ringGeo = new THREE.TorusGeometry(port[2] + 0.008, 0.008, 8, 40);

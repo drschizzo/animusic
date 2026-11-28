@@ -23,7 +23,7 @@ function look(m, glow = true) {
   const recipe = m.userData.recipe;
   if (!recipe) return m.uuid;
   const hex = (c) => (c ? c.getHex() : '-');
-  const base = [recipe, m.type, hex(m.color), m.roughness, m.metalness, m.opacity, m.transparent, m.side, m.map?.uuid, m.roughnessMap?.uuid, m.visible];
+  const base = [recipe, m.type, hex(m.color), m.roughness, m.metalness, m.opacity, m.transparent, m.side, m.shadowSide, m.map?.uuid, m.roughnessMap?.uuid, m.visible];
   return (glow ? [...base, hex(m.emissive), m.emissiveIntensity] : base).join('|');
 }
 

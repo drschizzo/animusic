@@ -2,7 +2,7 @@
 // verre, paires de rails, vis d'Archimède et roues qui tournent, mâts, panneaux, chevalets.
 
 import * as THREE from 'three';
-import { mat } from './materials.js';
+import { mat, twoSided } from './materials.js';
 import { rod, roundedBox, V } from './parts.js';
 import { sweepGeometry } from './trunksView.js';
 import { TRUNK_DEFAULTS } from './trunks.js';
@@ -163,7 +163,7 @@ function buildWheel(group, part, { metal, dark, chrome, speed }) {
   wheel.position.set(x, y, z);
   const band = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 1.7 * b + 0.014, 48, 1, true), dark);
   band.rotation.x = Math.PI / 2;
-  band.material = Object.assign(dark.clone(), { side: THREE.DoubleSide });
+  band.material = twoSided(dark.clone());
   wheel.add(band);
   for (const s of [-1, 1]) {
     const flange = new THREE.Mesh(new THREE.TorusGeometry(R + 0.35 * b, 0.006, 6, 64), metal);

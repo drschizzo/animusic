@@ -351,6 +351,18 @@ function lathed(material, pitch = 0.006) {
 
 const lightMaterial = (o) => (nodes ? nodes.seeThrough(nodes.basic(o)) : new THREE.MeshBasicMaterial(o));
 
+/**
+ * Matière vue des deux faces (tubes et pavillons ouverts). Pour les ombres, seules les faces
+ * arrière (vues de la lumière) sont dessinées dans les cartes : avec les deux, la face éclairée
+ * d'un tube s'ombrait elle-même (acné), en traînées sombres qui sautaient au moindre mouvement
+ * d'un projecteur. Ne convient pas à une feuille sans épaisseur (cymbale), qui ne porterait plus d'ombre.
+ */
+export function twoSided(material) {
+  material.side = THREE.DoubleSide;
+  material.shadowSide = THREE.BackSide;
+  return material;
+}
+
 /** Fabriques de matériaux : chaque appel rend un matériau neuf (textures partagées). */
 export const mat = {
   chrome: () => detail(S({ color: 0xdfe3ec, roughness: 0.12, metalness: 1 }), { scale: 3, bump: 0, rough: 0.07, tarnish: 0.3, tint: [0.78, 0.77, 0.76] }),
@@ -372,9 +384,9 @@ export const mat = {
   shell: () => detail(P({ color: 0xb4b0a6, roughness: 0.5, metalness: 0, clearcoat: 0.3, clearcoatRoughness: 0.35 }), { scale: 5, bump: 0.14, rough: 0.12 }),
   /** Émail de machine sur fonte : peinture épaisse et tendue, vernis satiné, grain à peine sensible. */
   enamel: (color = 0x24453a) =>
-    detail(P({ color, roughness: 0.4, metalness: 0.05, clearcoat: 0.7, clearcoatRoughness: 0.22, side: THREE.DoubleSide }), { scale: 2.2, bump: 0.012, rough: 0.05 }),
+    detail(twoSided(P({ color, roughness: 0.4, metalness: 0.05, clearcoat: 0.7, clearcoatRoughness: 0.22 })), { scale: 2.2, bump: 0.012, rough: 0.05 }),
   /** Fonte noircie (bâtis, socles) : mate, à peine métallique, grain de fonderie discret. */
-  castIron: () => detail(S({ color: 0x1b1c1f, roughness: 0.58, metalness: 0.6, side: THREE.DoubleSide }), { scale: 3, bump: 0.035, rough: 0.08, tarnish: 0.4, tint: [1.45, 1.38, 1.28] }),
+  castIron: () => detail(twoSided(S({ color: 0x1b1c1f, roughness: 0.58, metalness: 0.6 })), { scale: 3, bump: 0.035, rough: 0.08, tarnish: 0.4, tint: [1.45, 1.38, 1.28] }),
   /** Acier usiné (arbres, axes, pièces tournées) : poli de tour, reflets nets. */
   machined: () => detail(S({ color: 0xb9bec8, roughness: 0.24, metalness: 1, roughnessMap: brushedTexture() }), { scale: 5, bump: 0.01, rough: 0.05, tarnish: 0.25, tint: [0.8, 0.78, 0.75] }),
   rubber: () => detail(S({ color: 0x0b0c10, roughness: 0.85, metalness: 0 }), { scale: 5, bump: 0.3, rough: 0.1, tarnish: 0.4, tint: [1.7, 1.65, 1.55] }),

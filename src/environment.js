@@ -41,9 +41,12 @@ const MOODS = [
 
 /** Têtes du pont qui portent une vraie lumière (les deux de face) et rang de l'instrument suivi par chaque tête. */
 const FOLLOW_HEADS = [7, 1];
+const HOLD = 2.5; // (s) une tête de poursuite garde son instrument au moins ce temps, s'il joue
+const SLEW = 3; // (m/s) vitesse maximale du point visé au sol par une tête
 const FOLLOW_RANK = { 7: 0, 1: 1, 3: 2, 5: 3 };
 
 const PROBE_LAYER = 1; // objets visibles seulement par la sonde de reflets
+const PROBE_BLEND = 0.35; // part de la face nouvelle dans la sonde (le reste : l'ancienne)
 
 /** Boîtes à lumière du « studio » : elles n'existent que dans les reflets. */
 function studioPanels() {
@@ -103,12 +106,13 @@ class ReflectionProbe {
     // pixel NaN y deviendrait permanent et contaminerait toute la scène.
     this.copy = nodes?.sanitizeQuad(48) ?? new FullScreenQuad(
       new THREE.ShaderMaterial({
-        uniforms: { tSource: { value: null }, uClamp: { value: 48 } },
+        uniforms: { tSource: { value: null }, uClamp: { value: 48 }, uBlend: { value: 1 } },
         vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
         fragmentShader: `
-          uniform sampler2D tSource; uniform float uClamp; varying vec2 vUv;
+          uniform sampler2D tSource; uniform float uClamp; uniform float uBlend; varying vec2 vUv;
           ${FINITE}
-          void main() { gl_FragColor = vec4(min(finite(texture2D(tSource, vUv).rgb), vec3(uClamp)), 1.0); }`,
+          void main() { gl_FragColor = vec4(min(finite(texture2D(tSource, vUv).rgb), vec3(uClamp)), uBlend); }`,
+        transparent: true,
         depthTest: false,
         depthWrite: false,
       }),
@@ -130,6 +134,7 @@ class ReflectionProbe {
     this.camera.updateCoordinateSystem();
     for (const c of this.camera.children) c.layers.enable(PROBE_LAYER);
     this.face = 0;
+    this.filled = new Set(); // faces déjà rendues une fois (la première copie n'est pas fondue)
   }
 
   /** Rend `faces` faces de plus ; renvoie la texture d'environnement si elle vient d'être refaite. */
@@ -140,14 +145,23 @@ class ReflectionProbe {
     this.camera.updateMatrixWorld();
     this.copy.material.uniforms.tSource.value = this.faceTarget.texture;
     let fresh = null;
+    const autoClear = renderer.autoClear;
     for (let i = 0; i < faces; i++) {
       renderer.setRenderTarget(this.faceTarget);
       renderer.clear();
       renderer.render(scene, this.camera.children[this.face]);
+      // La face nouvelle se fond dans l'ancienne au lieu de la remplacer : l'éclairage de la
+      // salle pulse avec la musique, et une sonde refaite d'un coup faisait sauter, à chaque
+      // tour, tout ce qui reflète l'environnement (les métaux d'abord).
+      this.copy.material.uniforms.uBlend.value = this.filled.has(this.face) ? PROBE_BLEND : 1;
+      this.filled.add(this.face);
       renderer.setRenderTarget(this.target, this.face);
+      renderer.autoClear = false;
       this.copy.render(renderer);
+      renderer.autoClear = autoClear;
       this.face = (this.face + 1) % 6;
-      if (this.face === 0) {
+      // Préfiltrage toutes les trois faces : des pas plus petits et plus fréquents.
+      if (this.face % 3 === 0 && this.filled.size === 6) {
         this.filtered = this.pmrem.fromCubemap(this.target.texture, this.filtered);
         fresh = this.filtered.texture;
       }
@@ -882,11 +896,27 @@ export class Environment {
       });
       for (const f of this.follows) f.light.color.copy(this.heads[f.head].beamMat.uniforms.uColor.value);
     }
-    // Les instruments les plus actifs sont suivis par une tête sur deux.
+    // Les instruments les plus actifs sont suivis par une tête sur deux. Une tête garde son
+    // instrument un moment (HOLD) tant qu'il joue : suivre le classement image par image la
+    // faisait sauter d'un instrument à l'autre. Deux têtes ne suivent jamais le même.
+    const dt = Math.min(0.1, Math.max(0, wall - (this._wall ?? wall)));
+    this._wall = wall;
     const ranked = spots.filter((s) => s.level > 0.05).sort((p, q) => q.level - p.level);
     const speed = 0.6 + 0.9 * energy;
+    const taken = new Set();
+    for (const i of Object.keys(FOLLOW_RANK).map(Number).sort((a, b) => FOLLOW_RANK[a] - FOLLOW_RANK[b])) {
+      const h = this.heads[i];
+      if (!h) continue;
+      const kept = h.spot && h.spot.level > 0.05 && wall - h.since < HOLD && !taken.has(h.spot);
+      if (!kept) {
+        // Le plus actif des instruments libres ; s'il y a moins d'instruments que de têtes, comme avant.
+        const want = ranked.find((s) => !taken.has(s)) ?? (ranked.length ? ranked[FOLLOW_RANK[i] % ranked.length] : null);
+        if (want !== h.spot) [h.spot, h.since] = [want, wall];
+      }
+      if (h.spot) taken.add(h.spot);
+    }
     this.heads.forEach((h, i) => {
-      const spot = i % 2 === 1 ? ranked[FOLLOW_RANK[i] % Math.max(1, ranked.length)] : null;
+      const spot = i % 2 === 1 ? h.spot : null;
       h.level = spot ? spot.level : 0;
       if (spot) {
         h.goal.set(spot.center.x, 0, spot.center.z);
@@ -896,7 +926,10 @@ export class Environment {
         const r = 0.25 + 0.3 * (0.5 + 0.5 * Math.sin(wall * 0.09 * speed + h.phase * 1.7));
         h.goal.set(Math.sin(a) * r * this.reach.ax, 0, this.rig.position.z + Math.cos(a) * r * this.reach.az);
       }
-      h.target.lerp(h.goal, 0.06);
+      // Rotation d'un vrai projecteur motorisé : départ et arrivée en douceur, vitesse au sol
+      // bornée (SLEW m/s), réglée sur le temps et non sur le nombre d'images.
+      const gap = dir.subVectors(h.goal, h.target).length();
+      if (gap > 1e-4) h.target.addScaledVector(dir, Math.min(gap, SLEW * dt, gap * (1 - Math.exp(-dt * 3))) / gap);
       dir.copy(h.target).sub(this.rig.position).sub(h.pivot.position);
       // Faisceau un peu plus long que la distance au sol visé (le cône s'y éteint).
       h.throw = dir.length() * 1.15;
@@ -969,20 +1002,17 @@ export class Environment {
    * faisceaux ni poussières, qui noieraient l'image vue de l'intérieur.
    */
   /**
-   * Cadence des cartes d'ombres : chaque carte redessine toute la scène, trois par image
-   * coûtent cher. La lumière d'ensemble est fixe et faible : une image sur trois lui
-   * suffit. Les deux poursuites, lentes, se relaient une image sur deux. L'ombre d'une
-   * pièce rapide a donc au plus une image de retard sous une poursuite.
+   * Cartes d'ombres : redessinées à chaque image. Les espacer (une image sur trois pour la
+   * lumière d'ensemble, une sur deux pour les poursuites) faisait avancer par bonds l'ombre
+   * de ce qui bouge vite — une bille à 5 m/s saute de 20 à 30 cm sur l'estrade — et décalait
+   * l'ombre d'une poursuite qui tourne. Le surcoût est d'environ 3 % de la cadence.
    */
   scheduleShadows() {
-    const n = (this.shadowFrame = (this.shadowFrame ?? 0) + 1);
-    const turn = (shadow, due) => {
+    this.shadowFrame = (this.shadowFrame ?? 0) + 1;
+    for (const shadow of [this.key.shadow, ...this.follows.map((f) => f.light.shadow)]) {
       shadow.autoUpdate = false;
-      // Une carte pas encore créée (changement de qualité) est toujours dessinée.
-      if (due || !shadow.map) shadow.needsUpdate = true;
-    };
-    turn(this.key.shadow, n % 3 === 0);
-    this.follows.forEach((f, i) => turn(f.light.shadow, n % 2 === i));
+      shadow.needsUpdate = true;
+    }
   }
 
   /**
@@ -1021,7 +1051,18 @@ export class Environment {
     hidden.forEach((o) => (o.visible = false));
     const reflect = this.floor.uniforms.uReflect.value;
     this.floor.uniforms.uReflect.value = 0;
+    // Pas de cartes d'ombres pendant la sonde : elles se dessineraient sans les petites pièces
+    // masquées ci-dessus, et leurs ombres disparaîtraient une image sur trois (elles sautaient
+    // sur les tubes, image figée). Elles se font au rendu principal, tout étant visible.
+    const shadows = [this.key.shadow, ...this.follows.map((f) => f.light.shadow)];
+    const due = shadows.map((s) => s.needsUpdate);
+    const renderer = this.probe.renderer;
+    const dueAll = renderer.shadowMap.needsUpdate;
+    for (const s of shadows) s.needsUpdate = false;
+    renderer.shadowMap.needsUpdate = false;
     const fresh = this.probe.update(this.scene, this.probePosition, faces);
+    shadows.forEach((s, i) => (s.needsUpdate = due[i]));
+    renderer.shadowMap.needsUpdate = dueAll;
     this.floor.uniforms.uReflect.value = reflect;
     hidden.forEach((o, i) => (o.visible = visible[i]));
     if (fresh) this.scene.environment = fresh;

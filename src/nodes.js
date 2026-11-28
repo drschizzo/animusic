@@ -419,10 +419,15 @@ function fullScreen(uniforms, fragment) {
   return new QuadMesh(material);
 }
 
-/** Copie qui remplace les valeurs non finies et écrête les pics (sonde de reflets, environment.js). */
+/**
+ * Copie qui remplace les valeurs non finies et écrête les pics (sonde de reflets,
+ * environment.js), fondue dans ce que la cible contient déjà avec l'opacité uBlend.
+ */
 export function sanitizeQuad(ceiling) {
-  const u = { tSource: texture(), uClamp: uniform(ceiling) };
-  return fullScreen(u, vec4(min(finite(u.tSource.sample(uv()).rgb), u.uClamp), 1));
+  const u = { tSource: texture(), uClamp: uniform(ceiling), uBlend: uniform(1) };
+  const quad = fullScreen(u, vec4(min(finite(u.tSource.sample(uv()).rgb), u.uClamp), u.uBlend));
+  quad.material.transparent = true;
+  return quad;
 }
 
 const nonFinite = (x) => floatBitsToUint(x).bitAnd(uint(0x7f800000)).equal(uint(0x7f800000));

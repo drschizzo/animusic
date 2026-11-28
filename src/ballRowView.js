@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BallPool } from './ballPool.js';
 import { polyline, cupLift } from './ballistics.js';
-import { mat, fx } from './materials.js';
+import { mat, fx, twoSided } from './materials.js';
 import { lathe, rod, V } from './parts.js';
 import { upperBound } from './util.js';
 import { sweepGeometry } from './trunksView.js';
@@ -46,8 +46,8 @@ export class BallRowView {
     const o = row.options;
     const R = o.pipeRadius;
     const r = row.tubeRadius;
-    const steel = Object.assign(mat[pipeMetal](), { side: THREE.DoubleSide });
-    const brass = Object.assign(mat[hornMetal](), { side: THREE.DoubleSide });
+    const steel = twoSided(mat[pipeMetal]());
+    const brass = twoSided(mat[hornMetal]());
     const chrome = mat.chrome();
     const dark = mat.gunmetal();
     const bore = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide });
