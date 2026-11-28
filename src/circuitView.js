@@ -2,9 +2,11 @@
 // verre, paires de rails, vis d'Archimède et roues qui tournent, mâts, panneaux, chevalets.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mat, twoSided } from './materials.js';
 import { rod, roundedBox, V } from './parts.js';
 import { sweepGeometry } from './trunksView.js';
+import { fillet } from './ballistics.js';
 import { TRUNK_DEFAULTS } from './trunks.js';
 
 const SCREW_PITCH = 0.1; // pas de la vis d'Archimède des colonnes
@@ -54,18 +56,17 @@ export function buildMachines(row, group, { metal, dark, chrome }) {
   const [, yc, zc] = row.loop[0];
   group.add(rod(V(row.backAt - row.dir * 0.16, yc, zc), V(row.backAt + row.dir * 0.02, yc, zc), R, metal, 14));
 
+  // Tubes de verre : tous ceux des deux machines en un seul maillage (transparent, il ne
+  // fusionne pas avec les pièces fixes : un appel de rendu par tube, sinon).
+  const glassGeos = [];
   for (const bay of [row.machines.feed, row.machines.back]) {
     for (const piece of bay.pieces) {
-      if (piece.look === 'glass') {
-        const tube = new THREE.Mesh(sweepGeometry(piece.points, R, 10), glass);
-        tube.renderOrder = 2;
-        tube.name = 'colonne du réseau';
-        group.add(tube);
-      } else if (piece.look === 'rails') {
+      if (piece.look === 'glass') glassGeos.push(sweepGeometry(piece.points, R, 10));
+      else if (piece.look === 'rails') {
+        // Pièces sans nom : la fusion des pièces fixes (freeze.js) les regroupe.
         for (const pts of railPair(piece.points, b, railR)) {
           const mesh = new THREE.Mesh(sweepGeometry(pts, railR, 6), metal);
           mesh.castShadow = true;
-          mesh.name = 'rail';
           group.add(mesh);
         }
       }
@@ -137,8 +138,17 @@ export function buildMachines(row, group, { metal, dark, chrome }) {
         group.add(housing, grille);
       } else if (part.type === 'wheel') {
         wheels.push(buildWheel(group, part, { metal, dark, chrome, speed }));
+      } else if (part.type === 'reservoir') {
+        buildReservoir(group, part, glassGeos, b, { metal, dark, chrome });
       }
     }
+  }
+  if (glassGeos.length) {
+    const tubes = new THREE.Mesh(mergeGeometries(glassGeos), glass);
+    tubes.renderOrder = 2;
+    tubes.name = 'colonne du réseau';
+    group.add(tubes);
+    for (const g of glassGeos) g.dispose();
   }
   return {
     screws,
@@ -191,11 +201,48 @@ function buildWheel(group, part, { metal, dark, chrome, speed }) {
     const a = a0 + ((a1 - a0) * i) / 32;
     return [x + part.side * Math.cos(a) * g, y + Math.sin(a) * g, z];
   });
-  const rail = new THREE.Mesh(sweepGeometry(guide, 0.008, 6), metal);
-  rail.name = 'rail';
-  group.add(rail);
+  group.add(new THREE.Mesh(sweepGeometry(guide, 0.008, 6), metal));
   group.add(rod(V(x + part.side * g, y, z), V(x + part.side * g, y, zs), 0.008, dark, 6));
   // La bille est portée par la jante : vitesse angulaire = vitesse de la bille / rayon de son centre.
   // Elle descend côté extérieur (+u) : sens horaire dans le repère de la baie, retourné avec lui.
   return { mesh: wheel, omega: (part.spin * part.side * speed) / (R + b) };
+}
+
+/**
+ * Réservoir d'alimentation : colonne de verre sur un socle, graduée d'une bague de laiton
+ * toutes les cinq billes, coiffée d'un chapeau où entre le tuyau d'arrivée, qui sort du
+ * plancher à côté. Les billes y attendent leur montée (voir trunks.js, scheduleTrunks).
+ */
+function buildReservoir(group, part, glassGeos, ball, { metal, dark, chrome }) {
+  const [x, , z] = part.at;
+  const h = part.height;
+  const r = ball + 0.014;
+  glassGeos.push(sweepGeometry([[x, 0.05, z], [x, h, z]], r, 14));
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.035, r + 0.045, 0.07, 20), dark);
+  base.position.set(x, 0.035, z);
+  base.castShadow = base.receiveShadow = true;
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.025, r + 0.025, 0.05, 20), metal);
+  cap.position.set(x, h + 0.025, z);
+  cap.castShadow = true;
+  group.add(base, cap);
+  // Graduation : une bague toutes les cinq billes.
+  const pitch = 2.04 * ball;
+  const ring = new THREE.TorusGeometry(r + 0.004, 0.004, 6, 24);
+  ring.rotateX(Math.PI / 2);
+  for (let y = 0.06 + 5 * pitch; y < h - 0.05; y += 5 * pitch) {
+    const m = new THREE.Mesh(ring, chrome);
+    m.position.set(x, y, z);
+    group.add(m);
+  }
+  // Tuyau d'arrivée : du plancher, à côté de la colonne, jusque dans le chapeau.
+  const ax = part.away[0] * part.side;
+  const az = part.away[1];
+  const off = r + 0.09;
+  const pipe = fillet([[x + ax * off, 0, z + az * off], [x + ax * off, h + 0.12, z + az * off], [x, h + 0.12, z], [x, h + 0.04, z]], 0.07, 0.02);
+  const inlet = new THREE.Mesh(sweepGeometry(pipe, 0.022, 10), dark);
+  inlet.castShadow = true;
+  group.add(inlet);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.03, 14), dark);
+  collar.position.set(x + ax * off, 0.015, z + az * off);
+  group.add(collar);
 }

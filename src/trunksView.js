@@ -357,6 +357,13 @@ export class TrunksView {
       sparks.count = 0;
       g.add(sparks);
     }
+    // Le réseau est posé au ras du sol : son ombre portée ne se voit pas (l'occlusion ambiante
+    // le pose déjà), mais il pesait près d'un million de triangles dans chaque carte d'ombres.
+    // Seules les billes gardent la leur.
+    const balls = new Set(this.pools.map((p) => p?.balls));
+    g.traverse((o) => {
+      if (o.isMesh && !balls.has(o)) o.castShadow = false;
+    });
     this.update(0); // pose de repos
   }
 

@@ -105,7 +105,13 @@ test('billes : une par tir, brutes au départ, peintes après la cabine, lâché
       assert.ok(gateOpening(l, b.gate) > 0.9 && gateOpening(l, b.gate - 0.3) < 0.1);
       assert.equal(find(b.time + 0.05), undefined, 'disparue après la rampe');
       if (l.riser) {
-        assert.equal(find(b.time - l.riserSpan - o.hidden / 2), undefined, 'sous le sol');
+        // Sous le sol, puis dans le réservoir (s'il y en a un) jusqu'à sa montée.
+        assert.equal(find(b.enter - o.hidden / 2), undefined, 'sous le sol');
+        if (l.reservoir && b.leave - b.enter > 0.1) {
+          const w = find((b.enter + b.leave) / 2);
+          assert.ok(w && !w.belt && Math.hypot(w.p[0] - l.reservoir.at[0], w.p[2] - l.reservoir.at[2]) < 1e-6, 'dans le réservoir');
+          assert.ok(w.p[1] > l.reservoir.at[1] && w.p[1] < l.reservoir.at[1] + l.reservoir.height, 'dans la colonne');
+        }
         const up = find(b.time - l.riserSpan / 2);
         assert.ok(up && !up.belt && trunkDistance(tr, up.p) < 0.06, 'dans sa colonne');
         assert.ok(near(find(b.time - 1e-9).p, l.riser.pointAt(l.riser.length)) < 1e-3, 'arrivée au bout de la rampe');
@@ -206,4 +212,20 @@ test('réservoir d\'air : chaque tir de la tourelle fait baisser la pression, qu
   assert.equal(airPressure(tr, s[0] - 0.01), 1);
   const after = airPressure(tr, s[s.length - 1] + 0.01);
   assert.ok(after < 1 && airPressure(tr, s[s.length - 1] + 10) === 1);
+});
+
+test('réservoir : jamais plus de billes que la colonne n\'en tient, montées dans l\'ordre d\'arrivée', () => {
+  const lines = tr.lines.filter((l) => l.reservoir);
+  assert.ok(lines.length >= 3, `${lines.length} réservoirs`);
+  for (const l of lines) {
+    const balls = l.balls;
+    for (let i = 1; i < balls.length; i++) {
+      assert.ok(balls[i].enter >= balls[i - 1].enter, 'entrées dans l\'ordre');
+      assert.ok(balls[i].enter <= balls[i].leave + 1e-9, 'entrée avant la montée');
+    }
+    for (let t = balls[0].enter; t < balls[balls.length - 1].leave; t += 0.05) {
+      const inside = balls.filter((b) => b.enter <= t && t < b.leave).length;
+      assert.ok(inside <= l.reservoir.capacity, `${inside} billes pour ${l.reservoir.capacity} places`);
+    }
+  }
 });

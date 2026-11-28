@@ -514,7 +514,7 @@ class Rigging {
     const cap = new THREE.CylinderGeometry(0.05, 0.05, 0.05, 14);
     cap.translate(0, 0.19, 0);
     this.hoists = new THREE.InstancedMesh(mergeGeometries([body, gear, cap].map((g) => (g.index ? g.toNonIndexed() : g))), mat.enamel(0x17181b), 4);
-    const link = new THREE.TorusGeometry(0.016, 0.0055, 6, 12);
+    const link = new THREE.TorusGeometry(0.016, 0.0055, 4, 8);
     link.scale(1, 1.7, 1); // maillon allongé, dans le plan vertical
     this.links = new THREE.InstancedMesh(link, mat.steel(), 4 * CHAIN_MAX);
     this.bags = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.085, 0.095, 0.32, 16), mat.rubber(), 4);
@@ -523,6 +523,8 @@ class Rigging {
       o.frustumCulled = false;
       o.castShadow = true;
     }
+    // Les maillons, à plus de dix mètres : leur ombre ne se voit pas, ils sont seize cents.
+    this.links.castShadow = false;
   }
 
   /**
@@ -1002,16 +1004,18 @@ export class Environment {
    * faisceaux ni poussières, qui noieraient l'image vue de l'intérieur.
    */
   /**
-   * Cartes d'ombres : redessinées à chaque image. Les espacer (une image sur trois pour la
-   * lumière d'ensemble, une sur deux pour les poursuites) faisait avancer par bonds l'ombre
-   * de ce qui bouge vite — une bille à 5 m/s saute de 20 à 30 cm sur l'estrade — et décalait
-   * l'ombre d'une poursuite qui tourne. Le surcoût est d'environ 3 % de la cadence.
+   * Cartes d'ombres. Les poursuites, qui font les ombres nettes et tournent, sont redessinées
+   * à chaque image : espacées, l'ombre de ce qui bouge vite avançait par bonds (une bille à
+   * 5 m/s saute de 20 à 30 cm sur l'estrade). La lumière d'ensemble, faible (ses ombres sont à
+   * peine visibles) et qui couvre toute la scène, une image sur trois.
    */
   scheduleShadows() {
-    this.shadowFrame = (this.shadowFrame ?? 0) + 1;
-    for (const shadow of [this.key.shadow, ...this.follows.map((f) => f.light.shadow)]) {
-      shadow.autoUpdate = false;
-      shadow.needsUpdate = true;
+    const n = (this.shadowFrame = (this.shadowFrame ?? 0) + 1);
+    this.key.shadow.autoUpdate = false;
+    this.key.shadow.needsUpdate = n % 3 === 0 || !this.key.shadow.map;
+    for (const f of this.follows) {
+      f.light.shadow.autoUpdate = false;
+      f.light.shadow.needsUpdate = true;
     }
   }
 
@@ -1039,11 +1043,11 @@ export class Environment {
   /** @param faces faces à rendre d'un coup, hors cadence (rodage) ; par défaut, la cadence normale. */
   renderProbe(faces) {
     if (!this.probeFaces) return;
-    // Une face toutes les trois images : la sonde se refait en dix-huit images (0,3 s à 60
-    // images/s), assez vite pour suivre l'éclairage, pour trois fois moins d'appels de rendu.
+    // Une face toutes les six images : chaque face se fond dans l'ancienne (ReflectionProbe),
+    // l'éclairage réfléchi suit donc en douceur, pour six fois moins d'appels de rendu.
     // Jamais la même image que la carte d'ombres de la lumière d'ensemble (scheduleShadows).
     if (faces === undefined) {
-      if ((this.shadowFrame ?? 0) % 3 !== 1) return;
+      if ((this.shadowFrame ?? 0) % 6 !== 1) return;
       faces = this.probeFaces;
     }
     const hidden = [this.dust, ...this.heads.map((h) => h.beam), ...this.probeClutter()];

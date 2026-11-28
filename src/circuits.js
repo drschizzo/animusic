@@ -28,6 +28,8 @@ export const CIRCUIT_DEFAULTS = {
   corkR: 0.13, // rayon du tire-bouchon
   corkPitch: 0.3,
   liftU: 0.3, // élévateur du retour : à cette distance du bout de la rangée
+  resHeight: 1.5, // hauteur de la colonne du réservoir d'alimentation
+  resRadius: 0.06, // rayon de cette colonne
   low: 0.2, // hauteur minimale d'un rail au-dessus de l'estrade
 };
 
@@ -112,12 +114,29 @@ function feedLift(track, parts, kind, E, h, d, o) {
     track.add('glass', [...pts, ...straight(pts[pts.length - 1], E).slice(1)]);
     parts.push({ type: 'mast', at: [c[0], 0, c[1]], top: E[1] + 0.12, radius: 0.03 });
     parts.push({ type: 'blower', at: [c[0], 0, c[1]] });
-    return;
+    return { at: c, reach: r + o.tube };
   }
   const bend = Math.min(0.12, d * 0.9);
   const pts = fillet([[pre[0], 0, pre[2]], pre, E], bend, 0.02);
   track.add('glass', pts);
   parts.push({ type: 'screw', at: [pre[0], 0, pre[2]], height: E[1] - bend - 0.02 });
+  return { at: [pre[0], pre[2]], reach: o.tube + 0.03 };
+}
+
+/**
+ * Réservoir de l'alimentation : colonne de verre graduée, à côté de l'élévateur, du côté
+ * opposé au module de descente (`away` de `center` vers l'élévateur). Le réseau y livre les
+ * billes quelques secondes avant leur montée ; l'élévateur les reprend par le bas (voir
+ * scheduleTrunks) : son niveau annonce ce que l'instrument va jouer.
+ */
+function reservoir(parts, lift, center, o) {
+  let [au, az] = [lift.at[0] - center[0], lift.at[1] - center[1]];
+  const l = Math.hypot(au, az) || 1;
+  [au, az] = [au / l, az / l];
+  const gap = lift.reach + o.resRadius + 0.08;
+  const at = [lift.at[0] + au * gap, 0, lift.at[1] + az * gap];
+  parts.push({ type: 'reservoir', at, height: o.resHeight, radius: o.resRadius, away: [au, az] });
+  return at;
 }
 
 /**
@@ -225,9 +244,10 @@ function feedCascade(track, parts, lift, A, o) {
   const firstU = uHi + 0.16;
   const { pieces, legs } = cascadeLegs({ uLo, uHi, n: 3, yLow: A[1], endU: A[0], firstU, z: A[2], dirLast: -1 }, o);
   const E = [firstU, legs[0].a[1], A[2]];
-  feedLift(track, parts, lift, E, [-1, 0], lift === 'corkscrew' ? 0.2 : 0.18, o);
+  const at = feedLift(track, parts, lift, E, [-1, 0], lift === 'corkscrew' ? 0.2 : 0.18, o);
   for (const [look, pts] of pieces) track.add(look, pts);
   cascadeBoard(parts, legs, A[2], o, 0.11, uLo, uHi);
+  reservoir(parts, at, [(uLo + uHi) / 2, A[2]], o);
 }
 
 /** Alimentation par spirale : la bille tourne autour d'un mât en descendant, puis file vers la rampe. */
@@ -242,7 +262,8 @@ function feedHelix(track, parts, lift, A, o) {
   const spiral = helix(c, r, a0, a1, yTop, yEnd);
   const E = spiral[0];
   const h = [-Math.sin(a0), Math.cos(a0)];
-  feedLift(track, parts, lift, E, h, lift === 'corkscrew' ? 0.52 : 0.36, o);
+  const at = feedLift(track, parts, lift, E, h, lift === 'corkscrew' ? 0.52 : 0.36, o);
+  reservoir(parts, at, c, o);
   track.add('rails', spiral);
   track.add('rails', straight(spiral[spiral.length - 1], A));
   railPost(parts, spiral[spiral.length - 1], A, 0.24, o);
@@ -257,7 +278,8 @@ function feedWheel(track, parts, lift, A, o) {
   const cy = A[1] + R + b;
   const top = [uw, cy + R + b, A[2]];
   const jog = [uw - 0.16, top[1], A[2] - 0.16];
-  feedLift(track, parts, lift, jog, [0, 1], lift === 'corkscrew' ? 0.24 : 0.2, o);
+  const at = feedLift(track, parts, lift, jog, [0, 1], lift === 'corkscrew' ? 0.24 : 0.2, o);
+  reservoir(parts, at, [uw, A[2]], o);
   track.add('glass', fillet([jog, [uw - 0.16, top[1], A[2]], top], 0.12, 0.02));
   track.add('wheel', arcUY([uw, cy], A[2], R + b, Math.PI / 2, -Math.PI / 2), { wheel: true });
   track.add('rails', straight([uw, A[1], A[2]], A));
@@ -350,10 +372,12 @@ export function planCircuit({ feedEnd, feedSide, backStart, backSide, ballRadius
       }
       return out;
     };
+    const out = parts.map(conv);
     return {
       points: track.points.map(toX),
       pieces: track.pieces.map((p) => ({ ...p, side, points: p.points.map(toX) })),
-      parts: parts.map(conv),
+      parts: out,
+      reservoir: out.find((p) => p.type === 'reservoir') ?? null,
     };
   };
   const [fl, fd] = recipe.feed;
@@ -384,6 +408,10 @@ export function planCircuit({ feedEnd, feedSide, backStart, backSide, ballRadius
       }
       if (part.type === 'mast') grow(part.at[0], part.top, part.at[2], 0.06);
       if (part.type === 'blower') grow(part.at[0], 0.2, part.at[2], 0.12);
+      if (part.type === 'reservoir') {
+        grow(part.at[0], part.height + 0.15, part.at[2], part.radius + 0.2);
+        grow(part.at[0] + part.away[0] * part.side * 0.16, part.height + 0.15, part.at[2] + part.away[1] * 0.16, 0.1);
+      }
     }
   }
   return { feed, back, extent: e };

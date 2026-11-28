@@ -96,7 +96,7 @@ export class BallRowView {
     // Anneaux lumineux, instanciés : couleur de la piste, vive au tir et à la capture.
     const ringMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     const rings = (radius, tube) => {
-      const mesh = fx(new THREE.InstancedMesh(new THREE.TorusGeometry(radius, tube, 6, 24), ringMat, count));
+      const mesh = fx(new THREE.InstancedMesh(new THREE.TorusGeometry(radius, tube, 4, 16), ringMat, count));
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
       mesh.frustumCulled = false;
       group.add(mesh);

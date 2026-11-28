@@ -28,6 +28,9 @@ export const DIRECTOR_DEFAULTS = {
   orbitSpeed: 0.06, // rad/s : lente rotation pendant un plan
   snap: 0.45, // une fin de plan se cale sur le temps fort le plus proche à ± snap s
   cutChance: 0.55, // probabilité d'une coupe franche quand le plan finit sur un temps fort
+  rackChance: 0.5, // probabilité d'une bascule de point dans un plan rapproché assez long
+  rackMin: 3.5, // (s) durée minimale d'un plan pour y loger une bascule de point
+  rackTime: 0.9, // (s) durée de la bascule de point
   followChance: 0.4, // probabilité de suivre une bille quand les billes sont à l'honneur
   duoChance: 0.7, // probabilité d'un plan de dialogue quand deux instruments se répondent
   duoSpan: 9, // distance maximale (m) entre deux instruments cadrés ensemble
@@ -813,7 +816,48 @@ export function planShots(ensemble, options = {}) {
       break;
     }
   }
+  planRacks(plan, inst, random);
   return plan;
+}
+
+const RACK_TYPES = new Set(['close', 'dolly', 'duo', 'low']);
+
+/**
+ * Bascules de point (rack focus) : dans certains plans rapprochés, la netteté part d'un autre
+ * instrument du champ — le partenaire d'un duo, sinon un instrument nettement plus près ou
+ * plus loin que le sujet — puis glisse sur le sujet, pour arriver pile sur sa première note
+ * après le premier tiers du plan : l'œil est conduit vers ce qui va jouer.
+ */
+function planRacks(plan, inst, random) {
+  const o = plan.options;
+  for (const shot of plan.shots) {
+    if (!RACK_TYPES.has(shot.type) || !(shot.subject >= 0)) continue;
+    const dur = shot.end - shot.start;
+    if (dur < o.rackMin || random() >= o.rackChance) continue;
+    const pose = shotPose(plan, shot, shot.start + Math.min(1.5, dur * 0.3));
+    const dir = pose.target.map((v, k) => v - pose.position[k]);
+    const len = Math.hypot(...dir) || 1;
+    for (let k = 0; k < 3; k++) dir[k] /= len;
+    const rel = (p) => p.map((v, k) => v - pose.position[k]);
+    const depth = (p) => rel(p).reduce((acc, v, k) => acc + v * dir[k], 0);
+    const off = (p) => {
+      const r = rel(p);
+      const d = depth(p);
+      return Math.hypot(r[0] - dir[0] * d, r[1] - dir[1] * d, r[2] - dir[2] * d) / Math.max(0.1, d);
+    };
+    const subject = depth(inst[shot.subject].focus.center);
+    const half = Math.tan((((pose.fov ?? REFERENCE_FOV) * Math.PI) / 360));
+    const pool = shot.partner >= 0 ? [shot.partner] : inst.map((_, k) => k).filter((k) => k !== shot.subject);
+    const from = pool
+      .map((k) => inst[k].focus.center)
+      .filter((p) => depth(p) > 1.5 && Math.abs(depth(p) - subject) > Math.max(2.5, 0.3 * subject) && off(p) < half * 1.1)
+      .sort((a, b) => off(a) - off(b))[0];
+    if (!from) continue;
+    const ons = inst[shot.subject].onsets ?? [];
+    let t1 = ons[lowerBound(ons, shot.start + Math.max(1.2, dur * 0.3))];
+    if (!(t1 < shot.end - 0.8)) t1 = shot.start + dur * 0.45;
+    shot.rack = { from: [...from], t0: t1 - o.rackTime, t1 };
+  }
 }
 
 /**
@@ -963,6 +1007,15 @@ export function cameraAt(plan, t) {
     const floor = minCameraHeight(plan.obstacles, x, z, options.clearance);
     if (y < floor) pose = { ...pose, position: [x, floor, z] };
   }
-  const focus = Math.hypot(...pose.position.map((v, k) => v - pose.target[k]));
+  let focus = Math.hypot(...pose.position.map((v, k) => v - pose.target[k]));
+  // Bascule de point : netteté sur l'autre instrument, puis glissement vers le sujet ; le
+  // diaphragme s'ouvre un peu pendant le plan, pour que la bascule se voie.
+  const rack = shots[i].rack;
+  if (rack && t < rack.t1 + 0.6) {
+    const dir = pose.target.map((v, k) => (v - pose.position[k]) / (focus || 1));
+    const from = Math.max(0.5, rack.from.reduce((acc, v, k) => acc + (v - pose.position[k]) * dir[k], 0));
+    focus = lerp(from, focus, smoother((t - rack.t0) / (rack.t1 - rack.t0)));
+    pose = { ...pose, aperture: Math.max(pose.aperture, 1) };
+  }
   return { ...pose, focus };
 }

@@ -552,7 +552,7 @@ const DECK_APRON = 0.9;
  * @param halfW demi-largeur utile ; front distance du centre au bord de l'instrument ; apron profondeur des bandes
  * @returns [{ kind, center: [x, z], yaw }] dans le repère de l'instrument
  */
-function deckProps(index, halfW, front, apron) {
+function deckProps(index, halfW, front, apron, { backside = true } = {}) {
   const h = (salt) => hash(index * 31 + salt, 11);
   const count = 3 + Math.floor(h(1) * 4);
   const placed = [];
@@ -567,7 +567,7 @@ function deckProps(index, halfW, front, apron) {
     while (2 * ext(yaw)[1] > apron - 0.12 && Math.abs(yaw) > 0.01) yaw *= 0.6;
     const [ex, ez] = ext(yaw);
     if (2 * ez > apron - 0.12 || ex > halfW) continue;
-    const face = r(3) < 0.68 ? 1 : -1; // devant, plus souvent
+    const face = !backside || r(3) < 0.68 ? 1 : -1; // devant, plus souvent
     const x = (r(4) * 2 - 1) * (halfW - ex);
     const z = face * (front + 0.08 + ez + r(5) * (apron - 0.12 - 2 * ez));
     const cand = { kind, center: [x, z], yaw, halfW: k.halfW, halfD: k.halfD };
@@ -716,7 +716,8 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     // fûts, caisses, flight case, bobine). L'estrade s'allonge d'autant devant et derrière
     // (elle reste centrée sur l'instrument).
     if (style === 'balls' && it.kind !== 'drums') {
-      it.deckProps = deckProps(it.index, it.seatW / 2 - RISER_PAD, seat.depth / 2, DECK_APRON);
+      // Les claviers sont au sol juste devant la tourelle : rien derrière eux.
+      it.deckProps = deckProps(it.index, it.seatW / 2 - RISER_PAD, seat.depth / 2, DECK_APRON, { backside: seat.tier >= 0 });
       it.seatD += 2 * DECK_APRON;
     }
   }

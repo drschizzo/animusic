@@ -81,7 +81,9 @@ puis la scène est posée à l'instant `t` lu sur l'horloge audio.
   Un élévateur (vis d'Archimède dans une colonne de verre, ou tire-bouchon de verre autour d'un mât) monte la
   bille, puis elle redescend par une cascade de rails en lacets, une spirale de rails autour d'un mât ou la jante
   d'une roue qui tourne. La bille parcourt le tracé à vitesse constante : les vis et les roues tournent à la
-  vitesse qui va avec. La combinaison dépend du type d'instrument et de sa variante.
+  vitesse qui va avec. La combinaison dépend du type d'instrument et de sa variante. À côté de l'élévateur
+  d'alimentation, un **réservoir** (colonne de verre graduée) reçoit les billes trois secondes avant leur
+  montée : son niveau annonce ce que l'instrument va jouer.
 - **Clavier à billes** : la bille tombe sur la touche, qui s'enfonce à l'impact et actionne son marteau ; elle
   rebondit vers l'avant dans un cornet. Blanches et noires sont frappées à des profondeurs différentes (deux rangées
   de cornets), mais toutes les buses sortent d'une même rampe, chacune orientée pour cela.
@@ -168,7 +170,9 @@ puis la scène est posée à l'instant `t` lu sur l'horloge audio.
   avoir été montré depuis longtemps finit par l'être. Un plan dure une phrase et finit avec elle. Deux instruments
   voisins qui se répondent sont cadrés ensemble (**dialogue**). Les plans alternent plans larges, rapprochés,
   contre-plongées, travellings, grues et **poursuites** d'une bille d'un rebond à l'autre ; un instrument qui entre
-  est cadré pendant qu'il sort du sol. En qualité haute, la **mise au point** suit le sujet (profondeur de champ).
+  est cadré pendant qu'il sort du sol. En qualité haute, la **mise au point** suit le sujet (profondeur de champ) ;
+  dans un plan rapproché sur deux environ, elle part d'un autre instrument du champ et **bascule** sur le sujet
+  pile sur sa note suivante.
   **Partage de l'écran** : chaque instrument a droit à un temps d'écran en rapport avec ce qu'il joue (un
   instrument joué par des billes compte autant qu'une voix mélodique) ; celui qui en a reçu moins que sa part passe
   devant, et jamais plus de deux plans de suite sur le même sujet s'il y a quelqu'un d'autre à montrer.

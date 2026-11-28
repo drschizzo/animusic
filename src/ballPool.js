@@ -21,7 +21,7 @@ export class BallPool {
     this.trailSize = comet ? 2.2 : 1;
     const pool = Math.max(1, count);
     const material = ballMaterial();
-    const balls = (this.balls = new THREE.InstancedMesh(new THREE.SphereGeometry(radius, 24, 16), material, pool));
+    const balls = (this.balls = new THREE.InstancedMesh(new THREE.SphereGeometry(radius, 16, 10), material, pool));
     balls.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(pool * 3), 3);
     // Vitesse de chaque bille (m/s), lue par le tampon géométrique pour le flou de mouvement.
     this.velocity = new THREE.InstancedBufferAttribute(new Float32Array(pool * 3), 3);

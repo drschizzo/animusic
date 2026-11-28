@@ -52,6 +52,8 @@ export const TRUNK_DEFAULTS = {
   greed: 1.5, // majoration de l'estimation de l'A* pendant la négociation
   stepCost: 0.7, // poids de la distance restante (inférieur au coût minimal d'une case)
   reach: 0.25, // la ligne plonge à cette distance du bord de l'estrade
+  wait: 3, // (s) avance des billes dans le réservoir d'une alimentation sur leur montée
+  budget: 2000, // (ms) temps de calcul au-delà duquel le tracé garde le meilleur essai
   hidden: 1.2, // durée (s) du trajet sous le sol, entre le labyrinthe et l'estrade
   drumHidden: 0.5,
 };
@@ -99,7 +101,10 @@ function ports(ensemble, o) {
       const [feedFoot, backFoot] = [[W0 - d * 0.5, 0, zf], [W0 - d * 0.25, 0, row.loop[0][2]]];
       // Arrivée : à temps pour parcourir la rampe jusqu'à la buse ; départ : une fois le collecteur parcouru.
       const [ff, bf] = [footOf(feedFoot[0], feedFoot[2]), footOf(backFoot[0], backFoot[2])];
-      out.push({ ...base, kind: 'feed', foot: ff, riser: polyline(row.risers.feed.map(f.toWorld)), shots: () => row.shots.map((s) => ({ time: s.time - s.station.before - along(s) - 0.03, track: s.track })) });
+      // Réservoir de l'alimentation (voir circuits.js) : colonne où les billes attendent leur montée.
+      const res = row.machines?.feed.reservoir;
+      const reservoir = res && { at: f.toWorld(res.at), height: res.height, pitch: 2.04 * row.ballRadius, capacity: Math.max(1, Math.floor((res.height - 0.08) / (2.04 * row.ballRadius))) };
+      out.push({ ...base, kind: 'feed', foot: ff, reservoir, riser: polyline(row.risers.feed.map(f.toWorld)), shots: () => row.shots.map((s) => ({ time: s.time - s.station.before - along(s) - 0.03, track: s.track })) });
       out.push({ ...base, kind: 'back', foot: bf, riser: polyline(row.risers.back.map(f.toWorld)), shots: () => row.shots.map((s) => ({ time: s.time + (s.hold ?? 0) + s.station.after + alongBack(s) + 0.03, track: s.track })) });
     } else if (ins.kind === 'drums' && ins.model.player === 'balls' && g) {
       // Batterie : une seule ligne pour tout le kit (les tuyaux des fûts reposent déjà sur l'estrade),
@@ -585,8 +590,11 @@ export function* planTrunkSteps(ensemble, options = {}) {
   const orders = [departureOrder(ensemble, all, o), byFoot];
   let best = null;
   // Réglages de négociation essayés tour à tour : le résultat en dépend beaucoup, et aucun ne
-  // l'emporte sur tous les morceaux. On s'arrête dès qu'il ne manque plus qu'une ligne au plus.
-  const enough = () => best && best.lines.filter((l) => l.arrived).length >= all.length - 1;
+  // l'emporte sur tous les morceaux. On s'arrête dès qu'il manque au plus une ligne sur huit
+  // (une au moins), ou passé le budget de temps : chaque essai coûte jusqu'à une seconde.
+  const started = performance.now();
+  const missing = Math.max(1, Math.floor(all.length / 8));
+  const enough = () => best && (best.lines.filter((l) => l.arrived).length >= all.length - missing || performance.now() - started > o.budget);
   for (const tuning of [{}, { greed: 1.2 }, { pressureGrowth: 1.3, negotiate: 40, patience: 8 }]) {
     if (enough()) break;
     for (const order of orders) {
@@ -671,11 +679,21 @@ export function scheduleTrunks(trunks) {
     line.paintAt = Math.min(o.paintAt, line.gateAt / 2);
     line.grindAt = Math.min(o.grindAt, line.paintAt / 2);
     if (line.kind === 'feed') {
-      for (const b of balls) {
-        b.gate = b.time - line.riserSpan - line.hidden;
+      // Réservoir : chaque bille y entre `wait` secondes avant sa montée (leave), dans l'ordre,
+      // sans dépasser la contenance de la colonne ni se serrer sur le tapis. Son niveau compte
+      // donc les notes des secondes à venir.
+      const res = line.reservoir;
+      balls.forEach((b, i) => {
+        b.leave = b.time - line.riserSpan;
+        b.enter = b.leave;
+        if (res) {
+          b.enter = Math.max(b.leave - o.wait, i >= res.capacity ? balls[i - res.capacity].leave : -Infinity, i > 0 ? balls[i - 1].enter + gap : -Infinity);
+          b.enter = Math.min(b.enter, b.leave);
+        }
+        b.gate = b.enter - line.hidden;
         b.born = b.gate - line.gateAt / o.speed - o.slack;
-      }
-      line.before = line.riserSpan + line.hidden + line.gateAt / o.speed + o.slack;
+      });
+      line.before = Math.max(line.riserSpan + line.hidden + line.gateAt / o.speed + o.slack, ...balls.map((b) => b.time - b.born));
       line.after = 0;
     } else {
       line.before = 0;
@@ -813,6 +831,28 @@ export function lineBalls(trunks, line, t, emit) {
     const d = line.riser.tangentAt(s);
     for (let c = 0; c < 3; c++) vel[c] = d[c] * o.riserSpeed * sign;
   };
+  // Réservoir : la bille tombe du haut jusqu'à sa place (au-dessus des billes entrées avant
+  // elle et pas encore montées), puis descend d'un cran chaque fois que celle du bas s'en va.
+  const res = line.reservoir;
+  const inReservoir = (i, b) => {
+    const first = upperBound(balls, t + line.riserSpan, (x) => x.time); // la plus ancienne encore là
+    const slot = i - first;
+    const base = res.at[1] + 0.06 + res.pitch / 2;
+    let y = base + slot * res.pitch;
+    // Descente d'un cran, en un dixième de seconde, après le départ de la bille du bas.
+    const gone = first > 0 ? balls[first - 1].leave : -Infinity;
+    y += res.pitch * Math.max(0, 1 - (t - gone) / 0.1);
+    // Chute depuis l'entrée, en haut de la colonne.
+    const top = res.at[1] + res.height - res.pitch / 2;
+    const fall = Math.sqrt((2 * Math.max(0, top - y)) / 9.8);
+    const since = t - b.enter;
+    if (since < fall) y = top - 4.9 * since * since;
+    p[0] = res.at[0];
+    p[1] = y;
+    p[2] = res.at[2];
+    vel[0] = vel[2] = 0;
+    vel[1] = since < fall ? -9.8 * since : 0;
+  };
   if (line.kind === 'feed') {
     const G = line.gateAt;
     const d = o.spacing * r;
@@ -840,10 +880,13 @@ export function lineBalls(trunks, line, t, emit) {
         emit(b, p, vel, x >= line.paintAt ? 1 : 0, true, x < line.grindAt ? o.rawScale : 1);
         continue;
       }
-      // Passée la porte : sous le sol, puis dans la colonne de son instrument.
+      // Passée la porte : sous le sol, puis dans le réservoir et la colonne de son instrument.
       const left = b.time - t;
       if (line.riser && left <= line.riserSpan) {
         inRiser(line.riser.length - o.riserSpeed * left, 1);
+        emit(b, p, vel, 1, false, 1);
+      } else if (line.reservoir && t >= b.enter) {
+        inReservoir(i, b);
         emit(b, p, vel, 1, false, 1);
       }
     }

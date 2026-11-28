@@ -381,7 +381,8 @@ export function buildProps(props) {
   const q = new THREE.Quaternion();
   ballsAt.forEach(([M, [x, y, z, r]], i) => inst.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z).applyMatrix4(M), q, new THREE.Vector3(r, r, r))));
   inst.count = ballsAt.length;
-  inst.castShadow = inst.receiveShadow = true;
+  inst.receiveShadow = true; // dans leurs caisses, sans ombre portée à elles
+
   inst.name = 'coulisses';
   group.add(inst);
   return group;
