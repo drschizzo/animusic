@@ -93,3 +93,26 @@ export function controllerStateAt(frames, t) {
   }
   return [...state.values()];
 }
+
+/**
+ * Notes dont la touche est encore enfoncée à l'instant t (même échelle que frames), et
+ * pour au moins `minLeft` secondes : leur attaque est passée, mais l'instrument les montre
+ * jouées. Après un saut ou une reprise, on les relance (« chase ») pour que le son tenu
+ * corresponde à l'image au lieu d'attendre la note suivante.
+ * @returns messages ['on', ch, note, vélocité]
+ */
+export function notesSoundingAt(frames, t, minLeft = 0.2) {
+  const held = new Map(); // 'ch:note' → message d'attaque
+  let i = 0;
+  for (; i < frames.length && frames[i].time < t; i++) {
+    for (const m of frames[i].msgs) {
+      if (m[0] === 'on') held.set(`${m[1]}:${m[2]}`, m);
+      else if (m[0] === 'off') held.delete(`${m[1]}:${m[2]}`);
+    }
+  }
+  // Relâchés trop proches : une attaque si brève ne serait qu'un claquement.
+  for (; i < frames.length && frames[i].time < t + minLeft && held.size; i++) {
+    for (const m of frames[i].msgs) if (m[0] === 'off') held.delete(`${m[1]}:${m[2]}`);
+  }
+  return [...held.values()];
+}

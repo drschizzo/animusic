@@ -1,7 +1,7 @@
 import * as Tone from 'tone';
 
 import { SoundFontEngine } from './soundfont.js';
-import { buildSynthEvents, controllerStateAt } from './synthEvents.js';
+import { buildSynthEvents, controllerStateAt, notesSoundingAt } from './synthEvents.js';
 
 /** Synthés de batterie, un par élément (voir drums.js). */
 function createDrumSynths() {
@@ -117,6 +117,7 @@ export class Player {
     this.manualOffset = 0;
     // Tone transmet l'instant de l'arrêt / de la pause : barrière pour les ticks en retard.
     this.transport.on('stop', (time) => {
+      this.cutAt = time;
       this.lastDrum.clear();
       this.soundfont.silence(false, time);
       this.soundfont.setup(this.sf.channels);
@@ -202,7 +203,7 @@ export class Player {
     // Coupe les notes en cours, puis renvoie volumes / pédale / bends à la position actuelle.
     this.soundfont.silence(false, Tone.now());
     this.soundfont.setup(this.sf.channels);
-    this.restoreControllers();
+    this.restoreState(this.transport.seconds, Tone.now(), this.playing);
   }
 
   /** Avec un enregistrement importé : l'entendre lui (true) ou la transcription jouée (false). */
@@ -221,16 +222,22 @@ export class Player {
       return false;
     }
     this.soundfont.setup(this.sf.channels);
-    this.restoreControllers();
+    this.restoreState(this.transport.seconds, Tone.now(), this.playing);
     return true;
   }
 
-  /** Renvoie au synthé l'état des contrôleurs (volume, pédale, bend…) à la position actuelle. */
-  restoreControllers() {
-    const msgs = controllerStateAt(this.sf.frames, this.transport.seconds);
+  /**
+   * Renvoie au synthé l'état du morceau à la position `pos` (échelle du transport) :
+   * contrôleurs (volume, pédale, bend…) et, si `notes`, les notes tenues à cet instant.
+   * @param at instant (horloge AudioContext) où la lecture reprend à `pos`
+   */
+  restoreState(pos, at = Tone.now(), notes = false) {
+    if (!this.soundfontOn) return;
+    const msgs = controllerStateAt(this.sf.frames, pos);
+    if (notes && !this.listenOriginal) msgs.push(...notesSoundingAt(this.sf.frames, pos));
     if (!msgs.length) return;
     // Après les messages déjà en file (dont la pédale relevée par silence()).
-    this.soundfont.send(msgs, Math.max(Tone.now(), this.rawContext.currentTime, (this.soundfont.queuedUntil ?? 0) + 0.002) + 0.003);
+    this.soundfont.send(msgs, Math.max(at, Tone.now(), this.rawContext.currentTime, (this.soundfont.queuedUntil ?? 0) + 0.002) + 0.003);
   }
 
   /** Débloque le contexte audio : à appeler pendant le geste de l'utilisateur. */
@@ -240,12 +247,16 @@ export class Player {
 
   async play() {
     await Tone.start();
-    this.restoreControllers();
-    this.transport.start('+0.05');
+    this.seekTarget = null;
+    // Les notes tenues reprennent à l'instant exact où le transport repart, pas avant.
+    const at = Tone.now() + 0.05;
+    this.transport.start(at);
+    this.restoreState(this.transport.seconds, at, true);
     this.playing = true;
   }
 
   pause() {
+    this.seekTarget = null;
     // On repart de ce qui a réellement été entendu (et non de l'horloge en avance de Tone).
     const t = this.currentTime();
     this.transport.pause();
@@ -257,13 +268,42 @@ export class Player {
   seek(t) {
     // Les ticks de l'ancienne position encore à émettre sont tous antérieurs à cet instant.
     const gate = Tone.now();
-    this.transport.seconds = Math.max(0, t + this.lead);
+    const pos = Math.max(0, t + this.lead);
+    const started = this.transport.state === 'started';
+    this.cutAt = gate;
+    this.transport.seconds = pos;
+    // En lecture, Tone saute au tick suivant (instant transmis par l'événement stop).
+    const at = Math.max(gate, this.cutAt);
     this.lastDrum.clear();
-    this.soundfont.silence(false, gate);
-    this.restoreControllers();
+    this.soundfont.silence(false, at);
+    // En pause, play() renverra l'état (et les notes tenues) au moment de repartir.
+    if (started) this.restoreState(pos, at, true);
+    // Le saut ne s'entend qu'après l'avance de programmation et la latence de sortie :
+    // d'ici là, l'image (calée sur le son) montre encore l'ancienne position.
+    this.seekTarget = started ? { t: pos - this.lead, at } : null;
+  }
+
+  /**
+   * Position visée par le dernier saut tant qu'il n'est pas encore entendu, sinon null.
+   * Pour l'interface (barre de lecture, sauts successifs au clavier), pas pour l'image.
+   */
+  pendingSeek() {
+    const s = this.seekTarget;
+    if (!s) return null;
+    if (this.transport.state !== 'started' || this.audibleClock() >= s.at) {
+      this.seekTarget = null;
+      return null;
+    }
+    return s.t;
+  }
+
+  /** Position pour l'interface : cible d'un saut en cours, sinon ce qui s'entend. */
+  position() {
+    return this.pendingSeek() ?? this.currentTime();
   }
 
   stop() {
+    this.seekTarget = null;
     this.transport.stop();
     this.transport.seconds = 0;
     this.playing = false;
@@ -309,7 +349,11 @@ export class Player {
   /** Temps musical (secondes) tel qu'il est entendu : négatif pendant la pré-roll. */
   currentTime() {
     if (this.transport.state !== 'started') return this.transport.seconds - this.lead;
-    const audible = this.recording ? this.rawContext.currentTime : this.audibleContextTime() - this.manualOffset;
-    return this.transport.getSecondsAtTime(audible) - this.lead;
+    return this.transport.getSecondsAtTime(this.audibleClock()) - this.lead;
+  }
+
+  /** Instant (horloge AudioContext) que l'image doit montrer. */
+  audibleClock() {
+    return this.recording ? this.rawContext.currentTime : this.audibleContextTime() - this.manualOffset;
   }
 }

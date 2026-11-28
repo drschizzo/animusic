@@ -50,3 +50,19 @@ test('état des contrôleurs à un instant donné', () => {
   assert.equal(bendValue(0), 8192);
   assert.equal(bendValue(-1), 0);
 });
+
+test('notesSoundingAt : relance les touches encore enfoncées, pas les notes finies ou presque', async () => {
+  const { notesSoundingAt } = await import('../src/synthEvents.js');
+  const notes = [
+    { track: 0, midi: 60, time: 0, held: 4, velocity: 0.5 }, // tenue jusqu'à 4 s
+    { track: 0, midi: 62, time: 0, held: 1 }, // finie avant 2 s
+    { track: 0, midi: 64, time: 1.9, held: 0.15 }, // se termine juste après 2 s
+    { track: 0, midi: 67, time: 2, held: 1 }, // attaque exactement à 2 s : jouée par la lecture
+  ];
+  const { frames } = buildSynthEvents(notes, [{ midi: 36, time: 1.95, velocity: 1 }], [{ program: 0 }], 0.5);
+  const on = notesSoundingAt(frames, 2 + 0.5);
+  assert.deepEqual(on.map((m) => m[2]), [60]);
+  assert.equal(on[0][0], 'on');
+  assert.equal(on[0][3], Math.round(0.5 * 127));
+  assert.deepEqual(notesSoundingAt(frames, 0), []);
+});

@@ -98,7 +98,7 @@ export class SoundFontEngine {
     this.gate = Math.max(this.gate, gate);
     const s = this.synth;
     if (!s) return;
-    // La pédale de sustain retiendrait les notes relâchées : on la relève (restoreControllers
+    // La pédale de sustain retiendrait les notes relâchées : on la relève (restoreState
     // la remet à la reprise).
     // Aussi après les messages encore en file, qui pourraient la renfoncer.
     const later = Math.max(s.currentTime, this.queuedUntil ?? 0) + 0.002;

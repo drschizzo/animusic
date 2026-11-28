@@ -259,6 +259,14 @@ async function loadFile(file) {
   }
 }
 
+/**
+ * Chaque demande de morceau (démo, fichier, playlist) reçoit un numéro. Une demande
+ * dépassée par une plus récente ne lance pas la lecture : sinon l'ancien morceau
+ * repartirait sous l'écran de chargement du suivant, son sans image.
+ */
+let loadRequest = 0;
+const canAutoplay = (req) => req === loadRequest && ensemble && !building;
+
 let everPlayed = false;
 function updatePlayButton() {
   const playing = player.playing;
@@ -301,8 +309,9 @@ $('demo').addEventListener('click', async () => {
   renderPlaylist();
   player.stop();
   updatePlayButton();
+  const req = ++loadRequest;
   await loadDemo();
-  if (ensemble) await player.play();
+  if (canAutoplay(req)) await player.play();
   updatePlayButton();
 });
 
@@ -320,6 +329,7 @@ function openFiles(files) {
   if (files.length === 1 && (!midi.length || !playlist.files.length)) {
     playlist.index = -1;
     renderPlaylist();
+    loadRequest++;
     return loadFile(files[0]);
   }
   if (midi.length < files.length) showError('Seuls les fichiers MIDI vont dans la playlist.');
@@ -341,8 +351,9 @@ async function playFromPlaylist(i, autoplay = true) {
   playlist.index = i;
   renderPlaylist();
   player.stop();
+  const req = ++loadRequest;
   await loadFile(file);
-  if (autoplay && ensemble) await player.play();
+  if (autoplay && canAutoplay(req)) await player.play();
   updatePlayButton();
 }
 
@@ -727,13 +738,16 @@ function frame(now = performance.now()) {
     const t = player.currentTime() + displayLead(now);
     stage.update(t);
     if (camMode === 'director' && shotPlan) stage.setCamera(cameraAt(shotPlan, t, stage.camera.aspect));
-    const shown = Math.floor(Math.max(0, t));
+    // Interface : la cible d'un saut pas encore entendu, sinon l'image ne fait que suivre
+    // le son (la barre reviendrait un instant en arrière après chaque clic).
+    const ui = player.pendingSeek() ?? t;
+    const shown = Math.floor(Math.max(0, ui));
     if (shown !== frameState.second) {
       frameState.second = shown;
-      $('time').textContent = fmt(t);
+      $('time').textContent = fmt(ui);
     }
     if (!seeking) {
-      $('seek').value = Math.max(0, t);
+      $('seek').value = Math.max(0, ui);
       fillRange($('seek'));
     }
     // Fin de morceau dans une playlist : on enchaîne sur le suivant (pas pendant une vidéo).
@@ -811,7 +825,8 @@ window.addEventListener('keydown', (e) => {
     $('play').click();
   } else if ((e.key === 'f' || e.key === 'F') && !field) toggleFullscreen();
   else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !field && ensemble && !building) {
-    const t = Math.min(duration, Math.max(0, player.currentTime() + (e.key === 'ArrowLeft' ? -5 : 5)));
+    // Depuis la cible du saut précédent s'il n'est pas encore entendu (touche maintenue).
+    const t = Math.min(duration, Math.max(0, player.position() + (e.key === 'ArrowLeft' ? -5 : 5)));
     player.seek(t);
   }
 });
