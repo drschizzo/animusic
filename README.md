@@ -20,7 +20,7 @@ l'application (bouton **?**), explique le fonctionnement avec des schémas inter
 - **Pistes et instruments** : chaque piste reçoit automatiquement un instrument, qu'on peut changer. Une
   piste peut aussi être *Masquée* ou en *Son seul* (entendue, sans instrument à l'écran) ; c'est le
   réglage par défaut des pistes presque inaudibles.
-- **Caméra** : *Réalisateur* (plans choisis automatiquement), *Orbite* ou *Libre* (souris).
+- **Caméra** : *Réalisateur* (plans choisis automatiquement), *Orbite* ou *Libre* (souris). Un clic sur la scène met en pause ou relance ; la faire glisser ou zoomer passe en vue libre.
 - **Réglages** : qualité d'image (*Auto* s'adapte à la machine), choix des interprètes (*Tout en billes*,
   par défaut, ou *Bras et mécanismes*), sons SoundFont ou synthèse, mix équilibré, retard de l'image (pour
   un casque Bluetooth), export vidéo (MP4 ou WebM) et export glTF pour Blender.

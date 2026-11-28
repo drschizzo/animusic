@@ -408,8 +408,33 @@ function setCamMode(mode) {
 }
 $('camMode').addEventListener('change', (e) => setCamMode(e.target.value));
 for (const b of document.querySelectorAll('[data-cam]')) b.addEventListener('click', () => setCamMode(b.dataset.cam));
-// Dès que l'utilisateur manipule la vue, on lui laisse la main.
-stage.controls.addEventListener('start', () => camMode === 'director' && setCamMode('free'));
+// Sur la scène, un clic met en pause ou relance ; glisser ou zoomer prend la caméra
+// (au-delà de quelques pixels : un clic qui tremble reste un clic).
+{
+  const view = stage.controls.domElement;
+  let press = null;
+  const takeCamera = () => camMode === 'director' && setCamMode('free');
+  view.addEventListener('pointerdown', (e) => {
+    // Deuxième doigt : pincement ou rotation, la caméra est à l'utilisateur.
+    if (!e.isPrimary) {
+      press = null;
+      return takeCamera();
+    }
+    // Bouton droit ou milieu : pas un clic de lecture, mais son glisser prend la caméra.
+    press = { x: e.clientX, y: e.clientY, t: performance.now(), click: e.button === 0 };
+  });
+  view.addEventListener('pointermove', (e) => {
+    if (!press || Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) return;
+    press = null;
+    takeCamera();
+  });
+  view.addEventListener('pointerup', () => {
+    if (press?.click && performance.now() - press.t < 500) $('play').click();
+    press = null;
+  });
+  view.addEventListener('pointercancel', () => (press = null));
+  view.addEventListener('wheel', takeCamera, { passive: true });
+}
 
 // Réglage fin de la synchro image/son (ex. casque Bluetooth dont la latence est mal annoncée).
 function setOffset(ms) {

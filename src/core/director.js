@@ -35,9 +35,10 @@ export const DIRECTOR_DEFAULTS = {
   orbitSpeed: 0.06, // rad/s : lente rotation pendant un plan
   snap: 0.45, // une fin de plan se cale sur le temps fort le plus proche à ± snap s
   cutChance: 0.55, // probabilité d'une coupe franche quand le plan finit sur un temps fort
-  rackChance: 0.5, // probabilité d'une bascule de point dans un plan rapproché assez long
+  rackChance: 0.35, // probabilité d'une bascule de point dans un plan rapproché assez long
   rackMin: 3.5, // (s) durée minimale d'un plan pour y loger une bascule de point
   rackTime: 0.9, // (s) durée de la bascule de point
+  depthOfField: 0.85, // force du flou de profondeur de champ (ouverture de chaque plan × ce facteur)
   followChance: 0.4, // probabilité de suivre une bille quand les billes sont à l'honneur
   duoChance: 0.7, // probabilité d'un plan de dialogue quand deux instruments se répondent
   duoSpan: 9, // distance maximale (m) entre deux instruments cadrés ensemble
@@ -91,6 +92,11 @@ export const DIRECTOR_DEFAULTS = {
   // l'instrument qui joue derrière lui. Ces objets disent qu'on enregistre l'orchestre ;
   // sans ces plans, les cadrages serrés sur les instruments les laissaient hors champ.
   throughChance: 0.3, // probabilité, à la place d'un plan cadré, s'il y a du matériel à montrer
+  // Vu de dos (caméra à plus de backAngle de la face de l'instrument, derrière le matériel posé
+  // à l'arrière de l'estrade) : un contrechamp bienvenu, mais bref et espacé.
+  backAngle: 1.75, // rad (≈ 100°)
+  backMax: 5, // (s) durée maximale d'un plan de dos (il est écourté)
+  backGap: 40, // (s) au moins entre deux plans de dos
 
   // Main d'opérateur : ce qui distingue un cadreur d'une caméra posée sur un rail.
   // Composition : le sujet n'est pas au centre, il est sur un tiers de l'image ; l'espace
@@ -465,6 +471,9 @@ export function planShots(ensemble, options = {}) {
     let dist = (type === 'low' ? radius * 1.3 + 1.5 : type === 'dolly' ? framing * 0.9 : framing) * pullBack(type);
     const height = Math.max(cam.minHeight, radius * 0.45 + 0.8);
     const front = ins.front ?? 0;
+    const backOk = t - lastBack >= o.backGap;
+    // Vu de dos à un moment du plan (rotation lente comprise).
+    const behind = (a) => Math.abs(wrap(a - front)) + Math.abs(o.orbitSpeed * duration) > o.backAngle;
     let angle;
     let tight = false;
     if (prev?.angle !== undefined) {
@@ -473,11 +482,13 @@ export function planShots(ensemble, options = {}) {
       const step = o.reframe + random() * 0.4;
       const sides = [last + step, last - step].sort((a, b) => Math.abs(wrap(a - front)) - Math.abs(wrap(b - front)));
       const apart = (a) => Math.abs(wrap(a - last));
-      angle = sides.map((a) => clearAngle(k, center, a, dist, height, duration)).sort((a, b) => apart(b) - apart(a))[0];
+      // Pas de dos, sauf contrechamp bref et espacé (voir backMax) ; à défaut, on se resserre.
+      const options = sides.map((a) => clearAngle(k, center, a, dist, height, duration)).filter((a) => backOk || !behind(a));
+      angle = options.sort((a, b) => apart(b) - apart(a))[0] ?? clearAngle(k, center, last + Math.sign(wrap(front - last)) * o.reframe * 0.5, dist, height, duration);
       if (apart(angle) < o.reframe * 0.75) tight = !prev.tight;
     } else angle = clearAngle(k, center, front + (random() - 0.5) * 1.1, dist, height, duration);
     if (tight) dist *= 0.7;
-    const base = { subject: k, center, angle, type, dist, fov: LENS[type], ...(tight ? { tight } : {}) };
+    const base = { subject: k, center, angle, type, dist, fov: LENS[type], ...(tight ? { tight } : {}), ...(behind(angle) ? { behind: true } : {}) };
     if (type === 'low') return { ...base, height: 0.6 - center[1] * 0.5 };
     if (type === 'dolly') return { ...base, height, travel: (random() < 0.5 ? -1 : 1) * Math.min(3.5, radius * 1.4) };
     if (type === 'crane') {
@@ -605,8 +616,10 @@ export function planShots(ensemble, options = {}) {
    * les deux, l'objet en bas du cadre, l'instrument au-dessus de lui. null si aucun objet
    * n'est visible de là.
    */
-  const through = (k) => {
+  const through = (k, t, duration) => {
     const { center } = inst[k].focus;
+    const front = inst[k].front ?? 0;
+    const backOk = t - lastBack >= o.backGap;
     const found = [];
     for (const g of gear[k]) {
       const anchor = [g.x, g.y + g.top * 0.6, g.z];
@@ -621,6 +634,8 @@ export function planShots(ensemble, options = {}) {
         const py = Math.max(minCameraHeight(obstacles, px, pz, o.clearance), g.y + g.top + 0.3);
         if (py > g.y + g.top + 1.5) continue; // il faudrait survoler l'estrade : l'objet sortirait du cadre
         const position = [px, py, pz];
+        const behind = Math.abs(wrap(Math.atan2(px - center[0], pz - center[2]) - front)) > o.backAngle;
+        if (behind && !backOk) continue;
         if (blocked(obstacles, position, anchor, own[k])) continue;
         // Visée : l'objet dans le tiers bas de l'image, l'instrument au-dessus, dans le cadre.
         const half = (LENS.through * Math.PI) / 360;
@@ -631,16 +646,18 @@ export function planShots(ensemble, options = {}) {
         const yaw = Math.atan2(lerp(anchor[0], center[0], 0.3) - px, lerp(anchor[2], center[2], 0.3) - pz);
         const reach = Math.hypot(center[0] - px, center[2] - pz);
         const target = [px + Math.sin(yaw) * reach, py + Math.tan(view) * reach, pz + Math.cos(yaw) * reach];
-        found.push({ g, position, target, anchor });
+        found.push({ g, position, target, anchor, behind });
         break;
       }
     }
     if (!found.length) return null;
     // Le moins montré d'abord, à égalité au hasard.
     found.sort((p, q) => (gearShown.get(p.g) ?? 0) - (gearShown.get(q.g) ?? 0) || random() - 0.5);
+    // De face d'abord : le contrechamp de dos reste l'exception.
+    if (found.some((f) => !f.behind) && random() < 0.75) found.sort((p, q) => p.behind - q.behind);
     const pick = found[0];
     gearShown.set(pick.g, (gearShown.get(pick.g) ?? 0) + 1);
-    return { type: 'through', subject: k, center, position: pick.position, target: pick.target, anchor: pick.anchor, travel: (random() < 0.5 ? -1 : 1) * (0.3 + random() * 0.3), fov: LENS.through };
+    return { type: 'through', subject: k, behind: pick.behind, center, position: pick.position, target: pick.target, anchor: pick.anchor, travel: (random() < 0.5 ? -1 : 1) * (0.3 + random() * 0.3), fov: LENS.through };
   };
 
   const machineShot = (ranked, duration) => {
@@ -771,6 +788,7 @@ export function planShots(ensemble, options = {}) {
   const shots = [];
   let t = t0;
   let lastMachine = -Infinity;
+  let lastBack = -Infinity; // fin du dernier plan de dos
   let sinceMachine = 0;
   let lastSubject = -2;
   let repeat = 0; // plans consécutifs sur le même sujet
@@ -929,11 +947,16 @@ export function planShots(ensemble, options = {}) {
           const prevShot = shots.at(-1);
           const again = prevShot?.subject === best;
           // Pas deux plans à travers le matériel de suite sur le même sujet.
-          shot = (!(again && prevShot.type === 'through') && random() < o.throughChance && through(best)) || framed(best, end - t, onSoloist, again && prevShot.partner === undefined && prevShot.type !== 'through' ? prevShot : null);
+          shot = (!(again && prevShot.type === 'through') && random() < o.throughChance && through(best, t, end - t)) || framed(best, end - t, onSoloist, again && prevShot.partner === undefined && prevShot.type !== 'through' ? prevShot : null);
         }
         if (onSoloist) shot.solo = true;
         sinceWide++;
       }
+    }
+    // Vu de dos : un contrechamp bref.
+    if (shot.behind) {
+      end = Math.min(end, t + o.backMax);
+      lastBack = end;
     }
     repeat = shot.subject === lastSubject ? repeat + 1 : 0;
     for (const k of [shot.subject, shot.partner]) if (k >= 0) seen[k] = end;
@@ -964,6 +987,7 @@ export function planShots(ensemble, options = {}) {
   for (let i = shots.length - 1; i > 0; i--) {
     const [prev, cur] = [shots[i - 1], shots[i]];
     if (cur.end - cur.start >= 2 || cur.entry || cur.type === 'machine' || prev.type === 'machine' || prev.type === 'follow') continue;
+    if (prev.behind && cur.end - prev.start > o.backMax + 1) continue; // un plan de dos reste bref
     prev.end = cur.end;
     shots.splice(i, 1);
   }
@@ -1305,5 +1329,5 @@ export function cameraAt(plan, t, aspect = 16 / 9) {
     focus = lerp(from, focus, smoother((t - rack.t0) / (rack.t1 - rack.t0)));
     pose = { ...pose, aperture: Math.max(pose.aperture, 1) };
   }
-  return { ...pose, focus };
+  return { ...pose, focus, aperture: pose.aperture * (options.depthOfField ?? 1) };
 }
