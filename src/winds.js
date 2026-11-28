@@ -11,7 +11,7 @@
 // Coordonnées locales : x le long de la rangée, y vers le haut, z vers le public.
 
 import { recipeFor } from './circuits.js';
-import { lerp, controlAt } from './util.js';
+import { lerp, controlAt, byPitch, pitchRow } from './util.js';
 import { sustainState } from './pipes.js';
 import { buildCupRow } from './ballRow.js';
 
@@ -50,14 +50,10 @@ export function windStyle(program) {
 export function buildWinds(notes, options = {}) {
   const variant = options.variant ?? 0;
   const o = { ...WIND_DEFAULTS, ...WIND_VARIANTS[variant % WIND_VARIANTS.length], ...options };
-  const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
-  const pitches = [...new Set(sorted.map((n) => n.midi))].sort((a, b) => a - b);
-  const n = pitches.length;
-  const spacing = Math.min(o.spacing, o.maxWidth / Math.max(1, n));
-  const pipes = pitches.map((midi, i) => {
-    const u = n > 1 ? i / (n - 1) : 0.5;
-    return { index: i, midi, u, x: (i - (n - 1) / 2) * spacing, length: lerp(o.lenLow, o.lenHigh, u), notes: [], maxDur: 0 };
-  });
+  const { sorted, pitches } = byPitch(notes);
+  const { spacing, slots } = pitchRow(pitches, o);
+  const n = slots.length;
+  const pipes = slots.map((slot) => ({ ...slot, length: lerp(o.lenLow, o.lenHigh, slot.u), notes: [], maxDur: 0 }));
   const byMidi = new Map(pipes.map((p) => [p.midi, p]));
   for (const note of sorted) {
     const p = byMidi.get(note.midi);

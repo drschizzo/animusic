@@ -8,7 +8,7 @@
 // Coordonnées locales : x le long du portique, y vers le haut, z vers le public.
 
 import { recipeFor } from './circuits.js';
-import { lerp, lowerBound, strikeLift, lastHitPulse } from './util.js';
+import { lerp, lowerBound, strikeLift, lastHitPulse, byPitch, pitchRow } from './util.js';
 import { buildBallRow } from './ballRow.js';
 
 export const BELL_DEFAULTS = {
@@ -30,18 +30,13 @@ export const BELL_DEFAULTS = {
 
 export function buildBells(notes, options = {}) {
   const o = { ...BELL_DEFAULTS, ...options };
-  const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
-  const pitches = [...new Set(sorted.map((n) => n.midi))].sort((a, b) => a - b);
-  const n = pitches.length;
-  const spacing = Math.min(o.spacing, o.maxWidth / Math.max(1, n));
-  const bells = pitches.map((midi, i) => {
-    const u = n > 1 ? i / (n - 1) : 0.5;
-    const length = lerp(o.lenLow, o.lenHigh, u);
+  const { sorted, pitches } = byPitch(notes);
+  const { spacing, slots } = pitchRow(pitches, o);
+  const n = slots.length;
+  const bells = slots.map((slot) => {
+    const length = lerp(o.lenLow, o.lenHigh, slot.u);
     return {
-      index: i,
-      midi,
-      u,
-      x: (i - (n - 1) / 2) * spacing,
+      ...slot,
       length,
       // Pendule : la pulsation dépend de la distance du centre de masse au point d'attache.
       omega: Math.sqrt(9.8 / (o.cord + length / 2)),

@@ -1,19 +1,15 @@
 import * as THREE from 'three';
+import { InstrumentView } from './instrumentView.js';
 import { carrierPose, stringVibration } from './strings.js';
 import { mat, fx } from './materials.js';
 import { rod, plinth, roundedBox, V } from './parts.js';
-import { BallRowView } from './ballRowView.js';
 
 /** Rendu de la basse à cordes pincées (voir strings.js). */
-export class StringsView {
+export class StringsView extends InstrumentView {
   constructor(model, trackColors, parent) {
-    this.model = model;
-    this.trackColors = trackColors;
+    super(model, trackColors, parent);
     const o = model.options;
-    const g = (this.group = new THREE.Group());
-    g.position.set(...model.origin);
-    g.rotation.y = model.yaw;
-    parent.add(g);
+    const g = this.group;
 
     // Basse : châssis laqué sombre ; cordes pincées (guitare, shamisen, harpe) : bois clair.
     // Facture de l'instance (voir STRING_VARIANTS) : 1 acier brossé, laiton et cordes filées
@@ -98,9 +94,7 @@ export class StringsView {
     this._c = new THREE.Color();
     if (row) {
       this.carrierViews = [];
-      this.rowView = new BallRowView(row, trackColors, g, [{}, { pipe: 'gunmetal', horn: 'chrome' }, { pipe: 'copper', horn: 'brass' }][finish]);
-      this.balls = this.rowView.balls;
-      this.trails = this.rowView.trails;
+      this.attachRow([{}, { pipe: 'gunmetal', horn: 'chrome' }, { pipe: 'copper', horn: 'brass' }][finish]);
       return;
     }
 

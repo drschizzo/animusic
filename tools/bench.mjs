@@ -9,16 +9,8 @@ import { basename } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { parseMidi } from '../src/midi.js';
 import { assignRoles, buildEnsemble, groupParts } from '../src/arranger.js';
-import { windState } from '../src/winds.js';
 import { planShots, cameraAt } from '../src/director.js';
-import { activeBallRange, ballPosition, ballScale, launcherPose, barPulse } from '../src/choreography.js';
-import { armAngles, hitPulse } from '../src/drums.js';
-import { hammerAngle, bellState } from '../src/bells.js';
-import { laserState } from '../src/laser.js';
-import { bowPose, bowedString } from '../src/bowed.js';
-import { keyDepth, keyHammerAngle, tineVibration } from '../src/keys.js';
-import { carrierPose, stringVibration } from '../src/strings.js';
-import { pipeState } from '../src/pipes.js';
+import { INSTRUMENTS } from '../src/instruments.js';
 import { analyzeSong, deployAt, sectionAt } from '../src/sections.js';
 
 const finite = (...vals) => vals.flat(Infinity).every((v) => typeof v !== 'number' || Number.isFinite(v));
@@ -28,33 +20,7 @@ function frame(ens, plan, t, song) {
   const check = (...v) => {
     if (!finite(...v)) bad++;
   };
-  for (const inst of ens.instruments) {
-    const m = inst.model;
-    if (inst.kind === 'balls') {
-      const [s, e] = activeBallRange(m, t);
-      for (let i = s; i < e; i++) check(ballPosition(m, m.balls[i], t), ballScale(m.balls[i], t));
-      for (const L of m.launchers) check(Object.values(launcherPose(m, L, t)));
-      for (const b of m.bars) check(Object.values(barPulse(m, b, t)).filter((v) => v !== Infinity));
-    } else if (inst.kind === 'drums') {
-      for (const p of m.pieces) check(p.arm ? armAngles(m, p, t) : 0, hitPulse(m, p, t).pulse);
-    } else if (inst.kind === 'winds') {
-      for (const p of m.pipes) check(Object.values(windState(m, p, t)));
-    } else if (inst.kind === 'bass' || inst.kind === 'plucked') {
-      for (const s of m.strings) check(stringVibration(m, s, t).amp);
-      for (const c of m.carriers) check(Object.values(carrierPose(m, c, t)));
-    } else if (inst.kind === 'pads') {
-      for (const p of m.pipes) check(Object.values(pipeState(m, p, t)));
-    } else if (inst.kind === 'bells') {
-      for (const b of m.bells) check(hammerAngle(m, b, t), bellState(m, b, t).angle, bellState(m, b, t).pulse);
-    } else if (inst.kind === 'bowed') {
-      for (const b of m.bows) check(Object.values(bowPose(m, b, t)));
-      for (const s of m.strings) check(Object.values(bowedString(m, s, t)));
-    } else if (inst.kind === 'laser') {
-      for (const e of m.emitters) check(Object.values(laserState(m, e, t)));
-    } else if (inst.kind === 'keys') {
-      for (const k of m.played) check(keyDepth(m, k, t), keyHammerAngle(m, k, t), tineVibration(m, k, t).amp);
-    }
-  }
+  for (const inst of ens.instruments) check(INSTRUMENTS[inst.kind].probe(inst.model, t));
   const cam = cameraAt(plan, t);
   check(cam.position, cam.target);
   ens.instruments.forEach((_, k) => check(deployAt(song, k, t)));
@@ -96,20 +62,7 @@ for (const file of process.argv.slice(2)) {
   }
   const avg = (performance.now() - t0) / Math.max(1, frames);
 
-  const kinds = ens.instruments.map((i) => {
-    const m = i.model;
-    const extra =
-      i.kind === 'balls' ? ` ${m.bars.length} lames, rayon ${m.radius.toFixed(1)} m, ${m.maxConcurrent} billes max`
-      : i.kind === 'drums' ? ` ${m.pieces.length} éléments`
-      : i.kind === 'bass' || i.kind === 'plucked' ? ` ${m.strings.length} cordes, largeur ${m.width.toFixed(1)} m`
-      : i.kind === 'winds' ? ` ${m.pipes.length} tuyaux (${m.style}), largeur ${m.width.toFixed(1)} m`
-      : i.kind === 'bells' ? ` ${m.bells.length} cloches, largeur ${m.width.toFixed(1)} m`
-      : i.kind === 'laser' ? ` ${m.emitters.length} rayons, largeur ${m.width.toFixed(1)} m`
-      : i.kind === 'bowed' ? ` ${m.strings.length} cordes, ${m.bows.length} archets`
-      : i.kind === 'keys' ? ` ${m.keys.length} touches, largeur ${m.width.toFixed(1)} m`
-      : ` ${m.pipes.length} tubes, largeur ${m.width.toFixed(1)} m`;
-    return `${i.kind}: ${i.onsets.length} notes,${extra}`;
-  });
+  const kinds = ens.instruments.map((i) => `${i.kind}: ${i.onsets.length} notes, ${INSTRUMENTS[i.kind].summary(i.model)}`);
 
   console.log(`\n== ${basename(file)} (${(ens.end - ens.start).toFixed(0)} s)`);
   console.log(`  pistes : ${roles.join(' | ')}`);

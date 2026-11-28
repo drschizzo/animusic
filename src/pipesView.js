@@ -1,18 +1,14 @@
 import * as THREE from 'three';
+import { InstrumentView } from './instrumentView.js';
 import { pipeState } from './pipes.js';
 import { mat, fx } from './materials.js';
 import { plinth, lathe, lamp } from './parts.js';
-import { attachRow } from './ballRowView.js';
 
 /** Rendu des tubes d'orgue lumineux (voir pipes.js). */
-export class PipesView {
+export class PipesView extends InstrumentView {
   constructor(model, trackColors, parent) {
-    this.model = model;
-    this.trackColors = trackColors;
-    const g = (this.group = new THREE.Group());
-    g.position.set(...model.origin);
-    g.rotation.y = model.yaw;
-    parent.add(g);
+    super(model, trackColors, parent);
+    const g = this.group;
 
     const chrome = mat.chrome();
     const gold = mat.gold();
@@ -69,7 +65,7 @@ export class PipesView {
     this.lamp.position.set(0, baseH + 1.3, 0.5);
     g.add(this.lamp);
     this._c = new THREE.Color();
-    attachRow(this, model, trackColors, g);
+    this.attachRow();
   }
 
   update(t) {

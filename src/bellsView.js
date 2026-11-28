@@ -1,19 +1,15 @@
 import * as THREE from 'three';
+import { InstrumentView } from './instrumentView.js';
 import { hammerAngle, bellState } from './bells.js';
 import { mat, hdr } from './materials.js';
 import { rod, plinth, V } from './parts.js';
-import { BallRowView } from './ballRowView.js';
 
 /** Rendu du carillon de cloches tubulaires (voir bells.js). */
-export class BellsView {
+export class BellsView extends InstrumentView {
   constructor(model, trackColors, parent) {
-    this.model = model;
-    this.trackColors = trackColors;
+    super(model, trackColors, parent);
     const o = model.options;
-    const g = (this.group = new THREE.Group());
-    g.position.set(...model.origin);
-    g.rotation.y = model.yaw;
-    parent.add(g);
+    const g = this.group;
 
     const chrome = mat.chrome();
     const dark = mat.gunmetal();
@@ -29,11 +25,7 @@ export class BellsView {
     base.group.position.z = (front - 1.1) / 2;
     this.led = base.led;
     g.add(base.group);
-    if (row) {
-      this.rowView = new BallRowView(row, trackColors, g);
-      this.balls = this.rowView.balls;
-      this.trails = this.rowView.trails;
-    }
+    this.attachRow();
     for (const x of [-half, half]) {
       g.add(rod(V(x, 0, 0), V(x, top + 0.25, 0), 0.07, dark));
       g.add(rod(V(x, 0, -0.42), V(x, top - 0.1, -0.42), 0.045, dark));

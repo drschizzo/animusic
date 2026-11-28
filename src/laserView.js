@@ -1,22 +1,18 @@
 import * as THREE from 'three';
+import { InstrumentView } from './instrumentView.js';
 import { laserState, laserExpression } from './laser.js';
 import { mat, fx } from './materials.js';
 import { nodes, shared } from './gpu.js';
 import { rod, plinth, lathe, V, lamp } from './parts.js';
-import { attachRow } from './ballRowView.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** Rendu de la harpe laser (voir laser.js). */
-export class LaserView {
+export class LaserView extends InstrumentView {
   constructor(model, trackColors, parent) {
-    this.model = model;
-    this.trackColors = trackColors;
+    super(model, trackColors, parent);
     const o = model.options;
-    const g = (this.group = new THREE.Group());
-    g.position.set(...model.origin);
-    g.rotation.y = model.yaw;
-    parent.add(g);
+    const g = this.group;
 
     const chrome = mat.chrome();
     const dark = mat.gunmetal();
@@ -74,7 +70,7 @@ export class LaserView {
     this.lamp = lamp(0xffffff, 0, 14, 1.6);
     this.lamp.position.copy(focus);
     g.add(this.halo, this.sky, this.lamp);
-    attachRow(this, model, trackColors, g);
+    this.attachRow();
 
     // Rayon subdivisé sur sa longueur : il se courbe avec le pitch bend et ondule avec la modulation.
     const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 10, 32, true);

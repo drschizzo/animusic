@@ -28,6 +28,24 @@ export const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 export const lerp = (a, b, s) => a + (b - a) * s;
 export const smoothstep = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
+/** Notes triées (temps, puis hauteur) et hauteurs jouées, de la plus grave à la plus aiguë. */
+export function byPitch(notes) {
+  const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
+  const pitches = [...new Set(sorted.map((n) => n.midi))].sort((a, b) => a - b);
+  return { sorted, pitches };
+}
+
+/**
+ * Rangée d'une voix par hauteur, centrée en x, grave à gauche : écartement `spacing`,
+ * resserré pour tenir dans `maxWidth`. Chaque voix : { index, midi, u (0 grave → 1 aigu), x }.
+ */
+export function pitchRow(pitches, { spacing, maxWidth }) {
+  const n = pitches.length;
+  const step = Math.min(spacing, maxWidth / Math.max(1, n));
+  const slots = pitches.map((midi, i) => ({ index: i, midi, u: n > 1 ? i / (n - 1) : 0.5, x: (i - (n - 1) / 2) * step }));
+  return { spacing: step, slots };
+}
+
 /** Nombre d'attaques (onsets triés) dans [t0, t1). */
 export function countOnsets(onsets, t0, t1) {
   return lowerBound(onsets, t1) - lowerBound(onsets, t0);

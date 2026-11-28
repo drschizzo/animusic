@@ -22,20 +22,6 @@ import { mergeEvents, clamp, drain, lowerBound } from './util.js';
 import { mergeSpans } from './sections.js';
 import { GM_ATTACK } from './gmAttack.js';
 
-export const ROLES = {
-  balls: 'Billes (marimba)',
-  bells: 'Carillon',
-  keys: 'Clavier',
-  plucked: 'Cordes pincées',
-  bass: 'Basse',
-  bowed: 'Cordes frottées',
-  winds: 'Vents',
-  pads: 'Orgue',
-  laser: 'Harpe laser',
-  drums: 'Batterie',
-  sound: 'Son seul (sans instrument)',
-  off: 'Masquée',
-};
 
 /** Statistiques simples d'une piste : hauteur moyenne, durée moyenne, polyphonie moyenne. */
 export function trackStats(notes) {
@@ -339,33 +325,51 @@ const rowSeat = (model, kind) =>
       }
     : {};
 
+/** Interprète de l'instrument : les billes dans le style « billes », sinon son mécanisme. */
+const playedBy = (ctx, mechanism) => (ctx.style === 'balls' ? 'balls' : mechanism);
+
+/**
+ * Plages d'activité et durée de présence en scène : le geste commence `lead` s avant chaque
+ * note (`startLead` pour l'entrée en scène, s'il diffère) et se prolonge `after` s après
+ * elle ; l'instrument reste en scène `tail` s après sa dernière note.
+ */
+const timing = (model, notes, { lead, startLead = lead, after, tail = after }) => ({
+  busy: spansOf(notes, leadOf(model, lead), after),
+  start: model.onsets[0] - leadOf(model, startLead),
+  end: lastEnd(notes) + tail,
+});
+
+/** Voix tenues (tubes, rayons, vents) : la valve s'ouvre d'avance, la note s'éteint ensuite. */
+const sustained = (model, notes) => {
+  const o = model.options;
+  return timing(model, notes, { lead: o.anticipation, after: o.release, tail: o.release + (model.row ? 1 : 0) });
+};
+
 const FACTORIES = {
   bass: (notes, ctx) => {
-    const model = buildBassStrings(notes, { variant: ctx.variant, player: ctx.style === 'balls' ? 'balls' : 'picks' });
-    return { model, focusY: 1.6, ...rowSeat(model, 'bass'), busy: spansOf(notes, leadOf(model, 0.3), 1), start: model.onsets[0] - leadOf(model, 0.3), end: lastEnd(notes) + 1 };
+    const model = buildBassStrings(notes, { variant: ctx.variant, player: playedBy(ctx, 'picks') });
+    return { model, focusY: 1.6, ...rowSeat(model, 'bass'), ...timing(model, notes, { lead: 0.3, after: 1 }) };
   },
   plucked: (notes, ctx) => {
     // Guitare, shamisen, harpe : cordes plus courtes, autant de médiators que d'accords serrés.
     const carriers = clamp(Math.ceil(trackStats(notes).polyphony) + 1, 2, 4);
-    const model = buildBassStrings(notes, { lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, maxWidth: 4.2, bottom: 0.55, pickY: 0.9, carriers, kind: 'plucked', variant: ctx.variant, player: ctx.style === 'balls' ? 'balls' : 'picks' });
+    const model = buildBassStrings(notes, { lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, maxWidth: 4.2, bottom: 0.55, pickY: 0.9, carriers, kind: 'plucked', variant: ctx.variant, player: playedBy(ctx, 'picks') });
     model.style = 'plucked';
-    return { model, focusY: 1.3, ...rowSeat(model, 'plucked'), busy: spansOf(notes, leadOf(model, 0.3), 1), start: model.onsets[0] - leadOf(model, 0.3), end: lastEnd(notes) + 1 };
+    return { model, focusY: 1.3, ...rowSeat(model, 'plucked'), ...timing(model, notes, { lead: 0.3, after: 1 }) };
   },
   pads: (notes, ctx) => {
-    const model = buildPipes(notes, { player: ctx.style === 'balls' ? 'balls' : 'valves' });
-    const o = model.options;
-    return { model, focusY: 1.6, ...rowSeat(model, 'pads'), busy: spansOf(notes, leadOf(model, o.anticipation), o.release), start: model.onsets[0] - leadOf(model, o.anticipation), end: lastEnd(notes) + o.release + (model.row ? 1 : 0) };
+    const model = buildPipes(notes, { player: playedBy(ctx, 'valves') });
+    return { model, focusY: 1.6, ...rowSeat(model, 'pads'), ...sustained(model, notes) };
   },
   bells: (notes, ctx) => {
-    const model = buildBells(notes, { player: ctx.style === 'balls' ? 'balls' : 'hammers' });
-    const o = model.options;
+    const model = buildBells(notes, { player: playedBy(ctx, 'hammers') });
     return {
       model,
       ...rowSeat(model, 'bells'),
       focusY: 2.3,
       camera: { distScale: 1.5, minHeight: 0.6, allowLow: false },
-      busy: spansOf(notes, leadOf(model, 0.6), 3),
-      start: model.onsets[0] - leadOf(model, o.strikeTime * 2),
+      ...timing(model, notes, { lead: 0.6, startLead: model.options.strikeTime * 2, after: 3 }),
+      // Une cloche résonne bien après la fin de sa note.
       end: model.onsets[model.onsets.length - 1] + 3,
     };
   },
@@ -382,30 +386,12 @@ const FACTORIES = {
     };
   },
   laser: (notes, ctx) => {
-    const model = buildLaserHarp(notes, { controls: ctx.controlsFor(['bends', 'mod']), player: ctx.style === 'balls' ? 'balls' : 'iris' });
-    const o = model.options;
-    return {
-      model,
-      ...rowSeat(model, 'laser'),
-      focusY: 1.9,
-      camera: { distScale: 1.5, minHeight: 0.6, allowLow: false },
-      busy: spansOf(notes, leadOf(model, o.anticipation), o.release),
-      start: model.onsets[0] - leadOf(model, o.anticipation),
-      end: lastEnd(notes) + o.release + (model.row ? 1 : 0),
-    };
+    const model = buildLaserHarp(notes, { controls: ctx.controlsFor(['bends', 'mod']), player: playedBy(ctx, 'iris') });
+    return { model, ...rowSeat(model, 'laser'), focusY: 1.9, camera: { distScale: 1.5, minHeight: 0.6, allowLow: false }, ...sustained(model, notes) };
   },
   winds: (notes, ctx) => {
-    const model = buildWinds(notes, { variant: ctx.variant, style: windStyle(ctx.program), controls: ctx.controlsFor(['mod']), player: ctx.style === 'balls' ? 'balls' : 'valves' });
-    const o = model.options;
-    return {
-      model,
-      ...rowSeat(model, 'winds'),
-      focusY: 1.2,
-      camera: { distScale: 1.4, minHeight: 0.7, allowLow: false },
-      busy: spansOf(notes, leadOf(model, o.anticipation), o.release),
-      start: model.onsets[0] - leadOf(model, o.anticipation),
-      end: lastEnd(notes) + o.release + (model.row ? 1 : 0),
-    };
+    const model = buildWinds(notes, { variant: ctx.variant, style: windStyle(ctx.program), controls: ctx.controlsFor(['mod']), player: playedBy(ctx, 'valves') });
+    return { model, ...rowSeat(model, 'winds'), focusY: 1.2, camera: { distScale: 1.4, minHeight: 0.7, allowLow: false }, ...sustained(model, notes) };
   },
   keys: (notes, ctx) => {
     const sustain = mergeEvents(ctx.tracks.map((tr) => ctx.controls[tr]?.sustain));
@@ -415,9 +401,7 @@ const FACTORIES = {
       ...rowSeat(model, 'keys'),
       focusY: 1.1,
       camera: { distScale: 1.2, minHeight: 2.2, allowLow: false },
-      busy: spansOf(notes, leadOf(model, 0.4), 1),
-      start: model.onsets[0] - leadOf(model, model.options.strikeTime * 2),
-      end: lastEnd(notes) + 1,
+      ...timing(model, notes, { lead: 0.4, startLead: model.options.strikeTime * 2, after: 1 }),
     };
   },
 };

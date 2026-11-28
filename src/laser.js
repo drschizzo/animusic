@@ -8,7 +8,7 @@
 
 import { recipeFor } from './circuits.js';
 import { sustainState } from './pipes.js';
-import { controlAt } from './util.js';
+import { controlAt, byPitch, pitchRow } from './util.js';
 import { buildCupRow } from './ballRow.js';
 
 export const LASER_DEFAULTS = {
@@ -27,14 +27,10 @@ export const LASER_DEFAULTS = {
 
 export function buildLaserHarp(notes, options = {}) {
   const o = { ...LASER_DEFAULTS, ...options };
-  const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
-  const pitches = [...new Set(sorted.map((n) => n.midi))].sort((a, b) => a - b);
-  const n = pitches.length;
-  const spacing = Math.min(o.spacing, o.maxWidth / Math.max(1, n));
-  const emitters = pitches.map((midi, i) => {
-    const x = (i - (n - 1) / 2) * spacing;
-    return { index: i, midi, u: n > 1 ? i / (n - 1) : 0.5, position: [x, o.emitterY, o.curve * x * x], notes: [], maxDur: 0 };
-  });
+  const { sorted, pitches } = byPitch(notes);
+  const { spacing, slots } = pitchRow(pitches, o);
+  const n = slots.length;
+  const emitters = slots.map(({ x, ...slot }) => ({ ...slot, position: [x, o.emitterY, o.curve * x * x], notes: [], maxDur: 0 }));
   const byMidi = new Map(emitters.map((e) => [e.midi, e]));
   for (const note of sorted) {
     const e = byMidi.get(note.midi);

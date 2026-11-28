@@ -6,7 +6,7 @@
 // d'impact et la position de la lame ciblée ; on en déduit l'instant de
 // lancement et la vitesse initiale de la bille pour une parabole exacte.
 
-import { easeBack, springSum } from './util.js';
+import { easeBack, springSum, byPitch } from './util.js';
 
 export const DEFAULTS = {
   gravity: 9.8,
@@ -82,8 +82,7 @@ function lowerBound(arr, value, key) {
  */
 export function buildChoreography(notes, options = {}) {
   const o = { ...DEFAULTS, ...options };
-  const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
-  const pitches = [...new Set(sorted.map((n) => n.midi))].sort((a, b) => a - b);
+  const { sorted, pitches } = byPitch(notes);
   const count = pitches.length;
 
   // --- Disposition des lames : un arc derrière les canons, grave à gauche.

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
+import { InstrumentView } from './instrumentView.js';
 import { keyDepth, keyHammerAngle, tineVibration, sustainPedal } from './keys.js';
 import { mat, instanceGlow } from './materials.js';
 import { rod, roundedBox, lathe, Piston, V } from './parts.js';
-import { attachRow } from './ballRowView.js';
 
 const KEY_TOP = 0.92; // hauteur du dessus des touches blanches
 const WHITE_LEN = 0.62;
@@ -37,14 +37,10 @@ function glowAt(mesh, i, color, intensity) {
 }
 
 /** Rendu du clavier mécanique (voir keys.js). */
-export class KeysView {
+export class KeysView extends InstrumentView {
   constructor(model, trackColors, parent) {
-    this.model = model;
-    this.trackColors = trackColors;
-    const g = (this.group = new THREE.Group());
-    g.position.set(...model.origin);
-    g.rotation.y = model.yaw;
-    parent.add(g);
+    super(model, trackColors, parent);
+    const g = this.group;
 
     const kw = model.keyWidth;
     const half = model.width / 2;
@@ -184,7 +180,7 @@ export class KeysView {
     this.linkage = new Piston(g, { radius: 0.014, body: 0.5, bodyMat: dark });
     this._a = new THREE.Vector3();
     this._b = new THREE.Vector3();
-    attachRow(this, model, trackColors, g, [{}, { pipe: 'brass', horn: 'brass' }, { pipe: 'gunmetal', horn: 'chrome' }][finish]);
+    this.attachRow([{}, { pipe: 'brass', horn: 'brass' }, { pipe: 'gunmetal', horn: 'chrome' }][finish]);
   }
 
   /**

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
+import { InstrumentView } from './instrumentView.js';
 import { windState } from './winds.js';
 import { mat, fx } from './materials.js';
 import { plinth, rod, lathe, V, lamp } from './parts.js';
-import { attachRow } from './ballRowView.js';
 import { nodes } from './gpu.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -31,13 +31,10 @@ function plumeMaterial() {
 }
 
 /** Rendu des vents (voir winds.js) : cors et anches à pavillon, ou flûte de Pan. */
-export class WindsView {
+export class WindsView extends InstrumentView {
   constructor(model, trackColors, parent) {
-    this.model = model;
-    this.trackColors = trackColors;
-    const g = (this.group = new THREE.Group());
-    parent.add(g);
-    this.place();
+    super(model, trackColors, parent);
+    const g = this.group;
 
     const style = model.style;
     const riser = model.origin[1];
@@ -157,13 +154,7 @@ export class WindsView {
     this.lamp.position.set(0, 1.4, 0.9);
     g.add(this.lamp);
     this._c = new THREE.Color();
-    attachRow(this, model, trackColors, g, [{}, { pipe: 'chrome', horn: 'chrome' }, { pipe: 'copper', horn: 'copper' }][finish]);
-  }
-
-  /** Position et orientation (le placement est décidé par l'arrangeur). */
-  place() {
-    this.group.position.set(...this.model.origin);
-    this.group.rotation.y = this.model.yaw;
+    this.attachRow([{}, { pipe: 'chrome', horn: 'chrome' }, { pipe: 'copper', horn: 'copper' }][finish]);
   }
 
   update(t) {

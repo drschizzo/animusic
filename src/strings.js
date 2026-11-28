@@ -9,7 +9,7 @@
 // la scène (côté médiator). Le placement dans la scène est donné par origin + yaw.
 
 import { recipeFor } from './circuits.js';
-import { upperBound, smoothstep, lerp, springSum } from './util.js';
+import { upperBound, smoothstep, lerp, springSum, byPitch, pitchRow } from './util.js';
 import { buildBallRow } from './ballRow.js';
 
 export const STRING_DEFAULTS = {
@@ -48,14 +48,10 @@ export const STRING_VARIANTS = [
 export function buildBassStrings(notes, options = {}) {
   const variant = options.variant ?? 0;
   const o = { ...STRING_DEFAULTS, ...STRING_VARIANTS[variant % STRING_VARIANTS.length], ...options };
-  const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
-  const pitches = [...new Set(sorted.map((n) => n.midi))].sort((a, b) => a - b);
-  const n = pitches.length;
-  const spacing = Math.min(o.spacing, o.maxWidth / Math.max(1, n));
-  const strings = pitches.map((midi, i) => {
-    const u = n > 1 ? i / (n - 1) : 0.5;
-    return { index: i, midi, u, x: (i - (n - 1) / 2) * spacing, length: lerp(o.lenLow, o.lenHigh, u ** (o.arch ?? 1)), hits: [] };
-  });
+  const { sorted, pitches } = byPitch(notes);
+  const { spacing, slots } = pitchRow(pitches, o);
+  const n = slots.length;
+  const strings = slots.map((slot) => ({ ...slot, length: lerp(o.lenLow, o.lenHigh, slot.u ** (o.arch ?? 1)), hits: [] }));
   const byMidi = new Map(strings.map((s) => [s.midi, s]));
 
   const carriers = Array.from({ length: Math.min(o.carriers, n) }, (_, i) => ({ index: i, shots: [], last: -Infinity }));

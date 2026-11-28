@@ -1,14 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { BallsView } from './ballsView.js';
-import { DrumKitView } from './drumsView.js';
-import { StringsView } from './stringsView.js';
-import { PipesView } from './pipesView.js';
-import { BellsView } from './bellsView.js';
-import { LaserView } from './laserView.js';
-import { KeysView } from './keysView.js';
-import { BowedView } from './bowedView.js';
-import { WindsView } from './windsView.js';
+import { VIEWS } from './instrumentViews.js';
 import { PassesView } from './passesView.js';
 import { TrunksView } from './trunksView.js';
 import { Environment } from './environment.js';
@@ -37,8 +29,6 @@ const LAMP_POOL = 4;
 const SHUTTER = 1 / 48;
 /** Focale de référence (champ vertical, degrés) : celle des cadrages du réalisateur et de la vue libre. */
 const BASE_FOV = 40;
-
-const VIEWS = { balls: BallsView, drums: DrumKitView, bass: StringsView, pads: PipesView, bells: BellsView, laser: LaserView, bowed: BowedView, winds: WindsView, plucked: StringsView, keys: KeysView };
 
 /** Boîte englobante des pièces solides (sans effets lumineux ni maillages instanciés). */
 function solidBox(root) {

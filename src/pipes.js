@@ -6,7 +6,7 @@
 // Coordonnées locales : x le long de la rangée, z vers le centre de la scène.
 
 import { recipeFor } from './circuits.js';
-import { upperBound, lerp } from './util.js';
+import { upperBound, lerp, byPitch, pitchRow } from './util.js';
 import { buildCupRow } from './ballRow.js';
 
 export const PIPE_DEFAULTS = {
@@ -24,14 +24,10 @@ export const PIPE_DEFAULTS = {
 
 export function buildPipes(notes, options = {}) {
   const o = { ...PIPE_DEFAULTS, ...options };
-  const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
-  const pitches = [...new Set(sorted.map((n) => n.midi))].sort((a, b) => a - b);
-  const n = pitches.length;
-  const spacing = Math.min(o.spacing, o.maxWidth / Math.max(1, n));
-  const pipes = pitches.map((midi, i) => {
-    const u = n > 1 ? i / (n - 1) : 0.5;
-    return { index: i, midi, u, x: (i - (n - 1) / 2) * spacing, height: lerp(o.hLow, o.hHigh, u), notes: [], maxDur: 0 };
-  });
+  const { sorted, pitches } = byPitch(notes);
+  const { spacing, slots } = pitchRow(pitches, o);
+  const n = slots.length;
+  const pipes = slots.map((slot) => ({ ...slot, height: lerp(o.hLow, o.hHigh, slot.u), notes: [], maxDur: 0 }));
   const byMidi = new Map(pipes.map((p) => [p.midi, p]));
   for (const note of sorted) {
     const p = byMidi.get(note.midi);

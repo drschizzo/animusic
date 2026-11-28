@@ -10,7 +10,7 @@
 //
 // Coordonnées locales : axe de la cage selon y, angle 0 face au public (+z).
 
-import { upperBound, smoothstep, lerp, clamp, easeBack, controlAt } from './util.js';
+import { upperBound, smoothstep, lerp, clamp, easeBack, controlAt, byPitch } from './util.js';
 
 export const BOWED_DEFAULTS = {
   spacing: 0.26, // écart entre cordes sur le pourtour
@@ -31,8 +31,7 @@ export const BOWED_DEFAULTS = {
 
 export function buildBowed(notes, options = {}) {
   const o = { ...BOWED_DEFAULTS, ...options };
-  const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
-  const pitches = [...new Set(sorted.map((n) => n.midi))].sort((a, b) => a - b);
+  const { sorted, pitches } = byPitch(notes);
   const n = pitches.length;
   const radius = Math.max(o.minRadius, (n * o.spacing) / (2 * Math.PI));
   // Les cordes occupent 330° : l'ouverture, à l'arrière, sépare la plus grave de la plus aiguë.

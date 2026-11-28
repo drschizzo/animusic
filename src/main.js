@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import './style.css';
-import { ensembleSteps, assignRoles, groupParts, ROLES } from './arranger.js';
+import { ensembleSteps, assignRoles, groupParts } from './arranger.js';
+import { INSTRUMENTS, ROLES } from './instruments.js';
 import { planShots, cameraAt } from './director.js';
 import { parseMidi, demoSong } from './midi.js';
 import { isAudioFile, importAudio } from './audioImport.js';
@@ -161,20 +162,20 @@ async function construct() {
 
 /** Notes et coups de batterie confiés au lecteur audio. */
 function prepareSound(parts) {
-  const voiceOf = { balls: 'mallet', bass: 'bass', pads: 'pad', bells: 'mallet', laser: 'pad', bowed: 'pad', winds: 'pad', plucked: 'mallet', keys: 'mallet' };
+  const voiceOf = (kind) => INSTRUMENTS[kind]?.voice;
   // Pistes « son seul » (doublures couvertes, pistes quasi muettes) : jouées, sans instrument.
   const soundOnly = song.tracks.flatMap((t, i) =>
     t.role === 'sound' && !t.percussion ? [{ kind: 'pads', notes: t.notes.map((n) => ({ ...n, track: i })) }] : [],
   );
   const notes = [...parts, ...soundOnly]
-    .filter((p) => voiceOf[p.kind])
+    .filter((p) => voiceOf(p.kind))
     .flatMap((p) =>
       p.notes.map((n) => ({
         ...n,
         held: n.duration,
         // La pédale de sustain prolonge le son au-delà du relâché de la touche.
         duration: sustainedEnd(n, song.tracks[n.track].sustain) - n.time,
-        voice: voiceOf[p.kind],
+        voice: voiceOf(p.kind),
         program: song.tracks[n.track].program ?? 0,
       })),
     );

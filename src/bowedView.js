@@ -1,19 +1,16 @@
 import * as THREE from 'three';
+import { InstrumentView } from './instrumentView.js';
 import { bowPose, bowedString } from './bowed.js';
 import { mat, fx } from './materials.js';
 import { lathe, rod, roundedBox, V, lamp } from './parts.js';
 
 /** Rendu des cordes frottées (voir bowed.js). */
-export class BowedView {
+export class BowedView extends InstrumentView {
   constructor(model, trackColors, parent) {
-    this.model = model;
-    this.trackColors = trackColors;
+    super(model, trackColors, parent);
     const o = model.options;
     const R = model.radius;
-    const g = (this.group = new THREE.Group());
-    g.position.set(...model.origin);
-    g.rotation.y = model.yaw;
-    parent.add(g);
+    const g = this.group;
 
     const chrome = mat.chrome();
     const gold = mat.gold();

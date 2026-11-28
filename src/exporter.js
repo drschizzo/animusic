@@ -8,6 +8,7 @@
 // ne sont pas représentables en glTF standard et ne sont donc pas exportés.
 
 import * as THREE from 'three';
+import { INSTRUMENTS } from './instruments.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { activeBallRange, ballPosition, ballScale } from './choreography.js';
 import { BallsView } from './ballsView.js';
@@ -123,11 +124,10 @@ export async function exportGLTF(stage, ensemble, plan, options) {
   };
 
   // Noms lisibles dans Blender : préfixe de l'instrument (billes, batterie, basse, orgue).
-  const LABELS = { balls: 'billes', drums: 'batterie', bass: 'basse', pads: 'orgue', bells: 'carillon', laser: 'harpe_laser', bowed: 'cordes_frottees', winds: 'vents', plucked: 'cordes_pincees', keys: 'clavier' };
   let counter = 0;
   stage.views.forEach((v, k) => {
     const viewRoot = v.group ?? v.content;
-    const label = LABELS[ensemble.instruments[k].kind];
+    const label = INSTRUMENTS[ensemble.instruments[k].kind].export;
     viewRoot.name ||= label;
     viewRoot.traverse((o) => {
       if (!o.name) o.name = `${label}_${o.type === 'Mesh' ? 'piece' : 'pivot'}_${counter++}`;
