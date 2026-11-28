@@ -5,6 +5,7 @@ import { mat, twoSided } from './materials.js';
 import { nodes, shared as uniforms } from './gpu.js';
 import { lathe, ringOf, rod, V } from './parts.js';
 import { upperBound } from './util.js';
+import { drumClipMic, clipMicMaterials } from './electronics.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -253,6 +254,23 @@ export class DrumKitView {
         this.group.add(drum);
         v.drum = drum;
         v.headMat = headMat;
+        // Micro pincé sur le cercle (caisse claire, toms), à 90° du bras ou du vol des billes,
+        // du côté de la caméra, entre deux tirants ; son câble descend le long du pied, entre
+        // deux jambes du trépied (voir stand).
+        if (p.kind === 'drum' && p.armDir) {
+          const arm = Math.atan2(p.armDir[1], p.armDir[0]);
+          const lugs = kettle ? 6 : 8;
+          const step = (Math.PI * 2) / lugs;
+          let side = arm + Math.PI / 2;
+          if (Math.sin(side) < 0) side += Math.PI;
+          side = (Math.round(side / step - 0.5) + 0.5) * step;
+          const legs = [0, 1, 2].map((i) => (i / 3) * Math.PI * 2 + 0.5 + Math.PI / 3);
+          const floor = legs.sort((a, b) => Math.abs(Math.atan2(Math.sin(a - side), Math.cos(a - side))) - Math.abs(Math.atan2(Math.sin(b - side), Math.cos(b - side))))[0];
+          this.clipMats ??= clipMicMaterials();
+          const clip = drumClipMic(this.clipMats, { radius: R, depth: p.depth, height: y, angle: side, floorAngle: floor, kettle });
+          clip.position.set(x, y, z);
+          this.group.add(clip);
+        }
       } else if (p.kind === 'cymbal') {
         const pivot = new THREE.Group();
         pivot.position.set(x, y, z);

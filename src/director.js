@@ -20,6 +20,7 @@
 import { countOnsets, smoothstep, lerp, clamp, lowerBound } from './util.js';
 import { ballPosition } from './choreography.js';
 import { SECTION_DEFAULTS, introGrace } from './sections.js';
+import { PROP_SIZES } from './props.js';
 
 export const DIRECTOR_DEFAULTS = {
   minShot: 4.5,
@@ -78,14 +79,23 @@ export const DIRECTOR_DEFAULTS = {
   machineMin: 2.4, // durée d'un insert (s)
   machineMax: 3.6,
   machineOnly: null, // essais : ne montrer que ces machines (['gate'], ['paint'], ['engine'])
+
+  // Plans à travers le matériel de sonorisation posé sur l'estrade du sujet (micro, retour,
+  // ampli, boîtier de scène) : l'objet net au premier plan, puis bascule de point sur
+  // l'instrument qui joue derrière lui. Ces objets disent qu'on enregistre l'orchestre ;
+  // sans ces plans, les cadrages serrés sur les instruments les laissaient hors champ.
+  throughChance: 0.3, // probabilité, à la place d'un plan cadré, s'il y a du matériel à montrer
 };
+
+/** Matériel de sonorisation que les plans « à travers » mettent au premier plan. */
+const GEAR = new Set(['mic', 'wedge', 'amp', 'stagebox']);
 
 /**
  * Objectif de chaque type de plan (champ vertical, degrés). Les distances des plans sont
  * réglées pour 40° ; un plan à l'objectif plus long recule d'autant (même cadrage du
  * sujet, arrière-plan écrasé et plus flou), un plan au grand-angle s'approche.
  */
-export const LENS = { wide: 40, close: 30, low: 48, dolly: 35, crane: 40, duo: 34, follow: 40, machine: 32 };
+export const LENS = { wide: 40, close: 30, low: 48, dolly: 35, crane: 40, duo: 34, follow: 40, machine: 32, through: 30 };
 const REFERENCE_FOV = 40;
 const half = (fov) => Math.tan((fov * Math.PI) / 360);
 /** Facteur de recul pour garder le cadrage de référence avec l'objectif d'un type de plan. */
@@ -545,6 +555,67 @@ export function planShots(ensemble, options = {}) {
   // Insert sur une machine : celle qui alimente l'instrument qu'on écoute, ou à défaut le
   // plus en vue de ceux qui jouent et ont une ligne (le marimba et les archets n'en ont pas).
   const machines = machinePoints(ensemble);
+  // Matériel de sonorisation de chaque estrade, en coordonnées de la scène.
+  const gear = inst.map((ins) => {
+    const f = ins.footprint;
+    if (!f || !ins.deckProps) return [];
+    const c = Math.cos(f.yaw);
+    const s = Math.sin(f.yaw);
+    return ins.deckProps
+      .filter((p) => GEAR.has(p.kind))
+      .map((p) => {
+        const [lx, lz] = p.center;
+        // Face avant (+z de l'objet) ; un micro se lit sous tous les angles.
+        const yaw = f.yaw + p.yaw;
+        const facing = p.kind === 'mic' ? null : [Math.sin(yaw), Math.cos(yaw)];
+        return { x: f.center[0] + lx * c + lz * s, z: f.center[1] - lx * s + lz * c, y: ins.riser ?? 0, top: PROP_SIZES[p.kind].top, facing };
+      });
+  });
+  const gearShown = new Map(); // objet → nombre de plans à travers lui
+  /**
+   * Plan à travers un objet de l'estrade du sujet : caméra au long foyer, derrière l'objet
+   * dans l'axe objet → instrument, assez loin pour ne pas survoler l'estrade ; visée entre
+   * les deux, l'objet en bas du cadre, l'instrument au-dessus de lui. null si aucun objet
+   * n'est visible de là.
+   */
+  const through = (k) => {
+    const { center } = inst[k].focus;
+    const found = [];
+    for (const g of gear[k]) {
+      const anchor = [g.x, g.y + g.top * 0.6, g.z];
+      const base = Math.atan2(g.x - center[0], g.z - center[2]);
+      for (const da of [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1]) {
+        const a = base + da;
+        // Un ampli, un boîtier, un retour vus de dos ne sont qu'une boîte noire.
+        if (g.facing && g.facing[0] * Math.sin(a) + g.facing[1] * Math.cos(a) < 0.25) continue;
+        const back = 2.6 + random() * 0.8;
+        const px = g.x + Math.sin(a) * back;
+        const pz = g.z + Math.cos(a) * back;
+        const py = Math.max(minCameraHeight(obstacles, px, pz, o.clearance), g.y + g.top + 0.3);
+        if (py > g.y + g.top + 1.5) continue; // il faudrait survoler l'estrade : l'objet sortirait du cadre
+        const position = [px, py, pz];
+        if (blocked(obstacles, position, anchor, own[k])) continue;
+        // Visée : l'objet dans le tiers bas de l'image, l'instrument au-dessus, dans le cadre.
+        const half = (LENS.through * Math.PI) / 360;
+        const pitch = (q) => Math.atan2(q[1] - py, Math.hypot(q[0] - px, q[2] - pz));
+        const [pa, pc] = [pitch(anchor), pitch(center)];
+        const view = clamp(pc, pa + 0.25 * half, pa + 0.55 * half);
+        if (pc > view + half * 0.85) continue; // l'instrument sortirait par le haut
+        const yaw = Math.atan2(lerp(anchor[0], center[0], 0.3) - px, lerp(anchor[2], center[2], 0.3) - pz);
+        const reach = Math.hypot(center[0] - px, center[2] - pz);
+        const target = [px + Math.sin(yaw) * reach, py + Math.tan(view) * reach, pz + Math.cos(yaw) * reach];
+        found.push({ g, position, target, anchor });
+        break;
+      }
+    }
+    if (!found.length) return null;
+    // Le moins montré d'abord, à égalité au hasard.
+    found.sort((p, q) => (gearShown.get(p.g) ?? 0) - (gearShown.get(q.g) ?? 0) || random() - 0.5);
+    const pick = found[0];
+    gearShown.set(pick.g, (gearShown.get(pick.g) ?? 0) + 1);
+    return { type: 'through', subject: k, center, position: pick.position, target: pick.target, anchor: pick.anchor, travel: (random() < 0.5 ? -1 : 1) * (0.3 + random() * 0.3), fov: LENS.through };
+  };
+
   const machineShot = (ranked, duration) => {
     const k = ranked.find((i) => machines.some((m) => m.instrument === i)) ?? -1;
     const own = machines.filter((m) => m.instrument === k);
@@ -753,7 +824,12 @@ export function planShots(ensemble, options = {}) {
           end = Math.min(t1, Math.max(end, b.lastImpact + 0.7));
           cutPending = false;
         } else if (partner >= 0) shot = duo(best, partner, end - t);
-        else shot = framed(best, end - t, onSoloist, shots.at(-1)?.subject === best && shots.at(-1).partner === undefined ? shots.at(-1) : null);
+        else {
+          const prevShot = shots.at(-1);
+          const again = prevShot?.subject === best;
+          // Pas deux plans à travers le matériel de suite sur le même sujet.
+          shot = (!(again && prevShot.type === 'through') && random() < o.throughChance && through(best)) || framed(best, end - t, onSoloist, again && prevShot.partner === undefined && prevShot.type !== 'through' ? prevShot : null);
+        }
         if (onSoloist) shot.solo = true;
         sinceWide++;
       }
@@ -831,6 +907,15 @@ const RACK_TYPES = new Set(['close', 'dolly', 'duo', 'low']);
 function planRacks(plan, inst, random) {
   const o = plan.options;
   for (const shot of plan.shots) {
+    if (shot.type === 'through') {
+      // Net sur l'objet du premier plan, puis sur l'instrument, à une attaque du sujet.
+      const dur = shot.end - shot.start;
+      const ons = inst[shot.subject].onsets ?? [];
+      let t1 = ons[lowerBound(ons, shot.start + Math.max(1.6, dur * 0.4))];
+      if (!(t1 < shot.end - 0.8)) t1 = shot.start + dur * 0.5;
+      shot.rack = { from: [...shot.anchor], t0: t1 - o.rackTime * 1.3, t1 };
+      continue;
+    }
     if (!RACK_TYPES.has(shot.type) || !(shot.subject >= 0)) continue;
     const dur = shot.end - shot.start;
     if (dur < o.rackMin || random() >= o.rackChance) continue;
@@ -891,6 +976,7 @@ const SHAKE = {
   low: { pos: 0.03, rot: 0.006, jitter: 0.3 },
   follow: { pos: 0.05, rot: 0.006, jitter: 0.3 },
   machine: { pos: 0.02, rot: 0.003, jitter: 0.12 },
+  through: { pos: 0.03, rot: 0.004, jitter: 0.2 },
 };
 
 /** Bruit lisse et déterministe (somme de sinus de fréquences sans rapport simple), ≈ −1..1. */
@@ -946,6 +1032,15 @@ function shotPose(plan, shot, t) {
     const back = ch.options.launcherRadius + 1.5;
     const position = [(-bx / l) * back + (-bz / l) * shot.side * 1.3, 2.9, (-bz / l) * back + (bx / l) * shot.side * 1.3];
     return { position, target, aperture: 1, fov: LENS.follow };
+  }
+  if (shot.type === 'through') {
+    // Caméra posée, léger glissement latéral : l'objet du premier plan défile devant l'instrument.
+    const u2 = smoothstep(u) - 0.5;
+    const dx = shot.target[0] - shot.position[0];
+    const dz = shot.target[2] - shot.position[2];
+    const l = Math.hypot(dx, dz) || 1;
+    const position = [shot.position[0] + (dz / l) * u2 * shot.travel, shot.position[1], shot.position[2] - (dx / l) * u2 * shot.travel];
+    return { position, target: shot.target, aperture: 0.9, fov: shot.fov };
   }
   const [cx, cy, cz] = shot.center;
   // Rotation lente, mais pas mécanique : elle démarre et s'achève en douceur (moitié

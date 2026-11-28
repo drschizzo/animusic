@@ -728,3 +728,65 @@ export function stageBox(add, m, seed) {
     add(rod(V(x, 0.01, -0.18), V(x, 0.01, 0.18), 0.01, m.rubber, 8), 0, 0, 0);
   }
 }
+
+// ---------------------------------------------------------------------------------------
+// Micros de batterie
+// ---------------------------------------------------------------------------------------
+
+/** Matériaux des micros pincés sur la batterie (un jeu pour tout le kit). */
+export function clipMicMaterials() {
+  return { body: mat.gunmetal(), grille: mat.grille(0xc2c6cc, 1), plastic: mat.plastic(0x131417, 0.42), steel: mat.steel(), rubber: mat.rubber() };
+}
+
+/**
+ * Micro pincé sur le cercle d'un fût (caisse claire, tom), dans le repère du fût (origine
+ * au centre de la peau, +y vers le haut) : pince sur le cercle, col court, micro penché vers
+ * la peau, câble qui passe le cercle, descend le long du fût et du pied, puis file au sol.
+ * @param angle direction de la pince (rad, dans le plan xz) : à 90° du plan où volent les
+ *   billes (ou du bras), elle ne croise jamais leur trajet
+ * @param floorAngle direction du câble au pied et au sol, entre deux jambes du trépied
+ * @param kettle tom en cuve (fond arrondi) plutôt que fût droit
+ */
+export function drumClipMic(m, { radius: R, depth: d, height: y, angle: th, floorAngle: ph, kettle = false }) {
+  const group = new THREE.Group();
+  const put = (mesh) => {
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+  };
+  const at = (r, h, a = th) => V(Math.cos(a) * r, h, Math.sin(a) * r);
+  const out = at(1, 0).setY(0);
+  // Pince à cheval sur le cercle, vis de serrage à l'extérieur.
+  const clamp = box(0.03, 0.04, 0.022, 0.004, m.plastic);
+  clamp.rotation.y = -th;
+  clamp.position.copy(at(R + 0.012, 0.004));
+  put(clamp);
+  put(aim(cyl(0.005, 0.005, 0.018, m.steel, 10), at(R + 0.034, -0.006), out));
+  // Col : de la pince vers l'intérieur, au-dessus de la peau.
+  const tip = at(R - 0.035, 0.085);
+  const tube = (points, radius, material) => {
+    const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
+    put(new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(8, Math.ceil(curve.getLength() / 0.02)), radius, 6, false), material));
+  };
+  tube([at(R + 0.012, 0.022), at(R + 0.012, 0.055), at(R - 0.012, 0.08), tip], 0.0045, m.plastic);
+  // Micro : penché vers la peau, entre le cercle et le centre.
+  const dir = at(R * 0.4, 0).sub(tip).normalize();
+  const along = (s) => tip.clone().addScaledVector(dir, s);
+  put(aim(cyl(0.0105, 0.0105, 0.014, m.steel, 14), along(-0.007), dir));
+  put(aim(cyl(0.0112, 0.0118, 0.05, m.body, 16), along(0.025), dir));
+  put(aim(cyl(0.012, 0.012, 0.022, m.grille, 16), along(0.061), dir));
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.012, 16, 6, 0, Math.PI * 2, 0, Math.PI / 2), m.grille);
+  put(aim(dome, along(0.072), dir));
+  // Câble : par-dessus le cercle, le long du fût, sous lui jusqu'au pied, puis au sol.
+  const r = 0.0035;
+  const mid = th + Math.atan2(Math.sin(ph - th), Math.cos(ph - th)) / 2;
+  const down = kettle
+    ? [at(R + 0.036, -0.06), at(R * 0.96 + 0.034, -d * 0.45), at(R * 0.74 + 0.034, -d * 0.86), at(R * 0.42, -d - 0.035, mid)]
+    : [at(R + 0.036, -0.06), at(R + 0.036, -d * 0.7), at(R + 0.03, -d - 0.03), at(R * 0.55, -d - 0.05, mid)];
+  tube([along(-0.016), at(R + 0.01, 0.075), at(R + 0.034, 0.025), ...down, at(0.1, -d - 0.09, ph), at(0.036, -d - 0.2, ph), at(0.036, -y * 0.55, ph), at(0.05, -y + 0.07, ph), at(0.16, -y + r + 0.004, ph), at(0.32, -y + r, ph + 0.12), at(0.44, -y + r, ph + 0.28)], r, m.rubber);
+  // Bout du câble : fiche femelle posée au sol.
+  const end = at(0.44, -y + 0.0105, ph + 0.28);
+  const tangent = end.clone().sub(at(0.32, -y + 0.0105, ph + 0.12)).normalize();
+  put(aim(cyl(0.0105, 0.0105, 0.034, m.plastic, 14), end.clone().addScaledVector(tangent, 0.018), tangent));
+  put(aim(cyl(0.0108, 0.0108, 0.008, m.steel, 14), end.clone().addScaledVector(tangent, 0.038), tangent));
+  return group;
+}
