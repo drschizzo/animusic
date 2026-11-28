@@ -179,6 +179,12 @@ puis la scène est posée à l'instant `t` lu sur l'horloge audio.
   **Passage d'un plan à l'autre** : la caméra ne glisse que vers un cadrage voisin (moins de 7 m, visée proche), en
   prenant son temps ; sinon on coupe, sur un temps fort, comme une régie qui passe d'une caméra à une autre. Une
   poursuite se filme de derrière la tourelle, dans l'axe du tir.
+  **Main d'opérateur** : le sujet n'est pas au centre de l'image mais sur un **tiers**, l'espace libre ouvert du
+  côté où l'on voit le reste de l'orchestre (deux plans de suite sur le même sujet changent de tiers). La caméra
+  **avance** quand la musique monte, **recule** quand elle retombe, reste **posée** sur un passage calme, et ne tourne
+  lentement autour du sujet que le reste du temps. Le **montage** accélère quand ça joue dense et s'allonge quand
+  c'est calme. Chaque coupe passe à une autre caméra, avec son propre bougé ; après certaines coupes, l'opérateur
+  **rattrape son cadre** (léger écart qui s'amortit), et un glissement dépasse à peine sa cible avant de se poser.
 - **Inserts sur les machines** (style *Tout en billes*) : de temps en temps, un plan court (2,5 à 3,5 s, calé sur un
   temps fort, coupe franche à l'entrée et à la sortie) montre une machine du réseau : la porte d'échappement ou la
   cabine de peinture du tapis qui alimente l'instrument qu'on écoute, ou la machine à vapeur. C'est rare : au moins

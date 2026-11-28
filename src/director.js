@@ -13,6 +13,12 @@
 // première note), dialogue (deux instruments qui se répondent) et poursuite (la
 // caméra suit une bille d'un rebond à l'autre).
 //
+// Main d'opérateur : le sujet est cadré sur un tiers de l'image, l'espace libre ouvert vers
+// le reste de l'orchestre ; la caméra avance quand la musique monte, recule quand elle
+// retombe, reste posée sur un passage calme ; le montage accélère quand ça joue dense. Chaque
+// coupe passe à une autre caméra (son propre bougé), dont l'opérateur rattrape parfois son
+// cadre ; un glissement dépasse à peine sa cible avant de se poser.
+//
 // La caméra ne traverse jamais un instrument : chacun déclare son encombrement
 // (arranger.js), la caméra le survole si son chemin y passe, et chaque plan choisit un
 // angle d'où le sujet n'est pas masqué par un autre instrument.
@@ -85,6 +91,26 @@ export const DIRECTOR_DEFAULTS = {
   // l'instrument qui joue derrière lui. Ces objets disent qu'on enregistre l'orchestre ;
   // sans ces plans, les cadrages serrés sur les instruments les laissaient hors champ.
   throughChance: 0.3, // probabilité, à la place d'un plan cadré, s'il y a du matériel à montrer
+
+  // Main d'opérateur : ce qui distingue un cadreur d'une caméra posée sur un rail.
+  // Composition : le sujet n'est pas au centre, il est sur un tiers de l'image ; l'espace
+  // libre s'ouvre vers le reste de l'orchestre (on voit d'où vient la musique).
+  thirds: 0.33, // décalage du sujet (part de la demi-largeur de l'image), réduit s'il remplit le cadre
+  // Mouvement motivé : la caméra avance quand la musique monte, recule quand elle retombe,
+  // reste posée sur un passage calme ; elle ne tourne plus autour du sujet à chaque plan.
+  swell: 1.3, // rapport de puissance (seconde moitié / première) au-delà duquel on avance
+  push: 0.15, // part de la distance gagnée (ou perdue) pendant un plan qui avance (ou recule)
+  // Rythme du montage : plans plus courts quand ça joue dense, plus longs quand c'est calme.
+  pace: 0.45, // exposant : durée × (densité locale / densité moyenne)^−pace
+  paceMin: 0.65,
+  paceMax: 1.45,
+  // Recadrage après une coupe : l'opérateur rattrape son cadre (léger écart qui s'amortit).
+  settleChance: 0.4,
+  settle: 0.05, // écart initial (part de la demi-largeur de l'image)
+  // Fin de glissement : le cadre dépasse à peine et se pose.
+  overshoot: 0.05,
+  // Poursuite : l'opérateur suit la bille avec un temps de retard (s).
+  followLag: 0.12,
 };
 
 /** Matériel de sonorisation que les plans « à travers » mettent au premier plan. */
@@ -345,7 +371,8 @@ export function planShots(ensemble, options = {}) {
   const o = { ...DIRECTOR_DEFAULTS, ...options };
   const R = ensemble.radius;
   const inst = ensemble.instruments;
-  const random = rng(Math.round(ensemble.end * 1000) + inst.length * 7919);
+  // `seed` : une autre prise du même morceau (mêmes règles, autres tirages).
+  const random = rng(Math.round(ensemble.end * 1000) + inst.length * 7919 + (o.seed ?? 0) * 104729);
   const t0 = Math.min(ensemble.start, 0);
   const t1 = Math.max(ensemble.end, t0 + 1);
   const beats = strongBeats(ensemble);
@@ -668,6 +695,79 @@ export function planShots(ensemble, options = {}) {
     return best;
   };
 
+  // Rythme du montage : densité d'attaques locale rapportée à celle du morceau.
+  const attacks = [...new Set(inst.flatMap((i) => i.onsets))].sort((a, b) => a - b);
+  const meanRate = attacks.length / Math.max(1, t1 - t0);
+  const pace = (a) => {
+    if (!meanRate) return 1;
+    const local = (lowerBound(attacks, a + 6) - lowerBound(attacks, a)) / 6;
+    return clamp((Math.max(local, meanRate * 0.1) / meanRate) ** -o.pace, o.paceMin, o.paceMax);
+  };
+  /** Puissance de tout l'orchestre sur [a, b) (à défaut, densité d'attaques). */
+  const energy = (a, b) => {
+    let e = 0;
+    for (let k = 0; k < inst.length; k++) e += power(k, a, b);
+    return e || (lowerBound(attacks, b) - lowerBound(attacks, a)) / Math.max(1e-3, b - a);
+  };
+  /**
+   * Mouvement de la caméra pendant un plan, motivé par la musique : la puissance monte
+   * entre la première et la seconde moitié → on avance ; elle retombe → on recule ; passage
+   * calme → caméra posée ; sinon une lente rotation, plus vive si ça joue dense. Un travelling
+   * ou une grue ont déjà leur mouvement : ils ne tournent pas en plus.
+   */
+  const motion = (shot) => {
+    const { start, end } = shot;
+    const mid = (start + end) / 2;
+    const [e0, e1] = [energy(start, mid), energy(mid, end)];
+    const side = random() < 0.5 ? -1 : 1;
+    shot.spin = 0;
+    if (shot.type === 'dolly' || shot.type === 'crane' || shot.type === 'follow' || shot.type === 'through' || shot.type === 'machine') return;
+    const busy = 1 / pace(start); // > 1 : plus dense que d'habitude
+    const r = random();
+    if (e0 > 0 && e1 > e0 * o.swell) shot.move = 'push';
+    else if (e1 > 0 && e0 > e1 * o.swell) shot.move = 'pull';
+    else if (busy < 0.8 ? r < 0.6 : r < 0.3) shot.move = 'still';
+    else if (r < 0.42 && shot.type !== 'wide') shot.move = random() < 0.65 ? 'push' : 'pull';
+    else {
+      shot.move = 'orbit';
+      shot.spin = side * o.orbitSpeed * clamp(busy, 0.6, 1.5);
+    }
+  };
+  /**
+   * Composition : sujet sur un tiers de l'image, l'espace libre du côté où l'on voit le reste
+   * de l'orchestre (les autres instruments dans le champ, ou juste à côté) : l'image dit d'où
+   * vient la musique. Personne d'un côté ni de l'autre : le côté opposé au plan précédent.
+   * Un sujet qui remplit le cadre est moins décalé, pour ne pas le couper. Le travelling garde
+   * son propre glissement du sujet dans l'image.
+   */
+  let lastFrame = 1;
+  const compose = (shot) => {
+    if (!['close', 'low', 'crane'].includes(shot.type) || shot.entry) return;
+    const { radius, center } = inst[shot.subject].focus;
+    const a = shot.angle;
+    const p = eye(center, a, shot.dist, shot.height);
+    // Caméra en (sin a, cos a) du sujet : elle regarde vers (−sin a, −cos a) ; sa droite est (cos a, −sin a).
+    const f = [-Math.sin(a), -Math.cos(a)];
+    const right = [Math.cos(a), -Math.sin(a)];
+    const hw = half(shot.fov ?? REFERENCE_FOV) * (16 / 9);
+    let lean = 0;
+    inst.forEach((ins, j) => {
+      if (j === shot.subject) return;
+      const d = [ins.focus.center[0] - p[0], ins.focus.center[2] - p[2]];
+      const z = d[0] * f[0] + d[1] * f[1];
+      if (z < 1) return;
+      const x = (d[0] * right[0] + d[1] * right[1]) / (z * hw);
+      if (Math.abs(x) < 1.8) lean += Math.sign(x) / (0.5 + Math.abs(x));
+    });
+    // Deuxième plan de suite sur le même sujet : il passe sur l'autre tiers (recadrage franc).
+    const before = shots.at(-1);
+    const side = before?.subject === shot.subject && before.frame ? -Math.sign(before.frame) : Math.abs(lean) < 0.3 ? -lastFrame : lean > 0 ? -1 : 1;
+    const mag = clamp(1.05 - radius / (hw * shot.dist), 0.1, o.thirds);
+    shot.frame = side * mag * (0.85 + random() * 0.15);
+    shot.fill = radius / shot.dist; // pour réduire le décalage sur une image moins large (voir shotPose)
+    lastFrame = side;
+  };
+
   const shots = [];
   let t = t0;
   let lastMachine = -Infinity;
@@ -683,7 +783,8 @@ export function planShots(ensemble, options = {}) {
   while (t < t1) {
     const cut = cutPending && shots.length > 0;
     cutPending = false;
-    let end = Math.min(t1, t + lerp(o.minShot, o.maxShot, random()));
+    const tempo = pace(t);
+    let end = Math.min(t1, t + lerp(o.minShot, o.maxShot, random()) * tempo);
     let shot = null;
     while (entry < entries.length && entries[entry].time < t - 0.6) entry++;
     const e = entries[entry];
@@ -780,7 +881,7 @@ export function planShots(ensemble, options = {}) {
         cutPending = true;
       } else if (best >= 0 && !cutPending && !imminent) {
         // Plan calé sur la phrase du sujet : il finit avec elle (si elle finit assez tard).
-        const pe = phraseEnd(best, t + o.minShot * 0.8, end + 1.5);
+        const pe = phraseEnd(best, t + o.minShot * 0.8 * Math.min(1, tempo), end + 1.5);
         if (pe !== null) end = Math.min(t1, pe + 0.35);
       }
 
@@ -845,7 +946,8 @@ export function planShots(ensemble, options = {}) {
     }
     shot.start = t;
     shot.end = end;
-    shot.spin = (random() < 0.5 ? -1 : 1) * o.orbitSpeed;
+    motion(shot);
+    compose(shot);
     shot.cut = cut || shot.type === 'machine';
     shots.push(shot);
     lastSubject = shot.subject;
@@ -857,40 +959,68 @@ export function planShots(ensemble, options = {}) {
     shots[i - 1].end = shots[i].end;
     shots.splice(i, 1);
   }
+  // Un bout de plan de moins de 2 s, coincé avant une entrée ou à la fin du morceau, fait un
+  // sursaut de montage : le plan précédent le garde.
+  for (let i = shots.length - 1; i > 0; i--) {
+    const [prev, cur] = [shots[i - 1], shots[i]];
+    if (cur.end - cur.start >= 2 || cur.entry || cur.type === 'machine' || prev.type === 'machine' || prev.type === 'follow') continue;
+    prev.end = cur.end;
+    shots.splice(i, 1);
+  }
   const plan = { shots, solos, options: o, balls: ballsModel, obstacles };
-  const attacks = [...new Set(inst.flatMap((i) => i.onsets))].sort((a, b) => a - b);
   // Passages d'un plan à l'autre : glissement vers un cadrage voisin, coupe franche sinon.
   for (let i = 1; i < shots.length; i++) {
     const [prev, cur] = [shots[i - 1], shots[i]];
-    const a = shotPose(plan, prev, cur.start);
-    const b = shotPose(plan, cur, cur.start);
-    const move = Math.hypot(...a.position.map((v, k) => v - b.position[k]));
-    const aim = (q) => {
-      const d = q.target.map((v, k) => v - q.position[k]);
-      const l = Math.hypot(...d) || 1;
-      return d.map((v) => v / l);
+    const gap = () => {
+      const a = shotPose(plan, prev, cur.start);
+      const b = shotPose(plan, cur, cur.start);
+      const move = Math.hypot(...a.position.map((v, k) => v - b.position[k]));
+      const aim = (q) => {
+        const d = q.target.map((v, k) => v - q.position[k]);
+        const l = Math.hypot(...d) || 1;
+        return d.map((v) => v / l);
+      };
+      const [da, db] = [aim(a), aim(b)];
+      const turn = Math.acos(clamp(da[0] * db[0] + da[1] * db[1] + da[2] * db[2], -1, 1));
+      // Durée d'un glissement tranquille. Le cadre arrive avant la caméra (voir reach) : le
+      // panoramique est plus vif que le déplacement, on lui laisse le temps de rester sous ~70°/s.
+      const glide = Math.max(o.blend * 0.7 + move / o.moveSpeed, turn * 1.9);
+      return { a, b, move, turn, glide };
     };
-    const [da, db] = [aim(a), aim(b)];
-    const turn = Math.acos(clamp(da[0] * db[0] + da[1] * db[1] + da[2] * db[2], -1, 1));
-    // Durée d'un glissement tranquille ; si le plan est trop court pour le loger, on coupe aussi.
-    const glide = o.blend * 0.7 + move / o.moveSpeed;
-    if (cur.cut && jumpCut(a, b)) {
-      // Coupe entre deux cadrages presque pareils : elle ferait sauter l'image. On glisse.
-      cur.cut = false;
-      cur.blend = Math.max(0.6, Math.min(glide, o.blendMax, (cur.end - cur.start) * 0.45));
-      continue;
-    }
+    let { a, b, move, turn, glide } = gap();
+    // Si le plan est trop court pour loger le glissement, on coupe aussi.
     if (cur.cut || move > o.moveMax || turn > o.aimMax || glide > Math.min(o.blendMax, (cur.end - cur.start) * 0.45)) cur.cut = true;
     else cur.blend = glide;
-    if (!cur.cut) continue;
-    // Une coupe tombe sur un temps fort s'il y en a un tout près, sinon sur une attaque.
-    for (const [times, span] of [[beats, o.cutSnap], [attacks, o.cutSnap]]) {
-      const j = lowerBound(times, cur.start);
-      const near = [times[j - 2], times[j - 1], times[j], times[j + 1]].filter((x) => x !== undefined && Math.abs(x - cur.start) <= span && x - prev.start >= o.minShot * 0.5 && cur.end - x >= o.minShot * 0.5);
-      if (!near.length) continue;
-      prev.end = cur.start = near.sort((x, y) => Math.abs(x - cur.start) - Math.abs(y - cur.start))[0];
-      break;
+    if (cur.cut) {
+      // Une coupe tombe sur un temps fort s'il y en a un tout près, sinon sur une attaque.
+      for (const [times, span] of [[beats, o.cutSnap], [attacks, o.cutSnap]]) {
+        const j = lowerBound(times, cur.start);
+        const near = [times[j - 2], times[j - 1], times[j], times[j + 1]].filter((x) => x !== undefined && Math.abs(x - cur.start) <= span && x - prev.start >= o.minShot * 0.5 && cur.end - x >= o.minShot * 0.5);
+        if (!near.length) continue;
+        prev.end = cur.start = near.sort((x, y) => Math.abs(x - cur.start) - Math.abs(y - cur.start))[0];
+        break;
+      }
+      // Coupe entre deux cadrages presque pareils (vérifiée à l'instant retenu) : elle ferait
+      // sauter l'image. On glisse.
+      ({ a, b, glide } = gap());
+      if (jumpCut(a, b)) {
+        cur.cut = false;
+        cur.blend = Math.max(0.6, Math.min(glide, o.blendMax, (cur.end - cur.start) * 0.45));
+      }
     }
+  }
+  // Caméras de la régie : une coupe passe à une autre caméra (autre opérateur, autre bougé),
+  // un glissement garde la même. Après certaines coupes, l'opérateur rattrape son cadre.
+  let camera = 0;
+  for (const s of shots) {
+    if (s.cut) {
+      camera++;
+      if (s.type !== 'wide' && s.type !== 'follow' && random() < o.settleChance) {
+        const a = random() * Math.PI * 2;
+        s.settle = [Math.cos(a) * o.settle, Math.sin(a) * o.settle * 0.6];
+      }
+    }
+    s.camera = camera;
   }
   planRacks(plan, inst, random);
   return plan;
@@ -956,7 +1086,8 @@ function jumpCut(a, b) {
   const la = Math.hypot(...va) || 1;
   const lb = Math.hypot(...vb) || 1;
   const cos = (va[0] * vb[0] + va[1] * vb[1] + va[2] * vb[2]) / la / lb;
-  if (cos < Math.cos(Math.PI / 6)) return false;
+  // 35° plutôt que 30° : marge pour le bougé et le recadrage qui rapprochent un peu les axes.
+  if (cos < Math.cos((35 * Math.PI) / 180)) return false;
   // Grosseur de plan : largeur du champ au niveau du sujet.
   const size = (p, d) => d * Math.tan(((p.fov ?? REFERENCE_FOV) * Math.PI) / 360);
   const ratio = size(b, lb) / size(a, la);
@@ -989,11 +1120,13 @@ function wobble(t, seed, speed) {
 }
 
 /** Applique le bougé : dérive lente de la position et du cadrage, et tremblements fins. */
-function handheld(pose, t, { pos, rot, jitter }) {
+function handheld(pose, t, { pos, rot, jitter }, camera = 0) {
   const p = pose.position;
   const q = pose.target;
   const dist = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) || 1;
-  const n = (seed) => (1 - jitter) * wobble(t, seed, 1) + jitter * wobble(t, seed + 10, 7.3);
+  // Chaque caméra de la régie a son propre bougé : il ne continue pas à travers une coupe.
+  const c = camera * 3.7;
+  const n = (seed) => (1 - jitter) * wobble(t, seed + c, 1) + jitter * wobble(t, seed + c + 10, 7.3);
   const position = [p[0] + pos * n(1), p[1] + pos * 0.7 * n(2), p[2] + pos * n(3)];
   // Le cadrage bouge un peu (petite rotation de la tête), surtout en panoramique.
   const target = [q[0] + dist * rot * n(4), q[1] + dist * rot * 0.6 * n(5), q[2] + dist * rot * n(6)];
@@ -1002,6 +1135,32 @@ function handheld(pose, t, { pos, rot, jitter }) {
 
 /** Interpolation 0 → 1 à vitesse et accélération nulles aux deux bouts. */
 const smoother = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (x * (6 * x - 15) + 10));
+
+/**
+ * Panoramique d'opérateur : le cadre va un peu trop loin (`over`, part du trajet) en fin de
+ * glissement, puis se pose ; vitesse nulle aux deux bouts. Même horaire que la caméra
+ * (un cadre en avance sur la caméra ferait balayer la visée pendant le déplacement).
+ */
+const reach = (x, over) => {
+  const b = clamp((x - 0.7) / 0.3, 0, 1);
+  return smoother(x) + over * Math.sin(Math.PI * b) ** 2;
+};
+
+/**
+ * Décale la visée dans le plan de l'image : `sx`, `sy` en parts de la demi-largeur (le sujet
+ * visé passe de −sx côté écran). Sert à la composition et au rattrapage de cadre.
+ */
+function offsetAim(pose, sx, sy, aspect = 16 / 9) {
+  const p = pose.position;
+  const q = pose.target;
+  const dx = q[0] - p[0];
+  const dz = q[2] - p[2];
+  const l = Math.hypot(dx, dz) || 1;
+  const d = Math.hypot(dx, q[1] - p[1], dz);
+  const hw = half(pose.fov ?? REFERENCE_FOV) * aspect * d;
+  const right = [-dz / l, dx / l];
+  return { ...pose, target: [q[0] - sx * hw * right[0], q[1] - sy * hw, q[2] - sx * hw * right[1]] };
+}
 
 const tmp = [0, 0, 0];
 /** Position lissée d'une bille (moyenne sur ±0,25 s, bornée à sa durée de vie). */
@@ -1018,12 +1177,12 @@ function smoothBall(ch, b, t, out) {
   return out;
 }
 
-function shotPose(plan, shot, t) {
+function shotPose(plan, shot, t, aspect = 16 / 9) {
   const u = clamp((t - shot.start) / Math.max(1e-3, shot.end - shot.start), 0, 1);
   if (shot.type === 'follow' && plan.balls) {
     const ch = plan.balls;
     const b = ch.balls[shot.ball];
-    const target = smoothBall(ch, b, clamp(t, b.launch, b.lastImpact + 0.5), [0, 0, 0]);
+    const target = smoothBall(ch, b, clamp(t - (plan.options.followLag ?? 0), b.launch, b.lastImpact + 0.5), [0, 0, 0]);
     // Caméra fixe, derrière la tourelle et un peu de côté, dans l'axe du tir : la bille part
     // devant elle et s'éloigne vers sa lame. Elle la suit d'un panoramique lent, au lieu de
     // pivoter d'un coup comme si la bille lui passait sous le nez.
@@ -1048,8 +1207,12 @@ function shotPose(plan, shot, t) {
   const D = shot.end - shot.start;
   const a = shot.angle + shot.spin * D * (0.5 * u + 0.5 * smoothstep(u));
   let height = shot.height;
-  let px = cx + Math.sin(a) * shot.dist;
-  let pz = cz + Math.cos(a) * shot.dist;
+  // Avancer ou reculer pendant le plan : la caméra se rapproche quand la musique monte.
+  const ease = 0.5 * u + 0.5 * smoothstep(u);
+  const k = plan.options.push ?? 0;
+  const dist = shot.dist * (shot.move === 'push' ? 1 - k * ease : shot.move === 'pull' ? 1 - k * (1 - ease) : 1);
+  let px = cx + Math.sin(a) * dist;
+  let pz = cz + Math.cos(a) * dist;
   let target = shot.center;
   if (shot.type === 'dolly') {
     // Travelling : la caméra glisse sur un rail perpendiculaire à l'axe de visée.
@@ -1062,28 +1225,51 @@ function shotPose(plan, shot, t) {
   }
   // Insert sur une machine : faible profondeur de champ, la machine se détache du décor.
   const aperture = shot.type === 'wide' ? 0.25 : shot.type === 'duo' ? 0.35 : shot.type === 'low' || shot.type === 'machine' ? 0.9 : 0.7;
-  return { position: [px, cy + height, pz], target, aperture, fov: shot.fov ?? REFERENCE_FOV };
+  const pose = { position: [px, cy + height, pz], target, aperture, fov: shot.fov ?? REFERENCE_FOV };
+  if (!shot.frame) return pose;
+  // Le décalage est une part de la largeur de l'image : sur une image moins large (fenêtre
+  // carrée, téléphone), il diminue, jusqu'à recentrer un sujet qui remplirait le cadre.
+  const room = Math.max(0, 1.05 - (shot.fill ?? 0) / (half(pose.fov) * aspect));
+  return offsetAim(pose, Math.sign(shot.frame) * Math.min(Math.abs(shot.frame), room), 0, aspect);
 }
 
 /**
- * Pose de la caméra à l'instant t : position, point visé, distance de mise au point
+ * Pose de la caméra à l'instant t, pour une image de rapport largeur/hauteur `aspect` : position, point visé, distance de mise au point
  * (`focus`) et ouverture relative du diaphragme (`aperture`, 0 = tout net).
  */
-export function cameraAt(plan, t) {
+export function cameraAt(plan, t, aspect = 16 / 9) {
   const { shots, options } = plan;
   if (!shots.length) return { position: [0, 8, 14], target: [0, 1, 0], focus: 15, aperture: 0, fov: REFERENCE_FOV };
   let i = shots.findIndex((s) => t < s.end);
   if (i < 0) i = shots.length - 1;
-  let pose = shotPose(plan, shots[i], t);
+  let pose = shotPose(plan, shots[i], t, aspect);
   const blend = shots[i].blend ?? options.blend;
   if (i > 0 && !shots[i].cut && t < shots[i].start + blend) {
     // Glissement depuis le plan précédent (qui continue son mouvement pendant le fondu) :
     // départ et arrivée très doux, comme un opérateur qui recadre.
-    const prev = shotPose(plan, shots[i - 1], t);
-    const s = smoother((t - shots[i].start) / blend);
-    const mix = (a, b) => a.map((v, k) => lerp(v, b[k], s));
-    // L'objectif glisse avec le reste : un zoom lent accompagne le changement de plan.
-    pose = { position: mix(prev.position, pose.position), target: mix(prev.target, pose.target), aperture: lerp(prev.aperture, pose.aperture, s), fov: lerp(prev.fov, pose.fov, s) };
+    const prev = shotPose(plan, shots[i - 1], t, aspect);
+    const x = (t - shots[i].start) / blend;
+    const s = smoother(x);
+    const mix = (a, b, w) => a.map((v, k) => lerp(v, b[k], w));
+    // L'objectif glisse avec le reste : un zoom lent accompagne le changement de plan. Le
+    // cadre, lui, arrive un peu en avance et dépasse à peine avant de se poser.
+    // La visée tourne comme une tête de caméra (direction interpolée sur la sphère) : mélanger
+    // les points visés ferait balayer la visée quand la caméra se déplace beaucoup.
+    const position = mix(prev.position, pose.position, s);
+    const look = (q) => {
+      const d = q.target.map((v, k) => v - q.position[k]);
+      const l = Math.hypot(...d) || 1;
+      return [d.map((v) => v / l), l];
+    };
+    const [[da, la], [db, lb]] = [look(prev), look(pose)];
+    const w = reach(x, options.overshoot ?? 0);
+    const theta = Math.acos(clamp(da[0] * db[0] + da[1] * db[1] + da[2] * db[2], -1, 1));
+    const [ka, kb] = theta < 1e-4 ? [1 - w, w] : [Math.sin((1 - w) * theta) / Math.sin(theta), Math.sin(w * theta) / Math.sin(theta)];
+    const dir = da.map((v, k) => ka * v + kb * db[k]);
+    const dl = Math.hypot(...dir) || 1;
+    const range = lerp(la, lb, s);
+    const target = position.map((v, k) => v + (dir[k] / dl) * range);
+    pose = { position, target, aperture: lerp(prev.aperture, pose.aperture, s), fov: lerp(prev.fov, pose.fov, s) };
   }
   // Caméra portée : steadicam (dérive lente) ou épaule (plus nerveuse), selon le plan.
   {
@@ -1094,7 +1280,14 @@ export function cameraAt(plan, t) {
       const s = smoother((t - shots[i].start) / blend);
       amp = { pos: lerp(prev.pos, cur.pos, s), rot: lerp(prev.rot, cur.rot, s), jitter: lerp(prev.jitter, cur.jitter, s) };
     }
-    pose = handheld(pose, t, amp);
+    pose = handheld(pose, t, amp, shots[i].camera ?? 0);
+  }
+  // Après une coupe, l'opérateur rattrape son cadre : petit écart qui s'amortit en ~1 s.
+  const settle = shots[i].settle;
+  if (settle && t >= shots[i].start) {
+    const tau = t - shots[i].start;
+    const w = Math.exp(-tau / 0.3) * Math.cos(tau * 5.5);
+    if (Math.abs(w) > 1e-3) pose = offsetAim(pose, settle[0] * w, settle[1] * w, aspect);
   }
   // Jamais à travers un instrument : la caméra le survole (rampe douce à l'approche).
   if (plan.obstacles) {

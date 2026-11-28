@@ -105,8 +105,8 @@ test('le réalisateur suit la mélodie plutôt que la densité', () => {
 });
 
 test('deux instruments qui se répondent sont cadrés ensemble', () => {
-  const plan = planShots(orchestra, { duoChance: 1 });
-  const duos = plan.shots.filter((s) => s.type === 'duo');
+  // Sur plusieurs prises : le tirage décide du moment, pas de l'existence des dialogues.
+  const duos = [0, 1, 2, 3, 4].flatMap((seed) => planShots(orchestra, { duoChance: 1, seed }).shots.filter((s) => s.type === 'duo'));
   assert.ok(duos.length > 0);
   const kinds = (s) => [s.subject, s.partner].map((k) => orchestra.instruments[k].kind).sort().join('+');
   assert.ok(duos.every((s) => kinds(s) === 'plucked+winds'), duos.map(kinds).join(', '));

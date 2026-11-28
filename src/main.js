@@ -726,7 +726,7 @@ function frame(now = performance.now()) {
   if (ensemble) {
     const t = player.currentTime() + displayLead(now);
     stage.update(t);
-    if (camMode === 'director' && shotPlan) stage.setCamera(cameraAt(shotPlan, t));
+    if (camMode === 'director' && shotPlan) stage.setCamera(cameraAt(shotPlan, t, stage.camera.aspect));
     const shown = Math.floor(Math.max(0, t));
     if (shown !== frameState.second) {
       frameState.second = shown;
