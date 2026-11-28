@@ -26,6 +26,43 @@ export class SoundFontEngine {
     // attaques arriveraient après silence() et ne recevraient jamais de relâché
     // (note bloquée) : on les ignore.
     this.gate = -Infinity;
+    // Avance (s) de l'horloge du processeur sur celle du contexte (négative : il retarde).
+    // Le processeur compte son temps à partir d'un instant lu à sa création, qui peut
+    // être en retard de 0,1 s ou plus selon la session : sans correction, chaque note
+    // sortirait d'autant après l'instant prévu, donc après l'image.
+    this.clockOffset = 0;
+    this.clockSamples = [];
+  }
+
+  /**
+   * Relevé de l'horloge du processeur : chaque message qu'il envoie porte son heure.
+   * Le trajet du message ne fait que diminuer l'écart observé ; le plus grand écart
+   * des 2 dernières secondes est donc le plus juste.
+   */
+  observeClock(messages, received) {
+    for (const m of Array.isArray(messages) ? messages : [messages]) {
+      if (typeof m?.currentTime !== 'number') continue;
+      this.clockSamples.push({ at: received, offset: m.currentTime - received });
+    }
+    const recent = this.clockSamples.filter((c) => c.at > received - 2);
+    this.clockSamples = recent.length ? recent : this.clockSamples.slice(-1);
+    if (this.clockSamples.length) this.clockOffset = Math.max(...this.clockSamples.map((c) => c.offset));
+  }
+
+  /**
+   * Premier relevé d'horloge, avant toute note (contexte audio en marche) : un contrôleur
+   * sans effet (CC 102, non défini) fait répondre le processeur.
+   */
+  async calibrate() {
+    const s = this.synth;
+    if (!s || this.clockSamples.length || Tone.getContext().rawContext.state !== 'running') return;
+    s.controllerChange(DRUM_CHANNEL, 102, 0);
+    for (let i = 0; i < 25 && !this.clockSamples.length; i++) await new Promise((r) => setTimeout(r, 4));
+  }
+
+  /** Instant du contexte audio → instant de l'horloge du processeur. */
+  synthTime(time) {
+    return time + this.clockOffset;
   }
 
   /** Charge le processeur et la banque (une seule fois). Rejette en cas d'échec. */
@@ -34,14 +71,26 @@ export class SoundFontEngine {
       const ctx = Tone.getContext().rawContext;
       await ctx.audioWorklet.addModule(processorUrl);
       const synth = new WorkletSynthesizer(ctx);
+      const port = synth.worklet.port;
+      const handle = port.onmessage;
+      port.onmessage = (e) => {
+        this.observeClock(e.data, ctx.currentTime);
+        handle.call(port, e);
+      };
+      // Branché tout de suite, avant le chargement de la banque : le processeur tient sa
+      // propre horloge (instant de sa création + échantillons rendus), qui n'avance que
+      // s'il est tiré par le graphe. Branché après le chargement, il retardait de toute la
+      // durée de celui-ci (0,1 à plusieurs secondes selon le cache) : chaque note sortait
+      // d'autant après l'image, avec un écart différent à chaque session.
+      const tap = ctx.createGain();
+      synth.connect(tap);
+      Tone.connect(tap, this.output);
       const res = await fetch(BANK_URL);
       if (!res.ok) throw new Error(`banque SoundFont : HTTP ${res.status}`);
       await synth.soundBankManager.addSoundBank(await res.arrayBuffer(), 'main');
       await synth.isReady;
-      const tap = ctx.createGain();
-      synth.connect(tap);
-      Tone.connect(tap, this.output);
       this.synth = synth;
+      await this.calibrate();
       return synth;
     })();
     return this.loading;
@@ -67,7 +116,7 @@ export class SoundFontEngine {
     const s = this.synth;
     if (!s) return;
     if (time !== undefined && time < this.gate) return;
-    const opt = time === undefined ? undefined : { time };
+    const opt = time === undefined ? undefined : { time: this.synthTime(time) };
     if (time !== undefined) this.queuedUntil = Math.max(this.queuedUntil ?? 0, time);
     if (this.pending.length > 64) this.pending = this.pending.filter((p) => p.time > s.currentTime - 0.5);
     for (const m of msgs) {
@@ -104,12 +153,12 @@ export class SoundFontEngine {
     const later = Math.max(s.currentTime, this.queuedUntil ?? 0) + 0.002;
     for (let ch = 0; ch < s.midiChannels.length; ch++) {
       s.controllerChange(ch, 64, 0);
-      s.controllerChange(ch, 64, 0, { time: later });
+      s.controllerChange(ch, 64, 0, { time: this.synthTime(later) });
     }
     s.stopAll(force);
     // Les attaques récentes reçoivent un relâché : celles encore en file, mais aussi celles
     // dont l'heure vient de passer (le processeur peut ne les jouer qu'après stopAll).
-    for (const p of this.pending) s.noteOff(p.channel, p.note, { time: later });
+    for (const p of this.pending) s.noteOff(p.channel, p.note, { time: this.synthTime(later) });
     this.pending = [];
   }
 }

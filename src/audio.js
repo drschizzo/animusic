@@ -247,6 +247,7 @@ export class Player {
 
   async play() {
     await Tone.start();
+    await this.soundfont.calibrate();
     this.seekTarget = null;
     // Les notes tenues reprennent à l'instant exact où le transport repart, pas avant.
     const at = Tone.now() + 0.05;
