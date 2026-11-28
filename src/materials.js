@@ -320,7 +320,258 @@ function stencilTexture() {
   });
 }
 
-export const tex = { stencil: stencilTexture, barrel: barrelTexture, wood: woodTexture, brushed: brushedTexture, blotch: blotchTexture, drumhead: drumheadTexture, detail: detailTexture };
+/**
+ * Tôle perforée (grilles d'enceintes, têtes de micro) : trous ronds en quinconce, 8 de large
+ * et 10 rangées par carreau. Gris (multiplie la couleur du matériau), trous presque noirs.
+ */
+function grilleTexture() {
+  const n = makeNoise(151);
+  return pixelTexture('grille', 256, (u, v) => {
+    const cols = 8;
+    const rows = 10;
+    const ry = v * rows;
+    let d = Infinity;
+    for (const r of [Math.floor(ry) - 1, Math.floor(ry), Math.floor(ry) + 1]) {
+      const off = ((r % 2) + 2) % 2 ? 0.5 : 0;
+      const cx = (Math.round(u * cols - off) + off) / cols;
+      d = Math.min(d, Math.hypot((u - cx) * cols, ((ry - r - 0.5) * cols) / rows / 0.8));
+    }
+    // Bord du trou adouci sur un pixel ; tôle à peine marbrée.
+    const hole = Math.min(1, Math.max(0, (0.36 - d) * 18 + 0.5));
+    return gray((0.78 + 0.08 * (n(u * 16, v * 16, 16, 16) - 0.5)) * (1 - hole) + 0.03 * hole);
+  });
+}
+
+/**
+ * Toile d'ampli, tissage en natté : fils noirs et, un sur trois, fils argentés (le « sel et
+ * poivre » des baffles de guitare). 64 fils par carreau. Couleur sRGB.
+ */
+function clothTexture() {
+  const n = makeNoise(163);
+  return pixelTexture(
+    'cloth',
+    256,
+    (u, v) => {
+      const T = 64;
+      const i = Math.floor(u * T);
+      const j = Math.floor(v * T);
+      const fu = u * T - i;
+      const fv = v * T - j;
+      // Natté 2/2 : par paires de fils, chaîne dessus puis trame dessus.
+      const warpOver = (Math.floor(i / 2) + Math.floor(j / 2)) % 2 === 0;
+      const thread = warpOver ? i : j + 7;
+      const across = warpOver ? fu : fv;
+      // Un fil sur quatre environ, tiré au hasard fil par fil (une règle fixe, ou un bruit
+      // lissé, groupe les fils clairs en bandes : un écossais).
+      const r = Math.sin(thread * 78.233 + (warpOver ? 0 : 311.7)) * 43758.5453;
+      const silver = r - Math.floor(r) > 0.74;
+      const shade = 0.55 + 0.45 * Math.sin(Math.PI * across) ** 0.6;
+      const fuzz = 0.85 + 0.3 * (n(u * 128, v * 128, 64, 64) - 0.5);
+      const base = silver ? [112, 109, 103] : [28, 26, 25];
+      return base.map((c) => c * shade * fuzz);
+    },
+    { srgb: true },
+  );
+}
+
+/**
+ * Console de mixage : la sérigraphie de 16 tranches et de la section maître, à poser sur la
+ * pente de la console (backstage). Les boutons sont des pièces en relief posées pile sur les
+ * graduations : leurs places sont dans CONSOLE, partagé avec electronics.js. Couleur sRGB.
+ * u : de la tranche 1 à la section maître ; v : de l'arrière (pont des vumètres) à l'accoudoir.
+ */
+export const CONSOLE = {
+  strips: 16,
+  pitch: 0.068, // largeur d'une tranche (m)
+  masterW: 0.155, // largeur de la section maître (m)
+  length: 0.49, // longueur de la pente (m), de l'arrière à l'accoudoir
+  // Positions le long de la pente (0 : arrière, 1 : avant), au centre de la tranche.
+  gain: 0.065,
+  hpf: 0.13,
+  eq: [0.2, 0.27, 0.34, 0.41],
+  aux: [0.49, 0.56],
+  pan: 0.635,
+  buttons: 0.695, // sourdine (à gauche) et écoute (à droite)
+  fader: [0.75, 0.945],
+  scribble: [0.958, 0.99],
+  // Section maître : écran, deux boutons, six touches, deux faders.
+  screen: [0.06, 0.29],
+  masterKnobs: 0.38,
+  masterKeys: [0.48, 0.55],
+  names: ['KICK', 'CAISSE', 'CHARLEST.', 'TOM 1', 'TOM 2', 'OVER L', 'OVER R', 'BASSE', 'BILLES', 'MARIMBA', 'ORGUE', 'CARILLON', 'HARPE', 'CORDES', 'CLAVIER', 'AMB.'],
+};
+function consoleTexture() {
+  if (textures.has('console')) return textures.get('console');
+  const C = CONSOLE;
+  const W = 2048;
+  const H = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const total = C.strips * C.pitch + C.masterW;
+  const sx = W / total; // pixels par mètre, en largeur
+  const sy = H / C.length; // et le long de la pente
+  const k = sy / sx; // un cercle sur la console est une ellipse dans la texture
+  const X = (m) => m * sx;
+  const Y = (s) => s * H;
+  const text = (str, x, y, size, { align = 'center', color = '#d9d6cc', font = 'bold', family = 'Helvetica, Arial, sans-serif', rot = 0 } = {}) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.scale(1, k);
+    ctx.fillStyle = color;
+    ctx.font = `${font} ${size}px ${family}`;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(str, 0, 0);
+    ctx.restore();
+  };
+  // Graduations d'un bouton rotatif : 11 traits sur 300°, le premier et le dernier plus longs.
+  const scale = (cx, s, r = 0.0135, { center = false } = {}) => {
+    ctx.strokeStyle = '#d9d6cc';
+    ctx.lineWidth = 2;
+    for (let i = 0; i <= 10; i++) {
+      const a = Math.PI / 2 + Math.PI / 6 + (i / 10) * (Math.PI * 5) / 3;
+      const r0 = r * sx;
+      const r1 = (r + (i === 0 || i === 10 || (center && i === 5) ? 0.0045 : 0.0028)) * sx;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r0, Y(s) + Math.sin(a) * r0 * k);
+      ctx.lineTo(cx + Math.cos(a) * r1, Y(s) + Math.sin(a) * r1 * k);
+      ctx.stroke();
+    }
+  };
+  const fader = (cx) => {
+    const [a, b] = C.fader;
+    ctx.fillStyle = '#060607';
+    ctx.fillRect(cx - 3, Y(a), 6, Y(b) - Y(a));
+    // Échelle en dB : traits des deux côtés, celui du 0 plus long.
+    for (let i = 0; i <= 10; i++) {
+      const y = Y(a + 0.008 + ((b - a - 0.016) * i) / 10);
+      const long = i === 2;
+      ctx.fillStyle = '#d9d6cc';
+      ctx.fillRect(cx - (long ? 20 : 14), y - 1, long ? 12 : 7, 2);
+      ctx.fillRect(cx + (long ? 8 : 7), y - 1, long ? 12 : 7, 2);
+    }
+    text('0', cx - 27, Y(a + 0.008 + (b - a - 0.016) * 0.2), 11, { align: 'right' });
+    text('∞', cx - 24, Y(b - 0.012), 12, { align: 'right' });
+  };
+  // Fond : aluminium anodisé gris-bleu, tranches séparées par un joint sombre.
+  ctx.fillStyle = '#3b3e44';
+  ctx.fillRect(0, 0, W, H);
+  for (let c = 0; c < C.strips; c++) {
+    const x0 = X(c * C.pitch);
+    const cx = X((c + 0.5) * C.pitch);
+    ctx.fillStyle = '#26282c';
+    ctx.fillRect(x0, 0, 2, H);
+    // Section d'égalisation sur fond plus clair, bandes de couleur sous chaque bouton.
+    ctx.fillStyle = '#4b4f57';
+    ctx.fillRect(x0 + 6, Y(C.eq[0] - 0.04), X(C.pitch) - 12, Y(C.eq[3] - C.eq[0] + 0.08));
+    text(String(c + 1), cx, Y(0.012), 15);
+    scale(cx, C.gain);
+    text('GAIN', cx, Y(C.gain + 0.034), 10);
+    text('HPF', cx - 22, Y(C.hpf), 10, { align: 'right' });
+    ['HF', 'HM', 'LM', 'LF'].forEach((lab, i) => {
+      scale(cx, C.eq[i], 0.0125, { center: true });
+      text(lab, cx - 30, Y(C.eq[i] - 0.02), 9, { align: 'left' });
+    });
+    C.aux.forEach((s, i) => {
+      scale(cx, s, 0.0125);
+      text(`AUX ${i + 1}`, cx - 30, Y(s - 0.022), 9, { align: 'left' });
+    });
+    scale(cx, C.pan, 0.0125, { center: true });
+    text('L', cx - 27, Y(C.pan + 0.02), 9);
+    text('R', cx + 27, Y(C.pan + 0.02), 9);
+    text('MUTE', cx - 15, Y(C.buttons + 0.022), 8);
+    text('PFL', cx + 15, Y(C.buttons + 0.022), 8);
+    fader(cx);
+    // Ruban de scotch blanc, nom du canal au feutre, un peu de travers.
+    const [t0, t1] = C.scribble;
+    const tilt = ((c * 37) % 7) / 7 - 0.5;
+    ctx.save();
+    ctx.translate(cx, Y((t0 + t1) / 2));
+    ctx.rotate(tilt * 0.012);
+    ctx.fillStyle = '#e7e3d6';
+    ctx.fillRect(-X(C.pitch) / 2 + 1, -Y(t1 - t0) / 2, X(C.pitch) - 2, Y(t1 - t0));
+    ctx.restore();
+    text(C.names[c], cx, Y((t0 + t1) / 2), C.names[c].length > 7 ? 14 : 17, { color: '#1d2440', font: '', family: '"Marker Felt", "Comic Sans MS", "Chalkboard", cursive', rot: tilt * 0.06 });
+  }
+  // Section maître : fond plus sombre, écran (dessiné à part), boutons, touches, deux faders.
+  const m0 = X(C.strips * C.pitch);
+  const mw = X(C.masterW);
+  ctx.fillStyle = '#2f3237';
+  ctx.fillRect(m0 + 2, 0, mw, H);
+  ctx.fillStyle = '#121315';
+  ctx.fillRect(m0 + 14, Y(C.screen[0]) - 6, mw - 28, Y(C.screen[1] - C.screen[0]) + 12);
+  text('MAIN', m0 + mw / 2, Y(0.012), 15);
+  ['PHONES', 'TALK'].forEach((lab, i) => {
+    const cx = m0 + mw * (0.28 + 0.44 * i);
+    scale(cx, C.masterKnobs, 0.0135);
+    text(lab, cx, Y(C.masterKnobs + 0.034), 10);
+  });
+  ['MIX', 'GRP', 'SCN', 'FX', 'MTX', 'USR'].forEach((lab, i) => {
+    const cx = m0 + mw * (0.2 + 0.3 * (i % 3));
+    text(lab, cx, Y(C.masterKeys[Math.floor(i / 3)] + 0.021), 8);
+  });
+  for (const f of [0.3, 0.7]) fader(m0 + mw * f);
+  text('L', m0 + mw * 0.3, Y(C.scribble[0] + 0.015), 14);
+  text('R', m0 + mw * 0.7, Y(C.scribble[0] + 0.015), 14);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textures.set('console', tex);
+  return tex;
+}
+
+/** Écran de la console (émissif) : vumètres de groupes, courbe d'égaliseur, lignes de texte. */
+function screenTexture() {
+  if (textures.has('screen')) return textures.get('screen');
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#04070c';
+  ctx.fillRect(0, 0, 256, 192);
+  ctx.fillStyle = '#16314e';
+  ctx.fillRect(0, 0, 256, 22);
+  ctx.fillStyle = '#c8dcf0';
+  ctx.font = 'bold 13px Helvetica, Arial, sans-serif';
+  ctx.fillText('SCÈNE 07 · BILLES', 8, 16);
+  // Courbe d'égaliseur sur grille.
+  ctx.strokeStyle = '#1c2a38';
+  ctx.lineWidth = 1;
+  for (let x = 8; x < 250; x += 24) ctx.strokeRect(x, 32, 0, 70);
+  for (let y = 32; y <= 102; y += 17) ctx.strokeRect(8, y, 240, 0);
+  ctx.strokeStyle = '#5fd0ff';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let x = 8; x <= 248; x += 2) {
+    const t = (x - 8) / 240;
+    const y = 67 - 18 * Math.exp(-(((t - 0.2) / 0.08) ** 2)) + 10 * Math.exp(-(((t - 0.62) / 0.12) ** 2)) - 6 * t;
+    if (x === 8) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  // Vumètres de huit groupes.
+  for (let i = 0; i < 8; i++) {
+    const h = 30 + ((i * 53) % 37);
+    const x = 10 + i * 30;
+    ctx.fillStyle = '#123018';
+    ctx.fillRect(x, 112, 20, 70);
+    ctx.fillStyle = '#3ee26a';
+    ctx.fillRect(x, 182 - h, 20, Math.min(h, 52));
+    if (h > 52) {
+      ctx.fillStyle = '#f2c230';
+      ctx.fillRect(x, 182 - h, 20, h - 52);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  textures.set('screen', tex);
+  return tex;
+}
+
+export const tex = { console: consoleTexture, screen: screenTexture, grille: grilleTexture, cloth: clothTexture, stencil: stencilTexture, barrel: barrelTexture, wood: woodTexture, brushed: brushedTexture, blotch: blotchTexture, drumhead: drumheadTexture, detail: detailTexture };
 
 // Sous WebGPURenderer (gpu.js), les matériaux retouchés sont des matériaux à nœuds.
 const P = (o) => (nodes ? nodes.physical(o) : new THREE.MeshPhysicalMaterial(o));
@@ -529,6 +780,16 @@ export const mat = {
   },
   /** Peinture au pochoir posée sur une pièce (plan découpé par l'alpha de stencilTexture). */
   decal: (color = 0xe8e4d8) => S({ color, map: stencilTexture(), alphaTest: 0.5, roughness: 0.7, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2 }),
+  /** Plastique moulé (boutons, capuchons, coques) : satiné, grain à peine sensible. */
+  plastic: (color = 0x141518, roughness = 0.42) => detail(S({ color, roughness, metalness: 0 }), { scale: 7, bump: 0.015, rough: 0.08 }),
+  /** Tôle perforée peinte (grilles d'enceintes, têtes de micro) : un carreau d'UV = 8 trous de large. */
+  grille: (color = 0x4b4f56, metalness = 0.55) => detail(S({ color, map: grilleTexture(), roughness: 0.48, metalness }), { scale: 4, bump: 0.02, rough: 0.1, tarnish: 0.2, tint: [0.9, 0.88, 0.86] }),
+  /** Toile de baffle d'ampli (tissée) : un carreau d'UV = 64 fils. */
+  cloth: () => S({ color: 0xffffff, map: clothTexture(), roughness: 0.95, metalness: 0 }),
+  /** Panneau sérigraphié de la console (voir CONSOLE) : aluminium anodisé, à peine verni. */
+  consolePanel: () => detail(P({ color: 0xffffff, map: consoleTexture(), roughness: 0.5, metalness: 0.25, clearcoat: 0.15, clearcoatRoughness: 0.5 }), { scale: 5, bump: 0.008, rough: 0.08 }),
+  /** Écran rétroéclairé de la console, sous sa vitre. */
+  screen: (intensity = 1.4) => P({ color: 0x020203, roughness: 0.15, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05, emissive: 0xffffff, emissiveMap: screenTexture(), emissiveIntensity: intensity }),
   rubber: () => detail(S({ color: 0x0b0c10, roughness: 0.85, metalness: 0 }), { scale: 5, bump: 0.3, rough: 0.1, tarnish: 0.4, tint: [1.7, 1.65, 1.55] }),
   wood: (color = 0xb5562a) => P({ color, map: woodTexture(), roughness: 0.42, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.25 }),
   paleWood: () => S({ color: 0xf0d6a4, map: woodTexture(), roughness: 0.55 }),

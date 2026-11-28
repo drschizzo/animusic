@@ -17,7 +17,8 @@ import * as THREE from 'three';
 // Les matériaux dessinent leurs textures dans des canvas : un faux canvas suffit ici.
 globalThis.document ??= {
   createElement: () => ({
-    getContext: () => ({ createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} }),
+    // Dessin au pinceau (sérigraphie de la console, écrans) : toute autre méthode ne fait rien.
+    getContext: () => new Proxy({ createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) }, { get: (t, k) => t[k] ?? (() => {}), set: () => true }),
   }),
 };
 

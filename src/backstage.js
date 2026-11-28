@@ -1,6 +1,6 @@
 // Coulisses sur le plateau : ce qui traîne entre les estrades — flight cases de tournée,
-// caisses de billes de rechange sur palette, étagère de pièces détachées (cornets, tubes de
-// verre), établi d'entretien. Rien n'y joue : ces objets disent que la machine est
+// caisses de billes de rechange, matériel de sonorisation (electronics.js), étagère de
+// pièces détachées (cornets, tubes de verre), établi d'entretien. Rien n'y joue : ces objets disent que la machine est
 // transportée, réglée et réparée par des gens. L'arrangeur leur trouve une place libre
 // (voir placeProps dans arranger.js) ; le réseau de tapis et la caméra les contournent.
 //
@@ -11,6 +11,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mat } from './materials.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { rod as fullRod, V } from './parts.js';
+import { electronicMaterials, mixingConsole, rackCase, micStand, wedge, guitarAmp, stageBox } from './electronics.js';
 
 // Pièces allégées : une seule subdivision d'arrondi, des tiges à 6 pans au plus. Ces objets se
 // voient à quelques mètres, au milieu de centaines d'autres : leur poids en sommets compte.
@@ -55,6 +56,7 @@ function materials() {
     rag: Object.assign(mat.rubber(), { roughness: 1 }), // chiffon
     paint: mat.decal(), // marquages au pochoir, blancs (flight cases)
     ink: mat.decal(0x1d1b19), // et noirs (caisses de bois)
+    ...electronicMaterials(), // sonorisation (electronics.js)
   };
 }
 
@@ -245,28 +247,31 @@ const PROP_KINDS = {
       add.at(0.75, 0, 0.05, -0.2, () => flightCase(add, m, 0.6, 1.1, 0.6, { wheels: true }));
     },
   },
-  crates: {
+  // Régie : console de mixage, rack de périphériques branché derrière, tabouret de l'ingénieur.
+  desk: {
     build: (add, balls, m, k) => {
-      // Palette chargée de quatre caisses de billes, deux par deux, et deux dessus.
-      add.at(-0.25, 0, 0, 0.05, () => {
-        pallet(add, m, 1.2, 1.0);
-        for (const [x, z, y, s] of [[-0.3, -0.24, 0, 0], [0.3, -0.24, 0, 1], [-0.3, 0.24, 0, 2], [0.3, 0.24, 0, 3], [-0.28, 0, 0.34, 4], [0.32, 0.02, 0.34, 5]])
-          add.at(x, 0.14 + y, z, (hash(k * 7 + s, 10) - 0.5) * 0.12, () => ballCrate(add, balls, m, 0.56, 0.32, 0.44, k * 10 + s));
-      });
-      add.at(0.72, 0, 0.1, 0, () => cableCoil(add, m, false));
+      // Le rack est roulé à côté de la console, jamais tout à fait d'équerre ; le faisceau de la
+      // console se branche à sa plaque arrière, où qu'il soit.
+      const q = (salt) => hash(k * 13 + 5, salt) - 0.5;
+      const consoleM = new THREE.Matrix4().makeTranslation(0.25, 0, -0.12);
+      const rackM = new THREE.Matrix4().makeRotationY(q(70) * 0.3).setPosition(-0.82 + q(71) * 0.05, 0, -0.1 + q(72) * 0.1);
+      const toConsole = consoleM.clone().invert().multiply(rackM);
+      const plug = (i) => ({ at: V(0.08 + i * 0.04, 0.215 + (i % 2) * 0.045, -0.254).applyMatrix4(toConsole), dir: V(0, 0, -1).transformDirection(toConsole) });
+      add.frame(consoleM, () => mixingConsole(add, m, k, plug));
+      add.frame(rackM, () => rackCase(add, m, k));
+      add.at(0.3 + q(73) * 0.3, 0, 0.44 + q(74) * 0.08, q(75) * 3, () => stool(add, m));
     },
   },
+  // Sonorisation sur les estrades. Les micros et les retours sont tournés vers l'instrument (+z).
+  mic: { build: (add, balls, m, k) => micStand(add, m, k, k % 3 === 1 ? 'condenser' : 'dynamic') },
+  wedge: { build: (add, balls, m, k) => wedge(add, m, k) },
+  amp: { build: (add, balls, m, k) => guitarAmp(add, m, k) },
+  stagebox: { build: (add, balls, m, k) => stageBox(add, m, k) },
   chest: { build: (add, balls, m) => toolChest(add, m) },
   drum: { build: (add, balls, m, k) => drum(add, balls, m, k % 3 !== 0, k) },
   crate: { build: (add, balls, m, k) => ballCrate(add, balls, m, 0.6, 0.32, 0.45, k * 10 + 7) },
   case: { build: (add, balls, m) => flightCase(add, m, 0.88, 0.55, 0.6) },
   coil: { build: (add, balls, m) => cableCoil(add, m, false) },
-  barrels: {
-    build: (add, balls, m, k) => {
-      add.at(-0.38, 0, 0, 0, () => drum(add, balls, m, true, k));
-      add.at(0.38, 0, 0.02, 0.4, () => drum(add, balls, m, k % 2 === 0, k + 50));
-    },
-  },
   stack: {
     build: (add, balls, m, k) => {
       add.at(-0.3, 0, 0, 0, () => {
@@ -353,12 +358,6 @@ function drum(add, balls, m, open, seed) {
     }
 }
 
-/** Palette de bois : planches du dessus sur trois traverses. */
-function pallet(add, m, w, d) {
-  for (const z of [-d / 2 + 0.05, 0, d / 2 - 0.05]) add(roundedBox(w, 0.09, 0.1, 0.006, m.pine), 0, 0.045, z);
-  for (let i = 0; i < 7; i++) add(roundedBox(0.1, 0.022, d, 0.004, m.pine), -w / 2 + 0.05 + (i * (w - 0.1)) / 6, 0.101, 0);
-}
-
 /**
  * Monte les objets du plateau : [{ kind, center: [x, z], yaw }]. Toutes les pièces sont
  * fusionnées par matériau ; les billes forment un seul maillage instancié.
@@ -383,16 +382,18 @@ export function buildProps(props) {
     parts.set(mesh.material, list);
   };
   add.place = new THREE.Matrix4();
-  // Construit `build` décalé de (dx, dy, dz) et tourné de `yaw` dans le repère courant.
-  add.at = (dx, dy, dz, yaw, build) => {
+  // Construit `build` dans le repère courant multiplié par `matrix`.
+  add.frame = (matrix, build) => {
     const save = add.place.clone();
-    add.place.multiply(new THREE.Matrix4().makeRotationY(yaw).setPosition(dx, dy, dz));
+    add.place.multiply(matrix);
     const before = balls.length;
     build();
     for (let i = before; i < balls.length; i++) ballsAt.push([add.place.clone(), balls[i]]);
     balls.length = before;
     add.place.copy(save);
   };
+  // Construit `build` décalé de (dx, dy, dz) et tourné de `yaw` dans le repère courant.
+  add.at = (dx, dy, dz, yaw, build) => add.frame(new THREE.Matrix4().makeRotationY(yaw).setPosition(dx, dy, dz), build);
   props.forEach((p, k) => {
     add.place.makeRotationY(p.yaw).setPosition(p.center[0], p.y ?? 0, p.center[1]);
     add.at(0, 0, 0, 0, () => PROP_KINDS[p.kind].build(add, balls, m, k));
@@ -402,6 +403,7 @@ export function buildProps(props) {
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.name = 'coulisses';
     if (material === m.glass) mesh.renderOrder = 2;
+    if (material.emissiveIntensity > 0 || material.emissiveMap) mesh.castShadow = false; // diodes, écrans
     group.add(mesh);
     for (const g of geos) g.dispose();
   }

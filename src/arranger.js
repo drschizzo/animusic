@@ -543,7 +543,8 @@ function overlaps(a, b, gap) {
 }
 
 // Profondeur des bandes de l'estrade qui portent les coulisses, devant et derrière l'instrument.
-const DECK_APRON = 0.9;
+// Nettement plus que la profondeur des objets (0,5 à 0,7 m) : sinon ils s'alignent tous au milieu.
+const DECK_APRON = 1.2;
 
 /**
  * Coulisses d'une estrade, sans régularité : de trois à six objets (tirage fixe d'après le
@@ -569,8 +570,13 @@ function deckProps(index, halfW, front, apron, { backside = true } = {}) {
     if (2 * ez > apron - 0.12 || ex > halfW) continue;
     const face = !backside || r(3) < 0.68 ? 1 : -1; // devant, plus souvent
     const x = (r(4) * 2 - 1) * (halfW - ex);
-    const z = face * (front + 0.08 + ez + r(5) * (apron - 0.12 - 2 * ez));
-    const cand = { kind, center: [x, z], yaw, halfW: k.halfW, halfD: k.halfD };
+    // Recul tiré vers l'un ou l'autre bord de la bande plutôt qu'au milieu : au milieu, les
+    // objets de la bande s'alignaient tous à la même distance de l'instrument.
+    const u = r(5);
+    const pull = u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u);
+    const z = face * (front + 0.05 + ez + pull * (apron - 0.09 - 2 * ez));
+    // Micros et retours regardent l'instrument : devant lui, on les retourne (encombrement inchangé).
+    const cand = { kind, center: [x, z], yaw: yaw + (k.aim && face > 0 ? Math.PI : 0), halfW: k.halfW, halfD: k.halfD };
     if (placed.some((p) => overlaps(cand, p, 0.12))) continue;
     placed.push(cand);
   }
