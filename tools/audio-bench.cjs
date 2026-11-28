@@ -56,12 +56,12 @@ const fmt = (s) => `F1 ${(s.f1 * 100).toFixed(0)}% (précision ${(s.p * 100).toF
 
 (async () => {
   await tf.setBackend('cpu');
-  const { runModel, rawToNotes } = await import('../src/transcribe.js');
-  const { detectDrums } = await import('../src/drumDetect.js');
-  const { arrangeTranscription } = await import('../src/audioArrange.js');
-  const { assignRoles } = await import('../src/arranger.js');
-  const { pieceForNote } = await import('../src/drums.js');
-  const { parseMidi } = await import('../src/midi.js');
+  const { runModel, rawToNotes } = await import('../src/transcription/transcribe.js');
+  const { detectDrums } = await import('../src/transcription/drumDetect.js');
+  const { arrangeTranscription } = await import('../src/transcription/audioArrange.js');
+  const { assignRoles } = await import('../src/core/arranger.js');
+  const { pieceForNote } = await import('../src/models/drums.js');
+  const { parseMidi } = await import('../src/core/midi.js');
   const model = loadModel();
 
   for (const file of process.argv.slice(2)) {

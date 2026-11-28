@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fft, detectDrums } from '../src/drumDetect.js';
+import { fft, detectDrums } from '../src/transcription/drumDetect.js';
 
 const SR = 22050;
 

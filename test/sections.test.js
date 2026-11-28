@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildEnsemble } from '../src/arranger.js';
-import { analyzeSong, deployAt, sectionAt, mergeSpans } from '../src/sections.js';
+import { buildEnsemble } from '../src/core/arranger.js';
+import { analyzeSong, deployAt, sectionAt, mergeSpans } from '../src/core/sections.js';
 
 // 0–20 s : billes seules ; 20–40 s : billes + batterie ; 40–60 s : billes seules.
 const balls = Array.from({ length: 120 }, (_, i) => ({ midi: 60 + (i % 7), time: i * 0.5, duration: 0.2, velocity: 0.7, track: 0 }));

@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planStrike, buildStation, stationBall, shotClearance, assignShots, bounce, fillet, polyline, fallTime, GRAVITY } from '../src/ballistics.js';
-import { buildDrumKit, PIECES } from '../src/drums.js';
-import { buildEnsemble } from '../src/arranger.js';
+import { planStrike, buildStation, stationBall, shotClearance, assignShots, bounce, fillet, polyline, fallTime, GRAVITY } from '../src/models/ballistics.js';
+import { buildDrumKit, PIECES } from '../src/models/drums.js';
+import { buildEnsemble } from '../src/core/arranger.js';
 
 const close = (a, b, eps = 1e-6) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < eps, `${a} ≉ ${b}`));
 
@@ -130,9 +130,9 @@ test('style « billes » : l\'estrade de la batterie couvre ses tuyaux', () => {
 });
 
 // --- Rangées de stations : carillon et cordes
-import { buildBallRow } from '../src/ballRow.js';
-import { buildBells } from '../src/bells.js';
-import { buildBassStrings } from '../src/strings.js';
+import { buildBallRow } from '../src/models/ballRow.js';
+import { buildBells } from '../src/models/bells.js';
+import { buildBassStrings } from '../src/models/strings.js';
 
 const melody = Array.from({ length: 24 }, (_, i) => ({ midi: 60 + (i % 9), time: 1 + i * 0.25, duration: 0.3, velocity: 0.8, track: 0 }));
 

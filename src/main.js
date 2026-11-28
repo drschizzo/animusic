@@ -4,20 +4,20 @@
 
 import * as THREE from 'three';
 import './style.css';
-import { ensembleSteps, assignRoles, groupParts } from './arranger.js';
-import { INSTRUMENTS, ROLES } from './instruments.js';
-import { planShots, cameraAt } from './director.js';
-import { parseMidi, demoSong } from './midi.js';
-import { isAudioFile, importAudio } from './audioImport.js';
-import { Player } from './audio.js';
-import { Stage } from './scene.js';
-import { sustainedEnd, sliced, breathe } from './util.js';
-import { Loader } from './loader.js';
-import { $, toast, fillRange, toggleFullscreen, Shell } from './shell.js';
-import { load, save, persistCheckbox } from './settings.js';
-import { Playlist, isMidi } from './playlist.js';
-import { VideoRecorder, exportScene, safeName } from './capture.js';
-import { Quality } from './quality.js';
+import { ensembleSteps, assignRoles, groupParts } from './core/arranger.js';
+import { INSTRUMENTS, ROLES } from './core/instruments.js';
+import { planShots, cameraAt } from './core/director.js';
+import { parseMidi, demoSong } from './core/midi.js';
+import { isAudioFile, importAudio } from './transcription/audioImport.js';
+import { Player } from './audio/audio.js';
+import { Stage } from './stage/scene.js';
+import { sustainedEnd, sliced, breathe } from './core/util.js';
+import { Loader } from './ui/loader.js';
+import { $, toast, fillRange, toggleFullscreen, Shell } from './ui/shell.js';
+import { load, save, persistCheckbox } from './ui/settings.js';
+import { Playlist, isMidi } from './ui/playlist.js';
+import { VideoRecorder, exportScene, safeName } from './ui/capture.js';
+import { Quality } from './ui/quality.js';
 
 // Import d'enregistrements (mp3, wav…) : désactivé pour l'instant (trop lent, résultat
 // pas encore satisfaisant). Le code reste en place : passer à true pour le réactiver.
@@ -540,4 +540,4 @@ window.animusic = {
     return shotPlan.shots.map(({ type, machine, start, end }) => ({ type, machine, start, end }));
   },
 };
-if (import.meta.env?.DEV) import('./devtools.js').then(({ installDevtools }) => installDevtools(window.animusic));
+if (import.meta.env?.DEV) import('./ui/devtools.js').then(({ installDevtools }) => installDevtools(window.animusic));

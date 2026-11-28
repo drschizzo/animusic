@@ -38,34 +38,34 @@ l'exporter image par image ou le rejouer à l'identique.
 
 Les grandes étapes :
 
-1. **Lecture** du fichier MIDI : pistes, notes, programme General MIDI (`src/midi.js`).
+1. **Lecture** du fichier MIDI : pistes, notes, programme General MIDI (`src/core/midi.js`).
 2. **Répartition** : chaque piste devient un instrument selon son programme et ses notes (graves,
-   tenues, accords…), puis les instruments sont placés sur des estrades en gradins (`src/arranger.js`).
+   tenues, accords…), puis les instruments sont placés sur des estrades en gradins (`src/core/arranger.js`).
 3. **Chorégraphie** : les mouvements de chaque instrument et de chaque bille, calculés en fonction du
-   temps, sans Three.js (`src/choreography.js`, `src/ballistics.js`, `src/ballRow.js`, `src/trunks.js`…).
-4. **Mise en scène** : sections du morceau et éclairage (`src/sections.js`), plans de caméra
-   (`src/director.js`).
-5. **Rendu** avec Three.js (WebGPURenderer : WebGPU, ou WebGL 2 en secours, avec les mêmes matériaux et effets en nœuds TSL), et **son** avec un lecteur SoundFont
-   (SpessaSynth, banque *MuseScore General*) piloté par l'horloge de Tone.js.
+   temps, sans Three.js (`src/models/`).
+4. **Mise en scène** : sections du morceau et éclairage (`src/core/sections.js`), plans de caméra
+   (`src/core/director.js`).
+5. **Rendu** avec Three.js (WebGPURenderer : WebGPU, ou WebGL 2 en secours, avec les mêmes matériaux
+   et effets en nœuds TSL), et **son** avec un lecteur SoundFont (SpessaSynth, banque *MuseScore General*) piloté par l'horloge de Tone.js.
 
 ## Organisation du code
 
-| Fichiers | Rôle |
+| Dossier | Rôle |
 |---|---|
-| `src/main.js` | Interface, chargement d'un morceau, boucle de rendu |
-| `src/midi.js`, `src/arranger.js`, `src/props.js` | Lecture MIDI ; choix et placement des instruments et des objets du plateau |
-| `src/choreography.js`, `drums.js`, `strings.js`, `pipes.js`, `bells.js`, `laser.js`, `bowed.js`, `winds.js`, `keys.js` | Mouvements de chaque instrument (modules purs) |
-| `src/ballistics.js`, `ballRow.js`, `circuits.js`, `trunks.js`, `passes.js` | Billes : tirs et rebonds, rangées de buses, machines d'élévation, réseau de tapis, passes entre instruments (modules purs) |
-| `src/sections.js`, `src/director.js` | Structure du morceau, plans de caméra (modules purs) |
-| `src/*View.js`, `scene.js`, `environment.js`, `backstage.js`, `electronics.js`, `machineKit.js` | Construction Three.js des instruments, du décor et des machines |
-| `src/gpu.js`, `nodes.js`, `postfxNodes.js`, `materials.js`, `vendor/` | Moteur de rendu (WebGPU ou WebGL 2), matériaux et effets en nœuds TSL |
-| `src/audio.js`, `soundfont.js`, `synthEvents.js`, `gmAttack.js` | Horloge, lecteur SoundFont, synthèse de secours |
-| `src/exporter.js` | Export glTF |
-| `src/audioImport.js`, `transcribe.js`, `drumDetect.js`, `audioArrange.js` | Import audio (désactivé) |
+| `src/main.js` | Chargement d'un morceau, file de construction, lecture, boucle de rendu |
+| `src/core/` | Lecture MIDI, registre des instruments (`instruments.js`), arrangement et placement, structure du morceau, plans de caméra (pur) |
+| `src/models/` | Mouvements de chaque instrument et des billes : tirs, rangées de buses, machines, réseau de tapis, passes (pur) |
+| `src/views/` | Construction Three.js de chaque instrument (`instrumentViews.js` : la vue de chaque genre) et des machines |
+| `src/stage/` | Scène (`scene.js`), décor, fusion des pièces (`freeze.js`), export glTF |
+| `src/render/` | Moteur de rendu (WebGPU ou WebGL 2), matériaux et effets en nœuds TSL, `vendor/` |
+| `src/audio/` | Horloge, lecteur SoundFont, synthèse de secours |
+| `src/ui/` | Habillage, réglages mémorisés, playlist, vidéo et glTF, qualité, outils de mesure (développement) |
+| `src/transcription/` | Import audio (désactivé) |
 | `fonctionnement.html`, `src/fonctionnement.*` | Page explicative |
 
-Les modules « purs » ne dépendent pas de Three.js : ils sont testés sous Node et réutilisés par l'export
-et par les outils.
+Les modules purs (`core/`, `models/`) ne dépendent ni de Three.js ni d'une couche d'affichage
+(vérifié par `test/architecture.test.js`) : ils sont testés sous Node et réutilisés par l'export et par
+les outils.
 
 ## Développement
 

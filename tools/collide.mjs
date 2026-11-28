@@ -22,12 +22,12 @@ globalThis.document ??= {
   }),
 };
 
-const { parseMidi, demoSong } = await import('../src/midi.js');
-const { assignRoles, buildEnsemble, groupParts } = await import('../src/arranger.js');
-const { ballPosition, ballScale, activeBallRange } = await import('../src/choreography.js');
-const { stationBall } = await import('../src/ballistics.js');
-const { lowerBound, upperBound } = await import('../src/util.js');
-const { mountInstruments } = await import('../src/scene.js');
+const { parseMidi, demoSong } = await import('../src/core/midi.js');
+const { assignRoles, buildEnsemble, groupParts } = await import('../src/core/arranger.js');
+const { ballPosition, ballScale, activeBallRange } = await import('../src/models/choreography.js');
+const { stationBall } = await import('../src/models/ballistics.js');
+const { lowerBound, upperBound } = await import('../src/core/util.js');
+const { mountInstruments } = await import('../src/stage/scene.js');
 
 const CELL = 0.5;
 const tmpP = [0, 0, 0];

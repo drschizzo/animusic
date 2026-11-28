@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lineBalls, gateOpening, trunkDistance, engineLoad, stockAt, stackBalls, airPressure } from '../src/trunks.js';
-import { frameOf } from '../src/passes.js';
-import { stationBall } from '../src/ballistics.js';
-import { buildEnsemble } from '../src/arranger.js';
-import { analyzeSong, deployAt } from '../src/sections.js';
+import { lineBalls, gateOpening, trunkDistance, engineLoad, stockAt, stackBalls, airPressure } from '../src/models/trunks.js';
+import { frameOf } from '../src/models/passes.js';
+import { stationBall } from '../src/models/ballistics.js';
+import { buildEnsemble } from '../src/core/arranger.js';
+import { analyzeSong, deployAt } from '../src/core/sections.js';
 
 const marimba = Array.from({ length: 100 }, (_, i) => ({ midi: 60 + (i % 5), time: 1 + i * 0.4, duration: 0.2, velocity: 0.8, track: 0 }));
 const line = (midi0, track, step = 0.8, dur = 0.6) => Array.from({ length: 50 }, (_, i) => ({ midi: midi0 + (i % 6), time: 1 + i * step, duration: dur, velocity: 0.8, track }));

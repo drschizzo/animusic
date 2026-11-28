@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCupRow, buildKeyRow } from '../src/ballRow.js';
-import { stationBall, cupLift } from '../src/ballistics.js';
-import { buildKeyboard, keyDepth } from '../src/keys.js';
-import { buildPipes, pipeState } from '../src/pipes.js';
-import { buildWinds } from '../src/winds.js';
-import { buildLaserHarp } from '../src/laser.js';
-import { buildEnsemble } from '../src/arranger.js';
+import { buildCupRow, buildKeyRow } from '../src/models/ballRow.js';
+import { stationBall, cupLift } from '../src/models/ballistics.js';
+import { buildKeyboard, keyDepth } from '../src/models/keys.js';
+import { buildPipes, pipeState } from '../src/models/pipes.js';
+import { buildWinds } from '../src/models/winds.js';
+import { buildLaserHarp } from '../src/models/laser.js';
+import { buildEnsemble } from '../src/core/arranger.js';
 
 const close = (a, b, eps = 1e-6) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < eps, `${a} ≉ ${b}`));
 const held = (midi0, track, n = 40) => Array.from({ length: n }, (_, i) => ({ midi: midi0 + (i % 6), time: 1 + i * 0.8, duration: 0.6, velocity: 0.8, track }));

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assignRoles, hiddenTracks, trackLevel, groupParts } from '../src/arranger.js';
+import { assignRoles, hiddenTracks, trackLevel, groupParts } from '../src/core/arranger.js';
 
 // Mélodie en notes brèves (comme le thème d'Axel F).
 const melody = (shift = 0, dur = 0.08) =>

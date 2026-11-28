@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBassStrings, carrierPose, stringVibration } from '../src/strings.js';
-import { buildPipes, pipeState } from '../src/pipes.js';
-import { classifyTrack, assignRoles, buildEnsemble, groupParts } from '../src/arranger.js';
-import { buildWinds, windState } from '../src/winds.js';
-import { buildBells, hammerAngle, bellState } from '../src/bells.js';
-import { buildLaserHarp, laserState, crystalState } from '../src/laser.js';
-import { buildKeyboard, keyDepth, keyHammerAngle, tineVibration } from '../src/keys.js';
+import { buildBassStrings, carrierPose, stringVibration } from '../src/models/strings.js';
+import { buildPipes, pipeState } from '../src/models/pipes.js';
+import { classifyTrack, assignRoles, buildEnsemble, groupParts } from '../src/core/arranger.js';
+import { buildWinds, windState } from '../src/models/winds.js';
+import { buildBells, hammerAngle, bellState } from '../src/models/bells.js';
+import { buildLaserHarp, laserState, crystalState } from '../src/models/laser.js';
+import { buildKeyboard, keyDepth, keyHammerAngle, tineVibration } from '../src/models/keys.js';
 
 const bassNotes = [];
 [40, 43, 45, 40, 47, 43, 40, 40].forEach((midi, i) =>

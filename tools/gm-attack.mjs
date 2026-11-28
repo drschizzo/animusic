@@ -1,4 +1,4 @@
-// Génère src/gmAttack.js : temps (s) que met chaque programme General MIDI de la banque
+// Génère src/core/gmAttack.js : temps (s) que met chaque programme General MIDI de la banque
 // à atteindre son plein volume (délai + attaque de l’enveloppe), mesuré au do central
 // (la couche la plus rapide : un piano a aussi une couche de résonance lente).
 // L'arrangeur s'en sert pour savoir si une note courte a le temps de se faire entendre.
@@ -21,7 +21,7 @@ for (let p = 0; p < 128; p++) {
   attack.push(Math.round(t * 1000) / 1000);
 }
 fs.writeFileSync(
-  'src/gmAttack.js',
+  'src/core/gmAttack.js',
   `// Généré par tools/gm-attack.mjs depuis public/soundfonts/MuseScore_General.sf3 : ne pas modifier.\n` +
     `// Temps (s) d'attaque de chaque programme General MIDI (délai + attaque, do central).\n` +
     `export const GM_ATTACK = ${JSON.stringify(attack)};\n`,

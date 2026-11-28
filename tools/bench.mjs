@@ -7,11 +7,11 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { parseMidi } from '../src/midi.js';
-import { assignRoles, buildEnsemble, groupParts } from '../src/arranger.js';
-import { planShots, cameraAt } from '../src/director.js';
-import { INSTRUMENTS } from '../src/instruments.js';
-import { analyzeSong, deployAt, sectionAt } from '../src/sections.js';
+import { parseMidi } from '../src/core/midi.js';
+import { assignRoles, buildEnsemble, groupParts } from '../src/core/arranger.js';
+import { planShots, cameraAt } from '../src/core/director.js';
+import { INSTRUMENTS } from '../src/core/instruments.js';
+import { analyzeSong, deployAt, sectionAt } from '../src/core/sections.js';
 
 const finite = (...vals) => vals.flat(Infinity).every((v) => typeof v !== 'number' || Number.isFinite(v));
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSynthEvents, controllerStateAt, bendValue, DRUM_CHANNEL } from '../src/synthEvents.js';
+import { buildSynthEvents, controllerStateAt, bendValue, DRUM_CHANNEL } from '../src/audio/synthEvents.js';
 
 const tracks = [
   { program: 0, ccs: [{ time: 0, number: 7, value: 100 }, { time: 1, number: 64, value: 127 }], bends: [] },
@@ -52,7 +52,7 @@ test('état des contrôleurs à un instant donné', () => {
 });
 
 test('notesSoundingAt : relance les touches encore enfoncées, pas les notes finies ou presque', async () => {
-  const { notesSoundingAt } = await import('../src/synthEvents.js');
+  const { notesSoundingAt } = await import('../src/audio/synthEvents.js');
   const notes = [
     { track: 0, midi: 60, time: 0, held: 4, velocity: 0.5 }, // tenue jusqu'à 4 s
     { track: 0, midi: 62, time: 0, held: 1 }, // finie avant 2 s

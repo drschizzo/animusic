@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { arrangeTranscription } from '../src/audioArrange.js';
+import { arrangeTranscription } from '../src/transcription/audioArrange.js';
 
 const n = (midi, time, duration = 0.3, velocity = 0.8) => ({ midi, time, duration, velocity });
 

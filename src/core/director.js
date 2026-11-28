@@ -1,0 +1,1309 @@
+// Réalisateur caméra : module pur. Comme la partition est connue d'avance, la
+// liste des plans est calculée une fois pour tout le morceau, en fonction de
+// l'activité de chaque instrument. La caméra glisse ensuite d'un plan à l'autre,
+// ou coupe franchement sur un temps fort.
+//
+// Le sujet d'un plan est la voix qu'on écoute : la mélodie (ligne la plus aiguë et la
+// plus chantante), un instrument qui entre ou qui répond, un break de batterie. Quand
+// deux instruments se répondent, un plan les cadre ensemble (dialogue). Les plans durent
+// le temps d'une phrase : on coupe à la fin de la phrase plutôt qu'au milieu du geste.
+//
+// Types de plans : large, rapproché, contre-plongée, travelling latéral, grue
+// (montée ou descente), entrée (l'instrument qui sort du sol est cadré avant sa
+// première note), dialogue (deux instruments qui se répondent) et poursuite (la
+// caméra suit une bille d'un rebond à l'autre).
+//
+// Main d'opérateur : le sujet est cadré sur un tiers de l'image, l'espace libre ouvert vers
+// le reste de l'orchestre ; la caméra avance quand la musique monte, recule quand elle
+// retombe, reste posée sur un passage calme ; le montage accélère quand ça joue dense. Chaque
+// coupe passe à une autre caméra (son propre bougé), dont l'opérateur rattrape parfois son
+// cadre ; un glissement dépasse à peine sa cible avant de se poser.
+//
+// La caméra ne traverse jamais un instrument : chacun déclare son encombrement
+// (arranger.js), la caméra le survole si son chemin y passe, et chaque plan choisit un
+// angle d'où le sujet n'est pas masqué par un autre instrument.
+
+import { countOnsets, smoothstep, lerp, clamp, lowerBound } from './util.js';
+import { ballPosition } from '../models/choreography.js';
+import { SECTION_DEFAULTS, introGrace } from './sections.js';
+import { PROP_SIZES } from './props.js';
+
+export const DIRECTOR_DEFAULTS = {
+  minShot: 4.5,
+  maxShot: 8,
+  blend: 1.4, // durée du fondu de mouvement entre deux plans
+  orbitSpeed: 0.06, // rad/s : lente rotation pendant un plan
+  snap: 0.45, // une fin de plan se cale sur le temps fort le plus proche à ± snap s
+  cutChance: 0.55, // probabilité d'une coupe franche quand le plan finit sur un temps fort
+  rackChance: 0.5, // probabilité d'une bascule de point dans un plan rapproché assez long
+  rackMin: 3.5, // (s) durée minimale d'un plan pour y loger une bascule de point
+  rackTime: 0.9, // (s) durée de la bascule de point
+  followChance: 0.4, // probabilité de suivre une bille quand les billes sont à l'honneur
+  duoChance: 0.7, // probabilité d'un plan de dialogue quand deux instruments se répondent
+  duoSpan: 9, // distance maximale (m) entre deux instruments cadrés ensemble
+  phraseGap: 0.8, // silence (s) qui sépare deux phrases
+  clearance: 0.6, // marge (m) au-dessus d'un instrument survolé
+
+  // Partage de l'écran : chaque instrument a droit à un temps d'écran en rapport avec ce qu'il joue.
+  fairness: 0.22, // poids du temps d'écran dû (par seconde due) dans le choix du sujet
+  maxRepeat: 2, // plans consécutifs au plus sur un même sujet, s'il y a quelqu'un d'autre à montrer
+  wideEvery: 6, // un plan d'ensemble tous les n plans cadrés
+  reframe: 0.8, // deux plans de suite sur un même sujet : changement d'axe minimal (rad, ≈ 45°)
+  // Ce qu'on entend le plus fort à l'instant passe devant : le score d'un instrument est
+  // multiplié par (son niveau / celui de la piste la plus forte)^loudness, en amplitude
+  // (−6 dB → ×0,25 avec loudness = 2).
+  loudness: 2,
+  // Lassitude : le temps d'écran récent d'un instrument (s, oublié à la constante fatigueTau)
+  // divise son score par e tous les `fatigue` secondes. Il ne monopolise pas l'écran, même fort.
+  fatigue: 10,
+  fatigueTau: 25,
+  // Solos (voir findSolos).
+  soloWindow: 4,
+  soloLead: 1.4, // le soliste a au moins 1,4 fois la puissance (+1,5 dB) de chaque autre ligne mélodique
+  soloOver: 0.25, // … et pas moins du quart (−6 dB) d'un accompagnement en accords
+  soloBridge: 4, // trou (s) comblé à l'intérieur d'un solo
+  soloMin: 6, // durée minimale (s)
+  soloJoin: 8, // pour la caméra, deux solos du même instrument à moins de 8 s n'en font qu'un
+  soloMaxShare: 0.3,
+  soloBoost: 3, // le soliste passe devant…
+  soloRepeat: 3, // … jusqu'à 3 plans de suite, puis un contrechamp, puis on revient à lui
+  forgotten: 2, // bonus maximal d'un instrument qui joue sans avoir été montré depuis longtemps
+
+  // Passage d'un plan à l'autre : la caméra ne glisse que vers un cadrage voisin ; sinon on coupe,
+  // comme une régie qui passe d'une caméra à une autre (une caméra ne traverse pas la scène en volant).
+  moveMax: 7, // distance (m) au-delà de laquelle on coupe
+  aimMax: 0.7, // écart de visée (rad) au-delà duquel on coupe
+  moveSpeed: 4, // vitesse (m/s) d'un glissement : sa durée s'allonge avec la distance
+  blendMax: 2.6,
+  cutSnap: 0.7, // une coupe se cale sur le temps fort le plus proche à ± cutSnap s
+
+  // Inserts sur les machines du réseau (style « billes ») : de courts plans, rares ; les
+  // instruments restent les vedettes, ce sont eux qui font suivre la musique.
+  machineChance: 0.35, // probabilité d'un insert quand il est permis
+  machineEvery: 6, // plans d'instruments au moins entre deux inserts
+  machineGap: 30, // secondes au moins entre deux inserts
+  machineMin: 2.4, // durée d'un insert (s)
+  machineMax: 3.6,
+  machineOnly: null, // essais : ne montrer que ces machines (['gate'], ['paint'], ['engine'])
+
+  // Plans à travers le matériel de sonorisation posé sur l'estrade du sujet (micro, retour,
+  // ampli, boîtier de scène) : l'objet net au premier plan, puis bascule de point sur
+  // l'instrument qui joue derrière lui. Ces objets disent qu'on enregistre l'orchestre ;
+  // sans ces plans, les cadrages serrés sur les instruments les laissaient hors champ.
+  throughChance: 0.3, // probabilité, à la place d'un plan cadré, s'il y a du matériel à montrer
+
+  // Main d'opérateur : ce qui distingue un cadreur d'une caméra posée sur un rail.
+  // Composition : le sujet n'est pas au centre, il est sur un tiers de l'image ; l'espace
+  // libre s'ouvre vers le reste de l'orchestre (on voit d'où vient la musique).
+  thirds: 0.33, // décalage du sujet (part de la demi-largeur de l'image), réduit s'il remplit le cadre
+  // Mouvement motivé : la caméra avance quand la musique monte, recule quand elle retombe,
+  // reste posée sur un passage calme ; elle ne tourne plus autour du sujet à chaque plan.
+  swell: 1.3, // rapport de puissance (seconde moitié / première) au-delà duquel on avance
+  push: 0.15, // part de la distance gagnée (ou perdue) pendant un plan qui avance (ou recule)
+  // Rythme du montage : plans plus courts quand ça joue dense, plus longs quand c'est calme.
+  pace: 0.45, // exposant : durée × (densité locale / densité moyenne)^−pace
+  paceMin: 0.65,
+  paceMax: 1.45,
+  // Recadrage après une coupe : l'opérateur rattrape son cadre (léger écart qui s'amortit).
+  settleChance: 0.4,
+  settle: 0.05, // écart initial (part de la demi-largeur de l'image)
+  // Fin de glissement : le cadre dépasse à peine et se pose.
+  overshoot: 0.05,
+  // Poursuite : l'opérateur suit la bille avec un temps de retard (s).
+  followLag: 0.12,
+};
+
+/** Matériel de sonorisation que les plans « à travers » mettent au premier plan. */
+const GEAR = new Set(['mic', 'wedge', 'amp', 'stagebox']);
+
+/**
+ * Objectif de chaque type de plan (champ vertical, degrés). Les distances des plans sont
+ * réglées pour 40° ; un plan à l'objectif plus long recule d'autant (même cadrage du
+ * sujet, arrière-plan écrasé et plus flou), un plan au grand-angle s'approche.
+ */
+export const LENS = { wide: 40, close: 30, low: 48, dolly: 35, crane: 40, duo: 34, follow: 40, machine: 32, through: 30 };
+const REFERENCE_FOV = 40;
+const half = (fov) => Math.tan((fov * Math.PI) / 360);
+/** Facteur de recul pour garder le cadrage de référence avec l'objectif d'un type de plan. */
+const pullBack = (type) => half(REFERENCE_FOV) / half(LENS[type]);
+
+/** Familles mélodiques : celles qui peuvent porter la mélodie. */
+const MELODIC = new Set(['balls', 'keys', 'plucked', 'bowed', 'winds', 'laser', 'bells']);
+
+/**
+ * Obstacles pour la caméra : boîtes orientées (encombrement des instruments) et, pour
+ * les billes, la tourelle, l'arc de lames et les tubes de retour.
+ */
+export function obstaclesOf(ensemble) {
+  const out = [];
+  // Coulisses posées sur le plateau : des boîtes, comme les estrades.
+  for (const f of ensemble.props ?? []) out.push({ type: 'box', cx: f.center[0], cz: f.center[1], c: Math.cos(f.yaw), s: Math.sin(f.yaw), hw: f.halfW, hd: f.halfD, top: f.top });
+  for (const ins of ensemble.instruments) {
+    const f = ins.footprint;
+    if (f) out.push({ type: 'box', cx: f.center[0], cz: f.center[1], c: Math.cos(f.yaw), s: Math.sin(f.yaw), hw: f.halfW, hd: f.halfD, top: f.top });
+    if (ins.kind === 'balls') {
+      const ch = ins.model;
+      const o = ch.options;
+      out.push({ type: 'disc', cx: 0, cz: 0, r: o.launcherRadius + o.loaderGap + o.loaderRadius + 0.1, top: o.launcherY + o.barrelLength + 0.3 });
+      if (ch.bars.length) out.push({ type: 'ring', r0: ch.radius - o.barLengthMax / 2 - 0.15, r1: ch.radius + o.troughGap + 0.9, a: ch.arc / 2 + 0.35, top: o.troughY + 0.45 });
+      for (const path of ch.returns ?? []) {
+        const f2 = path.funnel;
+        out.push({ type: 'seg', ax: f2.x, az: f2.z, bx: path.loader.x, bz: path.loader.z, r: 0.45, top: 0.5 });
+        out.push({ type: 'disc', cx: f2.x, cz: f2.z, r: 0.85, top: f2.top + 0.1 });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Distance horizontale (m) d'un point à l'emprise d'un obstacle (0 dedans).
+ */
+function outside(o, x, z) {
+  if (o.type === 'box') {
+    const dx = x - o.cx;
+    const dz = z - o.cz;
+    const lx = Math.abs(o.c * dx - o.s * dz) - o.hw;
+    const lz = Math.abs(o.s * dx + o.c * dz) - o.hd;
+    return Math.hypot(Math.max(0, lx), Math.max(0, lz));
+  }
+  if (o.type === 'disc') return Math.max(0, Math.hypot(x - o.cx, z - o.cz) - o.r);
+  if (o.type === 'ring') {
+    const r = Math.hypot(x, z);
+    const a = Math.abs(Math.atan2(x, -z));
+    const dr = Math.max(0, o.r0 - r, r - o.r1);
+    const da = Math.max(0, a - o.a) * r;
+    return Math.hypot(dr, da);
+  }
+  // Segment épaissi.
+  const vx = o.bx - o.ax;
+  const vz = o.bz - o.az;
+  const u = clamp(((x - o.ax) * vx + (z - o.az) * vz) / (vx * vx + vz * vz || 1), 0, 1);
+  return Math.max(0, Math.hypot(x - o.ax - u * vx, z - o.az - u * vz) - o.r);
+}
+
+/**
+ * Hauteur minimale de la caméra au point (x, z) : au-dessus de tout instrument dont
+ * elle approche, avec une rampe douce (la caméra monte en approchant, pas d'à-coup).
+ */
+export function minCameraHeight(obstacles, x, z, margin = 0.6) {
+  let h = 0;
+  for (const o of obstacles) {
+    const d = outside(o, x, z);
+    if (d >= 1.5) continue;
+    h = Math.max(h, (o.top + margin) * (1 - smoothstep(d / 1.5)));
+  }
+  return h;
+}
+
+/** Le segment p → q passe-t-il à travers un obstacle (en ignorant les derniers 15 %) ? */
+function blocked(obstacles, p, q, skip) {
+  for (let k = 1; k <= 20; k++) {
+    const u = (k / 20) * 0.85;
+    const x = p[0] + (q[0] - p[0]) * u;
+    const y = p[1] + (q[1] - p[1]) * u;
+    const z = p[2] + (q[2] - p[2]) * u;
+    for (const o of obstacles) if (o !== skip && y < o.top && outside(o, x, z) === 0) return true;
+  }
+  return false;
+}
+
+/** Angle ramené dans [−π, π]. */
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** Pseudo-aléatoire déterministe (même morceau → mêmes plans). */
+function rng(seed) {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    return (s >>> 0) / 4294967296;
+  };
+}
+
+/** Temps forts : grosse caisse et caisse claire s'il y a une batterie, sinon toutes les attaques. */
+function strongBeats(ensemble) {
+  const kit = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
+  const times = kit
+    ? kit.pieces.filter((p) => p.name === 'kick' || p.name === 'snare' || p.name === 'crash').flatMap((p) => p.hits.filter((h) => h.velocity >= 0.6).map((h) => h.time))
+    : [];
+  const all = times.length ? times : ensemble.instruments.flatMap((i) => i.onsets);
+  return [...new Set(all)].sort((a, b) => a - b);
+}
+
+/**
+ * @param ensemble résultat de buildEnsemble
+ * @returns { shots: [{start,end,type,subject,angle,dist,height,center,cut,…}], options, balls }
+ */
+/**
+ * Points de vue sur les machines du réseau : la porte d'échappement et la cabine de
+ * peinture de chaque tapis d'alimentation (rattachées à leur instrument), la machine à
+ * vapeur. `along` : direction du tapis au sol.
+ */
+function machinePoints(ensemble) {
+  const tr = ensemble.trunks;
+  if (!tr) return [];
+  const out = [];
+  for (const l of tr.lines) {
+    if (l.kind !== 'feed' || !l.balls?.length || l.gateAt === undefined) continue;
+    for (const [kind, s] of [['gate', l.gateAt], ['paint', l.paintAt]]) {
+      const [x, , z] = l.maze.pointAt(s);
+      const d = l.maze.tangentAt(s);
+      out.push({ kind, instrument: l.instrument, center: [x, 0.2, z], along: [d[0], d[2]] });
+    }
+  }
+  const e = tr.engine;
+  if (e?.kind === 'steam') out.push({ kind: 'engine', instrument: -1, center: [e.xe + e.side * 0.3, 0.45, e.z + e.dir * 0.45], along: [0, e.dir] });
+  return out;
+}
+
+/**
+ * Puissance moyenne d'un instrument sur [a, b) : énergie de ses notes (volume, expression,
+ * vélocité, voir `loud` dans arranger.js), par seconde.
+ */
+function loudnessMeter(inst) {
+  const louds = inst.map((ins) => ins.loud ?? []);
+  const times = louds.map((l) => l.map((x) => x.time));
+  const longest = louds.map((l) => l.reduce((m, x) => Math.max(m, x.end - x.time), 0));
+  return (k, a, b) => {
+    const l = louds[k];
+    let e = 0;
+    for (let i = lowerBound(times[k], a - longest[k]); i < l.length && l[i].time < b; i++) {
+      const d = Math.min(b, l[i].end) - Math.max(a, l[i].time);
+      if (d > 0) e += l[i].energy * d;
+    }
+    return e / Math.max(1e-3, b - a);
+  };
+}
+
+/**
+ * Solos : passages où une voix mélodique sort du lot. Fenêtres de `soloWindow` s : la voix
+ * domine les autres lignes mélodiques (`soloLead`), n'est pas couverte par les accompagnements
+ * en accords (`soloOver`), joue une
+ * ligne (peu d'accords) et tranche sur son propre jeu — plus fort ou plus dense que
+ * d'habitude, ou c'est une piste qui ne joue que là. Fenêtres fusionnées, au moins `soloMin` s.
+ * @returns [{k, start, end}] trié
+ */
+export function findSolos(ensemble, options = {}) {
+  const o = { ...DIRECTOR_DEFAULTS, ...options };
+  const inst = ensemble.instruments;
+  const power = loudnessMeter(inst);
+  const t0 = Math.min(ensemble.start, 0);
+  const t1 = Math.max(ensemble.end, t0 + 1);
+  const W = o.soloWindow;
+  const step = 1;
+  const melodic = inst.map((ins, k) => MELODIC.has(ins.kind) && (ins.loud?.length ?? 0) > 0 && (ins.line?.length ?? 0) > 0 ? k : -1).filter((k) => k >= 0);
+  if (melodic.length < 2) return [];
+  const slots = Math.max(1, Math.floor((t1 - t0 - W) / step) + 1);
+  // Mesures par fenêtre : puissance, notes, attaques.
+  const stats = new Map();
+  for (const k of melodic) {
+    const line = inst[k].line;
+    const lt = line.map((n) => n.time);
+    const rows = [];
+    for (let i = 0; i < slots; i++) {
+      const a = t0 + i * step;
+      const notes = line.slice(lowerBound(lt, a), lowerBound(lt, a + W));
+      const attacks = new Set(notes.map((n) => Math.round(n.time * 20))).size;
+      rows.push({ p: power(k, a, a + W), notes: notes.length, attacks });
+    }
+    const active = rows.filter((r) => r.attacks >= 2);
+    const median = (xs) => (xs.length ? xs.sort((x, y) => x - y)[Math.floor(xs.length / 2)] : 0);
+    stats.set(k, { rows, active: active.length / slots, p: median(active.map((r) => r.p)), rate: median(active.map((r) => r.attacks)) });
+  }
+  const solos = [];
+  for (const k of melodic) {
+    const S = stats.get(k);
+    const flag = S.rows.map((r, i) => {
+      if (r.attacks < Math.max(3, W * 0.75)) return false; // assez de notes
+      if (r.notes / r.attacks > 1.4) return false; // une ligne, pas des accords
+      for (const j of melodic) {
+        if (j === k) continue;
+        // Une autre ligne mélodique est une concurrente : le soliste doit la dominer. Un
+        // accompagnement en accords peut sonner plus fort (ses notes s'additionnent) sans
+        // masquer la ligne.
+        const q = stats.get(j).rows[i];
+        const line = q.attacks >= 3 && q.notes / q.attacks <= 1.4;
+        if (q.p * (line ? o.soloLead : o.soloOver) > r.p) return false;
+      }
+      const louder = r.p > S.p * 1.5; // ≈ +1,8 dB sur son niveau habituel
+      const busier = r.attacks > S.rate * 1.35;
+      const rare = S.active < 0.3; // une piste qui ne joue que pour ça
+      return louder || busier || rare;
+    });
+    // Fenêtres retenues → intervalles : chaque fenêtre ne compte que pour son centre (les bords
+    // d'une fenêtre à cheval sur le solo n'en font pas partie) ; trous de moins de soloBridge s comblés.
+    let run = null;
+    const runs = [];
+    flag.forEach((f, i) => {
+      if (!f) return;
+      const a = t0 + i * step + (W - step) / 2;
+      if (run && a <= run.end + o.soloBridge) run.end = a + step;
+      else runs.push((run = { k, start: a, end: a + step }));
+    });
+    // Recale sur les notes : du premier au dernier son de l'intervalle.
+    const lt = inst[k].line.map((n) => n.time);
+    for (const r of runs) {
+      const line = inst[k].line;
+      const i0 = lowerBound(lt, r.start);
+      const i1 = lowerBound(lt, r.end) - 1;
+      if (i1 <= i0) continue;
+      r.start = line[i0].time;
+      r.end = Math.max(...line.slice(i0, i1 + 1).map((n) => n.time + n.duration));
+    }
+    // Morceaux d'un même solo, séparés par un court silence : on les recoud.
+    const sewn = [];
+    for (const r of runs) {
+      const last = sewn[sewn.length - 1];
+      if (last && r.start <= last.end + o.soloBridge) last.end = Math.max(last.end, r.end);
+      else sewn.push({ ...r });
+    }
+    for (const r of sewn) if (r.end - r.start >= o.soloMin) solos.push(r);
+  }
+  // Une voix « en solo » plus d'un tiers du morceau, c'est la mélodie principale, pas un solo.
+  const total = new Map();
+  for (const r of solos) total.set(r.k, (total.get(r.k) ?? 0) + r.end - r.start);
+  return solos.filter((r) => total.get(r.k) <= (t1 - t0) * o.soloMaxShare).sort((a, b) => a.start - b.start);
+}
+
+export function planShots(ensemble, options = {}) {
+  const o = { ...DIRECTOR_DEFAULTS, ...options };
+  const R = ensemble.radius;
+  const inst = ensemble.instruments;
+  // `seed` : une autre prise du même morceau (mêmes règles, autres tirages).
+  const random = rng(Math.round(ensemble.end * 1000) + inst.length * 7919 + (o.seed ?? 0) * 104729);
+  const t0 = Math.min(ensemble.start, 0);
+  const t1 = Math.max(ensemble.end, t0 + 1);
+  const beats = strongBeats(ensemble);
+  const ballsIndex = inst.findIndex((i) => i.kind === 'balls');
+  const ballsModel = ballsIndex >= 0 ? inst[ballsIndex].model : null;
+  const obstacles = obstaclesOf(ensemble);
+  const own = inst.map((ins) => obstacles.find((ob) => ob.type === 'box' && ins.footprint && ob.cx === ins.footprint.center[0] && ob.cz === ins.footprint.center[1]));
+  const stageR = ensemble.stageRadius ?? R + 6.2;
+
+  // Rythme moyen de chaque instrument, pour repérer ses moments forts.
+  const rate = inst.map((i) => i.onsets.length / Math.max(1, t1 - t0));
+  // Un instrument joué par des billes se regarde, quel qu'il soit (batterie, basse, orgue compris).
+  const showy = inst.map((i) => Boolean(i.model.row || i.model.player === 'balls' || i.kind === 'balls'));
+  /** Part du temps où l'instrument joue dans [a, b) : fenêtres de 2 s qui contiennent une attaque. */
+  const playing = (k, a, b) => {
+    let n = 0;
+    let total = 0;
+    for (let x = a; x < b; x += 2, total++) if (countOnsets(inst[k].onsets, x, x + 2)) n++;
+    return total ? n / total : 0;
+  };
+  // Temps d'écran dû à chacun, en parts : ce qu'il joue sur tout le morceau (racine : le plus
+  // bavard n'écrase pas les autres), un peu plus pour les voix mélodiques.
+  // Un mécanisme discret (basse, orgue, batterie à bras) a droit à moitié moins.
+  const weight = inst.map((ins, k) => Math.sqrt(playing(k, t0, t1)) * (MELODIC.has(ins.kind) ? 1.25 : showy[k] ? 1 : 0.5));
+  const weights = weight.reduce((a, b) => a + b, 0) || 1;
+  const due = inst.map((_, k) => weight[k] / weights);
+  const shown = inst.map(() => 0); // temps d'écran déjà accordé (s)
+  let framedTime = 0; // durée cumulée des plans cadrés (hors plans d'ensemble)
+  const first = inst.map((i) => i.onsets[0] ?? Infinity);
+  // Entrées en scène : l'instrument sort du sol (voir sections.js) ; on le cadre pendant sa montée.
+  const { rise } = SECTION_DEFAULTS;
+  const grace = introGrace(ensemble);
+  const entries = inst
+    .map((ins, k) => ({ k, time: (ins.busy?.[0]?.[0] ?? Infinity) - rise }))
+    .filter((e) => Number.isFinite(e.time) && e.time + rise > ensemble.start + grace)
+    .sort((a, b) => a.time - b.time);
+
+  // Plan d'ensemble : tout l'amphithéâtre, de face (gradins compris).
+  const wide = () => ({
+    type: 'wide',
+    subject: -1,
+    center: [0, 1.5, -stageR * 0.42],
+    dist: stageR * 1.15 + 4,
+    height: stageR * 0.42 + 3,
+    angle: (random() - 0.5) * 0.7,
+  });
+
+  /** Position de caméra d'un plan cadré (sans la rotation lente). */
+  const eye = (center, angle, dist, height) => [center[0] + Math.sin(angle) * dist, center[1] + height, center[2] + Math.cos(angle) * dist];
+
+  /**
+   * Angle de prise de vue : le plus proche de l'axe voulu d'où le sujet n'est masqué par
+   * aucun autre instrument, au début comme à la fin du plan (rotation lente comprise).
+   */
+  const clearAngle = (k, center, angle, dist, height, duration) => {
+    for (const da of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9]) {
+      const a = angle + da;
+      const ok = [a - 0.06 * duration, a, a + 0.06 * duration].every((b) => {
+        const p = eye(center, b, dist, height);
+        p[1] = Math.max(p[1], minCameraHeight(obstacles, p[0], p[2]));
+        return !blocked(obstacles, p, center, own[k]);
+      });
+      if (ok) return a;
+    }
+    return angle;
+  };
+
+  /** Plan cadré sur un instrument, d'un type tiré au sort. */
+  /**
+   * Plan cadré sur un instrument, d'un type tiré au sort. `prev` : le plan précédent s'il
+   * filme déjà ce sujet. Couper entre deux cadrages presque pareils fait un saut à l'image
+   * (faux raccord) : le nouveau plan change franchement d'axe (`reframe` rad au moins) et
+   * de type ; si l'axe ne peut pas changer assez (un instrument masque l'autre côté), il
+   * change de grosseur.
+   */
+  const framed = (k, duration, solo = false, prev = null) => {
+    const ins = inst[k];
+    const { center, radius } = ins.focus;
+    const cam = { distScale: 1.7, minHeight: 0, allowLow: true, ...ins.camera };
+    // Un soliste : contre-plongée, travelling, gros plan ; pas de grue, on reste sur lui.
+    const pick = (r) =>
+      solo
+        ? cam.allowLow && r < 0.3 ? 'low' : r < 0.6 ? 'dolly' : 'close'
+        : cam.allowLow && r < 0.22 ? 'low' : r < 0.42 ? 'dolly' : r < 0.58 ? 'crane' : 'close';
+    let type = pick(random());
+    for (let n = 0; prev && type === prev.type && n < 3; n++) type = pick(random());
+    // Distance pour 40°, puis recul (ou approche) propre à l'objectif du plan : le champ
+    // libre est vérifié depuis la position réelle de la caméra.
+    const framing = radius * cam.distScale + 1.5;
+    let dist = (type === 'low' ? radius * 1.3 + 1.5 : type === 'dolly' ? framing * 0.9 : framing) * pullBack(type);
+    const height = Math.max(cam.minHeight, radius * 0.45 + 0.8);
+    const front = ins.front ?? 0;
+    let angle;
+    let tight = false;
+    if (prev?.angle !== undefined) {
+      // Axe de fin du plan précédent ; on part de l'autre côté, vers la face de l'instrument.
+      const last = prev.angle + (prev.spin ?? 0) * (prev.end - prev.start);
+      const step = o.reframe + random() * 0.4;
+      const sides = [last + step, last - step].sort((a, b) => Math.abs(wrap(a - front)) - Math.abs(wrap(b - front)));
+      const apart = (a) => Math.abs(wrap(a - last));
+      angle = sides.map((a) => clearAngle(k, center, a, dist, height, duration)).sort((a, b) => apart(b) - apart(a))[0];
+      if (apart(angle) < o.reframe * 0.75) tight = !prev.tight;
+    } else angle = clearAngle(k, center, front + (random() - 0.5) * 1.1, dist, height, duration);
+    if (tight) dist *= 0.7;
+    const base = { subject: k, center, angle, type, dist, fov: LENS[type], ...(tight ? { tight } : {}) };
+    if (type === 'low') return { ...base, height: 0.6 - center[1] * 0.5 };
+    if (type === 'dolly') return { ...base, height, travel: (random() < 0.5 ? -1 : 1) * Math.min(3.5, radius * 1.4) };
+    if (type === 'crane') {
+      const up = random() < 0.5;
+      return { ...base, height: up ? Math.max(cam.minHeight, 0.4) : height + 2.2, height2: up ? height + 2.2 : Math.max(cam.minHeight, height * 0.7) };
+    }
+    return { ...base, height };
+  };
+
+  /** Dialogue : deux instruments cadrés ensemble, de face, à mi-chemin. */
+  const duo = (a, b, duration) => {
+    const ca = inst[a].focus.center;
+    const cb = inst[b].focus.center;
+    const center = ca.map((v, i) => (v + cb[i]) / 2);
+    const sep = Math.hypot(ca[0] - cb[0], ca[2] - cb[2]);
+    const span = sep + Math.max(inst[a].focus.radius, inst[b].focus.radius) * 1.2;
+    // Champ horizontal ≈ 1,2 × la distance (objectif 40°, image 16:9) : les deux tiennent.
+    const framing = Math.max(6, span / 1.1 + 1);
+    const dist = framing * pullBack('duo');
+    const height = framing * 0.32 + 1;
+    const toAudience = Math.atan2(-center[0], R * 0.8 - center[2]);
+    const angle = clearAngle(a, center, toAudience + (random() - 0.5) * 0.4, dist, height, duration);
+    return { type: 'duo', subject: a, partner: b, center, angle, dist, height, fov: LENS.duo };
+  };
+
+  // --- Écoute : ligne mélodique, phrases et réponses.
+  const lines = inst.map((ins) => ins.line ?? []);
+  const lineTimes = lines.map((l) => l.map((n) => n.time));
+  /** Notes d'un instrument dans [a, b). */
+  const notesIn = (k, a, b) => lines[k].slice(lowerBound(lineTimes[k], a), lowerBound(lineTimes[k], b));
+  /**
+   * Saillance mélodique d'un instrument sur [a, b) : on écoute la voix la plus aiguë, la
+   * plus chantante (peu d'accords), jouée fort ; un break de batterie (plus dense que
+   * d'habitude) passe devant ; la basse et l'orgue ne sont filmés que s'ils sont seuls.
+   */
+  const salience = (k, a, b) => {
+    const ins = inst[k];
+    const n = countOnsets(ins.onsets, a, b);
+    if (!n) return 0;
+    if (ins.kind === 'drums') {
+      const ratio = n / (rate[k] * (b - a) + 1);
+      return ratio > 1.3 ? 2.2 * (ratio - 0.8) : (showy[k] ? 0.9 : 0.25) * ratio;
+    }
+    if (!MELODIC.has(ins.kind)) return (showy[k] ? 0.9 : 0.35) * Math.sqrt(n / (rate[k] * (b - a) + 1));
+    const notes = notesIn(k, a, b);
+    if (!notes.length) return 0.3;
+    let pitch = 0;
+    let vel = 0;
+    for (const x of notes) {
+      pitch += x.midi;
+      vel += x.velocity;
+    }
+    pitch /= notes.length;
+    vel /= notes.length;
+    const chords = notes.length / new Set(notes.map((x) => Math.round(x.time * 20))).size; // notes par attaque
+    const register = clamp(0.6 + (pitch - 55) / 30, 0.4, 1.6);
+    return Math.sqrt(Math.min(notes.length, 24)) * register * (0.5 + vel) / Math.sqrt(chords);
+  };
+  const power = loudnessMeter(inst);
+  const louds = inst.map((ins) => ins.loud ?? []);
+  /** Début de phrase dans [a, b) : une note après au moins `phraseGap` de silence. */
+  const phraseStart = (k, a, b) => {
+    const on = inst[k].onsets;
+    for (let i = lowerBound(on, a); i < on.length && on[i] < b; i++) if (i === 0 || on[i] - on[i - 1] >= o.phraseGap) return on[i];
+    return null;
+  };
+  /** Fin de la phrase en cours du sujet, si elle tombe dans [a, b]. */
+  const phraseEnd = (k, a, b) => {
+    const on = inst[k].onsets;
+    for (let i = lowerBound(on, a); i < on.length && on[i] <= b; i++) if (i === on.length - 1 || on[i + 1] - on[i] >= o.phraseGap) return on[i];
+    return null;
+  };
+  /** Les deux instruments jouent-ils en alternance (peu de recouvrement) dans [a, b) ? */
+  const alternate = (p, q, a, b) => {
+    const sp = notesIn(p, a, b);
+    const sq = notesIn(q, a, b);
+    if (sp.length < 2 || sq.length < 2) return false;
+    const span = (ns) => [ns[0].time, ns[ns.length - 1].time + ns[ns.length - 1].duration];
+    const [p0, p1] = span(sp);
+    const [q0, q1] = span(sq);
+    const overlap = Math.max(0, Math.min(p1, q1) - Math.max(p0, q0));
+    return overlap < 0.35 * Math.min(p1 - p0, q1 - q0) + 0.3;
+  };
+
+  /** Bille à suivre : lancée dans les premières secondes du plan, la plus forte (note accentuée). */
+  const followBall = (t) => {
+    if (!ballsModel) return -1;
+    const balls = ballsModel.balls;
+    let best = -1;
+    let bestScore = 0.8; // au moins 0,8 s de vol
+    for (let i = lowerBound(balls, t + 0.2, (b) => b.launch); i < balls.length && balls[i].launch < t + 1.2; i++) {
+      const b = balls[i];
+      const score = b.lastImpact - b.launch + 0.5 * b.velocity;
+      if (score > bestScore) {
+        bestScore = score;
+        best = i;
+      }
+    }
+    return best;
+  };
+
+  // Insert sur une machine : celle qui alimente l'instrument qu'on écoute, ou à défaut le
+  // plus en vue de ceux qui jouent et ont une ligne (le marimba et les archets n'en ont pas).
+  const machines = machinePoints(ensemble);
+  // Matériel de sonorisation de chaque estrade, en coordonnées de la scène.
+  const gear = inst.map((ins) => {
+    const f = ins.footprint;
+    if (!f || !ins.deckProps) return [];
+    const c = Math.cos(f.yaw);
+    const s = Math.sin(f.yaw);
+    return ins.deckProps
+      .filter((p) => GEAR.has(p.kind))
+      .map((p) => {
+        const [lx, lz] = p.center;
+        // Face avant (+z de l'objet) ; un micro se lit sous tous les angles.
+        const yaw = f.yaw + p.yaw;
+        const facing = p.kind === 'mic' ? null : [Math.sin(yaw), Math.cos(yaw)];
+        return { x: f.center[0] + lx * c + lz * s, z: f.center[1] - lx * s + lz * c, y: ins.riser ?? 0, top: PROP_SIZES[p.kind].top, facing };
+      });
+  });
+  const gearShown = new Map(); // objet → nombre de plans à travers lui
+  /**
+   * Plan à travers un objet de l'estrade du sujet : caméra au long foyer, derrière l'objet
+   * dans l'axe objet → instrument, assez loin pour ne pas survoler l'estrade ; visée entre
+   * les deux, l'objet en bas du cadre, l'instrument au-dessus de lui. null si aucun objet
+   * n'est visible de là.
+   */
+  const through = (k) => {
+    const { center } = inst[k].focus;
+    const found = [];
+    for (const g of gear[k]) {
+      const anchor = [g.x, g.y + g.top * 0.6, g.z];
+      const base = Math.atan2(g.x - center[0], g.z - center[2]);
+      for (const da of [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1]) {
+        const a = base + da;
+        // Un ampli, un boîtier, un retour vus de dos ne sont qu'une boîte noire.
+        if (g.facing && g.facing[0] * Math.sin(a) + g.facing[1] * Math.cos(a) < 0.25) continue;
+        const back = 2.6 + random() * 0.8;
+        const px = g.x + Math.sin(a) * back;
+        const pz = g.z + Math.cos(a) * back;
+        const py = Math.max(minCameraHeight(obstacles, px, pz, o.clearance), g.y + g.top + 0.3);
+        if (py > g.y + g.top + 1.5) continue; // il faudrait survoler l'estrade : l'objet sortirait du cadre
+        const position = [px, py, pz];
+        if (blocked(obstacles, position, anchor, own[k])) continue;
+        // Visée : l'objet dans le tiers bas de l'image, l'instrument au-dessus, dans le cadre.
+        const half = (LENS.through * Math.PI) / 360;
+        const pitch = (q) => Math.atan2(q[1] - py, Math.hypot(q[0] - px, q[2] - pz));
+        const [pa, pc] = [pitch(anchor), pitch(center)];
+        const view = clamp(pc, pa + 0.25 * half, pa + 0.55 * half);
+        if (pc > view + half * 0.85) continue; // l'instrument sortirait par le haut
+        const yaw = Math.atan2(lerp(anchor[0], center[0], 0.3) - px, lerp(anchor[2], center[2], 0.3) - pz);
+        const reach = Math.hypot(center[0] - px, center[2] - pz);
+        const target = [px + Math.sin(yaw) * reach, py + Math.tan(view) * reach, pz + Math.cos(yaw) * reach];
+        found.push({ g, position, target, anchor });
+        break;
+      }
+    }
+    if (!found.length) return null;
+    // Le moins montré d'abord, à égalité au hasard.
+    found.sort((p, q) => (gearShown.get(p.g) ?? 0) - (gearShown.get(q.g) ?? 0) || random() - 0.5);
+    const pick = found[0];
+    gearShown.set(pick.g, (gearShown.get(pick.g) ?? 0) + 1);
+    return { type: 'through', subject: k, center, position: pick.position, target: pick.target, anchor: pick.anchor, travel: (random() < 0.5 ? -1 : 1) * (0.3 + random() * 0.3), fov: LENS.through };
+  };
+
+  const machineShot = (ranked, duration) => {
+    const k = ranked.find((i) => machines.some((m) => m.instrument === i)) ?? -1;
+    const own = machines.filter((m) => m.instrument === k);
+    const engine = machines.filter((m) => m.kind === 'engine');
+    const r = random();
+    const pool = r < 0.55 ? own.filter((m) => m.kind === 'gate') : r < 0.75 ? own.filter((m) => m.kind === 'paint') : engine;
+    let choices = pool.length ? pool : own.length ? own : engine;
+    if (o.machineOnly) choices = machines.filter((x) => o.machineOnly.includes(x.kind) && (x.instrument === k || x.kind === 'engine'));
+    if (!choices.length) return null;
+    const m = choices[Math.floor(random() * choices.length)];
+    // Reculs et hauteurs essayés dans l'ordre : de l'insert serré au plan un peu plus large
+    // (une porte est au pied d'une estrade, que la caméra ne doit pas frôler).
+    const looks = {
+      gate: [[1.1, 0.38], [1.6, 0.5], [2.2, 0.65], [2.8, 0.85]],
+      paint: [[1.25, 0.75], [1.8, 0.9], [2.4, 1.05]],
+      engine: [[2.3, 0.8], [2.9, 1.0]],
+    }[m.kind];
+    // De côté, un peu en aval : on voit la file de billes arriver vers la machine.
+    const sideAngle = Math.atan2(m.along[1], -m.along[0]);
+    const sides = random() < 0.5 ? [sideAngle, sideAngle + Math.PI] : [sideAngle + Math.PI, sideAngle];
+    for (const [dist, height] of looks)
+      for (const base of sides)
+        for (const da of [0.45, -0.45, 0.8, -0.8]) {
+          const angle = base + da;
+          const ok = [angle - 0.06 * duration, angle + 0.06 * duration].every((a) => {
+            const p = eye(m.center, a, dist, height);
+            const floor = minCameraHeight(obstacles, p[0], p[2], o.clearance);
+            return floor <= p[1] + 0.05 && Math.hypot(p[0], p[2]) < stageR - 0.5 && !blocked(obstacles, p, m.center);
+          });
+          if (ok) return { type: 'machine', machine: m.kind, subject: -1, owner: m.instrument, center: m.center, angle, dist, height, fov: LENS.machine };
+        }
+    return null;
+  };
+
+  // Solos : le soliste est le sujet, du début à la fin du solo.
+  const solos = [];
+  for (const so of findSolos(ensemble, o)) {
+    const prev = solos.findLast((x) => x.k === so.k);
+    if (prev && so.start - prev.end <= o.soloJoin) prev.end = Math.max(prev.end, so.end);
+    else solos.push({ ...so });
+  }
+  /** Solo en cours sur [a, b) : celui qui en couvre la plus grande part (au moins la moitié). */
+  const soloIn = (a, b) => {
+    let best = null;
+    let cover = Math.min(2, (b - a) / 2);
+    for (const so of solos) {
+      const c = Math.min(b, so.end) - Math.max(a, so.start);
+      if (c >= cover) [best, cover] = [so, c];
+    }
+    return best;
+  };
+
+  // Rythme du montage : densité d'attaques locale rapportée à celle du morceau.
+  const attacks = [...new Set(inst.flatMap((i) => i.onsets))].sort((a, b) => a - b);
+  const meanRate = attacks.length / Math.max(1, t1 - t0);
+  const pace = (a) => {
+    if (!meanRate) return 1;
+    const local = (lowerBound(attacks, a + 6) - lowerBound(attacks, a)) / 6;
+    return clamp((Math.max(local, meanRate * 0.1) / meanRate) ** -o.pace, o.paceMin, o.paceMax);
+  };
+  /** Puissance de tout l'orchestre sur [a, b) (à défaut, densité d'attaques). */
+  const energy = (a, b) => {
+    let e = 0;
+    for (let k = 0; k < inst.length; k++) e += power(k, a, b);
+    return e || (lowerBound(attacks, b) - lowerBound(attacks, a)) / Math.max(1e-3, b - a);
+  };
+  /**
+   * Mouvement de la caméra pendant un plan, motivé par la musique : la puissance monte
+   * entre la première et la seconde moitié → on avance ; elle retombe → on recule ; passage
+   * calme → caméra posée ; sinon une lente rotation, plus vive si ça joue dense. Un travelling
+   * ou une grue ont déjà leur mouvement : ils ne tournent pas en plus.
+   */
+  const motion = (shot) => {
+    const { start, end } = shot;
+    const mid = (start + end) / 2;
+    const [e0, e1] = [energy(start, mid), energy(mid, end)];
+    const side = random() < 0.5 ? -1 : 1;
+    shot.spin = 0;
+    if (shot.type === 'dolly' || shot.type === 'crane' || shot.type === 'follow' || shot.type === 'through' || shot.type === 'machine') return;
+    const busy = 1 / pace(start); // > 1 : plus dense que d'habitude
+    const r = random();
+    if (e0 > 0 && e1 > e0 * o.swell) shot.move = 'push';
+    else if (e1 > 0 && e0 > e1 * o.swell) shot.move = 'pull';
+    else if (busy < 0.8 ? r < 0.6 : r < 0.3) shot.move = 'still';
+    else if (r < 0.42 && shot.type !== 'wide') shot.move = random() < 0.65 ? 'push' : 'pull';
+    else {
+      shot.move = 'orbit';
+      shot.spin = side * o.orbitSpeed * clamp(busy, 0.6, 1.5);
+    }
+  };
+  /**
+   * Composition : sujet sur un tiers de l'image, l'espace libre du côté où l'on voit le reste
+   * de l'orchestre (les autres instruments dans le champ, ou juste à côté) : l'image dit d'où
+   * vient la musique. Personne d'un côté ni de l'autre : le côté opposé au plan précédent.
+   * Un sujet qui remplit le cadre est moins décalé, pour ne pas le couper. Le travelling garde
+   * son propre glissement du sujet dans l'image.
+   */
+  let lastFrame = 1;
+  const compose = (shot) => {
+    if (!['close', 'low', 'crane'].includes(shot.type) || shot.entry) return;
+    const { radius, center } = inst[shot.subject].focus;
+    const a = shot.angle;
+    const p = eye(center, a, shot.dist, shot.height);
+    // Caméra en (sin a, cos a) du sujet : elle regarde vers (−sin a, −cos a) ; sa droite est (cos a, −sin a).
+    const f = [-Math.sin(a), -Math.cos(a)];
+    const right = [Math.cos(a), -Math.sin(a)];
+    const hw = half(shot.fov ?? REFERENCE_FOV) * (16 / 9);
+    let lean = 0;
+    inst.forEach((ins, j) => {
+      if (j === shot.subject) return;
+      const d = [ins.focus.center[0] - p[0], ins.focus.center[2] - p[2]];
+      const z = d[0] * f[0] + d[1] * f[1];
+      if (z < 1) return;
+      const x = (d[0] * right[0] + d[1] * right[1]) / (z * hw);
+      if (Math.abs(x) < 1.8) lean += Math.sign(x) / (0.5 + Math.abs(x));
+    });
+    // Deuxième plan de suite sur le même sujet : il passe sur l'autre tiers (recadrage franc).
+    const before = shots.at(-1);
+    const side = before?.subject === shot.subject && before.frame ? -Math.sign(before.frame) : Math.abs(lean) < 0.3 ? -lastFrame : lean > 0 ? -1 : 1;
+    const mag = clamp(1.05 - radius / (hw * shot.dist), 0.1, o.thirds);
+    shot.frame = side * mag * (0.85 + random() * 0.15);
+    shot.fill = radius / shot.dist; // pour réduire le décalage sur une image moins large (voir shotPose)
+    lastFrame = side;
+  };
+
+  const shots = [];
+  let t = t0;
+  let lastMachine = -Infinity;
+  let sinceMachine = 0;
+  let lastSubject = -2;
+  let repeat = 0; // plans consécutifs sur le même sujet
+  const seen = inst.map(() => t0); // dernier passage à l'écran de chaque instrument
+  const recent = inst.map(() => 0); // temps d'écran récent (s), qui s'oublie avec fatigueTau
+  let recentAt = t0;
+  let sinceWide = 0;
+  let entry = 0;
+  let cutPending = false; // le plan précédent s'est terminé sur un temps fort : coupe franche
+  while (t < t1) {
+    const cut = cutPending && shots.length > 0;
+    cutPending = false;
+    const tempo = pace(t);
+    let end = Math.min(t1, t + lerp(o.minShot, o.maxShot, random()) * tempo);
+    let shot = null;
+    while (entry < entries.length && entries[entry].time < t - 0.6) entry++;
+    const e = entries[entry];
+    if (e && e.time <= t + 0.6) {
+      // Entrée en scène : l'instrument monte du sol, on le cadre jusqu'après sa première note.
+      const ins = inst[e.k];
+      const { center, radius } = ins.focus;
+      shot = {
+        type: 'crane',
+        entry: true,
+        subject: e.k,
+        center,
+        angle: (ins.front ?? 0) + (random() - 0.5) * 0.5,
+        dist: radius * 1.5 + 2,
+        height: Math.max(0.6, radius * 0.6 + 1.4),
+        height2: Math.max(0.5, radius * 0.35 + 0.6),
+      };
+      end = Math.min(t1, Math.max(t + 3, e.time + rise + 2.2));
+      entry++;
+      // Entrées rapprochées : on enchaîne sur la suivante.
+      const following = entries[entry];
+      if (following && following.time < end) end = Math.max(t + 2.4, following.time);
+      // Un solo qui commence pendant la montée : on coupe sur le soliste.
+      const so = solos.find((x) => x.start > t + 2.4 && x.start < end);
+      if (so) {
+        end = so.start - 0.15;
+        cutPending = true;
+      }
+    } else {
+      // Une entrée imminente impose la fin du plan.
+      const imminent = e && e.time < end + 1.5;
+      // Un solo qui commence pendant le plan : on coupe sur le soliste juste avant sa première note.
+      const soloNext = !imminent && solos.find((so) => so.start > t + 1.5 && so.start < end + 1);
+      if (imminent) end = Math.max(t + 1.5, e.time);
+      else if (soloNext) {
+        end = Math.max(t + 1.5, soloNext.start - 0.15);
+        cutPending = true;
+      } else {
+        // Fin de plan calée sur le temps fort le plus proche.
+        const i = lowerBound(beats, end);
+        const near = [beats[i - 1], beats[i]].filter((b) => b !== undefined && Math.abs(b - end) <= o.snap && b > t + o.minShot * 0.6);
+        if (near.length) {
+          end = Math.min(t1, near.sort((a, b) => Math.abs(a - end) - Math.abs(b - end))[0]);
+          cutPending = random() < o.cutChance;
+        }
+      }
+      // Sujet : la voix qu'on écoute. Bonus d'entrée (premières notes) et de réponse
+      // (début de phrase dans la première moitié du plan).
+      const powers = inst.map((_, k) => power(k, t, end));
+      const loudest = Math.max(...powers);
+      const fade = Math.exp(-(t - recentAt) / o.fatigueTau);
+      for (let k = 0; k < recent.length; k++) recent[k] *= fade;
+      recentAt = t;
+      const solo = soloIn(t, end);
+      const scores = inst.map((ins, k) => {
+        let score = salience(k, t, end);
+        if (!score) return 0;
+        if (first[k] >= t && first[k] < end) score += 2;
+        const ph = phraseStart(k, t - 0.2, (t + end) / 2);
+        if (ph !== null && ph > first[k]) score += 0.6;
+        if (ins.kind === 'balls') score *= 1.25; // l'instrument vedette
+        // Un instrument qui joue sans avoir été montré depuis longtemps finit par l'être.
+        score += Math.min(o.forgotten, (t - seen[k]) / 18);
+        // Temps d'écran dû : celui qui en a reçu moins que sa part passe devant, celui qui en a
+        // reçu plus s'efface (sans disparaître s'il porte la mélodie).
+        const owed = due[k] * framedTime - shown[k];
+        if (solo?.k === k) {
+          // Le soliste passe devant : ni lassitude, ni temps d'écran déjà consommé, ni volume
+          // (une ligne seule sonne moins fort qu'un accompagnement en accords, et s'entend mieux).
+          // Après quelques plans sur lui, un contrechamp.
+          score *= o.soloBoost * Math.max(1, 1 + o.fairness * owed);
+          if (k === lastSubject && repeat + 1 >= o.soloRepeat) score *= 0.05;
+          return score;
+        }
+        score *= clamp(1 + o.fairness * owed, 0.35, 3);
+        // Le plus fort passe devant (sans force connue, l'instrument n'est pas pénalisé).
+        if (loudest > 0 && louds[k].length) score *= Math.max(0.08, Math.sqrt(powers[k] / loudest)) ** o.loudness;
+        score *= Math.exp(-recent[k] / o.fatigue); // lassitude
+        if (k === lastSubject) score *= repeat + 1 >= o.maxRepeat ? 0.05 : 0.8; // variété
+        return score;
+      });
+      let best = -1;
+      let bestScore = 0;
+      scores.forEach((score, k) => {
+        if (score > bestScore) {
+          bestScore = score;
+          best = k;
+        }
+      });
+      const onSoloist = best >= 0 && solo?.k === best;
+      // Fin du solo pendant le plan : on la suit jusqu'à la dernière note.
+      if (onSoloist && solo.end > t + o.minShot * 0.6 && solo.end < end + 1.5) {
+        end = Math.min(t1, solo.end + 0.3);
+        cutPending = true;
+      } else if (best >= 0 && !cutPending && !imminent) {
+        // Plan calé sur la phrase du sujet : il finit avec elle (si elle finit assez tard).
+        const pe = phraseEnd(best, t + o.minShot * 0.8 * Math.min(1, tempo), end + 1.5);
+        if (pe !== null) end = Math.min(t1, pe + 0.35);
+      }
+
+      // Insert sur une machine : rare, court, jamais sur une entrée ni à l'approche d'une entrée.
+      const insertOk =
+        machines.length && best >= 0 && !solo && !imminent && !(first[best] >= t && first[best] < end) && t - lastMachine >= o.machineGap && sinceMachine >= o.machineEvery && t > t0 + 12;
+      const ranked = scores.map((sc, k) => [sc, k]).filter(([sc]) => sc > 0).sort((a, b) => b[0] - a[0]).map(([, k]) => k);
+      const insert = insertOk && random() < o.machineChance ? machineShot(ranked, o.machineMax) : null;
+      // Pendant un solo, le plan d'ensemble attendra que la caméra quitte le soliste.
+      if (best < 0 || (sinceWide >= o.wideEvery && !onSoloist) || (shots.length === 0 && inst.length > 1)) {
+        shot = wide();
+        sinceWide = 0;
+      } else if (insert) {
+        shot = insert;
+        end = Math.min(t1, t + lerp(o.machineMin, o.machineMax, random()));
+        // Fin calée sur un temps fort tout proche, puis coupe franche vers les instruments.
+        const i = lowerBound(beats, end);
+        const near = [beats[i - 1], beats[i]].filter((b) => b !== undefined && Math.abs(b - end) <= 0.5 && b > t + o.machineMin * 0.8);
+        if (near.length) end = near.sort((a, b) => Math.abs(a - end) - Math.abs(b - end))[0];
+        cutPending = true;
+        lastMachine = t;
+        sinceMachine = 0;
+      } else {
+        sinceMachine++;
+        const ball = best === ballsIndex && random() < o.followChance ? followBall(t) : -1;
+        // Partenaire de dialogue : une autre voix mélodique presque aussi présente, qui alterne avec le sujet.
+        let partner = -1;
+        if (MELODIC.has(inst[best].kind) && !onSoloist) {
+          scores.forEach((score, k) => {
+            if (k === best || !MELODIC.has(inst[k].kind) || score < 0.45 * bestScore) return;
+            // Assez proches pour tenir dans un même plan sans devenir un plan d'ensemble.
+            const [ca, cb] = [inst[best].focus.center, inst[k].focus.center];
+            if (Math.hypot(ca[0] - cb[0], ca[2] - cb[2]) > o.duoSpan) return;
+            if (partner < 0 || score > scores[partner]) partner = k;
+          });
+          if (partner >= 0 && !(alternate(best, partner, t, end) && random() < o.duoChance)) partner = -1;
+        }
+        if (ball >= 0) {
+          const b = ballsModel.balls[ball];
+          shot = { type: 'follow', subject: best, ball, center: inst[best].focus.center, side: random() < 0.5 ? -1 : 1 };
+          end = Math.min(t1, Math.max(end, b.lastImpact + 0.7));
+          cutPending = false;
+        } else if (partner >= 0) shot = duo(best, partner, end - t);
+        else {
+          const prevShot = shots.at(-1);
+          const again = prevShot?.subject === best;
+          // Pas deux plans à travers le matériel de suite sur le même sujet.
+          shot = (!(again && prevShot.type === 'through') && random() < o.throughChance && through(best)) || framed(best, end - t, onSoloist, again && prevShot.partner === undefined && prevShot.type !== 'through' ? prevShot : null);
+        }
+        if (onSoloist) shot.solo = true;
+        sinceWide++;
+      }
+    }
+    repeat = shot.subject === lastSubject ? repeat + 1 : 0;
+    for (const k of [shot.subject, shot.partner]) if (k >= 0) seen[k] = end;
+    if (shot.subject >= 0) {
+      framedTime += end - t;
+      shown[shot.subject] += (end - t) * (shot.partner >= 0 ? 0.6 : 1);
+      if (shot.partner >= 0) shown[shot.partner] += (end - t) * 0.6;
+      recent[shot.subject] += (end - t) * (shot.partner >= 0 ? 0.6 : 1);
+      if (shot.partner >= 0) recent[shot.partner] += (end - t) * 0.6;
+    }
+    shot.start = t;
+    shot.end = end;
+    motion(shot);
+    compose(shot);
+    shot.cut = cut || shot.type === 'machine';
+    shots.push(shot);
+    lastSubject = shot.subject;
+    t = end;
+  }
+  // Deux plans d'ensemble de suite n'en font qu'un (une coupe entre eux ne ferait qu'un saut).
+  for (let i = shots.length - 1; i > 0; i--) {
+    if (shots[i].type !== 'wide' || shots[i - 1].type !== 'wide') continue;
+    shots[i - 1].end = shots[i].end;
+    shots.splice(i, 1);
+  }
+  // Un bout de plan de moins de 2 s, coincé avant une entrée ou à la fin du morceau, fait un
+  // sursaut de montage : le plan précédent le garde.
+  for (let i = shots.length - 1; i > 0; i--) {
+    const [prev, cur] = [shots[i - 1], shots[i]];
+    if (cur.end - cur.start >= 2 || cur.entry || cur.type === 'machine' || prev.type === 'machine' || prev.type === 'follow') continue;
+    prev.end = cur.end;
+    shots.splice(i, 1);
+  }
+  const plan = { shots, solos, options: o, balls: ballsModel, obstacles };
+  // Passages d'un plan à l'autre : glissement vers un cadrage voisin, coupe franche sinon.
+  for (let i = 1; i < shots.length; i++) {
+    const [prev, cur] = [shots[i - 1], shots[i]];
+    const gap = () => {
+      const a = shotPose(plan, prev, cur.start);
+      const b = shotPose(plan, cur, cur.start);
+      const move = Math.hypot(...a.position.map((v, k) => v - b.position[k]));
+      const aim = (q) => {
+        const d = q.target.map((v, k) => v - q.position[k]);
+        const l = Math.hypot(...d) || 1;
+        return d.map((v) => v / l);
+      };
+      const [da, db] = [aim(a), aim(b)];
+      const turn = Math.acos(clamp(da[0] * db[0] + da[1] * db[1] + da[2] * db[2], -1, 1));
+      // Durée d'un glissement tranquille. Le cadre arrive avant la caméra (voir reach) : le
+      // panoramique est plus vif que le déplacement, on lui laisse le temps de rester sous ~70°/s.
+      const glide = Math.max(o.blend * 0.7 + move / o.moveSpeed, turn * 1.9);
+      return { a, b, move, turn, glide };
+    };
+    let { a, b, move, turn, glide } = gap();
+    // Si le plan est trop court pour loger le glissement, on coupe aussi.
+    if (cur.cut || move > o.moveMax || turn > o.aimMax || glide > Math.min(o.blendMax, (cur.end - cur.start) * 0.45)) cur.cut = true;
+    else cur.blend = glide;
+    if (cur.cut) {
+      // Une coupe tombe sur un temps fort s'il y en a un tout près, sinon sur une attaque.
+      for (const [times, span] of [[beats, o.cutSnap], [attacks, o.cutSnap]]) {
+        const j = lowerBound(times, cur.start);
+        const near = [times[j - 2], times[j - 1], times[j], times[j + 1]].filter((x) => x !== undefined && Math.abs(x - cur.start) <= span && x - prev.start >= o.minShot * 0.5 && cur.end - x >= o.minShot * 0.5);
+        if (!near.length) continue;
+        prev.end = cur.start = near.sort((x, y) => Math.abs(x - cur.start) - Math.abs(y - cur.start))[0];
+        break;
+      }
+      // Coupe entre deux cadrages presque pareils (vérifiée à l'instant retenu) : elle ferait
+      // sauter l'image. On glisse.
+      ({ a, b, glide } = gap());
+      if (jumpCut(a, b)) {
+        cur.cut = false;
+        cur.blend = Math.max(0.6, Math.min(glide, o.blendMax, (cur.end - cur.start) * 0.45));
+      }
+    }
+  }
+  // Caméras de la régie : une coupe passe à une autre caméra (autre opérateur, autre bougé),
+  // un glissement garde la même. Après certaines coupes, l'opérateur rattrape son cadre.
+  let camera = 0;
+  for (const s of shots) {
+    if (s.cut) {
+      camera++;
+      if (s.type !== 'wide' && s.type !== 'follow' && random() < o.settleChance) {
+        const a = random() * Math.PI * 2;
+        s.settle = [Math.cos(a) * o.settle, Math.sin(a) * o.settle * 0.6];
+      }
+    }
+    s.camera = camera;
+  }
+  planRacks(plan, inst, random);
+  return plan;
+}
+
+const RACK_TYPES = new Set(['close', 'dolly', 'duo', 'low']);
+
+/**
+ * Bascules de point (rack focus) : dans certains plans rapprochés, la netteté part d'un autre
+ * instrument du champ — le partenaire d'un duo, sinon un instrument nettement plus près ou
+ * plus loin que le sujet — puis glisse sur le sujet, pour arriver pile sur sa première note
+ * après le premier tiers du plan : l'œil est conduit vers ce qui va jouer.
+ */
+function planRacks(plan, inst, random) {
+  const o = plan.options;
+  for (const shot of plan.shots) {
+    if (shot.type === 'through') {
+      // Net sur l'objet du premier plan, puis sur l'instrument, à une attaque du sujet.
+      const dur = shot.end - shot.start;
+      const ons = inst[shot.subject].onsets ?? [];
+      let t1 = ons[lowerBound(ons, shot.start + Math.max(1.6, dur * 0.4))];
+      if (!(t1 < shot.end - 0.8)) t1 = shot.start + dur * 0.5;
+      shot.rack = { from: [...shot.anchor], t0: t1 - o.rackTime * 1.3, t1 };
+      continue;
+    }
+    if (!RACK_TYPES.has(shot.type) || !(shot.subject >= 0)) continue;
+    const dur = shot.end - shot.start;
+    if (dur < o.rackMin || random() >= o.rackChance) continue;
+    const pose = shotPose(plan, shot, shot.start + Math.min(1.5, dur * 0.3));
+    const dir = pose.target.map((v, k) => v - pose.position[k]);
+    const len = Math.hypot(...dir) || 1;
+    for (let k = 0; k < 3; k++) dir[k] /= len;
+    const rel = (p) => p.map((v, k) => v - pose.position[k]);
+    const depth = (p) => rel(p).reduce((acc, v, k) => acc + v * dir[k], 0);
+    const off = (p) => {
+      const r = rel(p);
+      const d = depth(p);
+      return Math.hypot(r[0] - dir[0] * d, r[1] - dir[1] * d, r[2] - dir[2] * d) / Math.max(0.1, d);
+    };
+    const subject = depth(inst[shot.subject].focus.center);
+    const half = Math.tan((((pose.fov ?? REFERENCE_FOV) * Math.PI) / 360));
+    const pool = shot.partner >= 0 ? [shot.partner] : inst.map((_, k) => k).filter((k) => k !== shot.subject);
+    const from = pool
+      .map((k) => inst[k].focus.center)
+      .filter((p) => depth(p) > 1.5 && Math.abs(depth(p) - subject) > Math.max(2.5, 0.3 * subject) && off(p) < half * 1.1)
+      .sort((a, b) => off(a) - off(b))[0];
+    if (!from) continue;
+    const ons = inst[shot.subject].onsets ?? [];
+    let t1 = ons[lowerBound(ons, shot.start + Math.max(1.2, dur * 0.3))];
+    if (!(t1 < shot.end - 0.8)) t1 = shot.start + dur * 0.45;
+    shot.rack = { from: [...from], t0: t1 - o.rackTime, t1 };
+  }
+}
+
+/**
+ * Faux raccord : même point visé, axe de prise de vue à moins de 30° et grosseur de plan à
+ * moins d'un tiers près. Couper entre ces deux cadrages ne montre rien de neuf, l'image saute.
+ */
+function jumpCut(a, b) {
+  if (Math.hypot(a.target[0] - b.target[0], a.target[1] - b.target[1], a.target[2] - b.target[2]) > 1.5) return false;
+  const va = a.position.map((v, k) => v - a.target[k]);
+  const vb = b.position.map((v, k) => v - b.target[k]);
+  const la = Math.hypot(...va) || 1;
+  const lb = Math.hypot(...vb) || 1;
+  const cos = (va[0] * vb[0] + va[1] * vb[1] + va[2] * vb[2]) / la / lb;
+  // 35° plutôt que 30° : marge pour le bougé et le recadrage qui rapprochent un peu les axes.
+  if (cos < Math.cos((35 * Math.PI) / 180)) return false;
+  // Grosseur de plan : largeur du champ au niveau du sujet.
+  const size = (p, d) => d * Math.tan(((p.fov ?? REFERENCE_FOV) * Math.PI) / 360);
+  const ratio = size(b, lb) / size(a, la);
+  return ratio > 0.75 && ratio < 1.33;
+}
+
+/**
+ * Bougé de caméra par type de plan : pos (m) et rot (rad) amplitudes de la dérive lente,
+ * jitter = part des tremblements rapides (caméra à l'épaule).
+ */
+const SHAKE = {
+  wide: { pos: 0.12, rot: 0.004, jitter: 0 },
+  dolly: { pos: 0.06, rot: 0.005, jitter: 0.15 },
+  crane: { pos: 0.06, rot: 0.004, jitter: 0.1 },
+  duo: { pos: 0.07, rot: 0.005, jitter: 0.15 },
+  close: { pos: 0.04, rot: 0.005, jitter: 0.25 },
+  low: { pos: 0.03, rot: 0.006, jitter: 0.3 },
+  follow: { pos: 0.05, rot: 0.006, jitter: 0.3 },
+  machine: { pos: 0.02, rot: 0.003, jitter: 0.12 },
+  through: { pos: 0.03, rot: 0.004, jitter: 0.2 },
+};
+
+/** Bruit lisse et déterministe (somme de sinus de fréquences sans rapport simple), ≈ −1..1. */
+function wobble(t, seed, speed) {
+  return (
+    0.55 * Math.sin(t * 0.31 * speed + seed * 1.7) +
+    0.3 * Math.sin(t * 0.73 * speed + seed * 4.1) +
+    0.15 * Math.sin(t * 1.57 * speed + seed * 2.3)
+  );
+}
+
+/** Applique le bougé : dérive lente de la position et du cadrage, et tremblements fins. */
+function handheld(pose, t, { pos, rot, jitter }, camera = 0) {
+  const p = pose.position;
+  const q = pose.target;
+  const dist = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) || 1;
+  // Chaque caméra de la régie a son propre bougé : il ne continue pas à travers une coupe.
+  const c = camera * 3.7;
+  const n = (seed) => (1 - jitter) * wobble(t, seed + c, 1) + jitter * wobble(t, seed + c + 10, 7.3);
+  const position = [p[0] + pos * n(1), p[1] + pos * 0.7 * n(2), p[2] + pos * n(3)];
+  // Le cadrage bouge un peu (petite rotation de la tête), surtout en panoramique.
+  const target = [q[0] + dist * rot * n(4), q[1] + dist * rot * 0.6 * n(5), q[2] + dist * rot * n(6)];
+  return { ...pose, position, target };
+}
+
+/** Interpolation 0 → 1 à vitesse et accélération nulles aux deux bouts. */
+const smoother = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (x * (6 * x - 15) + 10));
+
+/**
+ * Panoramique d'opérateur : le cadre va un peu trop loin (`over`, part du trajet) en fin de
+ * glissement, puis se pose ; vitesse nulle aux deux bouts. Même horaire que la caméra
+ * (un cadre en avance sur la caméra ferait balayer la visée pendant le déplacement).
+ */
+const reach = (x, over) => {
+  const b = clamp((x - 0.7) / 0.3, 0, 1);
+  return smoother(x) + over * Math.sin(Math.PI * b) ** 2;
+};
+
+/**
+ * Décale la visée dans le plan de l'image : `sx`, `sy` en parts de la demi-largeur (le sujet
+ * visé passe de −sx côté écran). Sert à la composition et au rattrapage de cadre.
+ */
+function offsetAim(pose, sx, sy, aspect = 16 / 9) {
+  const p = pose.position;
+  const q = pose.target;
+  const dx = q[0] - p[0];
+  const dz = q[2] - p[2];
+  const l = Math.hypot(dx, dz) || 1;
+  const d = Math.hypot(dx, q[1] - p[1], dz);
+  const hw = half(pose.fov ?? REFERENCE_FOV) * aspect * d;
+  const right = [-dz / l, dx / l];
+  return { ...pose, target: [q[0] - sx * hw * right[0], q[1] - sy * hw, q[2] - sx * hw * right[1]] };
+}
+
+const tmp = [0, 0, 0];
+/** Position lissée d'une bille (moyenne sur ±0,25 s, bornée à sa durée de vie). */
+function smoothBall(ch, b, t, out) {
+  out[0] = out[1] = out[2] = 0;
+  const n = 7;
+  for (let k = 0; k < n; k++) {
+    const tk = clamp(t + (k - 3) * 0.08, b.launch, b.end);
+    ballPosition(ch, b, tk, tmp);
+    out[0] += tmp[0] / n;
+    out[1] += tmp[1] / n;
+    out[2] += tmp[2] / n;
+  }
+  return out;
+}
+
+function shotPose(plan, shot, t, aspect = 16 / 9) {
+  const u = clamp((t - shot.start) / Math.max(1e-3, shot.end - shot.start), 0, 1);
+  if (shot.type === 'follow' && plan.balls) {
+    const ch = plan.balls;
+    const b = ch.balls[shot.ball];
+    const target = smoothBall(ch, b, clamp(t - (plan.options.followLag ?? 0), b.launch, b.lastImpact + 0.5), [0, 0, 0]);
+    // Caméra fixe, derrière la tourelle et un peu de côté, dans l'axe du tir : la bille part
+    // devant elle et s'éloigne vers sa lame. Elle la suit d'un panoramique lent, au lieu de
+    // pivoter d'un coup comme si la bille lui passait sous le nez.
+    const [bx, , bz] = b.target;
+    const l = Math.hypot(bx, bz) || 1;
+    const back = ch.options.launcherRadius + 1.5;
+    const position = [(-bx / l) * back + (-bz / l) * shot.side * 1.3, 2.9, (-bz / l) * back + (bx / l) * shot.side * 1.3];
+    return { position, target, aperture: 1, fov: LENS.follow };
+  }
+  if (shot.type === 'through') {
+    // Caméra posée, léger glissement latéral : l'objet du premier plan défile devant l'instrument.
+    const u2 = smoothstep(u) - 0.5;
+    const dx = shot.target[0] - shot.position[0];
+    const dz = shot.target[2] - shot.position[2];
+    const l = Math.hypot(dx, dz) || 1;
+    const position = [shot.position[0] + (dz / l) * u2 * shot.travel, shot.position[1], shot.position[2] - (dx / l) * u2 * shot.travel];
+    return { position, target: shot.target, aperture: 0.9, fov: shot.fov };
+  }
+  const [cx, cy, cz] = shot.center;
+  // Rotation lente, mais pas mécanique : elle démarre et s'achève en douceur (moitié
+  // linéaire, moitié en S), comme un opérateur qui accompagne le sujet.
+  const D = shot.end - shot.start;
+  const a = shot.angle + shot.spin * D * (0.5 * u + 0.5 * smoothstep(u));
+  let height = shot.height;
+  // Avancer ou reculer pendant le plan : la caméra se rapproche quand la musique monte.
+  const ease = 0.5 * u + 0.5 * smoothstep(u);
+  const k = plan.options.push ?? 0;
+  const dist = shot.dist * (shot.move === 'push' ? 1 - k * ease : shot.move === 'pull' ? 1 - k * (1 - ease) : 1);
+  let px = cx + Math.sin(a) * dist;
+  let pz = cz + Math.cos(a) * dist;
+  let target = shot.center;
+  if (shot.type === 'dolly') {
+    // Travelling : la caméra glisse sur un rail perpendiculaire à l'axe de visée.
+    const s = (smoothstep(u) - 0.5) * shot.travel;
+    px += Math.cos(a) * s;
+    pz -= Math.sin(a) * s;
+    target = [cx + Math.cos(a) * s * 0.3, cy, cz - Math.sin(a) * s * 0.3];
+  } else if (shot.type === 'crane') {
+    height = lerp(shot.height, shot.height2, smoothstep(u));
+  }
+  // Insert sur une machine : faible profondeur de champ, la machine se détache du décor.
+  const aperture = shot.type === 'wide' ? 0.25 : shot.type === 'duo' ? 0.35 : shot.type === 'low' || shot.type === 'machine' ? 0.9 : 0.7;
+  const pose = { position: [px, cy + height, pz], target, aperture, fov: shot.fov ?? REFERENCE_FOV };
+  if (!shot.frame) return pose;
+  // Le décalage est une part de la largeur de l'image : sur une image moins large (fenêtre
+  // carrée, téléphone), il diminue, jusqu'à recentrer un sujet qui remplirait le cadre.
+  const room = Math.max(0, 1.05 - (shot.fill ?? 0) / (half(pose.fov) * aspect));
+  return offsetAim(pose, Math.sign(shot.frame) * Math.min(Math.abs(shot.frame), room), 0, aspect);
+}
+
+/**
+ * Pose de la caméra à l'instant t, pour une image de rapport largeur/hauteur `aspect` : position, point visé, distance de mise au point
+ * (`focus`) et ouverture relative du diaphragme (`aperture`, 0 = tout net).
+ */
+export function cameraAt(plan, t, aspect = 16 / 9) {
+  const { shots, options } = plan;
+  if (!shots.length) return { position: [0, 8, 14], target: [0, 1, 0], focus: 15, aperture: 0, fov: REFERENCE_FOV };
+  let i = shots.findIndex((s) => t < s.end);
+  if (i < 0) i = shots.length - 1;
+  let pose = shotPose(plan, shots[i], t, aspect);
+  const blend = shots[i].blend ?? options.blend;
+  if (i > 0 && !shots[i].cut && t < shots[i].start + blend) {
+    // Glissement depuis le plan précédent (qui continue son mouvement pendant le fondu) :
+    // départ et arrivée très doux, comme un opérateur qui recadre.
+    const prev = shotPose(plan, shots[i - 1], t, aspect);
+    const x = (t - shots[i].start) / blend;
+    const s = smoother(x);
+    const mix = (a, b, w) => a.map((v, k) => lerp(v, b[k], w));
+    // L'objectif glisse avec le reste : un zoom lent accompagne le changement de plan. Le
+    // cadre, lui, arrive un peu en avance et dépasse à peine avant de se poser.
+    // La visée tourne comme une tête de caméra (direction interpolée sur la sphère) : mélanger
+    // les points visés ferait balayer la visée quand la caméra se déplace beaucoup.
+    const position = mix(prev.position, pose.position, s);
+    const look = (q) => {
+      const d = q.target.map((v, k) => v - q.position[k]);
+      const l = Math.hypot(...d) || 1;
+      return [d.map((v) => v / l), l];
+    };
+    const [[da, la], [db, lb]] = [look(prev), look(pose)];
+    const w = reach(x, options.overshoot ?? 0);
+    const theta = Math.acos(clamp(da[0] * db[0] + da[1] * db[1] + da[2] * db[2], -1, 1));
+    const [ka, kb] = theta < 1e-4 ? [1 - w, w] : [Math.sin((1 - w) * theta) / Math.sin(theta), Math.sin(w * theta) / Math.sin(theta)];
+    const dir = da.map((v, k) => ka * v + kb * db[k]);
+    const dl = Math.hypot(...dir) || 1;
+    const range = lerp(la, lb, s);
+    const target = position.map((v, k) => v + (dir[k] / dl) * range);
+    pose = { position, target, aperture: lerp(prev.aperture, pose.aperture, s), fov: lerp(prev.fov, pose.fov, s) };
+  }
+  // Caméra portée : steadicam (dérive lente) ou épaule (plus nerveuse), selon le plan.
+  {
+    const cur = SHAKE[shots[i].type] ?? SHAKE.close;
+    let amp = cur;
+    if (i > 0 && !shots[i].cut && t < shots[i].start + blend) {
+      const prev = SHAKE[shots[i - 1].type] ?? SHAKE.close;
+      const s = smoother((t - shots[i].start) / blend);
+      amp = { pos: lerp(prev.pos, cur.pos, s), rot: lerp(prev.rot, cur.rot, s), jitter: lerp(prev.jitter, cur.jitter, s) };
+    }
+    pose = handheld(pose, t, amp, shots[i].camera ?? 0);
+  }
+  // Après une coupe, l'opérateur rattrape son cadre : petit écart qui s'amortit en ~1 s.
+  const settle = shots[i].settle;
+  if (settle && t >= shots[i].start) {
+    const tau = t - shots[i].start;
+    const w = Math.exp(-tau / 0.3) * Math.cos(tau * 5.5);
+    if (Math.abs(w) > 1e-3) pose = offsetAim(pose, settle[0] * w, settle[1] * w, aspect);
+  }
+  // Jamais à travers un instrument : la caméra le survole (rampe douce à l'approche).
+  if (plan.obstacles) {
+    const [x, y, z] = pose.position;
+    const floor = minCameraHeight(plan.obstacles, x, z, options.clearance);
+    if (y < floor) pose = { ...pose, position: [x, floor, z] };
+  }
+  let focus = Math.hypot(...pose.position.map((v, k) => v - pose.target[k]));
+  // Bascule de point : netteté sur l'autre instrument, puis glissement vers le sujet ; le
+  // diaphragme s'ouvre un peu pendant le plan, pour que la bascule se voie.
+  const rack = shots[i].rack;
+  if (rack && t < rack.t1 + 0.6) {
+    const dir = pose.target.map((v, k) => (v - pose.position[k]) / (focus || 1));
+    const from = Math.max(0.5, rack.from.reduce((acc, v, k) => acc + (v - pose.position[k]) * dir[k], 0));
+    focus = lerp(from, focus, smoother((t - rack.t0) / (rack.t1 - rack.t0)));
+    pose = { ...pose, aperture: Math.max(pose.aperture, 1) };
+  }
+  return { ...pose, focus };
+}

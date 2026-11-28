@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBowed, bowPose, bowedString } from '../src/bowed.js';
-import { classifyTrack } from '../src/arranger.js';
+import { buildBowed, bowPose, bowedString } from '../src/models/bowed.js';
+import { classifyTrack } from '../src/core/arranger.js';
 
 const notes = [
   { midi: 67, time: 1, duration: 1.5, velocity: 0.8, track: 0 },

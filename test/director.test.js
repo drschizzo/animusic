@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildEnsemble } from '../src/arranger.js';
-import { planShots, cameraAt } from '../src/director.js';
-import { ballPosition } from '../src/choreography.js';
+import { buildEnsemble } from '../src/core/arranger.js';
+import { planShots, cameraAt } from '../src/core/director.js';
+import { ballPosition } from '../src/models/choreography.js';
 
 // Billes pendant 0-20 s, puis un solo de batterie 20-30 s.
 const balls = Array.from({ length: 80 }, (_, i) => ({ midi: 60 + (i % 12), time: i * 0.25, duration: 0.2, velocity: 0.8, track: 0 }));

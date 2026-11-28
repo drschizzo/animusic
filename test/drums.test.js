@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDrumKit, pieceForNote, strikeLift, armAngles, armTip, hitPulse, PIECES } from '../src/drums.js';
+import { buildDrumKit, pieceForNote, strikeLift, armAngles, armTip, hitPulse, PIECES } from '../src/models/drums.js';
 
 // Une note de chaque élément, plus une série rapide de charleston.
 const notes = [36, 38, 42, 41, 45, 48, 49, 51, 56].map((midi, i) => ({

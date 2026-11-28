@@ -6,7 +6,7 @@ import {
   activeBallRange,
   launcherPose,
   barPulse,
-} from '../src/choreography.js';
+} from '../src/models/choreography.js';
 
 const notes = [
   { midi: 60, time: 2.0, velocity: 0.8, track: 0 },

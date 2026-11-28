@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { solvePass, frameOf, planPasses } from '../src/passes.js';
-import { ballistic, bounce, stationBall } from '../src/ballistics.js';
-import { buildEnsemble } from '../src/arranger.js';
+import { solvePass, frameOf, planPasses } from '../src/models/passes.js';
+import { ballistic, bounce, stationBall } from '../src/models/ballistics.js';
+import { buildEnsemble } from '../src/core/arranger.js';
 
 const close = (a, b, eps = 1e-6) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < eps, `${a} ≉ ${b}`));
 
