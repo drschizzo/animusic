@@ -1,7 +1,6 @@
-// Retouches de matériaux en TSL, pour WebGPURenderer : les équivalents nœud pour nœud des
-// greffes GLSL faites par onBeforeCompile (que WebGPURenderer ignore). Chargé seulement
-// en WebGPU (voir gpu.js) ; les explications de fond restent à côté des versions
-// GLSL, dans materials.js et dans les vues.
+// Retouches de matériaux et effets en TSL (WebGPURenderer, sur WebGPU ou sur son moteur
+// WebGL 2) : grain des matières, verre, métal tourné, lueurs, peaux, rayons, décor. Les
+// explications de fond sont à côté de leurs appels, dans materials.js et dans les vues.
 
 import {
   MeshStandardNodeMaterial,
@@ -132,8 +131,7 @@ function recipe(key, make) {
 
 /**
  * Taille apparente des lampes (voir materials.js) : rugosité minimale et part réduite pour
- * le reflet des lampes, et lui seul. Posé une fois sur tous les matériaux physiques, comme
- * la retouche du fragment d'éclairage côté GLSL.
+ * le reflet des lampes, et lui seul. Posé une fois sur tous les matériaux physiques.
  */
 export function installLampModel(minRoughness, specular) {
   for (const Material of [MeshStandardNodeMaterial, MeshPhysicalNodeMaterial]) {
@@ -475,8 +473,7 @@ export const target = (w, h, options) => new RenderTarget(w, h, options);
 export const cubeTarget = (size, options) => new CubeRenderTarget(size, options);
 
 /**
- * Passe plein écran : même usage que FullScreenQuad + ShaderMaterial côté GLSL
- * (`material.uniforms.nom.value`, `render(renderer)`).
+ * Passe plein écran (`material.uniforms.nom.value`, `render(renderer)`).
  */
 function fullScreen(uniforms, fragment) {
   const material = new NodeMaterial();
@@ -499,12 +496,18 @@ export function sanitizeQuad(ceiling) {
 }
 
 const nonFinite = (x) => floatBitsToUint(x).bitAnd(uint(0x7f800000)).equal(uint(0x7f800000));
-/** Protection contre les valeurs non finies (voir glsl.js). */
+/**
+ * Protection contre les valeurs non finies (NaN, ±Inf). Un seul pixel NaN suffit à noircir
+ * toute l'image : le préfiltrage de la sonde de reflets et le halo l'étalent, puis chaque
+ * matériau qui lit l'environnement le recopie. Le test se fait sur les bits de l'exposant
+ * (tous à 1 ⇔ NaN ou infini) plutôt qu'avec isnan()/isinf(), que certains compilateurs
+ * (Metal en « fast math ») suppriment en supposant qu'aucun NaN n'existe.
+ */
 const finite = (c) => select(nonFinite(c.r).or(nonFinite(c.g)).or(nonFinite(c.b)), vec3(0), c);
 
 /**
- * Plancher de scène (environment.js, ReflectiveFloor) : lames, joints et usure. Pas de
- * reflet planaire en WebGPU : les reflets en espace écran (postfxNodes.js) le remplacent.
+ * Plancher de scène (environment.js, StageFloor) : lames, joints et usure. Ses reflets
+ * viennent des reflets en espace écran (postfxNodes.js).
  * u : { uStageRadius }.
  */
 export function stageFloor(material, u) {
@@ -545,7 +548,7 @@ export function stageFloor(material, u) {
   return material;
 }
 
-// --- Effets écrits à la main en GLSL (ShaderMaterial) : leurs équivalents en nœuds.
+// --- Effets (rayons, halos, poussières, ombres de contact, décor) en nœuds.
 
 /**
  * Matériau d'effet, à la place d'un ShaderMaterial : `uniforms` garde l'interface
@@ -598,9 +601,9 @@ export function beam(spec, options) {
 }
 
 /**
- * Poussières en suspension (environment.js) : `count` lutins instanciés, WebGPU ne
- * dessinant les points qu'à un pixel. positions, seeds : mêmes tableaux que la
- * géométrie de points GLSL. spec : { uTime, uRadius, uScale }.
+ * Poussières en suspension (environment.js) : lutins instanciés, WebGPU ne dessinant les
+ * points qu'à un pixel. positions (0..1, x et z dans le disque, y en hauteur), seeds : une
+ * entrée par grain. spec : { uTime, uRadius, uScale }.
  */
 export function dust(positions, seeds, spec) {
   const u = uniforms(spec);
@@ -619,8 +622,8 @@ export function dust(positions, seeds, spec) {
   );
   material.positionNode = p;
   const distance = modelViewMatrix.mul(vec4(p, 1)).z.negate();
-  // Même taille à l'écran que gl_PointSize côté GLSL (uScale = hauteur en pixels / 720),
-  // exprimée en part de la hauteur de la cible : juste aussi quand TAAU rend plus petit.
+  // Taille à l'écran proportionnelle à la hauteur de l'image (uScale = hauteur en pixels /
+  // 720), exprimée en part de la hauteur de la cible : juste aussi quand TAAU rend plus petit.
   material.sizeNode = viewportSize.y.mul(seed.mul(2.5).add(1.5)).mul(6 / 720).div(max(distance, 0.05)).div(screenDPR);
   const fade = varying(
     smoothstep(0, 1, p.y)

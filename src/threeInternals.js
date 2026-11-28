@@ -27,6 +27,10 @@ export function checkInternals(renderer, REVISION) {
  * ajoutées à `pending`. Voir Stage.warmUp.
  */
 export async function withAsyncPipelines(renderer, pending, run) {
+  // Moteur WebGL 2 de WebGPURenderer : ses programmes compilés en parallèle sont parfois
+  // détruits avant d'être prêts, et leur promesse ne se résout jamais (rodage sans fin).
+  // On y compile donc directement, derrière l'écran de chargement.
+  if (!renderer.backend?.isWebGPUBackend) return run();
   const pipelines = renderer._pipelines;
   const update = pipelines.updateForRender;
   pipelines.updateForRender = (renderObject) => pipelines.getForRender(renderObject, pending);

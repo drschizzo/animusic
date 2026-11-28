@@ -36,7 +36,7 @@ const tmpP = [0, 0, 0];
 function collectTriangles(root, label, grid, list) {
   root.updateMatrixWorld(true);
   root.traverse((o) => {
-    if (!o.isMesh || (o.isInstancedMesh && !o.userData.unfold) || o.userData.fx || !o.visible) return;
+    if (!o.isMesh || (o.isInstancedMesh && !o.userData.unfold) || o.userData.fx || o.userData.batched || !o.visible) return;
     // Pièces instanciées solides (touches, marteaux…) : chaque instance compte comme une pièce.
     const matrices = o.isInstancedMesh
       ? Array.from({ length: o.count }, (_, i) => o.getMatrixAt(i, new THREE.Matrix4()).premultiply(o.matrixWorld))
@@ -346,7 +346,7 @@ function check(name, song, style) {
       const sn = Math.sin(f.yaw);
       v.lift.updateMatrixWorld(true);
       v.lift.traverse((o) => {
-        if (!o.isMesh || (o.isInstancedMesh && !o.userData.unfold) || o.userData.fx || o.userData.pass || !o.visible) return;
+        if (!o.isMesh || (o.isInstancedMesh && !o.userData.unfold) || o.userData.fx || o.userData.pass || o.userData.batched || !o.visible) return;
         const pos = o.geometry.attributes.position;
         const matrices = o.isInstancedMesh ? Array.from({ length: o.count }, (_, i) => o.getMatrixAt(i, new THREE.Matrix4()).premultiply(o.matrixWorld)) : [o.matrixWorld];
         for (const matrix of matrices)

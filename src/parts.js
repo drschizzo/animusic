@@ -193,20 +193,7 @@ export function contactShadow(halfX, halfZ, { radius = 0, spread = 0.35, strengt
   const options = { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
   const mesh = new THREE.Mesh(
     shadowGeo,
-    nodes?.contactShadow(uniforms, options) ??
-    new THREE.ShaderMaterial({
-      ...options,
-      uniforms,
-      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `
-        uniform vec2 uSize; uniform vec2 uHalf; uniform vec3 uShape; varying vec2 vUv;
-        void main() {
-          vec2 p = abs((vUv - 0.5) * uSize) - uHalf;
-          float d = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - uShape.x;
-          float a = 1.0 - smoothstep(0.0, uShape.y, d);
-          gl_FragColor = vec4(0.0, 0.0, 0.0, uShape.z * a * a);
-        }`,
-    }),
+    nodes.contactShadow(uniforms, options),
   );
   mesh.scale.set(sx, 1, sz);
   mesh.position.y = y;
@@ -337,22 +324,7 @@ export function floorHalo(halfX, halfZ, color = 0x49d8ff) {
   const options = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false };
   const mesh = new THREE.Mesh(
     shadowGeo,
-    nodes?.floorHalo(uniforms, options) ??
-    new THREE.ShaderMaterial({
-      ...options,
-      uniforms,
-      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `
-        uniform vec2 uSize; uniform vec2 uHalf; uniform vec3 uColor; uniform float uIntensity; varying vec2 vUv;
-        void main() {
-          vec2 p = abs((vUv - 0.5) * uSize) - uHalf + 0.12;
-          float d = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - 0.12;
-          // Liseré net, et halo diffus vers l'extérieur seulement : le sol sous
-          // l'instrument reste du plancher, il ne se teinte pas de sa couleur.
-          float line = exp(-abs(d) * 40.0) + 0.35 * exp(-max(d, 0.0) * 9.0) * step(0.0, d);
-          gl_FragColor = vec4(uColor * uIntensity * line, 1.0);
-        }`,
-    }),
+    nodes.floorHalo(uniforms, options),
   );
   mesh.scale.set(sx, 1, sz);
   mesh.renderOrder = -1;

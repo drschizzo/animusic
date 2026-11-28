@@ -1,28 +1,16 @@
-// Décor de la scène : conque de bois derrière l'orchestre, plancher satiné qui reflète
-// les instruments (rendu miroir flouté selon la rugosité), gril et pont de projecteurs
+// Décor de la scène : conque de bois derrière l'orchestre, plancher satiné, gril et pont de projecteurs
 // à faisceaux, éclairage, carte d'environnement et poussières en suspension.
 
 import * as THREE from 'three';
-import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { tex, mat, fx, base } from './materials.js';
-import { FINITE } from './glsl.js';
-import { WEBGPU, RAW, nodes, shared } from './gpu.js';
-
-// Le préfiltrage d'environnement de WebGPURenderer est le sien (prototype, voir gpu.js).
-// En WebGPU, préfiltrage en une passe pour tous les niveaux (three en fait une par face
-// et par niveau) : la sonde de reflets le refait toutes les six images.
-const PMREM = WEBGPU
-  ? (await import('./vendor/three-advanced-techniques/rendering/environment-lighting/SlicedPMREMGenerator.js')).SlicedPMREMGenerator
-  : THREE.PMREMGenerator;
-
-// ?raw (WebGL brut) : ni sonde de reflets ni reflet du sol.
-const BARE = RAW && !WEBGPU;
-const renderTarget = (w, h, options) => (nodes ? nodes.target(w, h, options) : new THREE.WebGLRenderTarget(w, h, options));
+import { RAW, nodes, shared } from './gpu.js';
+// Préfiltrage d'environnement en une passe pour tous les niveaux (three en fait une par
+// face et par niveau) : la sonde de reflets le refait toutes les six images.
+import { SlicedPMREMGenerator as PMREM } from './vendor/three-advanced-techniques/rendering/environment-lighting/SlicedPMREMGenerator.js';
 
 const HAZE = 0x070a14;
-const BLUR_LEVELS = 4;
 const ACCENTS = [0x49d8ff, 0xff4fa3, 0xffc46b, 0x8f7bff];
 
 /**
@@ -104,19 +92,7 @@ class ReflectionProbe {
     // une passe qui remplace toute valeur non finie et écrête les pics : la sonde se
     // filme elle-même (les métaux reflètent l'environnement qu'elle produit), un seul
     // pixel NaN y deviendrait permanent et contaminerait toute la scène.
-    this.copy = nodes?.sanitizeQuad(48) ?? new FullScreenQuad(
-      new THREE.ShaderMaterial({
-        uniforms: { tSource: { value: null }, uClamp: { value: 48 }, uBlend: { value: 1 } },
-        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-        fragmentShader: `
-          uniform sampler2D tSource; uniform float uClamp; uniform float uBlend; varying vec2 vUv;
-          ${FINITE}
-          void main() { gl_FragColor = vec4(min(finite(texture2D(tSource, vUv).rgb), vec3(uClamp)), uBlend); }`,
-        transparent: true,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    );
+    this.copy = nodes.sanitizeQuad(48);
     this.setSize(256);
   }
 
@@ -127,8 +103,8 @@ class ReflectionProbe {
     this.faceTarget?.dispose();
     this.filtered?.dispose();
     this.filtered = null;
-    this.target = nodes ? nodes.cubeTarget(size, { type: THREE.HalfFloatType, depthBuffer: false }) : new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, depthBuffer: false });
-    this.faceTarget = renderTarget(size, size, { type: THREE.HalfFloatType });
+    this.target = nodes.cubeTarget(size, { type: THREE.HalfFloatType, depthBuffer: false });
+    this.faceTarget = nodes.target(size, size, { type: THREE.HalfFloatType });
     this.camera = new THREE.CubeCamera(0.3, 200, this.target);
     this.camera.coordinateSystem = this.renderer.coordinateSystem;
     this.camera.updateCoordinateSystem();
@@ -172,128 +148,14 @@ class ReflectionProbe {
 }
 
 /**
- * Plancher de scène satiné : MeshStandardMaterial enrichi d'un reflet planaire flouté. En
- * WebGPU, pas de reflet planaire (les reflets en espace écran le remplacent) : le
- * plancher n'a que ses lames.
+ * Plancher de scène satiné : lames, joints et éraflures en nœuds (nodes.stageFloor). Les
+ * reflets du sol viennent des reflets en espace écran de la chaîne d'effets.
  */
-class ReflectiveFloor {
+class StageFloor {
   constructor() {
-    this.uniforms = shared({ uReflectMatrix: { value: new THREE.Matrix4() }, uReflect: { value: 0 }, uStageRadius: { value: 12 } });
-    if (WEBGPU) {
-      this.material = nodes.stageFloor(this.makeMaterial(), this.uniforms);
-      this.makeMesh();
-      return;
-    }
-    const options = { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
-    // Sans multi-échantillonnage : le sol est satiné, il ne lit que les niveaux flous.
-    this.target = renderTarget(512, 512, options);
-    // Pyramide de flous gaussiens : chaque niveau est deux fois plus petit et deux fois
-    // plus flou que le précédent. Le sol interpole entre deux niveaux selon sa rugosité.
-    this.levels = Array.from({ length: BLUR_LEVELS }, () => ({
-      temp: renderTarget(1, 1, options),
-      blurred: renderTarget(1, 1, options),
-    }));
-    this.blur = new FullScreenQuad(
-      new THREE.ShaderMaterial({
-        uniforms: { tSource: { value: null }, uStep: { value: new THREE.Vector2() }, uClamp: { value: 1e4 } },
-        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-        fragmentShader: `
-          uniform sampler2D tSource; uniform vec2 uStep; uniform float uClamp; varying vec2 vUv;
-          ${FINITE}
-          vec3 tap(float k) { return min(finite(texture2D(tSource, vUv + uStep * k).rgb), vec3(uClamp)); }
-          void main() {
-            // Gaussienne à 9 points (σ ≈ 2 texels de destination).
-            vec3 c = tap(0.0) * 0.2042;
-            c += (tap(1.0) + tap(-1.0)) * 0.1802;
-            c += (tap(2.0) + tap(-2.0)) * 0.1238;
-            c += (tap(3.0) + tap(-3.0)) * 0.0663;
-            c += (tap(4.0) + tap(-4.0)) * 0.0276;
-            gl_FragColor = vec4(c, 1.0);
-          }`,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    );
-    this.camera = new THREE.PerspectiveCamera();
-    const blurred = this.levels.map((l) => l.blurred.texture);
-    this.uniforms.uReflect.value = 1;
-    const material = this.makeMaterial();
-    material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, this.uniforms, { tReflect: { value: this.target.texture }, tReflectBlur: { value: blurred } });
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform mat4 uReflectMatrix;\nvarying vec4 vReflectUv;\nvarying vec3 vFloorPos;')
-        .replace(
-          '#include <project_vertex>',
-          '#include <project_vertex>\nvec4 floorWorld = modelMatrix * vec4(transformed, 1.0);\nvFloorPos = floorWorld.xyz;\nvReflectUv = uReflectMatrix * floorWorld;',
-        );
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          '#include <common>\n' + FINITE + '\nuniform sampler2D tReflect;\nuniform sampler2D tReflectBlur[' + BLUR_LEVELS + '];\nuniform float uReflect;\nuniform float uStageRadius;\nvarying vec4 vReflectUv;\nvarying vec3 vFloorPos;',
-        )
-        .replace(
-          '#include <roughnessmap_fragment>',
-          `#include <roughnessmap_fragment>
-          // Plateau de scène : plancher peint, lames de 24 cm filant vers le public, abouts
-          // décalés d'une lame à l'autre. Chaque planche a sa nuance et son poli ; l'usure
-          // (carte de marbrures) dépolit par plaques. Autour du plateau, sol mat et sombre.
-          float floorR = length(vFloorPos.xz);
-          float onStage = 1.0 - smoothstep(uStageRadius - 0.05, uStageRadius + 0.05, floorR);
-          float lane = vFloorPos.x / 0.24;
-          float laneId = floor(lane);
-          float run = vFloorPos.z / 3.2 + fract(sin(laneId * 91.7) * 43758.5453) * 7.0;
-          float boardTone = fract(sin(laneId * 13.1 + floor(run) * 57.3) * 43758.5453);
-          // Joints : traits fins, estompés quand ils deviennent plus petits que le pixel.
-          float laneW = fwidth(lane);
-          float runW = fwidth(run);
-          float seam = (1.0 - smoothstep(0.012, 0.012 + 1.5 * laneW, min(fract(lane), 1.0 - fract(lane)))) * (1.0 - smoothstep(0.2, 0.7, laneW));
-          seam = max(seam, (1.0 - smoothstep(0.001, 0.001 + 1.5 * runW, min(fract(run), 1.0 - fract(run)))) * (1.0 - smoothstep(0.004, 0.014, runW)) * 0.6);
-          float wear = clamp(roughnessFactor * 2.0, 0.0, 1.0);
-          // Éraflures de semelles et de roulettes : un trait court, au hasard, dans une case de
-          // 70 cm sur deux. Le vernis y est râpé : plus clair et mat.
-          vec2 scuffCell = floor(vFloorPos.xz / 0.7);
-          float sh1 = fract(sin(dot(scuffCell, vec2(12.9898, 78.233))) * 43758.5453);
-          float sh2 = fract(sin(dot(scuffCell, vec2(39.346, 11.135))) * 43758.5453);
-          float sh3 = fract(sin(dot(scuffCell, vec2(73.156, 52.235))) * 43758.5453);
-          vec2 scuffDir = vec2(cos(sh2 * 6.2832), sin(sh2 * 6.2832));
-          vec2 scuffP = vFloorPos.xz - (scuffCell + vec2(0.2 + 0.6 * sh1, 0.2 + 0.6 * sh3)) * 0.7;
-          float scuffAlong = clamp(dot(scuffP, scuffDir), -0.04 - 0.16 * sh1, 0.04 + 0.16 * sh1);
-          float scuff = smoothstep(0.012, 0.003, length(scuffP - scuffDir * scuffAlong)) * step(0.5, sh3) * onStage;
-          float boards = mix(0.46, 0.7, wear) + (boardTone - 0.5) * 0.1 + 0.35 * scuff;
-          roughnessFactor = mix(0.88, mix(boards, 0.92, seam), onStage);
-          // Le plancher usé (dépoli) est aussi un peu plus terne ; les éraflures sont claires.
-          float dull = mix(1.0, 0.82, smoothstep(0.5, 0.95, wear));
-          diffuseColor.rgb *= mix(0.3, (0.82 + 0.36 * boardTone) * (1.0 - 0.55 * seam) * dull * (1.0 + 0.9 * scuff), onStage);
-          // Le reflet garde ce poli ; l'éclairage direct, lui, voit une surface plus mate
-          // (sinon chaque projecteur dessine une tache spéculaire aveuglante).
-          float reflRough = roughnessFactor;
-          roughnessFactor = max(roughnessFactor, 0.5);`,
-        )
-        .replace(
-          '#include <opaque_fragment>',
-          `// Reflet planaire : net sur une surface lisse, puis de plus en plus flou avec la
-          // rugosité (interpolation entre deux niveaux de la pyramide de flous).
-          // Sauté quand le reflet est coupé : 0 × NaN vaut NaN, une texture périmée
-          // ne doit pas pouvoir contaminer le sol.
-          if (uReflect > 0.0) {
-          vec2 reflUv = vReflectUv.xy / vReflectUv.w;
-          float reflLevel = clamp(0.15 + reflRough * 5.5, 0.0, float(${BLUR_LEVELS}));
-          vec3 reflLo = texture2D(tReflect, reflUv).rgb;
-          vec3 reflHi = texture2D(tReflectBlur[0], reflUv).rgb;
-          ${Array.from({ length: BLUR_LEVELS - 1 }, (_, i) => `if (reflLevel > ${i + 1}.0) { reflLo = reflHi; reflHi = texture2D(tReflectBlur[${i + 1}], reflUv).rgb; }`).join('\n          ')}
-          vec3 refl = finite(mix(reflLo, reflHi, reflLevel >= float(${BLUR_LEVELS}) ? 1.0 : fract(reflLevel)));
-          float reflFresnel = pow(1.0 - saturate(dot(normalize(vViewPosition), normal)), 4.0);
-          float reflGloss = 1.0 - reflRough;
-          outgoingLight += refl * uReflect * reflGloss * mix(0.3, 1.0, reflFresnel);
-          }
-          #include <opaque_fragment>`,
-        );
-    };
-    this.material = material;
+    this.uniforms = shared({ uStageRadius: { value: 12 } });
+    this.material = nodes.stageFloor(this.makeMaterial(), this.uniforms);
     this.makeMesh();
-    this._v = new THREE.Vector3();
-    this._up = new THREE.Vector3();
-    this._bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
   }
 
   makeMaterial() {
@@ -313,65 +175,6 @@ class ReflectiveFloor {
     this.mesh.rotation.x = -Math.PI / 2;
     this.mesh.receiveShadow = true;
     this.mesh.userData.giAlbedo = 0.2; // le sol capte bien la lumière indirecte (flaques de lumière)
-  }
-
-  setSize(w, h) {
-    if (!this.target) return; // pas de reflet planaire (WebGPU)
-    w = Math.max(64, Math.round(w));
-    h = Math.max(64, Math.round(h));
-    this.target.setSize(w, h);
-    this.levels.forEach((l, i) => {
-      const lw = Math.max(8, Math.round(w / 2 ** (i + 1)));
-      const lh = Math.max(8, Math.round(h / 2 ** (i + 1)));
-      l.temp.setSize(lw, lh);
-      l.blurred.setSize(lw, lh);
-    });
-  }
-
-  /** Rend la scène vue depuis la caméra symétrique par rapport au sol (y = 0). */
-  render(renderer, scene, camera, hidden) {
-    const v = this.camera;
-    camera.updateMatrixWorld();
-    v.position.setFromMatrixPosition(camera.matrixWorld);
-    this._v.set(0, 0, -1).transformDirection(camera.matrixWorld).add(v.position);
-    this._up.set(0, 1, 0).transformDirection(camera.matrixWorld);
-    v.position.y *= -1;
-    this._v.y *= -1;
-    this._up.y *= -1;
-    v.up.copy(this._up);
-    v.lookAt(this._v);
-    v.projectionMatrix.copy(camera.projectionMatrix);
-    v.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
-    v.updateMatrixWorld();
-    this.uniforms.uReflectMatrix.value.copy(this._bias).multiply(v.projectionMatrix).multiply(v.matrixWorldInverse);
-
-    const visible = hidden.map((o) => o.visible);
-    hidden.forEach((o) => (o.visible = false));
-    const previous = renderer.getRenderTarget();
-    renderer.setRenderTarget(this.target);
-    renderer.clear();
-    renderer.render(scene, v);
-    hidden.forEach((o, i) => (o.visible = visible[i]));
-
-    // Flous successifs : horizontal puis vertical, chaque niveau partant du précédent.
-    const u = this.blur.material.uniforms;
-    let source = this.target;
-    this.levels.forEach((l, i) => {
-      // Les points très lumineux sont écrêtés avant le premier flou : sinon chaque
-      // source ponctuelle devient une tache qui scintille.
-      u.uClamp.value = i === 0 ? 6 : 1e4;
-      u.tSource.value = source.texture;
-      u.uStep.value.set(1 / l.temp.width, 0);
-      renderer.setRenderTarget(l.temp);
-      this.blur.render(renderer);
-      u.uClamp.value = 1e4;
-      u.tSource.value = l.temp.texture;
-      u.uStep.value.set(0, 1 / l.temp.height);
-      renderer.setRenderTarget(l.blurred);
-      this.blur.render(renderer);
-      source = l.blurred;
-    });
-    renderer.setRenderTarget(previous);
   }
 }
 
@@ -406,33 +209,7 @@ class StageShell {
     this.group = new THREE.Group();
     this.uniforms = shared({ uWashA: { value: new THREE.Color(0x14294a) }, uWashB: { value: new THREE.Color(0x1c1a3c) }, uWash: { value: 1 } });
     const wash = (material) => {
-      if (nodes) return nodes.wash(material, this.uniforms);
-      material.onBeforeCompile = (shader) => {
-        Object.assign(shader.uniforms, this.uniforms);
-        shader.vertexShader = shader.vertexShader
-          .replace('#include <common>', '#include <common>\nvarying vec3 vWashPos;')
-          .replace(
-            '#include <project_vertex>',
-            `#include <project_vertex>
-            vec4 washPos = vec4(transformed, 1.0);
-            #ifdef USE_INSTANCING
-            washPos = instanceMatrix * washPos;
-            #endif
-            vWashPos = (modelMatrix * washPos).xyz;`,
-          );
-        shader.fragmentShader = shader.fragmentShader
-          .replace('#include <common>', '#include <common>\nuniform vec3 uWashA; uniform vec3 uWashB; uniform float uWash;\nvarying vec3 vWashPos;')
-          .replace(
-            '#include <emissivemap_fragment>',
-            `#include <emissivemap_fragment>
-            // Rampe au pied de la paroi : vive en bas, éteinte vers le haut, d'une teinte à
-            // l'autre d'un bord à l'autre de la conque.
-            vec3 washTint = mix(uWashA, uWashB, 0.5 + 0.5 * sin(atan(vWashPos.x, -vWashPos.z) + 0.6));
-            totalEmissiveRadiance += diffuseColor.rgb * washTint * uWash * exp(-max(vWashPos.y, 0.0) / 5.5);`,
-          );
-      };
-      material.customProgramCacheKey = () => 'shell-wash';
-      return material;
+      return nodes.wash(material, this.uniforms);
     };
     const arc = (material) => {
       const geo = new THREE.CylinderGeometry(1, 1, 1, 120, 1, true, Math.PI - SHELL_SPAN / 2, SHELL_SPAN);
@@ -616,26 +393,7 @@ class Rigging {
 function makeBackdrop() {
   const uniforms = { uHaze: { value: new THREE.Color(HAZE) }, uA: { value: new THREE.Color(0x1a3a6a) }, uB: { value: new THREE.Color(0x4a1848) }, uPulse: { value: 0 } };
   const options = { side: THREE.BackSide, depthWrite: false };
-  const material = nodes?.backdrop(uniforms, options) ?? new THREE.ShaderMaterial({
-    ...options,
-    fog: false,
-    uniforms,
-    vertexShader: 'varying vec3 vPos; void main(){ vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `
-      uniform vec3 uHaze; uniform vec3 uA; uniform vec3 uB; uniform float uPulse;
-      varying vec3 vPos;
-      void main() {
-        float h = clamp(vPos.y / 45.0, 0.0, 1.0);
-        float a = atan(vPos.x, -vPos.z);
-        // Dégradé d'horizon, plus chaud d'un côté que de l'autre.
-        vec3 glow = mix(uA, uB, 0.5 + 0.5 * sin(a * 1.0 + 0.6));
-        vec3 col = uHaze + glow * (0.3 + 0.1 * uPulse) * pow(1.0 - h, 5.0);
-        // Colonnes de lumière verticales, floues, perdues dans la brume.
-        float bars = pow(max(0.0, 0.5 + 0.5 * cos(a * 28.0)), 40.0) + 0.5 * pow(max(0.0, 0.5 + 0.5 * cos(a * 12.0 + 1.3)), 90.0);
-        col += glow * bars * (0.3 + 0.2 * uPulse) * smoothstep(0.0, 0.08, h) * pow(1.0 - h, 2.2);
-        gl_FragColor = vec4(col, 1.0);
-      }`,
-  });
+  const material = nodes.backdrop(uniforms, options);
   const mesh = new THREE.Mesh(new THREE.CylinderGeometry(85, 85, 90, 96, 1, true), material);
   mesh.position.y = 44.5;
   mesh.renderOrder = -10;
@@ -643,30 +401,6 @@ function makeBackdrop() {
   return fx(mesh);
 }
 
-const beamVertex = `
-  varying vec3 vNormalV; varying vec3 vViewDir; varying float vAlong;
-  void main() {
-    vAlong = uv.y;
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    vNormalV = normalize(normalMatrix * normal);
-    vViewDir = normalize(-mv.xyz);
-    gl_Position = projectionMatrix * mv;
-  }`;
-const beamFragment = `
-  uniform vec3 uColor; uniform float uIntensity;
-  varying vec3 vNormalV; varying vec3 vViewDir; varying float vAlong;
-  void main() {
-    // Dense dans l'axe, transparent sur les bords ; s'éteint en s'éloignant du projecteur.
-    // Les bornes ne sont pas décoratives : en anticrénelage multi-échantillon, les
-    // varyings sont extrapolés hors du triangle sur ses bords ; vAlong y devient
-    // légèrement négatif et pow(négatif, 1.6) vaut NaN (c'était la graine de
-    // l'écran noir : le NaN se propageait par le reflet du sol et la sonde).
-    vec3 n = vNormalV / max(length(vNormalV), 1e-5);
-    vec3 v = vViewDir / max(length(vViewDir), 1e-5);
-    float facing = clamp(abs(dot(n, v)), 0.0, 1.0);
-    float a = pow(facing, 2.5) * pow(clamp(vAlong, 0.0, 1.0), 1.6);
-    gl_FragColor = vec4(uColor * uIntensity * a, 1.0);
-  }`;
 
 export class Environment {
   constructor(renderer, scene) {
@@ -724,7 +458,7 @@ export class Environment {
     });
 
     // --- Sol et fond
-    this.floor = new ReflectiveFloor();
+    this.floor = new StageFloor();
     root.add(this.floor.mesh);
     this.backdrop = makeBackdrop();
     root.add(this.backdrop);
@@ -758,9 +492,7 @@ export class Environment {
       lens.position.y = -0.03;
       const beamUniforms = { uColor: { value: color }, uIntensity: { value: 0.1 } };
       const beamOptions = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide };
-      const beamMat =
-        nodes?.beam(beamUniforms, beamOptions) ??
-        new THREE.ShaderMaterial({ ...beamOptions, uniforms: beamUniforms, vertexShader: beamVertex, fragmentShader: beamFragment, fog: false });
+      const beamMat = nodes.beam(beamUniforms, beamOptions);
       const beam = fx(new THREE.Mesh(cone, beamMat));
       pivot.add(body, lens, beam);
       this.rig.add(pivot);
@@ -777,39 +509,11 @@ export class Environment {
       pos.set([Math.cos(a) * r, Math.random(), Math.sin(a) * r], i * 3);
       seed[i] = Math.random();
     }
-    const dustGeo = new THREE.BufferGeometry();
-    dustGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    dustGeo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
     const dustUniforms = { uTime: { value: 0 }, uRadius: { value: 12 }, uScale: { value: 1 } };
-    // En WebGPU, des lutins instanciés : les points n'y font qu'un pixel.
-    const sprites = nodes?.dust(pos, seed, dustUniforms);
-    this.dustMat = sprites?.material ?? new THREE.ShaderMaterial({
-      uniforms: dustUniforms,
-      vertexShader: `
-        attribute float aSeed; uniform float uTime; uniform float uRadius; uniform float uScale; varying float vFade;
-        void main() {
-          vec3 p = position;
-          p.xz *= uRadius * 1.35;
-          p.y = mod(p.y * 9.0 + uTime * (0.03 + 0.05 * aSeed), 9.0);
-          p.x += sin(uTime * 0.21 + aSeed * 40.0) * 0.4;
-          p.z += cos(uTime * 0.17 + aSeed * 70.0) * 0.4;
-          vec4 mv = modelViewMatrix * vec4(p, 1.0);
-          vFade = smoothstep(0.0, 1.0, p.y) * (1.0 - smoothstep(6.0, 9.0, p.y)) * smoothstep(1.0, 4.0, -mv.z) * (0.4 + 0.6 * aSeed);
-          gl_PointSize = uScale * (1.5 + 2.5 * aSeed) * 6.0 / -mv.z;
-          gl_Position = projectionMatrix * mv;
-        }`,
-      fragmentShader: `
-        varying float vFade;
-        void main() {
-          float d = length(gl_PointCoord - 0.5);
-          gl_FragColor = vec4(vec3(0.75, 0.85, 1.0) * vFade * (1.0 - smoothstep(0.0, 0.5, d)) * 0.5, 1.0);
-        }`,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      fog: false,
-    });
-    this.dust = fx(sprites ?? new THREE.Points(dustGeo, this.dustMat));
+    // Des lutins instanciés : des points n'y feraient qu'un pixel.
+    const sprites = nodes.dust(pos, seed, dustUniforms);
+    this.dustMat = sprites.material;
+    this.dust = fx(sprites);
     this.dust.frustumCulled = false;
     root.add(this.dust);
 
@@ -975,7 +679,7 @@ export class Environment {
   }
 
   /**
-   * Faisceaux à tracer dans la brume (voir volumetric.js) : sommet, axe, couleur,
+   * Faisceaux à tracer dans la brume (voir postfxNodes.js) : sommet, axe, couleur,
    * intensité, demi-angle et longueur de chaque tête ; les poursuites donnent en plus
    * leur ombre (carte et matrice), pour que les instruments s'y découpent.
    */
@@ -1053,8 +757,6 @@ export class Environment {
     const hidden = [this.dust, ...this.heads.map((h) => h.beam), ...this.probeClutter()];
     const visible = hidden.map((o) => o.visible);
     hidden.forEach((o) => (o.visible = false));
-    const reflect = this.floor.uniforms.uReflect.value;
-    this.floor.uniforms.uReflect.value = 0;
     // Pas de cartes d'ombres pendant la sonde : elles se dessineraient sans les petites pièces
     // masquées ci-dessus, et leurs ombres disparaîtraient une image sur trois (elles sautaient
     // sur les tubes, image figée). Elles se font au rendu principal, tout étant visible.
@@ -1067,40 +769,25 @@ export class Environment {
     const fresh = this.probe.update(this.scene, this.probePosition, faces);
     shadows.forEach((s, i) => (s.needsUpdate = due[i]));
     renderer.shadowMap.needsUpdate = dueAll;
-    this.floor.uniforms.uReflect.value = reflect;
     hidden.forEach((o, i) => (o.visible = visible[i]));
     if (fresh) this.scene.environment = fresh;
   }
 
-  /** Rendu du reflet du sol (à appeler avant le rendu principal). */
-  renderReflection(renderer, camera) {
-    if (!this.reflections) return;
-    this.floor.render(renderer, this.scene, camera, [this.floor.mesh, this.dust, this.edge, this.curb]);
-  }
-
   setSize(w, h) {
-    this.floor.setSize(w * this.reflectionScale, h * this.reflectionScale);
     this.dustMat.uniforms.uScale.value = h / 720;
   }
 
   setQuality(level) {
-    // Sonde de reflets : deux faces par image en qualité haute, une (plus petite) en moyenne.
-    this.probeFaces = level === 'low' || BARE ? 0 : 1; // une face de cube toutes les trois images (renderProbe)
+    // Sonde de reflets : une face de cube toutes les six images (renderProbe), 256 px en
+    // qualité haute, 128 en moyenne ; aucune en qualité basse ni en scène brute (?raw).
+    this.probeFaces = level === 'low' || RAW ? 0 : 1;
     this.probe.setSize(level === 'high' ? 256 : 128);
     if (!this.probeFaces || !this.probe.filtered) this.scene.environment = this.studio;
-    // En WebGPU, les reflets en espace écran (postfxNodes.js) tiennent lieu de reflet planaire.
-    this.reflections = level !== 'low' && !BARE && !WEBGPU;
-    this.reflectionScale = level === 'high' ? 0.5 : 0.4;
-    this.floor.uniforms.uReflect.value = this.reflections ? 1 : 0;
     // Trois cartes d'ombres (ensemble + deux poursuites) : 2K en qualité haute, 1K en moyenne.
     for (const light of [this.key, ...this.follows.map((f) => f.light)]) {
       light.castShadow = level !== 'low';
+      // WebGPURenderer redimensionne lui-même la carte à la taille demandée.
       light.shadow.mapSize.setScalar(level === 'high' ? 2048 : 1024);
-      // WebGPURenderer redimensionne lui-même la carte à la taille demandée, et ses
-      // matériaux gardent la leur : la détruire les laisserait lire une texture détruite.
-      if (WEBGPU) continue;
-      light.shadow.map?.dispose();
-      light.shadow.map = null;
     }
     this.followGain = 7;
     this.washGain = 3.5;

@@ -74,7 +74,7 @@ export function freezeStatic(lift, view, root, probe, times = []) {
   lift.traverse((o) => {
     if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.userData.fx || !o.visible) return;
     const m = o.material;
-    if (Array.isArray(m) || m.isShaderMaterial || m.userData.freezable === false || (m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile && !m.userData.freezable)) return;
+    if (Array.isArray(m) || m.userData.freezable === false || (m.positionNode && !m.userData.freezable)) return;
     if ((o.name && !o.userData.mergeable) || o.renderOrder !== 0 || o.morphTargetInfluences) return; // pièce nommée : gardée telle quelle
     for (let p = o; p && p !== lift; p = p.parent) if (refs.has(p) || !p.visible) return;
     candidates.push({ o, m: local(o) });
@@ -113,7 +113,7 @@ export function freezeStatic(lift, view, root, probe, times = []) {
     const glows = key.startsWith('lueur|') ? [...new Set(list.map(({ o }) => o.material))] : null;
     const first = list[0].o;
     const material = glows ? slotGlow(first.material, glows) : first.material;
-    // Première case du maillage dans la texture de lueurs (commune à tous en WebGPU).
+    // Première case du maillage dans la texture de lueurs (commune à tous).
     const base = material.glowBase ?? 0;
     const geos = list.map(({ o, m }) => {
       let g = o.geometry.clone();

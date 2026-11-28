@@ -77,20 +77,7 @@ export class LaserView extends InstrumentView {
     beamGeo.translate(0, 0.5, 0);
     const bendable = (material) => {
       const u = (material.userData.uniforms = shared({ uBend: { value: 0 }, uWave: { value: 0 }, uTime: { value: 0 } }));
-      if (nodes) return nodes.bendable(material, u);
-      material.onBeforeCompile = (shader) => {
-        Object.assign(shader.uniforms, u);
-        shader.vertexShader = shader.vertexShader
-          .replace('#include <common>', '#include <common>\nuniform float uBend; uniform float uWave; uniform float uTime;')
-          .replace(
-            '#include <begin_vertex>',
-            `#include <begin_vertex>
-            float arch = 4.0 * position.y * (1.0 - position.y);
-            transformed.x += uBend * arch + uWave * arch * sin(position.y * 38.0 - uTime * 24.0);`,
-          );
-      };
-      material.customProgramCacheKey = () => 'laser-beam';
-      return material;
+      return nodes.bendable(material, u);
     };
     const turret = [
       [0.1, 0],

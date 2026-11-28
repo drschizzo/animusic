@@ -4,14 +4,14 @@ import { VIEWS } from './instrumentViews.js';
 import { PassesView } from './passesView.js';
 import { TrunksView } from './trunksView.js';
 import { Environment } from './environment.js';
-import { PostFX } from './postfx.js';
 import { hitPulse } from './drums.js';
 import { analyzeSong, deployAt, sectionAt } from './sections.js';
 import { floorHalo, riserBlock } from './parts.js';
 import { buildProps, buildTape } from './backstage.js';
-import { lowerBound, drain, sliced, breathe } from './util.js';
+import { lowerBound, drain, sliced } from './util.js';
 import { freezeStatic, batchStage } from './freeze.js';
-import { WEBGPU, RAW, gpuRenderer, hideUnsupported, NodePostFX } from './gpu.js';
+import { ClippingGroup } from 'three/webgpu';
+import { gpuRenderer, NodePostFX } from './gpu.js';
 import { withAsyncPipelines, checkInternals } from './threeInternals.js';
 
 /** Résolution interne par niveau : rapport maximal et nombre de pixels maximal. */
@@ -151,9 +151,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true } = 
   return { lifts, views, hatches, frozen, passView, trunkView, batch };
 }
 
-const GPUClippingGroup = WEBGPU ? (await import('three/webgpu')).ClippingGroup : null;
-
-/** Scène brute (?raw) : même interface que PostFX, mais rendu direct de la scène. */
+/** Scène brute (?raw, voir gpu.js) : même interface que la chaîne d'effets, mais rendu direct de la scène. */
 class RawRender {
   constructor(renderer, scene, camera) {
     Object.assign(this, { renderer, scene, camera });
@@ -171,7 +169,7 @@ class RawRender {
 export class Stage {
   constructor(container) {
     this.container = container;
-    const renderer = (this.renderer = gpuRenderer ?? new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }));
+    const renderer = (this.renderer = gpuRenderer);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoftShadowMap a disparu de three (r182) : PCF est désormais filtré en douceur
     // AgX : les hautes lumières saturées (lames, rayons, tubes) pâlissent vers le blanc au
@@ -180,7 +178,6 @@ export class Stage {
     renderer.toneMappingExposure = 1.5;
     // Tout ce qui passe sous le sol est découpé : les instruments en sortent à leur entrée.
     const ground = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.001)];
-    if (!WEBGPU) renderer.clippingPlanes = ground;
     container.appendChild(renderer.domElement);
     checkInternals(renderer, THREE.REVISION);
 
@@ -196,22 +193,19 @@ export class Stage {
     this.controls.autoRotateSpeed = 0.35;
     this.controls.maxPolarAngle = Math.PI * 0.49;
 
-    // Décor (sol réfléchissant, lumières, projecteurs) et post-traitement.
+    // Décor (sol, lumières, projecteurs) et post-traitement (chaîne d'effets, ou scène brute).
     this.environment = new Environment(renderer, scene);
-    // Prototype (gpu.js) : en WebGPU, la chaîne d'effets en nœuds ; en ?raw, la scène brute.
-    this.post = NodePostFX ? new NodePostFX(renderer, scene, this.camera, this.environment) : RAW ? new RawRender(renderer, scene, this.camera) : new PostFX(renderer, scene, this.camera, this.environment);
+    this.post = NodePostFX ? new NodePostFX(renderer, scene, this.camera, this.environment) : new RawRender(renderer, scene, this.camera);
     this.pulse = 0;
     this.time = 0;
     this._last = { wall: 0, time: 0, eye: new THREE.Vector3() };
 
     this.content = new THREE.Group();
-    if (WEBGPU) {
-      // WebGPURenderer n'a pas de plans de coupe globaux : un groupe de coupe les porte.
-      this.clipGroup = new GPUClippingGroup();
-      this.clipGroup.clippingPlanes = ground;
-      this.clipGroup.add(this.content);
-      scene.add(this.clipGroup);
-    } else scene.add(this.content);
+    // WebGPURenderer n'a pas de plans de coupe globaux : un groupe de coupe les porte.
+    this.clipGroup = new ClippingGroup();
+    this.clipGroup.clippingPlanes = ground;
+    this.clipGroup.add(this.content);
+    scene.add(this.clipGroup);
     // Lumières réservées aux instruments : toujours présentes (nombre constant, donc pas
     // de recompilation des shaders), confiées chaque image aux lampes les plus vives.
     this.lampPool = Array.from({ length: LAMP_POOL }, () => {
@@ -291,16 +285,9 @@ export class Stage {
    * Rodage : tous les instruments en place, shaders compilés, géométries envoyées au GPU,
    * variantes d'ombre, de reflet et de profondeur prêtes. Sans lui, un instrument qui entre
    * en scène pour la première fois fait hoqueter l'image en pleine lecture.
-   *
-   * En WebGL, compiler un shader à son premier dessin bloque le fil principal jusqu'à la fin
-   * de la compilation. On procède donc en deux temps : des images « à blanc », où chaque passe
-   * déroule son vrai parcours mais où chaque dessin se borne à créer son programme (le
-   * pilote les compile alors en parallèle, sans bloquer personne) ; puis, une fois tous les
-   * programmes prêts, les vraies images, instrument par instrument.
    */
   async warmUp(onProgress = () => {}) {
     if (!this.container.clientWidth || !this.container.clientHeight) return;
-    const renderer = this.renderer;
     // Les pièces cachées au repos (rayons, éclairs, flou des cordes) sont montrées le temps du rodage.
     const hidden = [];
     this.content.traverse((o) => {
@@ -311,47 +298,14 @@ export class Stage {
     });
     try {
       onProgress(0.4, 'shaders');
-      if (renderer.isWebGPURenderer) {
-        hideUnsupported(this.scene);
-        await this.warmUpGPU(onProgress);
-        return;
-      }
-      if (renderer.extensions.get('KHR_parallel_shader_compile')) {
-        const before = renderer.info.programs.length;
-        // Six images : les faces de la sonde et les cartes d'ombre se relaient d'une image à l'autre.
-        for (let i = 0; i < 6; i++) {
-          this.dryRender();
-          await breathe();
-        }
-        const programs = renderer.info.programs.slice(before);
-        const deadline = performance.now() + 60000;
-        for (;;) {
-          const ready = programs.filter((p) => p.isReady()).length;
-          onProgress(0.4 + 0.45 * (programs.length ? ready / programs.length : 1), 'shaders');
-          if (ready === programs.length || performance.now() > deadline) break;
-          await new Promise((resolve) => setTimeout(resolve, 30));
-        }
-      }
-      // Vraies images : le décor seul, puis chaque instrument seul, puis tout ensemble.
-      onProgress(0.85, 'scène');
-      const lifts = this.lifts ?? [];
-      for (let k = -1; k < lifts.length; k++) {
-        lifts.forEach((lift, i) => (lift.visible = i === k));
-        this.render();
-        onProgress(0.85 + (0.15 * (k + 2)) / (lifts.length + 2), 'scène');
-        await breathe();
-      }
-      lifts.forEach((lift) => (lift.visible = true));
-      this.render();
+      await this.compileAll(onProgress);
     } finally {
       for (const o of hidden) o.visible = false;
-      for (const small of this._dryTiny?.values() ?? []) small.dispose();
-      this._dryTiny = this._drySeen = null;
     }
   }
 
   /**
-   * Rodage WebGPU. Pas de compileAsync : ses objets ne portent pas les mêmes clés de cache
+   * Compilation de toutes les variantes. Pas de compileAsync : ses objets ne portent pas les mêmes clés de cache
    * que ceux du vrai rendu (contexte de passe, MRT), si bien que presque tout était construit
    * deux fois. On rend donc de vraies images, mais en demandant chaque pipeline nouveau de
    * façon asynchrone (createRenderPipelineAsync). Créé en synchrone, un pipeline est compilé
@@ -366,7 +320,7 @@ export class Stage {
    * variantes : trois images pour les trois cartes d'ombres qui se relaient, les six faces
    * de la sonde, et rien d'écarté hors du champ (la caméra du réalisateur ira partout).
    */
-  async warmUpGPU(onProgress) {
+  async compileAll(onProgress) {
     const pending = [];
     const culled = [];
     this.scene.traverse((o) => {
@@ -426,67 +380,6 @@ export class Stage {
     this.environment.renderProbe(6);
     await nextFrame();
     this.render();
-  }
-
-  /**
-   * Une image « à blanc » : toutes les passes se déroulent (ombres, sonde, reflet, image,
-   * effets), mais chaque dessin est remplacé par la création de son programme, dans l'état
-   * exact où la passe le demande (cible de rendu, lumières, matériau de substitution).
-   */
-  dryRender() {
-    const renderer = this.renderer;
-    const draw = renderer.renderBufferDirect;
-    const seen = (this._drySeen ??= new WeakMap());
-    const ids = (this._dryIds ??= new WeakMap());
-    let next = (this._dryNext ??= 1);
-    const id = (o) => {
-      if (!o) return 0;
-      if (!ids.has(o)) ids.set(o, next++);
-      return ids.get(o);
-    };
-    const tiny = (this._dryTiny ??= new Map());
-    renderer.renderBufferDirect = (camera, scene, geometry, material, object) => {
-      const attributes = Object.keys(geometry.attributes).join();
-      if (!scene) {
-        // Passe d'ombres : son programme dépend de l'état des lumières laissé par le rendu
-        // précédent, que `compile` ne reproduit pas. On la dessine donc pour de bon (shaders
-        // de profondeur, vite compilés), mais avec un triangle à la place de la géométrie.
-        let small = tiny.get(attributes);
-        if (!small) {
-          small = new THREE.BufferGeometry();
-          for (const [name, a] of Object.entries(geometry.attributes)) small.setAttribute(name, new THREE.BufferAttribute(new a.array.constructor(3 * a.itemSize), a.itemSize, a.normalized));
-          tiny.set(attributes, small);
-        }
-        draw.call(renderer, camera, null, small, material, object, null);
-        return;
-      }
-      // Une seule fois par variante : même matériau, même cible, même genre d'objet.
-      const key = [
-        material.version,
-        material.side,
-        id(renderer.getRenderTarget()),
-        id(scene),
-        attributes,
-        object.isInstancedMesh ? 1 : 0,
-        object.isSkinnedMesh ? 1 : 0,
-        object.receiveShadow ? 1 : 0,
-        object.instanceColor ? 1 : 0,
-        object.isPoints ? 2 : object.isLine ? 1 : 0,
-      ].join('|');
-      let keys = seen.get(material);
-      if (!keys) seen.set(material, (keys = new Set()));
-      if (keys.has(key)) return;
-      keys.add(key);
-      // `compile` prend le matériau de l'objet : on lui présente l'objet sous celui de la passe.
-      const stand = Object.create(object, { material: { value: material }, children: { value: [] } });
-      renderer.compile(stand, camera, scene);
-    };
-    try {
-      this.render();
-    } finally {
-      renderer.renderBufferDirect = draw;
-      this._dryNext = next;
-    }
   }
 
   /** Place la caméra (pose calculée par le réalisateur) ; `fov` = champ vertical de l'objectif. */
@@ -648,13 +541,8 @@ export class Stage {
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.environment.scheduleShadows();
-    // Les vues créent des objets en cours de route (billes…) : contrôle régulier.
-    if ((WEBGPU || RAW) && (this._hideTick = (this._hideTick ?? 0) + 1) % 30 === 1) hideUnsupported(this.scene);
-    // Sonde de reflets et reflet du sol : partout sauf en WebGL brut (?raw).
-    if (!RAW || WEBGPU) {
-      this.environment.renderProbe();
-      this.environment.renderReflection(this.renderer, this.camera);
-    }
+    // Sonde de reflets (sauf en scène brute, où elle n'a aucune face à rendre).
+    this.environment.renderProbe();
     this.post.render(wall);
   }
 }

@@ -74,34 +74,7 @@ function membrane(material, radius, angle, { shared = null } = {}) {
   }));
   // Déformée dans le repère de la peau : jamais fusionnée avec les pièces fixes.
   material.userData.freezable = false;
-  if (nodes) return nodes.membrane(material, u);
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, u);
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform float uAmp; uniform float uSince; uniform float uRadius; uniform float uAngle;
-        float drumModes(vec2 p, float s) {
-          float r = clamp(length(p) / uRadius, 0.0, 1.0);
-          float th = atan(p.y, p.x) - uAngle;
-          float edge = 1.0 - r * r;
-          return edge * (cos(s * 95.0) + 1.3 * r * cos(th) * sin(s * 151.0) + 0.9 * r * r * cos(2.0 * th) * sin(s * 204.0));
-        }`,
-      )
-      .replace(
-        '#include <beginnormal_vertex>',
-        `#include <beginnormal_vertex>
-        float envN = uAmp * exp(-uSince * 7.0);
-        float eps = uRadius * 0.02;
-        float dx = (drumModes(position.xy + vec2(eps, 0.0), uSince) - drumModes(position.xy - vec2(eps, 0.0), uSince)) / (2.0 * eps);
-        float dy = (drumModes(position.xy + vec2(0.0, eps), uSince) - drumModes(position.xy - vec2(0.0, eps), uSince)) / (2.0 * eps);
-        objectNormal = normalize(objectNormal + vec3(dx, dy, 0.0) * envN * 9.0);`,
-      )
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.z -= uAmp * exp(-uSince * 7.0) * drumModes(position.xy, uSince);');
-  };
-  material.customProgramCacheKey = () => 'drum-membrane';
-  return material;
+  return nodes.membrane(material, u);
 }
 
 /** Pied de cymbale ou de fût : tube chromé sur trépied. */

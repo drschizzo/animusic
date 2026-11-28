@@ -14,20 +14,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 function plumeMaterial() {
   const uniforms = { uColor: { value: new THREE.Color() }, uLevel: { value: 0 }, uTime: { value: 0 } };
   const options = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false };
-  if (nodes) return nodes.plume(uniforms, options);
-  return new THREE.ShaderMaterial({
-    ...options,
-    uniforms,
-    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `
-      uniform vec3 uColor; uniform float uLevel; uniform float uTime; varying vec2 vUv;
-      void main() {
-        float along = clamp(vUv.y, 0.0, 1.0);
-        float rings = pow(0.5 + 0.5 * sin(along * 22.0 - uTime * 26.0), 3.0);
-        float a = uLevel * (0.25 + 0.75 * rings) * pow(1.0 - along, 1.6);
-        gl_FragColor = vec4(uColor * a * 1.6, 1.0);
-      }`,
-  });
+  return nodes.plume(uniforms, options);
 }
 
 /** Rendu des vents (voir winds.js) : cors et anches à pavillon, ou flûte de Pan. */

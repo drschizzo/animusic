@@ -1,69 +1,65 @@
-// Moteur de rendu : WebGPU par défaut, WebGL si la machine ne le permet pas.
+// Moteur de rendu : WebGPURenderer, sur WebGPU quand l'adaptateur le permet, sinon sur son
+// moteur WebGL 2. Les deux exécutent les mêmes matériaux et la même chaîne d'effets, écrits
+// en nœuds TSL (nodes.js, postfxNodes.js) : il n'y a qu'une version de chaque effet.
 //
-//   (par défaut)    WebGPURenderer, sur WebGPU seulement (pas de repli WebGL 2). Sans
-//                   adaptateur WebGPU qui convienne, la page prend le moteur WebGL
-//   ?webgl          moteur WebGL (WebGLRenderer et sa chaîne d'effets GLSL, postfx.js)
-//   ?raw            moteur WebGL, scène « brute » : matériaux, lumières et ombres, sans
-//                   post-traitement, reflet du sol ni sonde de reflets
+//   (par défaut)  WebGPU si l'adaptateur accepte la passe de scène, sinon WebGL 2
+//   ?webgl        moteur WebGL 2 forcé (essais)
+//   ?raw          scène « brute » : matériaux, lumières et ombres, sans post-traitement
+//                 ni sonde de reflets (pour comparer)
 //
-// En WebGPU, la chaîne d'effets est en nœuds (postfxNodes.js). Les retouches de matériaux
-// par onBeforeCompile (grain de surface, verre…) et les ShaderMaterial écrits à la main
-// (lointain, cônes des projecteurs, poussières, ombres de contact, trappes, souffles)
-// sont ignorés par WebGPURenderer : chacun a son équivalent en nœuds TSL dans nodes.js,
-// branché ici en WebGPU. Un ShaderMaterial resté sans équivalent est masqué
-// (hideUnsupported), et signalé dans la console.
+// Hors navigateur (tests, outils sous Node), les matériaux à nœuds sont créés de même,
+// sans moteur de rendu.
 
-const params = typeof location === 'undefined' ? new URLSearchParams() : new URLSearchParams(location.search);
+const browser = typeof window !== 'undefined' && typeof document !== 'undefined';
+const params = browser ? new URLSearchParams(location.search) : new URLSearchParams();
 
 // La passe de scène (postfxNodes.js) écrit six cibles, 40 octets par pixel : au-delà des 32
-// garantis par WebGPU. Il faut un adaptateur qui en permet davantage, sinon moteur WebGL.
+// garantis par WebGPU (il faut un adaptateur qui en permet davantage), et six tampons de
+// dessin en WebGL 2 (huit sur presque toutes les cartes, quatre garantis).
 const SCENE_BYTES = 40;
-const wanted = !params.has('webgl') && !params.has('raw');
+const SCENE_TARGETS = 6;
+const wanted = browser && !params.has('webgl');
 const adapter = wanted ? await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }) : null;
 const attachmentBytes = adapter?.limits.maxColorAttachmentBytesPerSample ?? 0;
+/** Moteur WebGPU (sinon, WebGL 2). */
 export const WEBGPU = attachmentBytes >= SCENE_BYTES;
-if (wanted && !WEBGPU) console.warn('WebGPU absent ou trop limité sur cette machine : moteur WebGL.');
-/** Scène brute en WebGL (?raw), pour comparer les moteurs à l'identique. */
-export const RAW = !WEBGPU && params.has('raw');
+if (wanted && !WEBGPU) console.warn('WebGPU absent ou trop limité sur cette machine : moteur WebGL 2.');
 
-/** Retouches de matériaux en TSL (null en WebGL : les vues gardent alors leur GLSL). */
-export const nodes = WEBGPU ? await import('./nodes.js') : null;
+/** Retouches de matériaux et effets en TSL. */
+export const nodes = await import('./nodes.js');
 
-/** Chaîne d'effets en nœuds (null en WebGL). */
-export const NodePostFX = WEBGPU ? (await import('./postfxNodes.js')).PostFX : null;
+/** Uniformes pilotés par les vues ({ nom: { value } }), en nœuds uniformes. */
+export const shared = (spec) => nodes.uniforms(spec);
 
-/** Uniformes pilotés par les vues ({ nom: { value } }), dans la forme attendue par le moteur. */
-export const shared = (spec) => (nodes ? nodes.uniforms(spec) : spec);
+/** Moteur de rendu, déjà initialisé (null hors navigateur). */
+export const gpuRenderer = browser ? await createRenderer() : null;
+nodes.useRenderer(gpuRenderer);
 
-/** Moteur WebGPU, déjà initialisé (null en WebGL). */
-export const gpuRenderer = WEBGPU ? await createRenderer() : null;
-nodes?.useRenderer(gpuRenderer);
+/** Scène brute : demandée (?raw), ou chaîne d'effets impossible (WebGL 2 sans assez de tampons). */
+export const RAW = params.has('raw') || (gpuRenderer !== null && !WEBGPU && drawBuffers(gpuRenderer) < SCENE_TARGETS);
+
+/** Chaîne d'effets en nœuds (null en scène brute ou hors navigateur). */
+export const NodePostFX = gpuRenderer && !RAW ? (await import('./postfxNodes.js')).PostFX : null;
 
 async function createRenderer() {
   const { WebGPURenderer } = await import('three/webgpu');
-  const renderer = new WebGPURenderer({ antialias: true, powerPreference: 'high-performance', requiredLimits: { maxColorAttachmentBytesPerSample: attachmentBytes } });
+  const renderer = new WebGPURenderer({
+    antialias: true,
+    powerPreference: 'high-performance',
+    forceWebGL: !WEBGPU,
+    ...(WEBGPU && { requiredLimits: { maxColorAttachmentBytesPerSample: attachmentBytes } }),
+  });
   await renderer.init();
   return renderer;
 }
 
-/** Nom du moteur effectivement utilisé, pour l'affichage. */
-export function backendName(renderer) {
-  if (!renderer.isWebGPURenderer) return RAW ? 'WebGL (brut)' : 'WebGL';
-  return 'WebGPU';
+function drawBuffers(renderer) {
+  const gl = renderer.backend?.gl;
+  return gl ? gl.getParameter(gl.MAX_DRAW_BUFFERS) : Infinity;
 }
 
-/** Masque les objets que WebGPU ne sait pas dessiner (matériaux GLSL écrits à la main). */
-export function hideUnsupported(root) {
-  let hidden = 0;
-  // C'est le matériau qu'on masque, pas l'objet : les vues rallument leurs objets à leur gré.
-  root.traverse((o) => {
-    for (const m of o.material ? [].concat(o.material) : []) {
-      if ((m.isShaderMaterial || m.isRawShaderMaterial) && m.visible) {
-        m.visible = false;
-        hidden++;
-        if (WEBGPU) console.warn('WebGPU : ShaderMaterial sans équivalent en nœuds, masqué', o.name || o.type, o);
-      }
-    }
-  });
-  return hidden;
+/** Nom du moteur effectivement utilisé, pour l'affichage. */
+export function backendName(renderer) {
+  const name = renderer.backend?.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
+  return RAW ? `${name} (brut)` : name;
 }

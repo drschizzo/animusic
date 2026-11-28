@@ -1,5 +1,4 @@
-// Chaîne d'effets en nœuds TSL, pour WebGPURenderer : l'équivalent de postfx.js (GLSL).
-// Chargée seulement en WebGPU (voir gpu.js).
+// Chaîne d'effets en nœuds TSL (WebGPURenderer, sur WebGPU ou sur son moteur WebGL 2).
 //
 //   scène (couleur + vitesse, sans MSAA) ── occlusion ambiante (XeGTAO) injectée dans les
 //   matériaux : elle n'assombrit que la lumière ambiante, pas l'éclairage direct
@@ -8,11 +7,33 @@
 //       → faisceaux dans la brume                      (qualité haute)
 //     → halo → objectif (vignettage, courbe de tons, étalonnage, grain)
 //
-// La lumière indirecte, le flou de mouvement, la profondeur de champ, les faisceaux, le
-// filtre du halo et l'objectif sont les portages des passes GLSL (ssgi.js, motionblur.js,
-// volumetric.js, postfx.js), où sont leurs explications. Une différence : en WebGL, les
-// rayons de la lumière indirecte donnent aussi l'occlusion, qui assombrit toute l'image ;
-// ici l'occlusion vient du seul XeGTAO, et les rayons ne servent plus qu'au rebond coloré.
+// Lumière indirecte (SSGI) : la lumière émise ou renvoyée par ce qui est visible à l'écran
+// éclaire les surfaces voisines (un tube d'orgue allumé teinte son socle). Pour chaque
+// pixel, quelques rayons partent dans l'hémisphère de la surface et marchent dans le tampon
+// de profondeur ; quand un rayon passe derrière une surface visible, on récolte la lumière
+// de l'image à cet endroit. Débruitage par flous qui respectent les arêtes, puis ajout :
+// lumière récoltée × couleur de base de la surface. L'occlusion vient du seul XeGTAO.
+//
+// Flou de mouvement : chaque pixel est étalé le long de son déplacement à l'écran pendant
+// le temps de pose (obturateur d'une caméra de cinéma). La vitesse est écrite par la passe
+// de scène : matrice de l'objet à l'image d'avant, vitesse exacte des billes (tirée de leur
+// trajectoire : elles changent de place dans leur réservoir d'instances), matrice
+// précédente des pièces fusionnées (nodes.slotPose). Par pavé de 16 × 16 pixels, la plus
+// grande vitesse, puis le maximum des pavés voisins : un objet rapide et fin (une baguette)
+// doit pouvoir baver hors de sa silhouette. Un échantillon compte s'il s'étale lui-même
+// jusqu'au pixel, ou s'il est derrière un pixel qui bouge : un premier plan immobile reste
+// net. Les pixels au repos sortent tout de suite.
+//
+// Faisceaux : la lumière des projecteurs diffusée par la brume. Le rayon de vue est coupé
+// exactement par le cône de chaque projecteur, puis quelques pas marchent dans la partie
+// qui traverse le faisceau. Les poursuites lisent leur carte d'ombres à chaque pas (un
+// instrument découpe son ombre dans la brume) ; l'image, calculée à résolution réduite, est
+// agrandie en respectant la profondeur (un faisceau ne bave pas sur le bras devant lui).
+//
+// Halo : moyenne de Karis sur quatre échantillons (un pixel isolé très chaud ne compte plus
+// que pour ce qu'il couvre), seuil à genou doux (pas de clignotement d'une image à l'autre),
+// compression des très hautes valeurs (un éclat reste un éclat, pas un projecteur).
+//
 // L'ordre et l'occlusion viennent de github.com/marcofugaro/three-advanced-techniques
 // (copie dans src/vendor/).
 
@@ -83,7 +104,7 @@ const SHADOWED = 2; // dont celles qui lisent leur carte d'ombres (les poursuite
 const BEAM_STEPS = 10;
 
 /**
- * Couleur de base vue par la lumière indirecte (voir GBuffer, ssgi.js) : un métal poli ne
+ * Couleur de base vue par la lumière indirecte : un métal poli ne
  * diffuse presque rien, et les surfaces très sombres reçoivent un minimum.
  */
 const giAlbedo = Fn((builder) => {
@@ -93,7 +114,11 @@ const giAlbedo = Fn((builder) => {
 })();
 
 const nonFinite = (x) => floatBitsToUint(x).bitAnd(uint(0x7f800000)).equal(uint(0x7f800000));
-/** Pixels non finis remplacés, valeurs extrêmes écrêtées (voir ScenePass, postfx.js). */
+/**
+ * Pixels non finis remplacés, valeurs extrêmes écrêtées : sans cela, le halo (flou en
+ * cascade) transforme un seul pixel NaN en un grand rectangle noir, et la lumière
+ * indirecte le recopie à son tour.
+ */
 const sanitized = (c) => vec4(clamp(select(nonFinite(c.r).or(nonFinite(c.g)).or(nonFinite(c.b)), vec3(0), c.rgb), 0, 256), 1);
 
 export class PostFX {
@@ -509,7 +534,7 @@ export class PostFX {
     // --- Halo, puis objectif.
     const halo = (image) => {
       const node = bloom(image, 0.36, 0.75, 1.7);
-      // Filtre adouci (voir softenBloom, postfx.js) : moyenne de Karis, genou doux, plafond.
+      // Filtre adouci (voir l'en-tête) : moyenne de Karis, genou doux, plafond.
       node.highPassFn = ({ input, threshold }) =>
         Fn(() => {
           const knee = 0.5;
@@ -566,13 +591,17 @@ export class PostFX {
     this.spread.setSize(tw, th);
   }
 
-  /** Voir PostFX.setMotion (postfx.js). */
+  /**
+   * Mouvement depuis l'image précédente.
+   * @param shutter temps de pose rapporté à la durée de l'image (0 : pas de flou)
+   * @param dt temps musical écoulé (s) : vitesse propre des billes
+   */
   setMotion(shutter, dt) {
     this.uniforms.shutter.value = shutter;
     motion.uDt.value = dt;
   }
 
-  /** Voir PostFX.setFocus (postfx.js). */
+  /** Mise au point : distance (m) et ouverture relative (0 = tout net). Appelée à chaque image. */
   setFocus(distance, aperture, snap = false) {
     const u = this.uniforms;
     u.focus.value += (distance - u.focus.value) * (snap ? 1 : 0.12);

@@ -45,7 +45,7 @@ Les grandes étapes :
    temps, sans Three.js (`src/choreography.js`, `src/ballistics.js`, `src/ballRow.js`, `src/trunks.js`…).
 4. **Mise en scène** : sections du morceau et éclairage (`src/sections.js`), plans de caméra
    (`src/director.js`).
-5. **Rendu** avec Three.js, en WebGPU (WebGL en secours), et **son** avec un lecteur SoundFont
+5. **Rendu** avec Three.js (WebGPURenderer : WebGPU, ou WebGL 2 en secours, avec les mêmes matériaux et effets en nœuds TSL), et **son** avec un lecteur SoundFont
    (SpessaSynth, banque *MuseScore General*) piloté par l'horloge de Tone.js.
 
 ## Organisation du code
@@ -58,8 +58,7 @@ Les grandes étapes :
 | `src/ballistics.js`, `ballRow.js`, `circuits.js`, `trunks.js`, `passes.js` | Billes : tirs et rebonds, rangées de buses, machines d'élévation, réseau de tapis, passes entre instruments (modules purs) |
 | `src/sections.js`, `src/director.js` | Structure du morceau, plans de caméra (modules purs) |
 | `src/*View.js`, `scene.js`, `environment.js`, `backstage.js`, `electronics.js`, `machineKit.js` | Construction Three.js des instruments, du décor et des machines |
-| `src/gpu.js`, `nodes.js`, `postfxNodes.js`, `materials.js`, `vendor/` | Moteur de rendu, matériaux et effets (nœuds TSL pour WebGPU) |
-| `src/postfx.js`, `ssgi.js`, `motionblur.js`, `volumetric.js`, `glsl.js` | Effets du moteur WebGL |
+| `src/gpu.js`, `nodes.js`, `postfxNodes.js`, `materials.js`, `vendor/` | Moteur de rendu (WebGPU ou WebGL 2), matériaux et effets en nœuds TSL |
 | `src/audio.js`, `soundfont.js`, `synthEvents.js`, `gmAttack.js` | Horloge, lecteur SoundFont, synthèse de secours |
 | `src/exporter.js` | Export glTF |
 | `src/audioImport.js`, `transcribe.js`, `drumDetect.js`, `audioArrange.js` | Import audio (désactivé) |
@@ -82,8 +81,9 @@ npm run build && npm run smoke   # build, puis chargement dans Chromium
 `tools/shot.mjs` produit des captures du build à un instant donné (Playwright requis). L'aperçu ci-dessus
 est le plan du réalisateur à 2 min 22 s de la démo, en qualité haute.
 
-Le moteur de rendu est WebGPU par défaut. Ajouter `?webgl` à l'adresse force le moteur WebGL, et `?raw`
-un rendu WebGL sans post-traitement. Le panneau *Réglages* affiche le moteur utilisé et le temps de rendu
+Le moteur de rendu est WebGPU par défaut, WebGL 2 si la machine ne le permet pas (même rendu : matériaux
+et effets sont écrits une seule fois, en nœuds TSL). Ajouter `?webgl` à l'adresse force le moteur WebGL 2,
+et `?raw` un rendu sans post-traitement. Le panneau *Réglages* affiche le moteur utilisé et le temps de rendu
 par image.
 
 **Déploiement** : à chaque push sur la branche par défaut, `.github/workflows/deploy.yml` lance les

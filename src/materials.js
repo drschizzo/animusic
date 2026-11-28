@@ -20,23 +20,7 @@ export const LAMP_MIN_ROUGHNESS = 0.3;
  * l'éclaire franchement, sans allumer chaque tube d'acier comme un néon.
  */
 export const LAMP_SPECULAR = 0.55;
-{
-  const chunk = THREE.ShaderChunk.lights_physical_pars_fragment;
-  const direct = 'void RE_Direct_Physical( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {';
-  if (chunk.includes(direct) && !chunk.includes('lampMaterial')) {
-    const min = LAMP_MIN_ROUGHNESS.toFixed(3);
-    let patched = chunk.replace(
-      direct,
-      `${direct}\n\tPhysicalMaterial lampMaterial = material;\n\tlampMaterial.roughness = max( material.roughness, ${min} );\n\t#ifdef USE_CLEARCOAT\n\tlampMaterial.clearcoatRoughness = max( material.clearcoatRoughness, ${min} );\n\t#endif`,
-    );
-    const head = patched.indexOf(direct);
-    const end = patched.indexOf('#define RE_Direct\t', head);
-    const body = patched.slice(head, end).replace('reflectedLight.directSpecular += irradiance *', `reflectedLight.directSpecular += ${LAMP_SPECULAR.toFixed(3)} * irradiance *`).replace('clearcoatSpecularDirect += ccIrradiance *', `clearcoatSpecularDirect += ${LAMP_SPECULAR.toFixed(3)} * ccIrradiance *`).replace('BRDF_GGX_Clearcoat( directLight.direction, geometryViewDir, geometryClearcoatNormal, material )', 'BRDF_GGX_Clearcoat( directLight.direction, geometryViewDir, geometryClearcoatNormal, lampMaterial )').replace('BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material )', 'BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, lampMaterial )');
-    patched = patched.slice(0, head) + body + patched.slice(end);
-    THREE.ShaderChunk.lights_physical_pars_fragment = patched;
-  }
-}
-nodes?.installLampModel(LAMP_MIN_ROUGHNESS, LAMP_SPECULAR);
+nodes.installLampModel(LAMP_MIN_ROUGHNESS, LAMP_SPECULAR);
 
 const textures = new Map();
 
@@ -573,11 +557,11 @@ function screenTexture() {
 
 export const tex = { console: consoleTexture, screen: screenTexture, grille: grilleTexture, cloth: clothTexture, stencil: stencilTexture, barrel: barrelTexture, wood: woodTexture, brushed: brushedTexture, blotch: blotchTexture, drumhead: drumheadTexture, detail: detailTexture };
 
-// Sous WebGPURenderer (gpu.js), les matériaux retouchés sont des matériaux à nœuds.
-const P = (o) => (nodes ? nodes.physical(o) : new THREE.MeshPhysicalMaterial(o));
-const S = (o) => (nodes ? nodes.standard(o) : new THREE.MeshStandardMaterial(o));
+// Matériaux à nœuds (WebGPURenderer, voir gpu.js) : les retouches sont écrites en TSL (nodes.js).
+const P = (o) => nodes.physical(o);
+const S = (o) => nodes.standard(o);
 /** Matériaux de base à retoucher hors de ce fichier (billes, sol, rayons…). */
-export const base = { standard: S, physical: P, basic: (o) => (nodes ? nodes.basic(o) : new THREE.MeshBasicMaterial(o)) };
+export const base = { standard: S, physical: P, basic: (o) => nodes.basic(o) };
 
 /**
  * Grain de surface : ajoute à une matière le relief fin et les marbrures de la texture
@@ -586,7 +570,11 @@ export const base = { standard: S, physical: P, basic: (o) => (nodes ? nodes.bas
  *
  * La texture est projetée selon l'axe dominant de la normale, dans le repère de la pièce
  * et en mètres : même densité sur une tige et sur un socle, quels que soient leurs UV,
- * et le grain reste collé aux pièces qui bougent. Deux lectures de texture par pixel.
+ * et le grain reste collé aux pièces qui bougent. Deux lectures de texture par pixel : le
+ * grain fin, et la même texture tournée de 37° et trois fois plus large pour les grandes
+ * variations. Leurs périodes n'ont aucun rapport, le carreau de la texture ne se retrouve
+ * donc nulle part (une seule lecture répétée dessine un quadrillage sur les grandes faces).
+ * Dérivées explicites : le choix de l'axe ne crée pas de couture de filtrage.
  *
  * @param scale répétitions par mètre (peu : un motif serré se voit dès qu'il est petit à
  *   l'écran, sa répétition dessine une trame) ; bump : force du relief ; rough :
@@ -595,68 +583,7 @@ export const base = { standard: S, physical: P, basic: (o) => (nodes ? nodes.bas
 function detail(material, { scale = 8, bump = 0.2, rough = 0.1, tarnish = 0, tint = [1, 1, 1] } = {}) {
   // Le grain est exprimé dans le repère de la pièce : la fusion des pièces fixes le conserve.
   material.userData.freezable = true;
-  if (nodes) return nodes.detail(material, detailTexture(), { scale, bump, rough, tarnish, tint });
-  const uniforms = {
-    tDetail: { value: detailTexture() },
-    uDetail: { value: new THREE.Vector3(scale, bump, rough) },
-    uTarnish: { value: new THREE.Vector4(...tint, tarnish) },
-  };
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vDetailP; varying vec3 vDetailN; varying mat3 vDetailBasis;')
-      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvDetailN = objectNormal;\nvDetailBasis = normalMatrix;')
-      .replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\nvDetailP = position * vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz));',
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        '#include <common>\nuniform sampler2D tDetail; uniform vec3 uDetail; uniform vec4 uTarnish;\nvarying vec3 vDetailP; varying vec3 vDetailN; varying mat3 vDetailBasis;',
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-        vec3 detailAxis = abs(vDetailN);
-        vec3 detailDx = dFdx(vDetailP) * uDetail.x;
-        vec3 detailDy = dFdy(vDetailP) * uDetail.x;
-        vec3 detailQ = vDetailP * uDetail.x;
-        vec2 detailUv;
-        vec2 detailGx;
-        vec2 detailGy;
-        vec3 detailU;
-        vec3 detailV;
-        if (detailAxis.x > detailAxis.y && detailAxis.x > detailAxis.z) {
-          detailUv = detailQ.yz; detailGx = detailDx.yz; detailGy = detailDy.yz; detailU = vDetailBasis[1]; detailV = vDetailBasis[2];
-        } else if (detailAxis.y > detailAxis.z) {
-          detailUv = detailQ.xz; detailGx = detailDx.xz; detailGy = detailDy.xz; detailU = vDetailBasis[0]; detailV = vDetailBasis[2];
-        } else {
-          detailUv = detailQ.xy; detailGx = detailDx.xy; detailGy = detailDy.xy; detailU = vDetailBasis[0]; detailV = vDetailBasis[1];
-        }
-        // Deux lectures : le grain fin, et la même texture tournée de 37° et trois fois
-        // plus large pour les grandes variations. Leurs périodes n'ont aucun rapport, le
-        // carreau de la texture ne se retrouve donc nulle part (une seule lecture répétée
-        // dessine un quadrillage sur les grandes faces). Dérivées explicites : le choix de
-        // l'axe ne crée pas de couture de filtrage.
-        const mat2 detailTurn = mat2(0.2954, 0.2225, -0.2225, 0.2954);
-        vec4 detailFine = textureGrad(tDetail, detailUv, detailGx, detailGy);
-        vec4 detailBroad = textureGrad(tDetail, detailTurn * detailUv + vec2(0.37, 0.61), detailTurn * detailGx, detailTurn * detailGy);
-        vec2 detailBroadSlope = (detailBroad.rg - 0.5) * mat2(0.7986, 0.6018, -0.6018, 0.7986);
-        vec2 detailSlopeSum = (detailFine.rg - 0.5) + 0.7 * detailBroadSlope;
-        roughnessFactor = clamp(roughnessFactor + (detailBroad.b - 0.5) * 2.0 * uDetail.z, 0.04, 1.0);
-        // Usure de la teinte, par plaques (les mêmes marbrures).
-        diffuseColor.rgb *= mix(vec3(1.0), uTarnish.rgb, smoothstep(0.42, 0.78, detailBroad.b) * uTarnish.w);`,
-      )
-      .replace(
-        '#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
-        vec2 detailSlope = detailSlopeSum * 2.0 * uDetail.y;
-        vec3 detailBent = normal - (normalize(detailU) * detailSlope.x + normalize(detailV) * detailSlope.y);
-        normal = detailBent / max(length(detailBent), 1e-4);`,
-      );
-  };
-  return material;
+  return nodes.detail(material, detailTexture(), { scale, bump, rough, tarnish, tint });
 }
 
 /**
@@ -666,74 +593,25 @@ function detail(material, { scale = 8, bump = 0.2, rough = 0.1, tarnish = 0, tin
  */
 function rimmed(material, edge = 0.7) {
   material.userData.freezable = true;
-  if (nodes) return nodes.rimmed(material, edge);
-  const uniforms = { uRim: { value: edge } };
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uRim;')
-      .replace(
-        '#include <opaque_fragment>',
-        `float rimGlance = 1.0 - saturate(abs(dot(normalize(vViewPosition), normal)));
-        diffuseColor.a = mix(diffuseColor.a, uRim, rimGlance * rimGlance * rimGlance);
-        #include <opaque_fragment>`,
-      );
-  };
-  return material;
+  return nodes.rimmed(material, edge);
 }
 
 /**
  * Métal tourné (cymbales) : sillons concentriques autour de l'axe y de la pièce. Ils
  * étirent les reflets en éventail, comme sur une vraie cymbale, et se fondent en un
- * simple satiné quand ils deviennent plus fins que le pixel.
+ * simple satiné quand ils deviennent plus fins que le pixel : leur pente est alors tirée au
+ * hasard par pixel, l'éventail reste en grain fin au lieu de se moirer. Une frappe fait
+ * courir des ondes autour de la cymbale (surtout vers le bord, le centre est tenu par le pied).
  * @param pitch écart entre deux sillons (m)
  */
 function lathed(material, pitch = 0.006) {
   // uShimmer (force, phase) : vibration après une frappe, pilotée par la vue.
   const uniforms = (material.userData.lathe = shared({ uLathe: { value: new THREE.Vector2((2 * Math.PI) / pitch, 0.3) }, uShimmer: { value: new THREE.Vector2(0, 0) } }));
   material.userData.freezable = true;
-  if (nodes) return nodes.lathed(material, uniforms);
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vLatheP; varying mat3 vLatheBasis;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLatheP = position;\nvLatheBasis = normalMatrix;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec2 uLathe; uniform vec2 uShimmer;\nvarying vec3 vLatheP; varying mat3 vLatheBasis;')
-      .replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-        float latheR = length(vLatheP.xz);
-        float lathePhase = latheR * uLathe.x;
-        float latheSharp = 1.0 - smoothstep(0.8, 2.4, fwidth(lathePhase));
-        // Bandes larges : le tour laisse des zones plus ou moins polies.
-        roughnessFactor = clamp(roughnessFactor + 0.07 * sin(latheR * 71.0) * sin(latheR * 23.0 + 1.3), 0.04, 1.0);`,
-      )
-      .replace(
-        '#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
-        vec3 latheOut = vLatheBasis * vec3(vLatheP.x, 0.0, vLatheP.z);
-        latheOut /= max(length(latheOut), 1e-5);
-        // Chaque sillon renvoie la lumière un peu plus vers le centre ou vers le bord : le
-        // reflet d'un projecteur s'étire en éventail le long du rayon. Quand les sillons
-        // passent sous le pixel, on tire leur pente au hasard par pixel : l'éventail
-        // reste, en grain fin, au lieu de se moirer ou de s'éteindre.
-        float latheDither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 2.0 - 1.0;
-        vec3 latheBent = normal - latheOut * mix(latheDither, cos(lathePhase), latheSharp) * uLathe.y;
-        // Vibration : des ondes tournent autour de la cymbale et font courir les reflets,
-        // surtout vers le bord (le centre est tenu par le pied).
-        vec3 latheAround = vLatheBasis * vec3(-vLatheP.z, 0.0, vLatheP.x);
-        latheAround /= max(length(latheAround), 1e-5);
-        float latheAngle = atan(vLatheP.z, vLatheP.x);
-        float latheWave = sin(latheAngle * 5.0 + uShimmer.y) * sin(latheR * 38.0 - uShimmer.y * 0.6) + 0.6 * sin(latheAngle * 3.0 - uShimmer.y * 1.7);
-        latheBent += (latheOut * 0.5 + latheAround) * latheWave * uShimmer.x * 0.22 * smoothstep(0.03, 0.3, latheR);
-        normal = latheBent / max(length(latheBent), 1e-4);`,
-      );
-  };
-  return material;
+  return nodes.lathed(material, uniforms);
 }
 
-const lightMaterial = (o) => (nodes ? nodes.seeThrough(nodes.basic(o)) : new THREE.MeshBasicMaterial(o));
+const lightMaterial = (o) => nodes.seeThrough(nodes.basic(o));
 
 /**
  * Matière vue des deux faces (tubes et pavillons ouverts). Pour les ombres, seules les faces
@@ -837,20 +715,7 @@ for (const [name, make] of Object.entries(mat)) {
  * propre matériau, ni de son propre appel de rendu.
  */
 export function instanceGlow(material) {
-  if (nodes) return nodes.instanceGlow(material);
-  const previous = material.onBeforeCompile;
-  const previousKey = previous.toString();
-  material.onBeforeCompile = (shader, renderer) => {
-    previous.call(material, shader, renderer);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 instanceGlow;\nvarying vec3 vInstanceGlow;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInstanceGlow = instanceGlow;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vInstanceGlow;')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vInstanceGlow;');
-  };
-  material.customProgramCacheKey = () => `instance-glow|${previousKey}`;
-  return material;
+  return nodes.instanceGlow(material);
 }
 
 /**
@@ -862,12 +727,11 @@ export function instanceGlow(material) {
  */
 export function slotGlow(source, sources) {
   const material = source.clone();
-  if (Object.hasOwn(source, 'onBeforeCompile')) material.onBeforeCompile = source.onBeforeCompile;
-  if (Object.hasOwn(source, 'customProgramCacheKey')) material.customProgramCacheKey = source.customProgramCacheKey;
   material.emissive.setRGB(0, 0, 0);
   material.emissiveIntensity = 1;
-  // WebGPU : une plage de la texture commune (un seul shader pour tous les fusionnés).
-  const slots = nodes?.glowSlots(sources.length);
+  // Une plage de la texture commune (un seul shader pour tous les fusionnés) ; si elle est
+  // pleine, une texture propre.
+  const slots = nodes.glowSlots(sources.length);
   const base = (material.glowBase = slots?.base ?? 0);
   const data = slots?.data ?? new Float32Array(sources.length * 4);
   const glow = slots?.texture ?? new THREE.DataTexture(data, sources.length, 1, THREE.RGBAFormat, THREE.FloatType);
@@ -886,34 +750,13 @@ export function slotGlow(source, sources) {
     });
     if (changed) glow.needsUpdate = true;
   };
-  if (nodes) return nodes.slotGlow(material, glow);
-  const previous = material.onBeforeCompile;
-  const previousKey = previous.toString();
-  material.onBeforeCompile = (shader, renderer) => {
-    previous.call(material, shader, renderer);
-    shader.uniforms.tSlotGlow = { value: glow };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float glowSlot;\nuniform sampler2D tSlotGlow;\nvarying vec3 vSlotGlow;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSlotGlow = texelFetch(tSlotGlow, ivec2(int(glowSlot + 0.5), 0), 0).rgb;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSlotGlow;')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vSlotGlow;');
-  };
-  material.customProgramCacheKey = () => `slot-glow|${previousKey}`;
-  return material;
+  return nodes.slotGlow(material, glow);
 }
 
 /** Chrome des billes, teinté par la couleur de l'instance et légèrement lumineux dans cette couleur. */
 export function ballMaterial() {
   const material = S({ color: 0xffffff, metalness: 1, roughness: 0.14, envMapIntensity: 1.6 });
-  if (nodes) return nodes.ballGlow(material);
-  material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n#ifdef USE_COLOR\ntotalEmissiveRadiance += vColor.rgb * 0.4;\n#endif',
-    );
-  };
-  return material;
+  return nodes.ballGlow(material);
 }
 
 /** Couleur vive poussée au-delà de 1 pour déclencher le halo (bloom). */
