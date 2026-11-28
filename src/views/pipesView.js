@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { pipeState } from '../models/pipes.js';
-import { mat, fx } from '../render/materials.js';
-import { plinth, lathe, lamp } from './parts.js';
+import { mat } from '../render/materials.js';
+import { plinth, lamp } from './parts.js';
 
 /** Rendu des tubes d'orgue lumineux (voir pipes.js). */
 export class PipesView extends InstrumentView {

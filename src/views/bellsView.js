@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { hammerAngle, bellState } from '../models/bells.js';
-import { mat, hdr } from '../render/materials.js';
+import { mat } from '../render/materials.js';
 import { rod, plinth, V } from './parts.js';
 
 /** Rendu du carillon de cloches tubulaires (voir bells.js). */
