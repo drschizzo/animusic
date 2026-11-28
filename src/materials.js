@@ -187,7 +187,140 @@ function blotchTexture() {
   });
 }
 
-export const tex = { wood: woodTexture, brushed: brushedTexture, blotch: blotchTexture, drumhead: drumheadTexture, detail: detailTexture };
+/**
+ * Fût d'acier peint (u : tour du fût, v : hauteur, 0 en haut) : émail bleu passé par le
+ * soleil en haut, crasseux en bas ; éclats de peinture jusqu'à l'acier, bordés de rouille ;
+ * coulures de rouille sous les cercles de roulement ; étiquette de papier déchirée et
+ * matricule peint au pochoir. Couleur (sRGB) et, à part, rugosité (vert) et métal (bleu).
+ */
+const BARREL_HOOPS = [0.02, 1 / 3, 2 / 3, 0.98]; // hauteurs relatives des cercles (backstage.js)
+function barrelLayers(u, v) {
+  const n = barrelLayers.noise ?? (barrelLayers.noise = makeNoise(97));
+  const h = 1 - v;
+  // Éclats : bruit fin seuillé, plus nombreux près des cercles et du pied (chocs, roulage).
+  const nearHoop = Math.max(...BARREL_HOOPS.map((y) => Math.exp(-Math.abs(h - y) / 0.05)));
+  const chipField = 0.6 * n(u * 40, v * 14, 40, 14) + 0.4 * n(u * 96 + 5, v * 34, 64, 34);
+  const chip = chipField - (0.77 - 0.12 * nearHoop - 0.1 * Math.exp(-h / 0.08));
+  // Coulures : sous chaque cercle, des filets verticaux qui s'effacent en descendant.
+  let streak = 0;
+  for (const y of BARREL_HOOPS.slice(1)) {
+    const d = y - h;
+    if (d > 0 && d < 0.3) streak = Math.max(streak, Math.exp(-d / 0.09) * Math.max(0, n(u * 64 + y * 13, 3, 64, 64) * 1.6 - 0.75));
+  }
+  const grime = Math.max(0, 1 - h / 0.16) ** 1.5 * (0.7 + 0.3 * n(u * 20, v * 8 + 4, 20, 8));
+  const fade = Math.max(0, h - 0.6) / 0.4; // soleil sur le haut
+  const broad = n(u * 6, v * 3, 6, 3) - 0.5;
+  // Étiquette arrachée par endroits, et lignes de texte imprimé.
+  const lu = (u - 0.07) / 0.2;
+  const lv = (h - 0.4) / 0.2;
+  let label = 0;
+  let ink = 0;
+  if (lu > 0 && lu < 1 && lv > 0 && lv < 1 && n(u * 70 + 9, v * 40 + 2, 64, 40) + 0.25 * lv > 0.42) {
+    label = 1;
+    const border = lu < 0.025 || lu > 0.975 || lv < 0.035 || lv > 0.965;
+    // Un titre gras en haut, puis des lignes fines de petit texte.
+    const row = Math.floor(lv * 11);
+    const f = lv * 11 - row;
+    const title = row === 8 || row === 9;
+    const inRow = title ? lv > 0.76 && lv < 0.86 : f > 0.55 && row >= 1 && row <= 6;
+    const word = Math.floor(lu * (title ? 9 : 34));
+    const glyph = inRow && (word * 7 + row * 3) % (title ? 4 : 5) !== 0 && lu > 0.08 && lu < (title ? 0.7 : 0.92 - 0.15 * (row % 3));
+    ink = border || glyph ? 1 : 0;
+  }
+  // Matricule au pochoir, blanc sur le bleu : chiffres en barres, ponts de pochoir.
+  let stencil = 0;
+  const su = (u - 0.55) / 0.22;
+  const sv = (h - 0.74) / 0.07;
+  if (su > 0 && su < 1 && sv > 0 && sv < 1) {
+    const c = Math.floor(su * 8);
+    const f = su * 8 - c;
+    const seg = ((c * 37) % 7) / 7;
+    const bar = f > 0.15 && f < 0.75 && (f < 0.3 || f > 0.6 || sv < 0.15 || sv > 0.85 || Math.abs(sv - 0.5 - seg * 0.2) < 0.08);
+    const bridge = Math.abs(sv - 0.5) < 0.05 && f > 0.3 && f < 0.6;
+    stencil = bar && !bridge && c !== 3 ? 0.8 * (0.6 + 0.4 * n(u * 80, v * 60, 64, 60)) : 0;
+  }
+  return { chip, streak, grime, fade, broad, label, ink, stencil };
+}
+function barrelTexture() {
+  return pixelTexture(
+    'barrel',
+    512,
+    (u, v) => {
+      const L = barrelLayers(u, v);
+      let c = [42, 79, 122].map((x) => x * (1 + 0.12 * L.broad + 0.28 * L.fade));
+      const mix = (to, k) => (c = c.map((x, i) => x + (to[i] - x) * k));
+      if (L.stencil) mix([214, 214, 204], L.stencil);
+      if (L.label) mix(L.ink ? [64, 60, 56] : [196, 188, 166], 0.92);
+      if (L.chip > 0) mix(L.chip > 0.014 ? [140, 140, 142] : [110, 62, 36], 1);
+      else if (L.chip > -0.008) mix([24, 40, 58], 0.35); // liseré sombre autour de l'éclat
+      mix([112, 62, 34], Math.min(0.7, L.streak));
+      mix([46, 38, 30], 0.75 * L.grime);
+      return c;
+    },
+    { srgb: true },
+  );
+}
+function barrelSurfaceTexture() {
+  return pixelTexture('barrelSurface', 512, (u, v) => {
+    const L = barrelLayers(u, v);
+    let rough = 0.42 + 0.08 * L.broad + 0.25 * L.fade;
+    let metal = 0;
+    if (L.label) rough = 0.75;
+    if (L.chip > 0.014) [rough, metal] = [0.38, 0.9];
+    else if (L.chip > 0) rough = 0.9;
+    rough += (0.9 - rough) * Math.min(1, L.streak * 0.8 + L.grime * 0.7);
+    return [0, 255 * Math.min(1, rough), 255 * metal];
+  });
+}
+
+/**
+ * Marquage au pochoir (alpha) : deux lignes de caractères à segments (chiffres et
+ * quelques lettres), la première plus grande, avec les ponts du pochoir entre les traits
+ * et la peinture usée par endroits. Lu de loin comme du texte peint, sans police (le
+ * détecteur de collisions dessine ses textures sans canvas réel).
+ */
+const STENCIL_GLYPHS = ['abcdef', 'bc', 'abdeg', 'abcdg', 'bcfg', 'acdfg', 'acdefg', 'abc', 'abcdefg', 'abcefg', 'adef', 'adefg', 'aefg', 'bcefg', 'def', 'abefg', 'bcdef'];
+const STENCIL_LINES = [
+  { y0: 0.1, h: 0.42, text: [9, 13, 1, 2, 0, -1, 4, 7] },
+  { y0: 0.64, h: 0.24, text: [14, 16, 12, 6, -1, 3, 8, 5, -1, 10, 11, 15] },
+];
+function stencilSegment(seg, x, y) {
+  const t = 0.26; // épaisseur du trait (fraction de la largeur)
+  const g = 0.06; // pont de pochoir aux jonctions
+  const th = t * 0.6; // les traits horizontaux, rapportés à la hauteur
+  const vert = (left, top) => (left ? x < t : x > 1 - t) && (top ? y > g && y < 0.5 - g / 2 : y > 0.5 + g / 2 && y < 1 - g);
+  const hor = (y0) => x > t + g && x < 1 - t - g && Math.abs(y - y0) < th / 2;
+  switch (seg) {
+    case 'a': return hor(th / 2);
+    case 'g': return hor(0.5);
+    case 'd': return hor(1 - th / 2);
+    case 'b': return vert(false, true);
+    case 'c': return vert(false, false);
+    case 'e': return vert(true, false);
+    case 'f': return vert(true, true);
+  }
+  return false;
+}
+function stencilTexture() {
+  const n = makeNoise(131);
+  return pixelTexture('stencil', 256, (u, v) => {
+    let on = false;
+    for (const l of STENCIL_LINES) {
+      if (v < l.y0 || v > l.y0 + l.h) continue;
+      const w = 0.92 / l.text.length; // pas d'un caractère
+      const c = Math.floor((u - 0.04) / w);
+      const glyph = STENCIL_GLYPHS[l.text[c]];
+      if (!glyph) continue;
+      const x = ((u - 0.04) / w - c) / 0.72; // 28 % d'espace entre deux caractères
+      const y = (v - l.y0) / l.h;
+      if (x < 1) for (const seg of glyph) on ||= stencilSegment(seg, x, y);
+    }
+    const worn = n(u * 24, v * 24, 24, 24) > 0.7;
+    return [255, 255, 255, on && !worn ? 255 : 0];
+  });
+}
+
+export const tex = { stencil: stencilTexture, barrel: barrelTexture, wood: woodTexture, brushed: brushedTexture, blotch: blotchTexture, drumhead: drumheadTexture, detail: detailTexture };
 
 // Sous WebGPURenderer (gpu.js), les matériaux retouchés sont des matériaux à nœuds.
 const P = (o) => (nodes ? nodes.physical(o) : new THREE.MeshPhysicalMaterial(o));
@@ -389,6 +522,13 @@ export const mat = {
   castIron: () => detail(twoSided(S({ color: 0x1b1c1f, roughness: 0.58, metalness: 0.6 })), { scale: 3, bump: 0.035, rough: 0.08, tarnish: 0.4, tint: [1.45, 1.38, 1.28] }),
   /** Acier usiné (arbres, axes, pièces tournées) : poli de tour, reflets nets. */
   machined: () => detail(S({ color: 0xb9bec8, roughness: 0.24, metalness: 1, roughnessMap: brushedTexture() }), { scale: 5, bump: 0.01, rough: 0.05, tarnish: 0.25, tint: [0.8, 0.78, 0.75] }),
+  /** Fût de stockage en acier peint, usé (texture complète : éclats, rouille, étiquette ; voir barrelTexture). */
+  paintedDrum: () => {
+    const surface = barrelSurfaceTexture();
+    return detail(twoSided(P({ color: 0xffffff, map: barrelTexture(), roughnessMap: surface, metalnessMap: surface, roughness: 1, metalness: 1, clearcoat: 0.15, clearcoatRoughness: 0.45 })), { scale: 3, bump: 0.06, rough: 0.05 });
+  },
+  /** Peinture au pochoir posée sur une pièce (plan découpé par l'alpha de stencilTexture). */
+  decal: (color = 0xe8e4d8) => S({ color, map: stencilTexture(), alphaTest: 0.5, roughness: 0.7, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2 }),
   rubber: () => detail(S({ color: 0x0b0c10, roughness: 0.85, metalness: 0 }), { scale: 5, bump: 0.3, rough: 0.1, tarnish: 0.4, tint: [1.7, 1.65, 1.55] }),
   wood: (color = 0xb5562a) => P({ color, map: woodTexture(), roughness: 0.42, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.25 }),
   paleWood: () => S({ color: 0xf0d6a4, map: woodTexture(), roughness: 0.55 }),

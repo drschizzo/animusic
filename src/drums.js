@@ -174,7 +174,7 @@ const along = (p, d, s) => [p[0] + d[0] * s, p[1] + d[1] * s, p[2] + d[2] * s];
  * Station de billes d'un élément. Fûts, cymbales et bloc : un tuyau en crosse crache la
  * bille de haut, elle frappe, rebondit vers l'extérieur du kit et tombe dans un cornet ;
  * cornet et crosse sont les deux bouts d'un même tuyau, qui descend au sol et remonte.
- * Grosse caisse (peau verticale) : la bille est lancée du sol, derrière, frappe presque
+ * Grosse caisse (peau verticale) : la bille est lancée du sol, devant, frappe presque
  * à l'horizontale et retombe dans un cornet ; le tuyau fait une boucle au sol.
  */
 function withStation(piece, o) {
@@ -184,14 +184,17 @@ function withStation(piece, o) {
   let corners;
   let bar; // tronçon horizontal du tuyau où se raccorde le réseau
   if (piece.kind === 'kick') {
-    const back = pos[2] - piece.depth / 2;
-    const hit = [pos[0], pos[1] + 0.1, back - r];
-    piece.hitPoint = [hit[0], hit[1], back];
+    // Frappe sur la peau avant, côté caméra : par derrière, le fût cachait la bille au
+    // moment du coup et la grosse caisse semblait sonner seule. La bille part du sol devant
+    // le fût, un peu sur la droite, et frappe le haut de la peau, loin de l'évent (en bas à droite).
+    const front = pos[2] + piece.depth / 2;
+    const hit = [pos[0] - 0.06, pos[1] + 0.12, front + r];
+    piece.hitPoint = [hit[0], hit[1], front];
     const T = 0.26;
-    const v0 = [-0.3 / T, (0.25 + 0.5 * GRAVITY * T * T) / T, 0.9 / T];
+    const v0 = [-0.3 / T, (0.25 + 0.5 * GRAVITY * T * T) / T, -0.8 / T];
     const vIn = [v0[0], v0[1] - GRAVITY * T, v0[2]];
     const flightOut = fallTime(vIn[1], 0.25); // la vitesse verticale est conservée par la peau verticale
-    strike = planStrike({ hit, normal: [0, 0, -1], vIn, flightIn: T, restitution: o.ballBounce, flightOut });
+    strike = planStrike({ hit, normal: [0, 0, 1], vIn, flightIn: T, restitution: o.ballBounce, flightOut });
     const m = unit3(strike.vCatch);
     const n = unit3(strike.v0);
     const y = o.pipeFloorY;
@@ -200,7 +203,7 @@ function withStation(piece, o) {
     const h = unit3([n[0], 0, n[2]]);
     const cd = along(c1, h, -0.3);
     corners = [strike.catch, cb, [cb[0], y, cd[2]], cd, c1, strike.mouth];
-    bar = [corners[2], cd]; // tronçon au sol, derrière le fût
+    bar = [corners[2], cd]; // tronçon au sol, devant le fût
   } else {
     const d = norm2(piece.armDir);
     const D = [d[0], 0, d[1]];

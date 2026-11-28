@@ -49,8 +49,12 @@ function materials() {
     glow: mat.glow(0xffc98a, 2.2), // ampoule de la lampe d'établi
     brass: Object.assign(mat.brass(), { side: THREE.DoubleSide }), // cornets de rechange
     glass: mat.glass(), // tubes de rechange
-    drum: Object.assign(mat.enamel(0x2a4f7a), { side: THREE.DoubleSide }), // fûts bleus, peinture industrielle
+    drum: mat.paintedDrum(), // fûts bleus : émail écaillé, coulures, étiquette (texture peinte)
+    // Cercles de roulement et couvercle : le bleu frotté, poussiéreux (bords roulés et bondes : m.steel, intérieur : m.iron).
+    hoop: Object.assign(mat.enamel(0x3d5873), { roughness: 0.62, clearcoat: 0.2 }),
     rag: Object.assign(mat.rubber(), { roughness: 1 }), // chiffon
+    paint: mat.decal(), // marquages au pochoir, blancs (flight cases)
+    ink: mat.decal(0x1d1b19), // et noirs (caisses de bois)
   };
 }
 
@@ -75,6 +79,15 @@ function flightCase(add, m, w, h, d, { wheels = false } = {}) {
   add(rod(V(-w / 2, 0, d / 2 + 0.004), V(w / 2, 0, d / 2 + 0.004), 0.008, m.alu, 6), 0, lidY, 0);
   for (const fx of [-0.3, 0.3]) add(roundedBox(0.07, 0.05, 0.012, 0.004, m.steel), fx * w, lidY, d / 2 + 0.01);
   add(roundedBox(0.16, 0.05, 0.014, 0.008, m.steel), 0, lift + h * 0.45, d / 2 + 0.006);
+  // Marquage au pochoir sur la face avant, sous le couvercle, et sur un flanc.
+  // Entre la poignée et la ligne du couvercle, sans toucher ni l'une ni l'autre.
+  const lo = h * 0.45 + 0.04;
+  const hi = h * 0.78 - 0.02;
+  const sh = Math.min(w * 0.27, hi - lo, 0.25);
+  add(new THREE.Mesh(new THREE.PlaneGeometry(sh * 2, sh), m.paint), -w * 0.1, lift + (lo + hi) / 2, d / 2 + 0.002);
+  const side = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(d * 0.6, 0.4), Math.min(d * 0.3, 0.2)), m.paint);
+  side.rotation.y = Math.PI / 2;
+  add(side, w / 2 + 0.002, lift + h * 0.55, 0);
   if (wheels)
     for (const sx of [-1, 1])
       for (const sz of [-1, 1]) {
@@ -98,6 +111,9 @@ function ballCrate(add, balls, m, w, h, d, seed) {
     for (const sx of [-1, 1]) add(roundedBox(t, bh, d - 2 * t, 0.003, m.pine), sx * (w / 2 - t / 2), y, 0);
   }
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(roundedBox(0.035, h, 0.035, 0.004, m.pine), sx * (w / 2 - 0.02), h / 2, sz * (d / 2 - 0.02));
+  // Marquage noir au pochoir sur la planche du milieu, devant.
+  const bh = ((h - 0.06) / boards) * 0.78;
+  add(new THREE.Mesh(new THREE.PlaneGeometry(bh * 1.6, bh * 0.8), m.ink), (hash(seed, 13) - 0.5) * (w - 0.1 - bh * 1.6), 0.04 + (h - 0.06) * 0.5, d / 2 + 0.002);
   // Billes : une couche tassée sous le bord, un peu en désordre.
   const r = 0.04;
   const nx = Math.floor((w - 0.08) / (2 * r));
@@ -306,13 +322,25 @@ function toolChest(add, m) {
 function drum(add, balls, m, open, seed) {
   const R = 0.29;
   const H = 0.88;
-  add(new THREE.Mesh(new THREE.CylinderGeometry(R, R, H, 32, 1, true), m.drum), 0, H / 2, 0);
-  add(new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.01, 32), m.drum), 0, 0.005, 0);
-  for (const y of [0.02, H * 0.33, H * 0.66, H - 0.02]) add(new THREE.Mesh(new THREE.TorusGeometry(R + 0.004, 0.01, 6, 40), m.drum), 0, y, 0, Math.PI / 2);
-  if (!open) {
-    add(new THREE.Mesh(new THREE.CylinderGeometry(R + 0.01, R + 0.01, 0.025, 32), m.drum), 0, H + 0.012, 0);
-    return;
-  }
+  // Chaque fût tourné au hasard : la texture (éclats, étiquette) ne se répète pas d'un fût à l'autre.
+  add.at(0, 0, 0, hash(seed, 12) * Math.PI * 2, () => {
+    add(new THREE.Mesh(new THREE.CylinderGeometry(R, R, H, 40, 1, true), m.drum), 0, H / 2, 0);
+    add(new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.01, 32), m.iron), 0, 0.005, 0);
+    // Bords roulés du haut et du bas, cercles de roulement au tiers et aux deux tiers.
+    for (const y of [0.012, H - 0.012]) add(new THREE.Mesh(new THREE.TorusGeometry(R + 0.002, 0.012, 6, 40), m.steel), 0, y, 0, Math.PI / 2);
+    for (const y of [H / 3, (2 * H) / 3]) add(new THREE.Mesh(new THREE.TorusGeometry(R + 0.004, 0.011, 6, 40), m.hoop), 0, y, 0, Math.PI / 2);
+    if (!open) {
+      add(new THREE.Mesh(new THREE.CylinderGeometry(R - 0.004, R - 0.004, 0.012, 32), m.hoop), 0, H - 0.018, 0);
+      // Bondes : la grande et la petite, près du bord.
+      for (const [x, z, br] of [[0.17, 0.05, 0.034], [-0.16, -0.08, 0.02]]) {
+        add(new THREE.Mesh(new THREE.CylinderGeometry(br + 0.008, br + 0.008, 0.008, 16), m.steel), x, H - 0.008, z);
+        add(new THREE.Mesh(new THREE.CylinderGeometry(br, br, 0.014, 6), m.steel), x, H - 0.001, z);
+      }
+      return;
+    }
+    add(new THREE.Mesh(new THREE.CylinderGeometry(R - 0.003, R - 0.003, H - 0.01, 32, 1, true), m.iron), 0, H / 2 + 0.005, 0);
+  });
+  if (!open) return;
   // Billes affleurant : une couche en quinconce sous le bord.
   const r = 0.04;
   for (let i = -3; i <= 3; i++)

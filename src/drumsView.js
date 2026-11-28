@@ -244,6 +244,7 @@ export class DrumKitView {
           drum.add(shell, head, hoop, hoop2, lugs, front, portRing, liner, baffle);
           drum.position.set(x, y, z);
           v.frontMat = frontMat;
+          v.frontStruck = kit.player === 'balls';
           // Béquilles.
           for (const sx of [-1, 1]) {
             this.group.add(rod(V(x + sx * p.radius * 0.75, y - p.radius * 0.6, z + p.depth * 0.3), V(x + sx * (p.radius + 0.12), 0.01, z + p.depth * 0.3 + 0.2), 0.014, m.chrome, 8));
@@ -515,11 +516,18 @@ export class DrumKitView {
           mem.uAmp.value = amp;
           const front = v.frontMat?.userData.membrane;
           if (front) {
-            // La peau de résonance répond à l'air du fût : plus faiblement, un peu après.
-            front.uSince.value = Math.max(0, s - 0.012);
-            front.uAmp.value = s > 0.012 ? amp * 0.35 : 0;
+            // La peau qui n'est pas frappée répond à l'air du fût : plus faiblement, un peu
+            // après. Jouée par des billes, la grosse caisse est frappée sur la peau avant
+            // (côté caméra, voir withStation dans drums.js) : les rôles s'échangent.
+            const [hitMem, airMem, hitMat, airMat] = v.frontStruck ? [front, mem, v.frontMat, v.headMat] : [mem, front, v.headMat, v.frontMat];
+            hitMem.uSince.value = s;
+            hitMem.uAmp.value = amp;
+            airMem.uSince.value = Math.max(0, s - 0.012);
+            airMem.uAmp.value = s > 0.012 ? amp * 0.35 : 0;
             if (color) v.frontMat.emissive.copy(color);
-            v.frontMat.emissiveIntensity = pulse * 0.2;
+            // Peau avant sombre et large, face caméra : un éclat plus retenu suffit.
+            hitMat.emissiveIntensity = pulse * (v.frontStruck ? 0.3 : 0.45);
+            airMat.emissiveIntensity = pulse * 0.2;
           }
         }
       }
