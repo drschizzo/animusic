@@ -386,3 +386,61 @@ export function buildProps(props) {
   group.add(inst);
   return group;
 }
+
+/**
+ * Repères de scotch au sol, comme les pose un régisseur pour replacer le matériel : une
+ * équerre à quelques coins de chaque estrade et de chaque grand objet, de couleurs variées
+ * (blanc, jaune, fluo), et çà et là un bout de gaffer noir. Tirage fixe.
+ * @param seats [{ center: [x, z], yaw, halfW, halfD }] estrades et objets au sol
+ */
+export function buildTape(seats) {
+  const group = new THREE.Group();
+  group.name = 'repères';
+  const colors = [0xe9e7df, 0xe8c22a, 0x8be05e, 0xff5c9e, 0xe9e7df];
+  const lists = colors.map(() => []);
+  const gaffer = [];
+  const w = 0.05; // largeur du ruban
+  const strip = (list, x0, z0, x1, z1) => {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const g = new THREE.PlaneGeometry(len, w);
+    g.rotateX(-Math.PI / 2);
+    g.rotateY(-Math.atan2(z1 - z0, x1 - x0));
+    g.translate((x0 + x1) / 2, 0.0025, (z0 + z1) / 2);
+    list.push(g);
+  };
+  seats.forEach((f, k) => {
+    const c = Math.cos(f.yaw);
+    const s = Math.sin(f.yaw);
+    const at = (lx, lz) => [f.center[0] + lx * c + lz * s, f.center[1] - lx * s + lz * c];
+    const list = lists[Math.floor(hash(k, 30) * lists.length)];
+    [[-1, 1], [1, 1], [-1, -1], [1, -1]].forEach(([sx, sz], j) => {
+      if (hash(k * 4 + j, 31) < 0.2) return; // pas à tous les coins
+      const gap = 0.06;
+      const arm = 0.3 + 0.25 * hash(k * 4 + j, 32);
+      const corner = at(sx * (f.halfW + gap), sz * (f.halfD + gap));
+      const alongX = at(sx * (f.halfW + gap - arm), sz * (f.halfD + gap));
+      const alongZ = at(sx * (f.halfW + gap), sz * (f.halfD + gap - arm));
+      strip(list, ...alongX, ...corner);
+      strip(list, ...corner, ...alongZ);
+    });
+    // Un bout de gaffer de travers le long d'un bord, une fois sur deux.
+    if (hash(k, 33) < 0.5) {
+      const lx = (hash(k, 34) - 0.5) * f.halfW * 1.4;
+      const a = at(lx, f.halfD + 0.12);
+      const t = hash(k, 35) * Math.PI;
+      strip(gaffer, a[0] - Math.cos(t) * 0.14, a[1] - Math.sin(t) * 0.14, a[0] + Math.cos(t) * 0.14, a[1] + Math.sin(t) * 0.14);
+    }
+  });
+  const make = (geos, color, roughness) => {
+    if (!geos.length) return;
+    const material = new THREE.MeshStandardMaterial({ color, roughness, metalness: 0 });
+    const mesh = new THREE.Mesh(mergeGeometries(geos), material);
+    mesh.receiveShadow = true;
+    mesh.name = 'repères';
+    group.add(mesh);
+    for (const g of geos) g.dispose();
+  };
+  lists.forEach((geos, i) => make(geos, colors[i], 0.55));
+  make(gaffer, 0x121214, 0.8);
+  return group;
+}

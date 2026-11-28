@@ -43,6 +43,7 @@ import {
   max,
   min,
   smoothstep,
+  step,
   sin,
   cos,
   atan,
@@ -164,14 +165,15 @@ export function installLampModel(minRoughness, specular) {
 }
 
 /** Grain de surface (materials.js, `detail`). */
-export function detail(material, map, { scale, bump, rough }) {
-  const { roughnessNode, normalNode } = recipe(`detail|${map.uuid}|${scale}|${bump}|${rough}`, () => detailNodes(map, { scale, bump, rough }));
+export function detail(material, map, { scale, bump, rough, tarnish = 0, tint = [1, 1, 1] }) {
+  const { roughnessNode, normalNode, colorNode } = recipe(`detail|${map.uuid}|${scale}|${bump}|${rough}|${tarnish}|${tint}`, () => detailNodes(map, { scale, bump, rough, tarnish, tint }));
   material.roughnessNode = roughnessNode;
   if (normalNode) material.normalNode = normalNode;
+  if (colorNode) material.colorNode = colorNode;
   return material;
 }
 
-function detailNodes(map, { scale, bump, rough }) {
+function detailNodes(map, { scale, bump, rough, tarnish, tint }) {
   const out = {};
   const p = varying(positionGeometry.mul(modelScale), 'vDetailP');
   const axis = varying(normalGeometry, 'vDetailN').abs();
@@ -189,6 +191,9 @@ function detailNodes(map, { scale, bump, rough }) {
   const turn = (v) => vec2(v.x.mul(0.2954).sub(v.y.mul(0.2225)), v.x.mul(0.2225).add(v.y.mul(0.2954)));
   const broad = texture(map, turn(uv).add(vec2(0.37, 0.61))).grad(turn(gx), turn(gy));
   out.roughnessNode = materialRoughness.add(broad.b.sub(0.5).mul(2 * rough)).clamp(0.04, 1);
+  // Usure de la teinte, par plaques (les mêmes marbrures) : laiton bruni, chrome voilé,
+  // poussière claire sur les matières sombres.
+  if (tarnish > 0) out.colorNode = materialColor.mul(mix(vec3(1, 1, 1), vec3(...tint), smoothstep(0.42, 0.78, broad.b).mul(tarnish)));
   if (bump > 0) {
     const fine = texture(map, uv).grad(gx, gy);
     const b = broad.rg.sub(0.5);
@@ -444,11 +449,25 @@ export function stageFloor(material, u) {
   const runSeam = smoothstep(0.001, runW.mul(1.5).add(0.001), toEdge(run)).oneMinus().mul(smoothstep(0.004, 0.014, runW).oneMinus()).mul(0.6);
   const seam = max(laneSeam, runSeam);
   const wear = materialRoughness.mul(2).clamp(0, 1);
-  const boards = mix(0.46, 0.7, wear).add(tone.sub(0.5).mul(0.1));
+  // Éraflures de semelles et de roulettes : un trait court, au hasard, dans une case de 70 cm
+  // sur deux. Le vernis y est râpé : plus clair et mat (sur un plancher sombre, l'usure se lit en clair).
+  const cell = floor(p.xz.div(0.7));
+  const h1 = hash(cell.x.mul(12.9898).add(cell.y.mul(78.233)));
+  const h2 = hash(cell.x.mul(39.346).add(cell.y.mul(11.135)));
+  const h3 = hash(cell.x.mul(73.156).add(cell.y.mul(52.235)));
+  const angle = h2.mul(6.2832);
+  const dir = vec2(cos(angle), sin(angle));
+  const local = p.xz.sub(cell.add(vec2(h1.mul(0.6).add(0.2), h3.mul(0.6).add(0.2))).mul(0.7));
+  const along = local.dot(dir).clamp(h1.mul(-0.16).sub(0.04), h1.mul(0.16).add(0.04));
+  const off = local.sub(dir.mul(along)).length();
+  const scuff = smoothstep(0.012, 0.003, off).mul(step(0.5, h3)).mul(onStage);
+  const boards = mix(0.46, 0.7, wear).add(tone.sub(0.5).mul(0.1)).add(scuff.mul(0.35));
   // Poli des lames ; l'éclairage direct voit une surface plus mate (sinon chaque
   // projecteur dessine une tache spéculaire aveuglante).
   const gloss = mix(0.88, mix(boards, 0.92, seam), onStage);
-  material.colorNode = materialColor.mul(mix(0.3, tone.mul(0.36).add(0.82).mul(seam.mul(0.55).oneMinus()), onStage));
+  // Le plancher usé (dépoli) est aussi un peu plus terne ; les éraflures sont claires.
+  const dull = mix(1, 0.82, smoothstep(0.5, 0.95, wear));
+  material.colorNode = materialColor.mul(mix(0.3, tone.mul(0.36).add(0.82).mul(seam.mul(0.55).oneMinus()).mul(dull).mul(scuff.mul(0.9).add(1)), onStage));
   material.roughnessNode = max(gloss, 0.5);
   return material;
 }

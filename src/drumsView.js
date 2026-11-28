@@ -223,6 +223,9 @@ export class DrumKitView {
           // la peau frappée ; son cerclage chromé, collé dessus, suit la même déformation.
           const port = [R * 0.38, -R * 0.3, R * 0.26];
           const frontMat = membrane(mat.skin(), R * 0.985, 0);
+          // Peau de résonance noire, comme sur scène : blanche, elle se lisait comme une lampe.
+          frontMat.color.set(0x1c1c1f);
+          frontMat.roughness = 0.5;
           const front = new THREE.Mesh(portedHeadGeometry(R * 0.985, port), frontMat);
           front.position.z = p.depth / 2;
           const ringGeo = new THREE.TorusGeometry(port[2] + 0.008, 0.008, 8, 40);

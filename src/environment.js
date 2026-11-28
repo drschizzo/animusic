@@ -235,9 +235,21 @@ class ReflectiveFloor {
           float seam = (1.0 - smoothstep(0.012, 0.012 + 1.5 * laneW, min(fract(lane), 1.0 - fract(lane)))) * (1.0 - smoothstep(0.2, 0.7, laneW));
           seam = max(seam, (1.0 - smoothstep(0.001, 0.001 + 1.5 * runW, min(fract(run), 1.0 - fract(run)))) * (1.0 - smoothstep(0.004, 0.014, runW)) * 0.6);
           float wear = clamp(roughnessFactor * 2.0, 0.0, 1.0);
-          float boards = mix(0.46, 0.7, wear) + (boardTone - 0.5) * 0.1;
+          // Éraflures de semelles et de roulettes : un trait court, au hasard, dans une case de
+          // 70 cm sur deux. Le vernis y est râpé : plus clair et mat.
+          vec2 scuffCell = floor(vFloorPos.xz / 0.7);
+          float sh1 = fract(sin(dot(scuffCell, vec2(12.9898, 78.233))) * 43758.5453);
+          float sh2 = fract(sin(dot(scuffCell, vec2(39.346, 11.135))) * 43758.5453);
+          float sh3 = fract(sin(dot(scuffCell, vec2(73.156, 52.235))) * 43758.5453);
+          vec2 scuffDir = vec2(cos(sh2 * 6.2832), sin(sh2 * 6.2832));
+          vec2 scuffP = vFloorPos.xz - (scuffCell + vec2(0.2 + 0.6 * sh1, 0.2 + 0.6 * sh3)) * 0.7;
+          float scuffAlong = clamp(dot(scuffP, scuffDir), -0.04 - 0.16 * sh1, 0.04 + 0.16 * sh1);
+          float scuff = smoothstep(0.012, 0.003, length(scuffP - scuffDir * scuffAlong)) * step(0.5, sh3) * onStage;
+          float boards = mix(0.46, 0.7, wear) + (boardTone - 0.5) * 0.1 + 0.35 * scuff;
           roughnessFactor = mix(0.88, mix(boards, 0.92, seam), onStage);
-          diffuseColor.rgb *= mix(0.3, (0.82 + 0.36 * boardTone) * (1.0 - 0.55 * seam), onStage);
+          // Le plancher usé (dépoli) est aussi un peu plus terne ; les éraflures sont claires.
+          float dull = mix(1.0, 0.82, smoothstep(0.5, 0.95, wear));
+          diffuseColor.rgb *= mix(0.3, (0.82 + 0.36 * boardTone) * (1.0 - 0.55 * seam) * dull * (1.0 + 0.9 * scuff), onStage);
           // Le reflet garde ce poli ; l'éclairage direct, lui, voit une surface plus mate
           // (sinon chaque projecteur dessine une tache spéculaire aveuglante).
           float reflRough = roughnessFactor;

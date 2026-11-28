@@ -16,7 +16,7 @@ import { PostFX } from './postfx.js';
 import { hitPulse } from './drums.js';
 import { analyzeSong, deployAt, sectionAt } from './sections.js';
 import { floorHalo, riserBlock } from './parts.js';
-import { buildProps } from './backstage.js';
+import { buildProps, buildTape } from './backstage.js';
 import { lowerBound, drain, sliced, breathe } from './util.js';
 import { freezeStatic } from './freeze.js';
 import { WEBGPU, RAW, gpuRenderer, hideUnsupported, NodePostFX } from './gpu.js';
@@ -133,6 +133,8 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true } = 
   const trunkView = ensemble.trunks?.lines.length ? yield* TrunksView.steps(ensemble.trunks, trackColors, content) : null;
   // Coulisses sur le plateau : étagères, flight cases, palettes, établis (fixes, déjà fusionnés).
   if (ensemble.props?.length) content.add(buildProps(ensemble.props));
+  // Repères de scotch au sol, aux coins des estrades et des grands objets (style billes).
+  if (ensemble.trunks) content.add(buildTape([...ensemble.instruments.map((i) => i.footprint).filter(Boolean), ...(ensemble.props ?? [])]));
   yield;
   if (freeze && trunkView) {
     // Le réseau compte des centaines de pièces fixes (bâtis, capots, tuyaux) : fusionnées aussi.

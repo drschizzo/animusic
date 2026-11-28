@@ -208,11 +208,15 @@ export const base = { standard: S, physical: P, basic: (o) => (nodes ? nodes.bas
  *   l'écran, sa répétition dessine une trame) ; bump : force du relief ; rough :
  *   amplitude des variations de rugosité (marbrures)
  */
-function detail(material, { scale = 8, bump = 0.2, rough = 0.1 } = {}) {
+function detail(material, { scale = 8, bump = 0.2, rough = 0.1, tarnish = 0, tint = [1, 1, 1] } = {}) {
   // Le grain est exprimé dans le repère de la pièce : la fusion des pièces fixes le conserve.
   material.userData.freezable = true;
-  if (nodes) return nodes.detail(material, detailTexture(), { scale, bump, rough });
-  const uniforms = { tDetail: { value: detailTexture() }, uDetail: { value: new THREE.Vector3(scale, bump, rough) } };
+  if (nodes) return nodes.detail(material, detailTexture(), { scale, bump, rough, tarnish, tint });
+  const uniforms = {
+    tDetail: { value: detailTexture() },
+    uDetail: { value: new THREE.Vector3(scale, bump, rough) },
+    uTarnish: { value: new THREE.Vector4(...tint, tarnish) },
+  };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -225,7 +229,7 @@ function detail(material, { scale = 8, bump = 0.2, rough = 0.1 } = {}) {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nuniform sampler2D tDetail; uniform vec3 uDetail;\nvarying vec3 vDetailP; varying vec3 vDetailN; varying mat3 vDetailBasis;',
+        '#include <common>\nuniform sampler2D tDetail; uniform vec3 uDetail; uniform vec4 uTarnish;\nvarying vec3 vDetailP; varying vec3 vDetailN; varying mat3 vDetailBasis;',
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -256,7 +260,9 @@ function detail(material, { scale = 8, bump = 0.2, rough = 0.1 } = {}) {
         vec4 detailBroad = textureGrad(tDetail, detailTurn * detailUv + vec2(0.37, 0.61), detailTurn * detailGx, detailTurn * detailGy);
         vec2 detailBroadSlope = (detailBroad.rg - 0.5) * mat2(0.7986, 0.6018, -0.6018, 0.7986);
         vec2 detailSlopeSum = (detailFine.rg - 0.5) + 0.7 * detailBroadSlope;
-        roughnessFactor = clamp(roughnessFactor + (detailBroad.b - 0.5) * 2.0 * uDetail.z, 0.04, 1.0);`,
+        roughnessFactor = clamp(roughnessFactor + (detailBroad.b - 0.5) * 2.0 * uDetail.z, 0.04, 1.0);
+        // Usure de la teinte, par plaques (les mêmes marbrures).
+        diffuseColor.rgb *= mix(vec3(1.0), uTarnish.rgb, smoothstep(0.42, 0.78, detailBroad.b) * uTarnish.w);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -347,18 +353,18 @@ const lightMaterial = (o) => (nodes ? nodes.seeThrough(nodes.basic(o)) : new THR
 
 /** Fabriques de matériaux : chaque appel rend un matériau neuf (textures partagées). */
 export const mat = {
-  chrome: () => detail(S({ color: 0xdfe3ec, roughness: 0.12, metalness: 1 }), { scale: 3, bump: 0, rough: 0.07 }),
+  chrome: () => detail(S({ color: 0xdfe3ec, roughness: 0.12, metalness: 1 }), { scale: 3, bump: 0, rough: 0.07, tarnish: 0.3, tint: [0.78, 0.77, 0.76] }),
   /** Métaux brossés : stries (carte de rugosité), traces de doigts et micro-relief par-dessus. */
-  steel: () => detail(S({ color: 0x9aa1b2, roughness: 0.5, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.1 }),
+  steel: () => detail(S({ color: 0x9aa1b2, roughness: 0.5, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.1, tarnish: 0.35, tint: [0.72, 0.69, 0.66] }),
   /** Fonte peinte au four : grain de poudre, poli inégal. */
-  gunmetal: () => detail(S({ color: 0x23262f, roughness: 0.55, metalness: 0.9, roughnessMap: brushedTexture() }), { scale: 4.5, bump: 0.14, rough: 0.14 }),
-  brass: () => detail(S({ color: 0xe0ac4a, roughness: 0.42, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12 }),
+  gunmetal: () => detail(S({ color: 0x23262f, roughness: 0.55, metalness: 0.9, roughnessMap: brushedTexture() }), { scale: 4.5, bump: 0.14, rough: 0.14, tarnish: 0.35, tint: [1.35, 1.3, 1.22] }),
+  brass: () => detail(S({ color: 0xe0ac4a, roughness: 0.42, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.6, tint: [0.62, 0.55, 0.4] }),
   /** Bronze de cymbale, tourné : sillons concentriques autour de l'axe de la pièce. */
   cymbal: () => lathed(S({ color: 0xc8a258, roughness: 0.24, metalness: 1, emissive: 0x000000, side: THREE.DoubleSide })),
   /** Cuivre martelé : mille petits coups de marteau, relief large et marqué. */
   hammered: (color = 0xc9764e) => detail(S({ color, roughness: 0.34, metalness: 1 }), { scale: 2.2, bump: 0.55, rough: 0.1 }),
-  copper: () => detail(S({ color: 0xd9825a, roughness: 0.3, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12 }),
-  gold: () => detail(S({ color: 0xffcf6a, roughness: 0.16, metalness: 1 }), { scale: 3, bump: 0, rough: 0.07 }),
+  copper: () => detail(S({ color: 0xd9825a, roughness: 0.3, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.55, tint: [0.55, 0.44, 0.4] }),
+  gold: () => detail(S({ color: 0xffcf6a, roughness: 0.16, metalness: 1 }), { scale: 3, bump: 0, rough: 0.07, tarnish: 0.3, tint: [0.78, 0.7, 0.55] }),
   /** Laque sous vernis (fûts de batterie, carrosserie) : vernis tendu, poli marbré dessous. */
   lacquer: (color, metalness = 0.55) =>
     detail(P({ color, roughness: 0.42, metalness, clearcoat: 1, clearcoatRoughness: 0.06 }), { scale: 2.5, bump: 0.03, rough: 0.12 }),
@@ -368,10 +374,10 @@ export const mat = {
   enamel: (color = 0x24453a) =>
     detail(P({ color, roughness: 0.4, metalness: 0.05, clearcoat: 0.7, clearcoatRoughness: 0.22, side: THREE.DoubleSide }), { scale: 2.2, bump: 0.012, rough: 0.05 }),
   /** Fonte noircie (bâtis, socles) : mate, à peine métallique, grain de fonderie discret. */
-  castIron: () => detail(S({ color: 0x1b1c1f, roughness: 0.58, metalness: 0.6, side: THREE.DoubleSide }), { scale: 3, bump: 0.035, rough: 0.08 }),
+  castIron: () => detail(S({ color: 0x1b1c1f, roughness: 0.58, metalness: 0.6, side: THREE.DoubleSide }), { scale: 3, bump: 0.035, rough: 0.08, tarnish: 0.4, tint: [1.45, 1.38, 1.28] }),
   /** Acier usiné (arbres, axes, pièces tournées) : poli de tour, reflets nets. */
-  machined: () => detail(S({ color: 0xb9bec8, roughness: 0.24, metalness: 1, roughnessMap: brushedTexture() }), { scale: 5, bump: 0.01, rough: 0.05 }),
-  rubber: () => detail(S({ color: 0x0b0c10, roughness: 0.85, metalness: 0 }), { scale: 5, bump: 0.3, rough: 0.1 }),
+  machined: () => detail(S({ color: 0xb9bec8, roughness: 0.24, metalness: 1, roughnessMap: brushedTexture() }), { scale: 5, bump: 0.01, rough: 0.05, tarnish: 0.25, tint: [0.8, 0.78, 0.75] }),
+  rubber: () => detail(S({ color: 0x0b0c10, roughness: 0.85, metalness: 0 }), { scale: 5, bump: 0.3, rough: 0.1, tarnish: 0.4, tint: [1.7, 1.65, 1.55] }),
   wood: (color = 0xb5562a) => P({ color, map: woodTexture(), roughness: 0.42, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.25 }),
   paleWood: () => S({ color: 0xf0d6a4, map: woodTexture(), roughness: 0.55 }),
   /** Peau de fût : la vue y greffe sa vibration (voir drumsView.js), donc pas de grain ici. */
