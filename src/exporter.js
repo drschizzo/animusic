@@ -85,7 +85,8 @@ export async function exportGLTF(stage, ensemble, plan, options) {
   for (const b of stationBalls) b.visible = false;
   // Les purs effets lumineux (halos, étincelles, traînées, rayons) ne sont pas exportés.
   const effects = [];
-  root.traverse((o) => o.userData.fx && o.visible && effects.push(o));
+  // Les maillages de pièces mobiles fusionnées (freeze.js) aussi : leurs pièces d'origine sont exportées.
+  root.traverse((o) => (o.userData.fx || o.userData.batched) && o.visible && effects.push(o));
   const camera = new THREE.PerspectiveCamera(stage.camera.fov, 16 / 9, 0.1, 200);
   camera.name = 'camera_realisateur';
   root.add(camera);

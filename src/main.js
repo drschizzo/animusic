@@ -853,3 +853,4 @@ window.animusic = {
     return shotPlan.shots.map(({ type, machine, start, end }) => ({ type, machine, start, end }));
   },
 };
+if (import.meta.env?.DEV) import('./devtools.js').then(({ installDevtools }) => installDevtools(window.animusic));

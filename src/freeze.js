@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { slotGlow } from './materials.js';
+import { nodes } from './gpu.js';
 
 /**
  * Apparence d'un matériau : sa recette (materials.js) et les réglages qu'une vue a pu
@@ -74,7 +75,7 @@ export function freezeStatic(lift, view, root, probe, times = []) {
     if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.userData.fx || !o.visible) return;
     const m = o.material;
     if (Array.isArray(m) || m.isShaderMaterial || m.userData.freezable === false || (m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile && !m.userData.freezable)) return;
-    if (o.name || o.renderOrder !== 0 || o.morphTargetInfluences) return; // pièce nommée : gardée telle quelle
+    if ((o.name && !o.userData.mergeable) || o.renderOrder !== 0 || o.morphTargetInfluences) return; // pièce nommée : gardée telle quelle
     for (let p = o; p && p !== lift; p = p.parent) if (refs.has(p) || !p.visible) return;
     candidates.push({ o, m: local(o) });
   });
@@ -134,10 +135,172 @@ export function freezeStatic(lift, view, root, probe, times = []) {
     mesh.layers.mask = first.layers.mask;
     mesh.name = 'pièces fixes';
     // Lueurs recopiées de leurs matériaux d'origine après chaque pose de la vue (scene.js).
-    if (glows) (lift.glowSyncs ??= []).push(mesh.material.syncGlow);
+    if (glows) (lift.afterPose ??= []).push(mesh.material.syncGlow);
     lift.add(mesh);
     for (const { o } of list) o.removeFromParent();
     merged += list.length;
   }
   return merged;
 }
+
+/** Couche qu'aucune caméra ne regarde : les pièces reprises par batchStage y passent. */
+export const GHOST_LAYER = 31;
+
+/**
+ * Fusion à l'échelle du plateau, après freezeStatic : pièces fixes déjà fusionnées de chaque
+ * instrument, objets posés sur les estrades et pièces qu'une vue anime (marteaux, tuyaux,
+ * bagues…). Chaque pièce reste dans la scène, posée par sa vue comme avant, mais passe sur
+ * une couche qu'aucune caméra ne dessine ; un maillage par apparence la dessine à sa place,
+ * pour tous les instruments à la fois, chaque pièce lisant sa matrice dans une texture
+ * commune (nodes.slotPose). Les élévateurs montent chacun à leur heure : la matrice de
+ * chaque pièce est donc relative au plateau (`content`), recopiée à chaque image (`sync`).
+ * Moteur à nœuds seulement (sans lui, rien ne change).
+ * @param content groupe du plateau, parent commun
+ * @param entries [{ root, view, probe(t), times }] : sous-arbres à reprendre (view, probe et
+ *   times, instants d'essai des poses, facultatifs)
+ * @returns { pieces, meshes, sync } ou null
+ */
+export function batchStage(content, entries) {
+  if (!nodes) return null;
+  const pieces = [];
+  for (const { root, view, probe, times = [] } of entries) {
+    const refs = view ? referenced(view) : new Set();
+    const list = [];
+    const visit = (o) => {
+      if (o.userData.pass || o.userData.batched) return; // canons de passe : posés par une autre vue
+      if (o.isMesh && accepts(o)) list.push(o);
+      for (const c of o.children) visit(c);
+    };
+    visit(root);
+    // Une matière que la vue garde peut changer à tout moment : seule la lueur est suivie
+    // (case de lueur) ; une matière sans émissif qu'elle garde reste à part. Les poses
+    // d'essai écartent aussi ce que la vue change par d'autres chemins (couleur, opacité).
+    const before = new Map(list.map((o) => [o, look(o.material, false)]));
+    const unstable = new Set();
+    if (probe) {
+      for (const t of times) {
+        probe(t);
+        for (const o of list) if (look(o.material, false) !== before.get(o)) unstable.add(o);
+      }
+      probe(-1e6);
+    }
+    for (const o of list) {
+      const m = o.material;
+      if (unstable.has(o) || (!glowsBySlot(m) && !m.syncGlow && refs.has(m))) continue;
+      pieces.push(o);
+    }
+  }
+
+  const groups = new Map();
+  for (const o of pieces) {
+    const m = o.material;
+    // Fusionnés à lueurs (slotGlow) : leurs cases sont déjà dans la texture commune.
+    const kind = m.syncGlow ? `cases|${look(m, false)}` : glowsBySlot(m) ? `lueur|${look(m, false)}` : look(m);
+    const attrs = Object.keys(o.geometry.attributes).sort().join(',');
+    const key = `${kind}|${o.castShadow}|${o.receiveShadow}|${o.layers.mask}|${attrs}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(o);
+  }
+
+  content.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(content.matrixWorld).invert();
+  const rel = new THREE.Matrix4();
+  const box = new THREE.Box3();
+  const part = new THREE.Box3();
+  const batches = [];
+  const meshes = [];
+  for (const [key, list] of groups) {
+    if (list.length < 2) continue;
+    const slots = nodes.poseSlots(list.length);
+    if (!slots) break;
+    const first = list[0];
+    const glows = key.startsWith('lueur|') ? [...new Set(list.map((o) => o.material))] : null;
+    const material = glows ? slotGlow(first.material, glows) : first.material.clone();
+    nodes.slotPose(material);
+    material.addEventListener('dispose', slots.release);
+    const glowBase = material.glowBase ?? 0;
+    box.makeEmpty();
+    const geos = list.map((o, i) => {
+      const g = o.geometry.clone();
+      if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
+      for (const name of Object.keys(g.morphAttributes)) delete g.morphAttributes[name];
+      const n = g.attributes.position.count;
+      g.setAttribute('poseSlot', new THREE.Float32BufferAttribute(new Float32Array(n).fill(slots.base + i), 1));
+      if (glows) g.setAttribute('glowSlot', new THREE.Float32BufferAttribute(new Float32Array(n).fill(glowBase + glows.indexOf(o.material)), 1));
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      box.union(part.copy(o.geometry.boundingBox).applyMatrix4(rel.multiplyMatrices(inv, o.matrixWorld)));
+      return g;
+    });
+    const geometry = mergeGeometries(geos, false);
+    geos.forEach((g) => g.dispose());
+    if (!geometry) {
+      material.dispose();
+      continue;
+    }
+    // Les pièces bougent : pas d'élimination hors champ. L'emprise au repos sert au reste
+    // (la sonde de reflets écarte les petites pièces).
+    geometry.boundingBox = box.clone();
+    geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    mesh.castShadow = first.castShadow;
+    mesh.receiveShadow = first.receiveShadow;
+    mesh.layers.mask = first.layers.mask;
+    mesh.name = 'pièces du plateau';
+    mesh.userData.batched = true;
+    content.add(mesh);
+    meshes.push(mesh);
+    for (const o of list) o.layers.set(GHOST_LAYER);
+    batches.push({ list, base: slots.base, data: slots.data, texture: slots.texture, texels: slots.texels, syncGlow: material.syncGlow });
+  }
+  if (!batches.length) return null;
+
+  // Matrice de chaque pièce dans le repère du plateau (matrices du monde à jour). Une pièce
+  // masquée (elle, un parent ou son élévateur) reçoit une matrice nulle : rien n'est dessiné.
+  const shown = (o) => {
+    for (let p = o; p && p !== content; p = p.parent) if (!p.visible) return false;
+    return o.material.visible;
+  };
+  const sync = () => {
+    inv.copy(content.matrixWorld).invert();
+    for (const b of batches) {
+      const { data, texels } = b;
+      b.list.forEach((o, i) => {
+        const at = (b.base + i) * texels * 4;
+        data.copyWithin(at + 12, at, at + 12); // image précédente
+        if (!shown(o)) {
+          data.fill(0, at, at + 12);
+          return;
+        }
+        const e = rel.multiplyMatrices(inv, o.matrixWorld).elements;
+        // Lignes de la matrice (three la range par colonnes).
+        for (let r = 0; r < 3; r++) {
+          data[at + r * 4] = e[r];
+          data[at + r * 4 + 1] = e[r + 4];
+          data[at + r * 4 + 2] = e[r + 8];
+          data[at + r * 4 + 3] = e[r + 12];
+        }
+      });
+      b.texture.needsUpdate = true;
+      b.syncGlow?.();
+    }
+  };
+  sync();
+  sync(); // image précédente = image courante au départ
+  return { pieces: batches.reduce((n, b) => n + b.list.length, 0), meshes, sync };
+}
+
+/** Pièce que batchStage peut reprendre. */
+function accepts(o) {
+  if (o.isInstancedMesh || o.isSkinnedMesh || o.userData.fx) return false;
+  const m = o.material;
+  if (Array.isArray(m) || !m.isNodeMaterial || m.isShaderMaterial || m.transparent || m.userData.freezable === false) return false;
+  // Graphes déjà déformés ou à vitesse propre (peaux, rayons, billes) : gardés tels quels.
+  if (m.positionNode || Object.getOwnPropertyDescriptor(m, 'mrtNode')?.get || m.setupPosition !== Object.getPrototypeOf(m).setupPosition) return false;
+  // Pièce nommée : gardée telle quelle, sauf les fusions (pièces fixes, coulisses).
+  if (o.name && o.name !== 'pièces fixes' && !o.userData.mergeable) return false;
+  return o.renderOrder === 0 && !o.morphTargetInfluences;
+}
+
+/** Matière émissive ordinaire : sa lueur passe par une case de la texture des lueurs. */
+const glowsBySlot = (m) => Boolean(m.emissive) && !m.emissiveNode;

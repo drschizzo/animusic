@@ -18,7 +18,7 @@ import { analyzeSong, deployAt, sectionAt } from './sections.js';
 import { floorHalo, riserBlock } from './parts.js';
 import { buildProps, buildTape } from './backstage.js';
 import { lowerBound, drain, sliced, breathe } from './util.js';
-import { freezeStatic } from './freeze.js';
+import { freezeStatic, batchStage } from './freeze.js';
 import { WEBGPU, RAW, gpuRenderer, hideUnsupported, NodePostFX } from './gpu.js';
 import { withAsyncPipelines, checkInternals } from './threeInternals.js';
 
@@ -133,7 +133,8 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true } = 
   // Réseau de tuyaux de verre qui relie les instruments à la tour : fixe, dans le repère de la scène.
   const trunkView = ensemble.trunks?.lines.length ? yield* TrunksView.steps(ensemble.trunks, trackColors, content) : null;
   // Coulisses sur le plateau : étagères, flight cases, palettes, établis (fixes, déjà fusionnés).
-  if (ensemble.props?.length) content.add(buildProps(ensemble.props));
+  const stageProps = ensemble.props?.length ? buildProps(ensemble.props) : null;
+  if (stageProps) content.add(stageProps);
   // Repères de scotch au sol, aux coins des estrades et des grands objets (style billes).
   if (ensemble.trunks) content.add(buildTape([...ensemble.instruments.map((i) => i.footprint).filter(Boolean), ...(ensemble.props ?? [])]));
   yield;
@@ -145,7 +146,19 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true } = 
     frozen += freezeStatic(trunkView.group, trunkView, trunkView.group, (t) => trunkView.update(t), times);
     yield;
   }
-  return { lifts, views, hatches, frozen, passView, trunkView };
+  // Puis tout le plateau d'un coup : pièces fixes et mobiles de même apparence, d'un
+  // instrument à l'autre, en un seul maillage chacune (voir batchStage).
+  let batch = null;
+  if (freeze) {
+    const span = (inst) => Array.from({ length: 8 }, (_, i) => inst.start + ((i + 0.5) / 8) * (inst.end - inst.start));
+    const entries = views.map((view, k) => ({ root: lifts[k], view, probe: (t) => view.update(t), times: span(ensemble.instruments[k]) }));
+    const whole = { start: Math.min(...ensemble.instruments.map((i) => i.start)), end: Math.max(...ensemble.instruments.map((i) => i.end)) };
+    if (trunkView) entries.push({ root: trunkView.group, view: trunkView, probe: (t) => trunkView.update(t), times: span(whole) });
+    if (stageProps) entries.push({ root: stageProps });
+    batch = batchStage(content, entries);
+    yield;
+  }
+  return { lifts, views, hatches, frozen, passView, trunkView, batch };
 }
 
 const GPUClippingGroup = WEBGPU ? (await import('three/webgpu')).ClippingGroup : null;
@@ -182,6 +195,9 @@ export class Stage {
     checkInternals(renderer, THREE.REVISION);
 
     const scene = (this.scene = new THREE.Scene());
+    // Chaque image dessine la scène plusieurs fois (ombres, sonde, image) : les matrices du
+    // monde sont mises à jour une seule fois, au début de render().
+    scene.matrixWorldAutoUpdate = false;
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 250);
     this.camera.position.set(0, 7, 12);
     this.controls = new OrbitControls(this.camera, renderer.domElement);
@@ -259,6 +275,7 @@ export class Stage {
     this.ensemble = ensemble;
     this.environment.setRadius(ensemble.radius, ensemble.stageRadius, spreadOf(ensemble));
     this.kick = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
+    this.kickPiece = this.kick?.pieces.find((p) => p.name === 'kick');
     this.song = analyzeSong(ensemble);
     onProgress(0, 'machines');
     Object.assign(this, await sliced(mountSteps(ensemble, trackColors, this.content)));
@@ -522,7 +539,7 @@ export class Stage {
       if (d > 0) {
         v.update(t);
         // Lueurs des pièces fusionnées (freeze.js) : recopiées de leurs matériaux animés.
-        for (const sync of lift.glowSyncs ?? []) sync();
+        for (const sync of lift.afterPose ?? []) sync();
       }
       // Activité récente (pour les projecteurs qui suivent l'action, et le liseré au sol).
       const on = instruments[k].onsets;
@@ -537,19 +554,32 @@ export class Stage {
     });
     this.passView?.update(t);
     this.trunkView?.update(t);
-    for (const sync of this.trunkView?.group.glowSyncs ?? []) sync();
+    for (const sync of this.trunkView?.group.afterPose ?? []) sync();
     this.assignLamps();
     if (this.song) this.mood = sectionAt(this.song, t);
     // Battue du morceau (grosse caisse) : le décor respire avec elle.
-    const kick = this.kick?.pieces.find((p) => p.name === 'kick');
-    this.pulse = kick ? hitPulse(this.kick, kick, t).pulse : 0;
+    this.pulse = this.kickPiece ? hitPulse(this.kick, this.kickPiece, t).pulse : 0;
   }
 
-  /** Confie les lumières réservées aux lampes d'instruments les plus vives. */
+  /** Confie les lumières réservées aux lampes d'instruments les plus vives (sans allocation : appelé à chaque image). */
   assignLamps() {
-    const lit = (this.lamps ?? []).filter(({ o, k }) => this.lifts[k].visible && o.intensity > 0.01).sort((a, b) => b.o.intensity - a.o.intensity);
-    this.lampPool.forEach((light, i) => {
-      const lamp = lit[i]?.o;
+    const pool = this.lampPool;
+    const best = (this._bestLamps ??= new Array(pool.length));
+    best.fill(null);
+    for (const lamp of this.lamps ?? []) {
+      const o = lamp.o;
+      if (!this.lifts[lamp.k].visible || o.intensity <= 0.01) continue;
+      // Insertion dans les `pool.length` plus vives, rangées de la plus vive à la moins vive.
+      let i = pool.length - 1;
+      if (best[i] && best[i].intensity >= o.intensity) continue;
+      while (i > 0 && (!best[i - 1] || best[i - 1].intensity < o.intensity)) {
+        best[i] = best[i - 1];
+        i--;
+      }
+      best[i] = o;
+    }
+    pool.forEach((light, i) => {
+      const lamp = best[i];
       light.intensity = lamp ? lamp.intensity : 0;
       if (!lamp) return;
       lamp.updateWorldMatrix(true, false);
@@ -565,19 +595,23 @@ export class Stage {
    * 'medium' (sans occlusion, reflets et ombres allégés), 'low' (rendu direct, résolution 1).
    */
   setQuality(level) {
+    const shadows = level !== 'low';
+    // Ombres et rendu de sortie changent (vers ou depuis « basse ») : matériaux à recompiler.
+    // Entre « haute » et « moyenne », rien de ce qui entre dans les shaders ne change.
+    const recompile = this.renderer.shadowMap.enabled !== shadows || this.quality === undefined;
     this.quality = level;
     // Qualité basse : rendu direct, sans passe d'étalonnage. ACES porte son propre
     // contraste ; AgX, plus doux, compte sur l'étalonnage de la dernière passe.
     this.renderer.toneMapping = level === 'low' ? THREE.ACESFilmicToneMapping : THREE.AgXToneMapping;
     this.renderer.toneMappingExposure = level === 'low' ? 2.6 : 1.5;
-    this.renderer.shadowMap.enabled = level !== 'low';
+    this.renderer.shadowMap.enabled = shadows;
     this.environment.setQuality(level);
     this.post.setQuality(level);
     this.showTrails();
-    // Les matériaux doivent être recompilés quand les ombres changent.
-    this.scene.traverse((o) => {
-      if (o.material) [].concat(o.material).forEach((m) => (m.needsUpdate = true));
-    });
+    if (recompile)
+      this.scene.traverse((o) => {
+        if (o.material) [].concat(o.material).forEach((m) => (m.needsUpdate = true));
+      });
     this.resize();
   }
 
@@ -615,6 +649,10 @@ export class Stage {
     last.time = this.time;
     last.eye.copy(this.camera.position);
     this.environment.update(wall, this.pulse, this.mood, this.spots);
+    // Matrices du monde : une fois par image ici (les passes ne les refont pas, voir le
+    // constructeur), puis recopiées pour les pièces du plateau fusionnées (freeze.js).
+    this.scene.updateMatrixWorld();
+    this.batch?.sync();
     // Les ombres ne dépendent pas de la caméra : calculées au premier rendu de l'image
     // (sonde ou reflet), elles resservent pour tous les suivants.
     this.renderer.shadowMap.autoUpdate = false;

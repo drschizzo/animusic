@@ -402,6 +402,8 @@ export function buildProps(props) {
     const mesh = new THREE.Mesh(mergeGeometries(geos.map((g) => (g.index ? g.toNonIndexed() : g))), material);
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.name = 'coulisses';
+    // Pièce fixe : la fusion de l'instrument qui la porte peut l'absorber (freeze.js).
+    mesh.userData.mergeable = true;
     if (material === m.glass) mesh.renderOrder = 2;
     if (material.emissiveIntensity > 0 || material.emissiveMap) mesh.castShadow = false; // diodes, écrans
     group.add(mesh);

@@ -44,6 +44,7 @@ import {
   min,
   smoothstep,
   step,
+  sign,
   sin,
   cos,
   atan,
@@ -65,6 +66,7 @@ import {
   normalLocal,
   normalView,
   modelScale,
+  modelWorldMatrix,
   modelNormalMatrix,
   cameraViewMatrix,
   modelViewMatrix,
@@ -341,6 +343,72 @@ export function slotGlow(material, glow) {
   const slot = attribute('glowSlot', 'float').add(0.5).toInt();
   material.emissiveNode = materialEmissive.add(textureLoad(glow, ivec2(slot, 0)).rgb);
   return material;
+}
+
+/**
+ * Poses des pièces mobiles fusionnées (freeze.js, `batchMoving`) : une seule texture pour
+ * tous les maillages, comme les lueurs. Chaque pièce y occupe six texels : les trois lignes
+ * de sa matrice (repère de l'élévateur) à l'image courante, puis à l'image précédente (pour
+ * la vitesse à l'écran : flou de mouvement, TAAU).
+ */
+const POSE_W = 1024;
+const POSE_H = 16;
+const POSE_TEXELS = 6;
+const poseAtlas = { data: new Float32Array(POSE_W * POSE_H * 4), texture: null, next: 0, live: 0 };
+
+/** Réserve `count` pièces : { base, data, texture, release } ; null si la texture est pleine. */
+export function poseSlots(count) {
+  if (!poseAtlas.texture) {
+    poseAtlas.texture = new DataTexture(poseAtlas.data, POSE_W, POSE_H, RGBAFormat, FloatType);
+    poseAtlas.texture.needsUpdate = true;
+  }
+  if (poseAtlas.live === 0) poseAtlas.next = 0;
+  if ((poseAtlas.next + count) * POSE_TEXELS > POSE_W * POSE_H) return null;
+  const base = poseAtlas.next;
+  poseAtlas.next += count;
+  poseAtlas.live++;
+  poseAtlas.data.fill(0, base * POSE_TEXELS * 4, (base + count) * POSE_TEXELS * 4);
+  let released = false;
+  const release = () => {
+    if (!released) poseAtlas.live--;
+    released = true;
+  };
+  return { base, data: poseAtlas.data, texture: poseAtlas.texture, texels: POSE_TEXELS, release };
+}
+
+/**
+ * Pièce mobile d'un maillage fusionné : sommet et normale passés par la matrice de sa
+ * case (attribut `poseSlot`), vitesse à l'écran tirée de la matrice de l'image précédente.
+ * Les sommets restent dans le repère de leur pièce : grain et relief collent à la pièce.
+ */
+export function slotPose(material) {
+  const r = recipe('slotPose', () => {
+    const slot = floor(attribute('poseSlot', 'float').add(0.5));
+    const row = (k) => {
+      const i = slot.mul(POSE_TEXELS).add(k);
+      return textureLoad(poseAtlas.texture, ivec2(mod(i, POSE_W).toInt(), floor(i.div(POSE_W)).toInt()));
+    };
+    const apply = (k, p) => vec3(row(k).dot(p), row(k + 1).dot(p), row(k + 2).dot(p));
+    const position = Fn(() => {
+      const a = row(0);
+      const b = row(1);
+      const c = row(2);
+      // Normale : comatrice de la partie 3×3 (inverse transposée au déterminant près),
+      // juste aussi pour une pièce étirée (colonne de lumière, corde).
+      const c0 = vec3(a.x, b.x, c.x);
+      const c1 = vec3(a.y, b.y, c.y);
+      const c2 = vec3(a.z, b.z, c.z);
+      const n = normalLocal;
+      const turned = c1.cross(c2).mul(n.x).add(c2.cross(c0).mul(n.y)).add(c0.cross(c1).mul(n.z));
+      normalLocal.assign(unit(turned.mul(sign(c0.dot(c1.cross(c2)))), 1e-12));
+      const p = vec4(positionLocal, 1);
+      return vec3(a.dot(p), b.dot(p), c.dot(p));
+    })();
+    const before = modelWorldMatrix.mul(vec4(apply(3, vec4(positionGeometry, 1)), 1)).xyz;
+    return { position, velocity: mrt({ velocity: screenVelocity(positionWorld, before) }) };
+  });
+  material.positionNode = r.position;
+  return overrideVelocity(material, r.velocity);
 }
 
 /** Peau qui vibre (drumsView.js, `membrane`). u : { uAmp, uSince, uRadius, uAngle }. */
