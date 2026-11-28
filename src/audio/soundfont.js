@@ -18,6 +18,8 @@ export class SoundFontEngine {
     this.output = output;
     this.synth = null;
     this.loading = null;
+    // Canaux MIDI demandés à chaque synthé, confirmés ou non (voir setup).
+    this.requestedChannels = new WeakMap();
     // Attaques envoyées en avance (le transport programme ~0,1 s à l'avance) :
     // la file du synthé les jouerait même après une pause ou un saut.
     this.pending = [];
@@ -107,7 +109,13 @@ export class SoundFontEngine {
     s.stopAll(true);
     s.reset();
     const needed = Math.max(DRUM_CHANNEL, ...channels.map((c) => c.channel)) + 1;
-    while (s.midiChannels.length < needed) s.addNewChannel();
+    // midiChannels ne grandit qu'à la confirmation du worklet (message asynchrone) : on compte
+    // nous-mêmes les canaux demandés. Relire midiChannels.length bouclait sans fin dès qu'un
+    // morceau dépassait 16 canaux (onglet figé puis planté). Les messages partent dans l'ordre,
+    // donc les changements de programme qui suivent visent bien les nouveaux canaux.
+    const have = Math.max(s.midiChannels.length, this.requestedChannels.get(s) ?? 0);
+    for (let k = have; k < needed; k++) s.addNewChannel();
+    this.requestedChannels.set(s, Math.max(have, needed));
     for (const { channel, program } of channels) s.programChange(channel, program);
   }
 
