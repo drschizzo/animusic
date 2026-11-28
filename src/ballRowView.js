@@ -5,9 +5,7 @@ import { mat, fx } from './materials.js';
 import { lathe, rod, V } from './parts.js';
 import { upperBound } from './util.js';
 import { sweepGeometry } from './trunksView.js';
-import { TRUNK_DEFAULTS } from './trunks.js';
-
-const SCREW_PITCH = 0.1; // pas de la vis d'Archimède des colonnes d'alimentation
+import { buildMachines } from './circuitView.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
@@ -27,9 +25,9 @@ class PathCurve extends THREE.Curve {
 }
 
 /** Monte la rangée de billes d'un modèle (s'il en a une) sur sa vue : `view.rowView`, mis à jour par la vue. */
-export function attachRow(view, model, trackColors, group) {
+export function attachRow(view, model, trackColors, group, look) {
   if (!model.row) return;
-  view.rowView = new BallRowView(model.row, trackColors, group);
+  view.rowView = new BallRowView(model.row, trackColors, group, look);
   view.balls = view.rowView.balls;
   view.trails = view.rowView.trails;
 }
@@ -38,16 +36,18 @@ export function attachRow(view, model, trackColors, group) {
  * Rendu d'une rangée de stations de billes (voir ballRow.js) : rampe et collecteur,
  * une buse et un cornet par cible, les billes, et l'éclat des bouches au tir et à la
  * capture. Les pièces sont ajoutées à `group` (repère local de l'instrument).
+ * `look` : métaux du circuit (`pipe`) et des cornets (`horn`), noms de matériaux de `mat`,
+ * accordés à la facture de l'instrument.
  */
 export class BallRowView {
-  constructor(row, trackColors, group) {
+  constructor(row, trackColors, group, { pipe: pipeMetal = 'steel', horn: hornMetal = 'brass' } = {}) {
     this.row = row;
     this.trackColors = trackColors;
     const o = row.options;
     const R = o.pipeRadius;
     const r = row.tubeRadius;
-    const steel = Object.assign(mat.steel(), { side: THREE.DoubleSide });
-    const brass = Object.assign(mat.brass(), { side: THREE.DoubleSide });
+    const steel = Object.assign(mat[pipeMetal](), { side: THREE.DoubleSide });
+    const brass = Object.assign(mat[hornMetal](), { side: THREE.DoubleSide });
     const chrome = mat.chrome();
     const dark = mat.gunmetal();
     const bore = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide });
@@ -69,46 +69,8 @@ export class BallRowView {
       cap.position.set(...a);
       group.add(cap);
     }
-    // Colonnes de verre du réseau : elles sortent de l'estrade par une collerette, l'une monte
-    // jusqu'au bout de la rampe, l'autre descend du bout du collecteur.
-    if (row.risers) {
-      const glass = mat.glass();
-      for (const pts of [row.risers.feed, row.risers.back]) {
-        const column = new THREE.Mesh(sweepGeometry(pts, R, 10), glass);
-        column.renderOrder = 2;
-        column.name = 'colonne du réseau';
-        const foot = pts[0][1] < pts[pts.length - 1][1] ? pts[0] : pts[pts.length - 1];
-        const flange = new THREE.Mesh(new THREE.TorusGeometry(R + 0.03, 0.014, 8, 24), chrome);
-        flange.rotation.x = Math.PI / 2;
-        flange.position.set(foot[0], 0.02, foot[2]);
-        const plate = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.075, R + 0.085, 0.012, 24), dark);
-        plate.position.set(foot[0], 0.006, foot[2]);
-        group.add(column, flange, plate);
-      }
-      // Vis sans âme dans la colonne d'alimentation : une spirale d'acier tourne autour de la
-      // bille et la pousse vers le haut, à la vitesse de montée du réseau.
-      const feed = row.risers.feed;
-      const [fx0, , fz0] = feed[0];
-      const height = Math.max(...feed.filter((p) => Math.hypot(p[0] - fx0, p[2] - fz0) < 1e-6).map((p) => p[1])) - 0.02;
-      if (height > 0.1) {
-        const pitch = SCREW_PITCH;
-        const turns = height / pitch;
-        const helix = Array.from({ length: Math.ceil(turns * 20) + 1 }, (_, i) => {
-          const a = (i / 20) * Math.PI * 2;
-          return [Math.cos(a) * (R - 0.014), 0.02 + (a / (Math.PI * 2)) * pitch, Math.sin(a) * (R - 0.014)];
-        }).filter((p) => p[1] <= 0.02 + height);
-        const screw = new THREE.Mesh(sweepGeometry(helix, 0.0055, 6), chrome);
-        screw.name = 'vis';
-        screw.position.set(fx0, 0, fz0);
-        screw.castShadow = true;
-        group.add(screw);
-        // Moteur de la vis, au pied de la colonne.
-        const motor = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.03, R + 0.03, 0.06, 20), dark);
-        motor.position.set(fx0, 0.045, fz0);
-        group.add(motor);
-        this.screw = screw;
-      }
-    }
+    // Machines d'alimentation et de retour, aux deux bouts de la rangée (voir circuitView.js).
+    if (row.machines) this.machines = buildMachines(row, group, { metal: steel, dark, chrome });
     for (const [x, y, z] of row.posts) {
       group.add(rod(V(x, 0, z), V(x, y, z), 0.04, dark, 12));
       const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 0.05, 20), dark);
@@ -225,8 +187,9 @@ export class BallRowView {
       this.holdRings.setMatrixAt(i, m.compose(new THREE.Vector3(st.hit[0], railY + 0.11, z0), flat, new THREE.Vector3(1, 1, 1)));
     });
     // Traverse des fourreaux, sur deux pieds.
-    const x0 = row.loop[0][0] + 0.12;
-    const x1 = row.posts[1][0] - 0.12;
+    const ends = [row.loop[0][0], row.posts[1][0]];
+    const x0 = Math.min(...ends) + 0.12;
+    const x1 = Math.max(...ends) - 0.12;
     group.add(rod(V(x0, railY, z0), V(x1, railY, z0), 0.028, dark, 12));
     for (const x of [x0, x1]) {
       group.add(rod(V(x, 0, z0), V(x, railY, z0), 0.03, dark, 12));
@@ -259,7 +222,7 @@ export class BallRowView {
 
   update(t) {
     const row = this.row;
-    if (this.screw) this.screw.rotation.y = ((2 * Math.PI * TRUNK_DEFAULTS.riserSpeed * t) / SCREW_PITCH) % (2 * Math.PI);
+    this.machines?.update(t);
     if (this.dishes) this.updateCups(t);
     this.pool.drawStations(t, row.shots, row, this.trackColors);
     row.stations.forEach((st, i) => {

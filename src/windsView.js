@@ -41,16 +41,20 @@ export class WindsView {
 
     const style = model.style;
     const riser = model.origin[1];
+    const o = model.options;
     const chrome = mat.chrome();
     const dark = mat.gunmetal();
-    const brass = mat.brass();
-    brass.side = THREE.DoubleSide;
-    const body = style === 'reed' ? mat.ebony() : style === 'flute' ? mat.chrome() : brass;
-    const bellMat = style === 'reed' ? chrome.clone() : brass;
+    // Facture de l'instance (voir WIND_VARIANTS) : 0 laiton, 1 maillechort argenté,
+    // 2 cuivre rouge ; les anches gardent leur corps noir (bois sombre en variante 2).
+    const finish = o.finish ?? 0;
+    const metal = [mat.brass, mat.chrome, mat.copper][finish]();
+    metal.side = THREE.DoubleSide;
+    const body = style === 'reed' ? (finish === 2 ? mat.wood(0x3a1a0c) : mat.ebony()) : style === 'flute' ? [mat.chrome, mat.brass, mat.copper][finish]() : metal;
+    const bellMat = style === 'reed' ? (finish === 1 ? mat.brass() : chrome.clone()) : metal;
     bellMat.side = THREE.DoubleSide;
 
     // Socle (jusqu'au sol s'il est sur estrade) et nourrice d'air commune à l'arrière.
-    const base = plinth(model.width, 1.1, riser + 0.14, { bottom: -riser, color: 0xffc46b });
+    const base = plinth(model.width, 1.1, riser + 0.14, { bottom: -riser, color: [0xffc46b, 0x49d8ff, 0xff4fa3][finish] });
     this.led = base.led;
     g.add(base.group);
     const deck = 0.14;
@@ -99,7 +103,10 @@ export class WindsView {
       const horn = new THREE.Group();
       const height = deck + 0.5 + 0.25 * (1 - p.u);
       horn.position.set(p.x, height, -0.3);
-      horn.quaternion.setFromUnitVectors(UP, new THREE.Vector3(0, Math.sin(0.25), Math.cos(0.25)));
+      // Pointé vers le public, levé de `tilt`, et ouvert en éventail (`fan`) selon sa place dans la rangée.
+      const tilt = o.tilt ?? 0.25;
+      const turn = (o.fan ?? 0) * (model.pipes.length > 1 ? 2 * p.u - 1 : 0);
+      horn.quaternion.setFromUnitVectors(UP, new THREE.Vector3(Math.cos(tilt) * Math.sin(turn), Math.sin(tilt), Math.cos(tilt) * Math.cos(turn)));
       const tubeLen = L * 0.62;
       const tube = new THREE.Mesh(new THREE.CylinderGeometry(r0, r0, tubeLen, 16), body);
       tube.position.y = tubeLen / 2;
@@ -150,7 +157,7 @@ export class WindsView {
     this.lamp.position.set(0, 1.4, 0.9);
     g.add(this.lamp);
     this._c = new THREE.Color();
-    attachRow(this, model, trackColors, g);
+    attachRow(this, model, trackColors, g, [{}, { pipe: 'chrome', horn: 'chrome' }, { pipe: 'copper', horn: 'copper' }][finish]);
   }
 
   /** Position et orientation (le placement est décidé par l'arrangeur). */

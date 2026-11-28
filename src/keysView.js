@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { keyDepth, keyHammerAngle, tineVibration, sustainPedal } from './keys.js';
 import { mat, instanceGlow } from './materials.js';
-import { rod, roundedBox, Piston, V } from './parts.js';
+import { rod, roundedBox, lathe, Piston, V } from './parts.js';
 import { attachRow } from './ballRowView.js';
 
 const KEY_TOP = 0.92; // hauteur du dessus des touches blanches
@@ -48,9 +48,13 @@ export class KeysView {
 
     const kw = model.keyWidth;
     const half = model.width / 2;
-    const chrome = mat.steel();
-    const dark = mat.gunmetal();
-    const body = mat.lacquer(0x0a0a0d, 0.2);
+    // Facture de l'instance (voir KEY_VARIANTS) : 0 laque noire sur piètement en X chromé,
+    // 1 noyer et laiton façon clavecin, touches inversées, quatre pieds tournés,
+    // 2 laque crème à joues pleines, comme un piano électrique de scène.
+    const finish = (model.variant ?? 0) % 3;
+    const chrome = finish === 1 ? mat.brass() : mat.steel();
+    const dark = finish === 1 ? mat.castIron() : mat.gunmetal();
+    const body = finish === 1 ? mat.wood(0x5a2a14) : finish === 2 ? mat.lacquer(0xd9d0bf, 0.05) : mat.lacquer(0x0a0a0d, 0.2);
 
     // Meuble : sommier sous les touches, joues, bandeau arrière qui porte les lames.
     const bed = roundedBox(model.width, 0.14, WHITE_LEN + 0.5, 0.03, body);
@@ -65,16 +69,39 @@ export class KeysView {
     const combZ = -0.42;
     const comb = roundedBox(model.width, 0.1, 0.12, 0.02, dark);
     comb.position.set(0, combY - 0.05, combZ);
-    this.ledMat = mat.glow(0x49d8ff, 1.5);
+    this.ledMat = mat.glow([0x49d8ff, 0xffc46b, 0xff4fa3][finish], 1.5);
     const led = new THREE.Mesh(new THREE.BoxGeometry(model.width - 0.4, 0.014, 0.014), this.ledMat);
     led.position.set(0, KEY_TOP - 0.2, WHITE_LEN / 2 + 0.055);
     g.add(comb, led);
-    // Piètement en X.
-    for (const x of [-half * 0.72, half * 0.72]) {
-      g.add(rod(V(x, 0, -0.5), V(x, KEY_TOP - 0.2, 0.2), 0.028, chrome));
-      g.add(rod(V(x, 0, 0.3), V(x, KEY_TOP - 0.2, -0.4), 0.028, chrome));
+    if (finish === 1) {
+      // Quatre pieds tournés sous les joues, bagués de laiton, et une barre d'entretoise.
+      for (const x of [-half + 0.09, half - 0.09]) {
+        for (const z of [-0.42, 0.12]) {
+          const leg = lathe([[0.001, 0], [0.03, 0], [0.032, 0.05], [0.022, 0.12], [0.026, 0.4], [0.038, 0.55], [0.03, KEY_TOP - 0.21], [0.001, KEY_TOP - 0.21]], 16, body);
+          leg.position.set(x, 0, z);
+          g.add(leg);
+        }
+        g.add(rod(V(x, 0.16, -0.42), V(x, 0.16, 0.12), 0.014, chrome));
+      }
+      g.add(rod(V(-half + 0.09, 0.16, -0.15), V(half - 0.09, 0.16, -0.15), 0.014, chrome));
+    } else if (finish === 2) {
+      // Joues pleines jusqu'au sol, reliées par une traverse basse.
+      for (const x of [-half * 0.72, half * 0.72]) {
+        const panel = roundedBox(0.05, KEY_TOP - 0.2, 0.5, 0.012, body);
+        panel.position.set(x, (KEY_TOP - 0.2) / 2, -0.2);
+        const shoe = roundedBox(0.09, 0.04, 0.6, 0.012, dark);
+        shoe.position.set(x, 0.02, -0.2);
+        g.add(panel, shoe);
+      }
+      g.add(rod(V(-half * 0.72, 0.22, -0.4), V(half * 0.72, 0.22, -0.4), 0.02, chrome));
+    } else {
+      // Piètement en X.
+      for (const x of [-half * 0.72, half * 0.72]) {
+        g.add(rod(V(x, 0, -0.5), V(x, KEY_TOP - 0.2, 0.2), 0.028, chrome));
+        g.add(rod(V(x, 0, 0.3), V(x, KEY_TOP - 0.2, -0.4), 0.028, chrome));
+      }
+      g.add(rod(V(-half * 0.72, 0.35, -0.11), V(half * 0.72, 0.35, -0.11), 0.02, chrome));
     }
-    g.add(rod(V(-half * 0.72, 0.35, -0.11), V(half * 0.72, 0.35, -0.11), 0.02, chrome));
 
     const whiteGeo = roundedBox(kw * 0.93, 0.05, WHITE_LEN, 0.008).geometry;
     whiteGeo.translate(0, -0.025, WHITE_LEN / 2);
@@ -89,8 +116,10 @@ export class KeysView {
     const whites = model.keys.filter((k) => !k.black);
     const blacks = model.keys.filter((k) => k.black);
     const played = model.keys.filter((k) => k.hits.length > 0);
-    this.whiteKeys = instanced(whiteGeo, mat.ivory(), whites.length, { cast: true, receive: true });
-    this.blackKeys = instanced(blackGeo, mat.ebony(), blacks.length, { cast: true, receive: true });
+    // Clavecin : naturelles en ébène, feintes en ivoire.
+    const [naturals, sharps] = finish === 1 ? [mat.ebony(), mat.ivory()] : [mat.ivory(), mat.ebony()];
+    this.whiteKeys = instanced(whiteGeo, naturals, whites.length, { cast: true, receive: true });
+    this.blackKeys = instanced(blackGeo, sharps, blacks.length, { cast: true, receive: true });
     const tineMat = mat.steel();
     tineMat.emissive = new THREE.Color(0x000000);
     const tineGeo = new THREE.BoxGeometry(tineW, 1, 0.012);
@@ -155,7 +184,7 @@ export class KeysView {
     this.linkage = new Piston(g, { radius: 0.014, body: 0.5, bodyMat: dark });
     this._a = new THREE.Vector3();
     this._b = new THREE.Vector3();
-    attachRow(this, model, trackColors, g);
+    attachRow(this, model, trackColors, g, [{}, { pipe: 'brass', horn: 'brass' }, { pipe: 'gunmetal', horn: 'chrome' }][finish]);
   }
 
   /**

@@ -6,6 +6,7 @@
 //
 // Coordonnées locales : x le long de la console, y vers le haut, z vers le public.
 
+import { recipeFor } from './circuits.js';
 import { sustainState } from './pipes.js';
 import { controlAt } from './util.js';
 import { buildCupRow } from './ballRow.js';
@@ -56,7 +57,7 @@ export function buildLaserHarp(notes, options = {}) {
   if (o.player === 'balls') {
     o.anticipation = 0.03;
     const ahead = Math.max(...emitters.map((e) => e.position[2]));
-    model.row = buildCupRow(emitters.map((e) => ({ x: e.position[0], notes: e.notes })), { y: o.cupY, z: ahead + o.cupAhead }, spacing);
+    model.row = buildCupRow(emitters.map((e) => ({ x: e.position[0], notes: e.notes })), { y: o.cupY, z: ahead + o.cupAhead }, spacing, { recipe: recipeFor('laser') });
   }
   return model;
 }

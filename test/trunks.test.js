@@ -56,7 +56,7 @@ test('réseau : deux tapis ne se touchent jamais, et aucun ne passe sous une est
       }
 });
 
-test('colonnes : plantées dans l\'estrade, raccordées aux bouts de la rampe et du collecteur', () => {
+test('machines : plantées dans l\'estrade, raccordées aux bouts de la rampe et du collecteur', () => {
   for (const l of tr.lines.filter((x) => x.riser)) {
     const ins = e.instruments[l.instrument];
     const f = frameOf(ins);
@@ -64,9 +64,12 @@ test('colonnes : plantées dans l\'estrade, raccordées aux bouts de la rampe et
     const pts = l.riser.points;
     const [foot, joint] = l.kind === 'feed' ? [pts[0], pts[pts.length - 1]] : [pts[pts.length - 1], pts[0]];
     assert.ok(Math.abs(foot[1] - f.toWorld([0, 0, 0])[1]) < 1e-9, 'pied au niveau de l\'estrade');
-    const end = f.toWorld(l.kind === 'feed' ? loop[loop.length - 1] : loop[0]);
+    // Alimentation : contre le bout de la rampe, sans y entrer ; retour : il sort du bout du collecteur, à travers le coude.
+    const row = ins.model.row;
+    const end = f.toWorld(l.kind === 'feed' ? loop[loop.length - 1] : [row.backAt, loop[0][1], loop[0][2]]);
     const d = Math.hypot(joint[0] - end[0], joint[1] - end[1], joint[2] - end[2]);
-    assert.ok(d > 0.058 && d < 0.1, `raccord à ${d.toFixed(3)} m`);
+    if (l.kind === 'feed') assert.ok(d > 0.058 && d < 0.1, `raccord à ${d.toFixed(3)} m`);
+    else assert.ok(d < 1e-6, `raccord du retour à ${d.toFixed(3)} m`);
     // Dans l'encombrement déclaré de l'instrument.
     const q = f.toLocal(foot);
     assert.ok(Math.abs(q[0]) <= ins.footprint.halfW && Math.abs(q[2]) <= ins.footprint.halfD);

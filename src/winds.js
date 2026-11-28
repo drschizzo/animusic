@@ -10,6 +10,7 @@
 //
 // Coordonnées locales : x le long de la rangée, y vers le haut, z vers le public.
 
+import { recipeFor } from './circuits.js';
 import { lerp, controlAt } from './util.js';
 import { sustainState } from './pipes.js';
 import { buildCupRow } from './ballRow.js';
@@ -28,6 +29,17 @@ export const WIND_DEFAULTS = {
   cupBack: -0.95, // cors et anches : derrière, du côté des pistons (le pavillon occupe l'avant)
 };
 
+/**
+ * Variantes d'une instance à l'autre (voir l'arrangeur) : facture et disposition des tuyaux
+ * (windsView.js : `finish`, `fan` = ouverture en éventail, `tilt` = élévation des pavillons)
+ * et circuit des billes (hauteur des coupelles, côté des colonnes).
+ */
+export const WIND_VARIANTS = [
+  { finish: 0, fan: 0, tilt: 0.25 },
+  { finish: 1, fan: 0.1, tilt: 0.42, cupY: 1.12, mirror: true },
+  { finish: 2, fan: 0.08, tilt: 0.1, cupY: 0.9, mirror: true },
+];
+
 /** Style visuel d'après le programme General MIDI de la piste principale. */
 export function windStyle(program) {
   if (program >= 56 && program <= 63) return 'brass';
@@ -36,7 +48,8 @@ export function windStyle(program) {
 }
 
 export function buildWinds(notes, options = {}) {
-  const o = { ...WIND_DEFAULTS, ...options };
+  const variant = options.variant ?? 0;
+  const o = { ...WIND_DEFAULTS, ...WIND_VARIANTS[variant % WIND_VARIANTS.length], ...options };
   const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
   const pitches = [...new Set(sorted.map((n) => n.midi))].sort((a, b) => a - b);
   const n = pitches.length;
@@ -54,6 +67,7 @@ export function buildWinds(notes, options = {}) {
   }
   const model = {
     options: o,
+    variant,
     origin: o.origin ?? [0, 0, 0],
     yaw: o.yaw ?? 0,
     style: o.style ?? 'brass',
@@ -66,7 +80,7 @@ export function buildWinds(notes, options = {}) {
   if (o.player === 'balls') {
     o.anticipation = 0.03;
     const flute = model.style === 'flute';
-    model.row = buildCupRow(pipes, { y: o.cupY, z: flute ? o.cupFront : o.cupBack }, spacing, { sign: flute ? 1 : -1 });
+    model.row = buildCupRow(pipes, { y: o.cupY, z: flute ? o.cupFront : o.cupBack }, spacing, { sign: flute ? 1 : -1, mirror: o.mirror, recipe: recipeFor('winds', variant) });
   }
   return model;
 }

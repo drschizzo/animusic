@@ -5,6 +5,7 @@
 //
 // Coordonnées locales : x le long de la rangée, z vers le centre de la scène.
 
+import { recipeFor } from './circuits.js';
 import { upperBound, lerp } from './util.js';
 import { buildCupRow } from './ballRow.js';
 
@@ -50,7 +51,7 @@ export function buildPipes(notes, options = {}) {
   if (o.player === 'balls') {
     // La valve ne s'ouvre plus d'avance : c'est le poids de la bille qui l'ouvre.
     o.anticipation = 0.03;
-    model.row = buildCupRow(pipes, { y: o.cupY, z: o.cupZ }, spacing);
+    model.row = buildCupRow(pipes, { y: o.cupY, z: o.cupZ }, spacing, { recipe: recipeFor('pads') });
   }
   return model;
 }

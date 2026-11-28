@@ -6,6 +6,7 @@
 // Coordonnées locales : x le long du clavier, y vers le haut, z vers le public
 // (le bord avant des touches est côté +z).
 
+import { recipeFor } from './circuits.js';
 import { upperBound, smoothstep, lerp, strikeLift, sustainedEnd, pedalAt } from './util.js';
 import { buildKeyRow } from './ballRow.js';
 
@@ -33,11 +34,23 @@ export const KEY_DEFAULTS = {
   rampZ: -0.28, // profondeur des rampes : devant les lames vibrantes
 };
 
+/**
+ * Variantes d'une instance à l'autre (voir l'arrangeur) : la facture du meuble (keysView.js)
+ * et le circuit des billes. Les rampes montent ou descendent ensemble (même écart entre
+ * blanches et noires) ; `mirror` plante les colonnes du réseau à droite.
+ */
+export const KEY_VARIANTS = [
+  {},
+  { mirror: true, rampAbove: 1.68, blackRampAbove: 1.41 },
+  { mirror: true, rampAbove: 1.55, blackRampAbove: 1.28, flightIn: 0.3 },
+];
+
 const BLACK = new Set([1, 3, 6, 8, 10]);
 export const isBlack = (midi) => BLACK.has(((midi % 12) + 12) % 12);
 
 export function buildKeyboard(notes, options = {}) {
-  const o = { ...KEY_DEFAULTS, ...options };
+  const variant = options.variant ?? 0;
+  const o = { ...KEY_DEFAULTS, ...KEY_VARIANTS[variant % KEY_VARIANTS.length], ...options };
   const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
   let lo = Math.min(...sorted.map((n) => n.midi));
   let hi = Math.max(...sorted.map((n) => n.midi));
@@ -79,6 +92,7 @@ export function buildKeyboard(notes, options = {}) {
     options: o,
     origin: o.origin ?? [0, 0, 0],
     yaw: o.yaw ?? 0,
+    variant,
     keyWidth,
     width: whites * keyWidth + 0.5,
     low: lo,
@@ -95,7 +109,7 @@ export function buildKeyboard(notes, options = {}) {
         { targets: model.played.filter((k) => k.black), y: o.keyTop + o.blackTop, z: o.blackHit, axis: { y: o.keyTop + o.blackRampAbove, z: o.rampZ } },
       ],
       keyWidth,
-      { span: [-half - 0.12, half + 0.12] },
+      { span: [-half - 0.12, half + 0.12], mirror: o.mirror, recipe: recipeFor('keys', variant), ...(o.flightIn ? { flightIn: o.flightIn } : {}) },
     );
   }
   return model;

@@ -43,7 +43,13 @@ export const TRUNK_DEFAULTS = {
   lead: 4, // longueur (en cases) du tronçon droit de départ (distributeur, cabine de peinture)
   turnCost: 14, // coût d'un coude, en cases : de longs tronçons droits, peu de coudes
   bundle: 0.3, // rabais d'une case le long d'un tuyau déjà posé : les lignes se rangent en faisceaux
-  rounds: 4, // nombre maximal d'essais de tracé
+  rounds: 1, // essais de tracé par ordre de départ (la négociation rend l'ordre de tracé presque indifférent)
+  negotiate: 25, // tours de négociation au plus (voir layoutSteps)
+  pressure: 2, // surcoût d'une case partagée, au premier tour…
+  pressureGrowth: 1.5, // … multiplié à chaque tour
+  memory: 1, // surcoût durable d'une case disputée, à chaque tour où elle l'est
+  patience: 4, // tours sans progrès avant d'arrêter la négociation
+  greed: 1.5, // majoration de l'estimation de l'A* pendant la négociation
   stepCost: 0.7, // poids de la distance restante (inférieur au coût minimal d'une case)
   reach: 0.25, // la ligne plonge à cette distance du bord de l'estrade
   hidden: 1.2, // durée (s) du trajet sous le sol, entre le labyrinthe et l'estrade
@@ -77,13 +83,23 @@ function ports(ensemble, o) {
       return [g.center[0] + c * lx + s * lz, g.center[1] - s * lx + c * lz];
     };
     if (row && g) {
+      // Bouts de la rangée : l'alimentation entre par la rampe côté loop[0], le retour sort du collecteur côté backAt.
       const W0 = row.loop[0][0];
+      const W1 = row.backAt ?? W0;
       const along = (s) => Math.abs(s.station.hit[0] - W0) / o.speed;
+      const alongBack = (s) => Math.abs(s.station.hit[0] - W1) / o.speed;
       const base = { instrument: k, ballRadius: row.ballRadius };
-      const [feedFoot, backFoot] = [row.risers.feed[0], row.risers.back[row.risers.back.length - 1]];
+      // Les deux lignes plongent côte à côte près du bout de la rampe, du côté de l'alimentation ;
+      // sous l'estrade, la bille rejoint le pied de sa machine (l'élévateur d'alimentation, ou,
+      // pour le retour, l'autre bout de la rangée). Leurs départs restent voisins dans la salle
+      // des machines, où le retour recycle ses billes dans la réserve de l'alimentation.
+      const d = row.dir ?? 1;
+      const zf = row.risers.feed[0][2];
+      const [feedFoot, backFoot] = [[W0 - d * 0.5, 0, zf], [W0 - d * 0.25, 0, row.loop[0][2]]];
       // Arrivée : à temps pour parcourir la rampe jusqu'à la buse ; départ : une fois le collecteur parcouru.
-      out.push({ ...base, kind: 'feed', foot: footOf(feedFoot[0], feedFoot[2]), riser: polyline(row.risers.feed.map(f.toWorld)), shots: () => row.shots.map((s) => ({ time: s.time - s.station.before - along(s) - 0.03, track: s.track })) });
-      out.push({ ...base, kind: 'back', foot: footOf(backFoot[0], backFoot[2]), riser: polyline(row.risers.back.map(f.toWorld)), shots: () => row.shots.map((s) => ({ time: s.time + (s.hold ?? 0) + s.station.after + along(s) + 0.03, track: s.track })) });
+      const [ff, bf] = [footOf(feedFoot[0], feedFoot[2]), footOf(backFoot[0], backFoot[2])];
+      out.push({ ...base, kind: 'feed', foot: ff, riser: polyline(row.risers.feed.map(f.toWorld)), shots: () => row.shots.map((s) => ({ time: s.time - s.station.before - along(s) - 0.03, track: s.track })) });
+      out.push({ ...base, kind: 'back', foot: bf, riser: polyline(row.risers.back.map(f.toWorld)), shots: () => row.shots.map((s) => ({ time: s.time + (s.hold ?? 0) + s.station.after + alongBack(s) + 0.03, track: s.track })) });
     } else if (ins.kind === 'drums' && ins.model.player === 'balls' && g) {
       // Batterie : une seule ligne pour tout le kit (les tuyaux des fûts reposent déjà sur l'estrade),
       // où passent les billes de tous les fûts.
@@ -154,6 +170,8 @@ export function floorGrid(ensemble, o) {
       }
     }
   }
+  // Hors de la scène : bloqué aussi, pour que le tracé n'ait qu'à tester les bords de la grille.
+  for (let j = -half; j <= half; j++) for (let i = -half; i <= half; i++) if (!inside(i, j)) blocked[index(i, j)] = 1;
   return { cell, half, size, blocked, index, inside, toCell };
 }
 
@@ -178,54 +196,96 @@ function freeCell(grid, x, z) {
  * @param heading direction imposée au départ (indice dans STEPS), ou −1
  */
 const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]]; // vers la droite, la gauche, le public, le fond de scène
-function route(grid, from, to, heading, pipes, o) {
+
+// Tableaux de travail de l'A*, réutilisés d'un tracé à l'autre : un tampon de génération dit
+// si une entrée date du tracé en cours (sans quoi il faudrait tout remettre à l'infini).
+let work = null;
+function workspace(states) {
+  if (!work || work.cost.length < states) work = { cost: new Float32Array(states), prev: new Int32Array(states), stamp: new Uint32Array(states), gen: 0, keys: new Float64Array(1 << 16), vals: new Int32Array(1 << 16) };
+  work.gen++;
+  return work;
+}
+
+/**
+ * @param jam congestion (négociation, voir layoutSteps) : { usage, history, pressure } ; une
+ *   case déjà prise par d'autres lignes coûte (1 + history) × (1 + pressure × usage) au lieu de 1
+ */
+function route(grid, from, to, heading, pipes, o, jam = null) {
   const { size, half, blocked, index } = grid;
-  const n = size * size;
   const goal = index(to.i, to.j);
-  const cost = new Float32Array(n * 4).fill(Infinity);
-  const prev = new Int32Array(n * 4).fill(-1);
-  const heap = [];
-  const push = (item) => {
-    heap.push(item);
-    for (let q = heap.length - 1; q > 0; ) {
+  const W = workspace(size * size * 4);
+  const { cost, prev, stamp, gen } = W;
+  const costAt = (s) => (stamp[s] === gen ? cost[s] : Infinity);
+  // Tas binaire sur tableaux typés (clé, état), agrandi au besoin.
+  let keys = W.keys;
+  let vals = W.vals;
+  let count = 0;
+  const push = (f, state) => {
+    if (count === keys.length) {
+      const k2 = new Float64Array(keys.length * 2);
+      const v2 = new Int32Array(keys.length * 2);
+      k2.set(keys);
+      v2.set(vals);
+      keys = W.keys = k2;
+      vals = W.vals = v2;
+    }
+    let q = count++;
+    while (q > 0) {
       const parent = (q - 1) >> 1;
-      if (heap[parent][0] <= heap[q][0]) break;
-      [heap[parent], heap[q]] = [heap[q], heap[parent]];
+      if (keys[parent] <= f) break;
+      keys[q] = keys[parent];
+      vals[q] = vals[parent];
       q = parent;
     }
+    keys[q] = f;
+    vals[q] = state;
   };
+  let topKey = 0;
   const pop = () => {
-    const top = heap[0];
-    const last = heap.pop();
-    if (heap.length) {
-      heap[0] = last;
-      for (let q = 0; ; ) {
-        let m = q;
-        for (const c of [2 * q + 1, 2 * q + 2]) if (c < heap.length && heap[c][0] < heap[m][0]) m = c;
-        if (m === q) break;
-        [heap[m], heap[q]] = [heap[q], heap[m]];
-        q = m;
-      }
+    topKey = keys[0];
+    const top = vals[0];
+    const f = keys[--count];
+    const v = vals[count];
+    let q = 0;
+    for (;;) {
+      let c = 2 * q + 1;
+      if (c >= count) break;
+      if (c + 1 < count && keys[c + 1] < keys[c]) c++;
+      if (keys[c] >= f) break;
+      keys[q] = keys[c];
+      vals[q] = vals[c];
+      q = c;
     }
+    keys[q] = f;
+    vals[q] = v;
     return top;
   };
-  const ahead = (i, j) => (Math.abs(i - to.i) + Math.abs(j - to.j)) * o.stepCost;
+  // Reste à parcourir, sans surestimer : la distance, et un coude si l'arrivée n'est pas dans l'alignement.
+  // Pendant la négociation, l'estimation est majorée (A* pondéré) : un tracé un peu moins court,
+  // trouvé bien plus vite, suffit tant que les lignes se cherchent encore.
+  const greed = jam ? o.greed : 1;
+  const ahead = (i, j) => greed * ((Math.abs(i - to.i) + Math.abs(j - to.j)) * o.stepCost + (i !== to.i && j !== to.j ? o.turnCost : 0));
   const start = index(from.i, from.j);
   for (let d = 0; d < 4; d++) {
     if (heading >= 0 && d !== heading) continue;
-    cost[start * 4 + d] = 0;
-    push([0, start * 4 + d]);
+    const s0 = start * 4 + d;
+    cost[s0] = 0;
+    prev[s0] = -1;
+    stamp[s0] = gen;
+    push(ahead(from.i, from.j), s0);
   }
   let end = -1;
   let nearest = Infinity;
   let fallback = -1;
-  while (heap.length) {
-    const [f, state] = pop();
+  while (count) {
+    const state = pop();
+    const f = topKey;
     const at = state >> 2;
     const dir = state & 3;
     const i = (at % size) - half;
     const j = Math.floor(at / size) - half;
-    if (f > cost[state] + ahead(i, j) + 1e-4) continue; // entrée périmée
+    const here = costAt(state);
+    if (f > here + ahead(i, j) + 1e-4) continue; // entrée périmée
     if (at === goal) {
       end = state;
       break;
@@ -240,24 +300,27 @@ function route(grid, from, to, heading, pipes, o) {
       if ((d ^ 1) === dir) continue; // pas de demi-tour sur place
       const ni = i + STEPS[d][0];
       const nj = j + STEPS[d][1];
-      if (!grid.inside(ni, nj)) continue;
+      if (ni < -half || ni > half || nj < -half || nj > half) continue;
       const next = index(ni, nj);
       if (blocked[next] && next !== goal) continue;
-      // Voisine d'un tuyau, de part ou d'autre du sens de marche : pas moins cher.
-      const [a, b] = d < 2 ? [[ni, nj + 1], [ni, nj - 1]] : [[ni + 1, nj], [ni - 1, nj]];
-      const beside = (grid.inside(a[0], a[1]) && pipes[index(a[0], a[1])]) || (grid.inside(b[0], b[1]) && pipes[index(b[0], b[1])]) ? o.bundle : 0;
-      const c = cost[state] + 1 - beside + (d !== dir ? o.turnCost : 0);
+      // Voisine d'un tuyau, de part ou d'autre du sens de marche : pas moins cher (hors de la
+      // scène, il n'y a pas de tuyau : les voisines hors grille comptent pour vides).
+      const [s1, s2] = d < 2 ? [nj + 1 <= half ? next + size : -1, nj - 1 >= -half ? next - size : -1] : [ni + 1 <= half ? next + 1 : -1, ni - 1 >= -half ? next - 1 : -1];
+      const beside = (s1 >= 0 && pipes[s1]) || (s2 >= 0 && pipes[s2]) ? o.bundle : 0;
+      const step = jam ? (1 + jam.history[next]) * (1 + jam.pressure * jam.usage[next]) : 1;
+      const c = here + step - beside + (d !== dir ? o.turnCost : 0);
       const ns = next * 4 + d;
-      if (c >= cost[ns]) continue;
+      if (c >= costAt(ns)) continue;
       cost[ns] = c;
       prev[ns] = state;
-      push([c + ahead(ni, nj), ns]);
+      stamp[ns] = gen;
+      push(c + ahead(ni, nj), ns);
     }
   }
   if (end < 0) end = fallback;
   if (end < 0) return null;
   const cells = [];
-  for (let state = end; state >= 0; state = prev[state]) cells.push([((state >> 2) % size) - half, Math.floor((state >> 2) / size) - half]);
+  for (let state = end; state >= 0; state = stamp[state] === gen ? prev[state] : -1) cells.push([((state >> 2) % size) - half, Math.floor((state >> 2) / size) - half]);
   return cells.reverse();
 }
 
@@ -308,14 +371,72 @@ function* layoutSteps(ensemble, order, sequence, o) {
     else o.debug?.(`départ bouché : ${ensemble.instruments[l.instrument].kind} ${l.kind}`);
   });
   for (const stub of stubs.values()) mark(stub);
+
+  // Négociation (comme pour les pistes d'un circuit imprimé) : toutes les lignes sont d'abord
+  // tracées en ayant le droit de partager une case, puis celles qui en partagent une sont
+  // retracées, encore et encore, en rendant les cases disputées de plus en plus chères (et
+  // durablement plus chères celles qui l'ont souvent été). Les lignes finissent par se
+  // répartir l'espace d'elles-mêmes, sans que l'ordre de tracé décide de qui passe.
+  const n = grid.blocked.length;
+  const usage = new Uint8Array(n);
+  const jam = { usage, history: new Float32Array(n), pressure: o.pressure };
+  const at = ([i, j]) => grid.index(i, j);
+  const todo = sequence.filter((l) => stubs.has(l));
+  const taken = new Set();
+  const goals = new Map();
+  for (const l of todo) {
+    // Deux lignes n'arrivent pas sur la même case.
+    const to = freeCell(grid, l.foot[0], l.foot[1], taken);
+    if (to) taken.add(grid.index(to.i, to.j));
+    goals.set(l, to);
+  }
+  const tipOf = (l) => {
+    const stub = stubs.get(l);
+    return { i: stub[stub.length - 1][0], j: stub[stub.length - 1][1] };
+  };
+  const paths = new Map();
+  const touch = (cells, d) => {
+    for (const c of cells) usage[at(c)] += d;
+  };
+  const lay = (l) => {
+    const old = paths.get(l);
+    if (old) touch(old.slice(1), -1);
+    const to = goals.get(l);
+    const r = to && route(grid, tipOf(l), to, 3, usage, o, jam);
+    paths.set(l, r);
+    if (r) touch(r.slice(1), 1);
+  };
+  for (const l of todo) {
+    lay(l);
+    yield;
+  }
+  let fewest = Infinity;
+  let stale = 0;
+  for (let round = 0; round < o.negotiate; round++) {
+    const clash = todo.filter((l) => paths.get(l)?.some((c, k) => k > 0 && usage[at(c)] > 1));
+    if (!clash.length) break;
+    // Plus de progrès depuis quelques tours : les conflits restants ne se régleront pas (deux
+    // lignes qui doivent se croiser) ; la pose définitive les départage.
+    if (clash.length < fewest) [fewest, stale] = [clash.length, 0];
+    else if (++stale >= o.patience) break;
+    for (const l of clash) for (const c of paths.get(l)) if (usage[at(c)] > 1) jam.history[at(c)] += o.memory;
+    jam.pressure *= o.pressureGrowth;
+    for (const l of clash) {
+      lay(l);
+      yield;
+    }
+  }
+
+  // Pose définitive, dans l'ordre de priorité : une ligne garde son tracé négocié s'il est libre ;
+  // sinon (rare) elle est retracée entre celles déjà posées, et s'arrête au plus près si la place manque.
   const lines = [];
   let arrived = 0;
   let length = 0;
-  for (const l of sequence) {
+  for (const l of todo) {
     const stub = stubs.get(l);
-    const to = stub && freeCell(grid, l.foot[0], l.foot[1]);
-    const tip = stub?.[stub.length - 1];
-    const rest = to && route(grid, { i: tip[0], j: tip[1] }, to, 3, pipes, o);
+    const to = goals.get(l);
+    let rest = paths.get(l);
+    if (!rest || rest.slice(1).some((c) => grid.blocked[at(c)] && !(c[0] === to.i && c[1] === to.j))) rest = to && route(grid, tipOf(l), to, 3, pipes, o);
     if (!rest || rest.length < 2) continue;
     mark(rest);
     const end = rest[rest.length - 1];
@@ -388,10 +509,64 @@ function placeEngine(grid, iMin, iMax, j0, o) {
 }
 
 /**
+ * Ordre des départs, de gauche à droite. Deux lignes posées ne se croisent pas : si une
+ * ligne part à droite de sa voisine mais doit passer à sa gauche, l'une barre la route de
+ * l'autre dès la sortie. On trace donc d'abord chaque ligne seule (sans les autres), toutes
+ * depuis le même point de la rangée des départs : là où deux tracés se séparent, celui qui
+ * tourne le plus à gauche (pour qui avance) doit partir le plus à gauche. Les deux lignes
+ * d'un instrument restent voisines (le retour recycle ses billes dans la réserve de
+ * l'alimentation, voir recycle).
+ */
+function departureOrder(ensemble, all, o) {
+  const grid = floorGrid(ensemble, o);
+  const none = new Uint8Array(grid.blocked.length);
+  const j0 = -Math.round(o.manifold / o.cell);
+  const stub = Array.from({ length: o.lead + 1 }, (_, q) => [0, j0 - q]);
+  const tip = { i: 0, j: j0 - o.lead };
+  // Repli (tracé impossible) : l'angle du pied, de la gauche vers la droite en passant par le fond.
+  const sweep = (l) => {
+    const a = Math.atan2(-(l.foot[1] - j0 * o.cell), -l.foot[0]);
+    return a < -Math.PI / 2 ? a + 2 * Math.PI : a;
+  };
+  const path = new Map();
+  for (const l of all) {
+    const to = freeCell(grid, l.foot[0], l.foot[1]);
+    const r = to && route(grid, tip, to, 3, none, o);
+    path.set(l, r ? [...stub.slice(0, -1), ...r] : null);
+  }
+  // Virage d'un pas v par rapport au cap d : négatif à gauche (x vers la droite, z vers le public, vu d'en haut).
+  const turn = (d, v) => Math.atan2(d[0] * v[1] - d[1] * v[0], d[0] * v[0] + d[1] * v[1]);
+  const compare = (a, b) => {
+    const A = path.get(a);
+    const B = path.get(b);
+    if (A && B) {
+      let k = 1;
+      while (k < A.length && k < B.length && A[k][0] === B[k][0] && A[k][1] === B[k][1]) k++;
+      if (k < A.length && k < B.length) {
+        const d = [A[k - 1][0] - A[k - 2][0], A[k - 1][1] - A[k - 2][1]];
+        const va = [A[k][0] - A[k - 1][0], A[k][1] - A[k - 1][1]];
+        const vb = [B[k][0] - B[k - 1][0], B[k][1] - B[k - 1][1]];
+        const t = turn(d, va) - turn(d, vb);
+        if (t) return t;
+      }
+    }
+    return sweep(a) - sweep(b);
+  };
+  const sorted = [...all].sort(compare);
+  // Les deux lignes d'un instrument côte à côte, à leur place moyenne.
+  const rank = new Map();
+  sorted.forEach((l, k) => rank.set(l.instrument, [...(rank.get(l.instrument) ?? []), k]));
+  const mean = (l) => rank.get(l.instrument).reduce((x, y) => x + y, 0) / rank.get(l.instrument).length;
+  return sorted.map((l, k) => [l, k]).sort((p, q) => mean(p[0]) - mean(q[0]) || p[1] - q[1]).map(([l]) => l);
+}
+
+/**
  * Trace le réseau : chaque ligne part du pied de la tourelle et rejoint le pied de
  * l'estrade de son instrument, en contournant tout ce qui est posé au sol. Une case de
  * la grille ne sert qu'à une ligne : deux tuyaux ne se croisent ni ne se touchent jamais.
- * Les lignes les plus longues sont tracées d'abord ; une ligne sans chemin libre est abandonnée.
+ * Les départs sont rangés pour que les lignes n'aient pas à se croiser (voir departureOrder),
+ * puis les lignes se répartissent la place par négociation (voir layoutSteps) ; une ligne sans
+ * chemin libre s'arrête au plus près, par une trappe de chute.
  */
 export function planTrunks(ensemble, options = {}) {
   return drain(planTrunkSteps(ensemble, options));
@@ -401,25 +576,29 @@ export function planTrunks(ensemble, options = {}) {
 export function* planTrunkSteps(ensemble, options = {}) {
   const o = { ...TRUNK_DEFAULTS, ...options };
   const all = ports(ensemble, o).filter((l) => !o.only || o.only(ensemble.instruments[l.instrument], l));
-  // Départs : alignés derrière la tourelle, dans l'ordre des arrivées (de gauche à droite).
-  const order = [...all].sort((a, b) => Math.atan2(a.foot[0], -a.foot[1]) - Math.atan2(b.foot[0], -b.foot[1])); // foot = [x, z]
   const far = (l) => Math.hypot(...l.foot);
-  // Un tuyau posé ne se franchit pas : l'ordre du tracé décide de qui passe. Tant qu'une ligne n'arrive pas au pied de son estrade, on
-  // recommence en la traçant avant les autres, et on garde le meilleur essai.
-  // Premier essai, des bords vers le centre : la ligne la plus à droite tourne la première, sa
-  // voisine la contourne par l'extérieur, et ainsi de suite (idem à gauche).
-  const edge = (l) => Math.min(order.indexOf(l), order.length - 1 - order.indexOf(l));
-  let sequence = [...all].sort((a, b) => edge(a) - edge(b) || far(b) - far(a));
+  // Ordres de départ candidats : aucun ne gagne à tous les coups, on garde le meilleur tracé.
+  const byFoot = [...all].sort((a, b) => Math.atan2(a.foot[0], -a.foot[1]) - Math.atan2(b.foot[0], -b.foot[1])); // foot = [x, z]
+  const orders = [departureOrder(ensemble, all, o), byFoot];
   let best = null;
-  for (let round = 0; round < o.rounds; round++) {
-    const attempt = yield* layoutSteps(ensemble, order, sequence, o);
-    if (!best || attempt.score > best.score) best = attempt;
-    const done = new Set(attempt.lines.filter((l) => l.arrived).map((l) => l.port));
-    if (done.size === all.length) break;
-    const late = sequence.filter((l) => !done.has(l));
-    const next = [...late, ...sequence.filter((l) => done.has(l))];
-    if (next.every((l, k) => l === sequence[k])) break; // même ordre : rien de nouveau à essayer
-    sequence = next;
+  for (const order of orders) {
+    // Un tuyau posé ne se franchit pas : l'ordre du tracé décide de qui passe. Tant qu'une ligne n'arrive pas au pied de son estrade, on
+    // recommence en la traçant avant les autres, et on garde le meilleur essai.
+    // Premier essai, des bords vers le centre : la ligne la plus à droite tourne la première, sa
+    // voisine la contourne par l'extérieur, et ainsi de suite (idem à gauche).
+    const edge = (l) => Math.min(order.indexOf(l), order.length - 1 - order.indexOf(l));
+    let sequence = [...all].sort((a, b) => edge(a) - edge(b) || far(b) - far(a));
+    for (let round = 0; round < o.rounds; round++) {
+      const attempt = yield* layoutSteps(ensemble, order, sequence, o);
+      if (!best || attempt.score > best.score) best = attempt;
+      const done = new Set(attempt.lines.filter((l) => l.arrived).map((l) => l.port));
+      if (done.size === all.length) break;
+      const late = sequence.filter((l) => !done.has(l));
+      const next = [...late, ...sequence.filter((l) => done.has(l))];
+      if (next.every((l, k) => l === sequence[k])) break; // même ordre : rien de nouveau à essayer
+      sequence = next;
+    }
+    if (best.lines.every((l) => l.arrived) && best.lines.length === all.length) break;
   }
   const { lines, grid, pipes, engine } = best;
   for (const l of lines) {
@@ -442,7 +621,16 @@ export function* planTrunkSteps(ensemble, options = {}) {
     }
   }
   /** Vrai si un tuyau du réseau passe au point (x, z), à `r` près. */
-  const occupied = (x, z, r = 0) => lines.some((l) => l.maze.points.some((p) => Math.hypot(p[0] - x, p[2] - z) <= r + 0.12));
+  // Distance au tracé, tronçons droits compris (pas seulement à leurs sommets).
+  const near = (pts, x, z, d) =>
+    pts.some((b, i) => {
+      const a = pts[i - 1] ?? b;
+      const [ux, uz] = [b[0] - a[0], b[2] - a[2]];
+      const L2 = ux * ux + uz * uz;
+      const f = L2 ? Math.max(0, Math.min(1, ((x - a[0]) * ux + (z - a[2]) * uz) / L2)) : 0;
+      return Math.hypot(a[0] + ux * f - x, a[2] + uz * f - z) <= d;
+    });
+  const occupied = (x, z, r = 0) => lines.some((l) => near(l.maze.points, x, z, r + 0.12));
   void pipes;
   return { options: o, lines, engine, dropped: all.length - lines.length, arrived: lines.filter((l) => l.arrived).length, segments, occupied };
 }
@@ -461,7 +649,8 @@ export function* planTrunkSteps(ensemble, options = {}) {
 export function scheduleTrunks(trunks) {
   const o = trunks.options;
   for (const line of trunks.lines) {
-    const gap = (2.4 * line.ballRadius) / o.speed;
+    // Écart minimal entre deux billes : à la vitesse la plus lente du trajet (tapis ou machines).
+    const gap = (2.4 * line.ballRadius) / Math.min(o.speed, o.riserSpeed);
     const balls = line.shots().sort((a, b) => a.time - b.time);
     if (line.kind === 'feed') for (let i = balls.length - 2; i >= 0; i--) balls[i].time = Math.min(balls[i].time, balls[i + 1].time - gap);
     else for (let i = 1; i < balls.length; i++) balls[i].time = Math.max(balls[i].time, balls[i - 1].time + gap);

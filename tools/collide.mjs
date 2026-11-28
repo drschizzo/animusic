@@ -29,6 +29,7 @@ const { lowerBound, upperBound } = await import('../src/util.js');
 const { mountInstruments } = await import('../src/scene.js');
 
 const CELL = 0.5;
+const tmpP = [0, 0, 0];
 
 /** Triangles monde des pièces solides d'un groupe, rangés dans une grille. */
 function collectTriangles(root, label, grid, list) {
@@ -244,6 +245,24 @@ function check(name, song, style) {
     return { grid, list, box };
   });
   const p = new THREE.Vector3();
+  // 1 ter. Billes dans les machines d'alimentation et de retour (élévateurs, rails, roues) :
+  // le long de tout leur tracé, contre les pièces de leur instrument (la vis qui les pousse exceptée).
+  if (ens.trunks) {
+    for (const l of ens.trunks.lines) {
+      if (!l.riser) continue;
+      const k = l.instrument;
+      const r = l.ballRadius * 0.95;
+      const found = new Map();
+      // Les bouts sont exclus : la bille sort du sol (ou du raccord du collecteur) et entre dans la rampe (ou dans le sol).
+      for (let s = 0.15; s <= l.riser.length - 0.15; s += 0.01) {
+        l.riser.pointAt(s, tmpP);
+        p.set(...tmpP);
+        const hit = sphereHit(solids[k].grid, p, r, (e) => e.name.includes('/vis@'));
+        if (hit && !found.has(hit.e.name)) found.set(hit.e.name, `${fmt(p)}, s = ${s.toFixed(2)} / ${l.riser.length.toFixed(2)}`);
+      }
+      for (const [name, at] of found) problems.push(`bille ${l.kind} de ${views[k].inst.kind}#${k} ↔ ${name}, ex. ${at}`);
+    }
+  }
   // 2 bis. Réseau de tuyaux contre chaque instrument, dans les deux sens.
   if (mounted.trunkView) {
     const grid = new Map();

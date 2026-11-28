@@ -16,9 +16,14 @@ export class StringsView {
     parent.add(g);
 
     // Basse : châssis laqué sombre ; cordes pincées (guitare, shamisen, harpe) : bois clair.
-    const frame = model.style === 'plucked' ? mat.wood(0x9a5a28) : mat.lacquer(0x1a0d10, 0.3);
+    // Facture de l'instance (voir STRING_VARIANTS) : 1 acier brossé, laiton et cordes filées
+    // d'acier ; 2 bois sombre, garnitures chromées.
+    const finish = (model.variant ?? 0) % 3;
+    const plucked = model.style === 'plucked';
+    const frame = [plucked ? mat.wood(0x9a5a28) : mat.lacquer(0x1a0d10, 0.3), mat.gunmetal(), mat.wood(plucked ? 0x4a2412 : 0x6b2c16)][finish];
     const chrome = mat.chrome();
-    const gold = mat.gold();
+    const gold = [mat.gold(), mat.brass(), mat.chrome()][finish];
+    const stringMat = finish === 1 ? mat.machined : mat.copper;
     const dark = mat.gunmetal();
     const strings = model.strings;
     const x0 = strings[0].x - 0.3;
@@ -29,14 +34,26 @@ export class StringsView {
     // Avec les billes, le socle s'avance jusque sous la rampe des buses.
     const row = model.row;
     const front = row ? row.extent.maxZ + 0.25 : 0.95;
-    const base = plinth(model.width + 0.5, front + 0.55, 0.12, { color: 0x3dc6ff });
+    const base = plinth(model.width + 0.5, front + 0.55, 0.12, { color: [0x3dc6ff, 0x8f7bff, 0x49d8ff][finish] });
     base.group.position.z = (front - 0.55) / 2;
     this.led = base.led;
     g.add(base.group);
 
     // Châssis en forme de harpe : chevalet bas, poutre haute inclinée, deux montants.
     g.add(rod(V(x0, o.bottom - 0.05), V(x1, o.bottom - 0.05), 0.07, frame, 20));
-    g.add(rod(V(x0, topL + 0.05), V(x1, topR + 0.05), 0.07, frame, 20));
+    // Poutre haute : droite, ou cintrée en suivant le haut des cordes (profil `arch`).
+    if ((o.arch ?? 1) === 1) g.add(rod(V(x0, topL + 0.05), V(x1, topR + 0.05), 0.07, frame, 20));
+    else {
+      const tops = [V(x0, topL + 0.05), ...strings.map((s) => V(s.x, o.bottom + s.length + 0.05)), V(x1, topR + 0.05)];
+      const beam = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tops), 8 * tops.length, 0.07, 20), frame);
+      beam.castShadow = beam.receiveShadow = true;
+      const caps = [x0, x1].map((x, i) => {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.07, 20, 12), frame);
+        cap.position.copy(tops[i ? tops.length - 1 : 0]);
+        return cap;
+      });
+      g.add(beam, ...caps);
+    }
     g.add(rod(V(x0, 0.1), V(x0, topL + 0.12), 0.085, frame, 20));
     g.add(rod(V(x1, 0.1), V(x1, topR + 0.12), 0.085, frame, 20));
     for (const [x, y] of [
@@ -60,7 +77,7 @@ export class StringsView {
     const pegGeo = new THREE.SphereGeometry(0.035, 12, 8);
     this.stringViews = strings.map((s) => {
       const r = 0.022 - 0.01 * s.u;
-      const coreMat = mat.copper();
+      const coreMat = stringMat();
       coreMat.emissive = new THREE.Color(0x000000);
       const core = new THREE.Mesh(new THREE.CylinderGeometry(r, r, s.length, 10), coreMat);
       core.position.set(s.x, o.bottom + s.length / 2, 0);
@@ -81,7 +98,7 @@ export class StringsView {
     this._c = new THREE.Color();
     if (row) {
       this.carrierViews = [];
-      this.rowView = new BallRowView(row, trackColors, g);
+      this.rowView = new BallRowView(row, trackColors, g, [{}, { pipe: 'gunmetal', horn: 'chrome' }, { pipe: 'copper', horn: 'brass' }][finish]);
       this.balls = this.rowView.balls;
       this.trails = this.rowView.trails;
       return;

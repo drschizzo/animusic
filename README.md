@@ -77,6 +77,11 @@ puis la scène est posée à l'instant `t` lu sur l'horloge audio.
   collecteur porte un cornet sous chacune, et les deux sont reliés par un coude : un seul circuit. La bille frappe
   la face avant du tube (ou la corde), rebondit vers le public et tombe dans son cornet. Les trajectoires sont
   dans des plans parallèles : les billes de deux cibles voisines ne peuvent pas se croiser.
+- **Machines d'alimentation et de retour** (`src/circuits.js`) : à chaque bout d'une rangée, une petite machine.
+  Un élévateur (vis d'Archimède dans une colonne de verre, ou tire-bouchon de verre autour d'un mât) monte la
+  bille, puis elle redescend par une cascade de rails en lacets, une spirale de rails autour d'un mât ou la jante
+  d'une roue qui tourne. La bille parcourt le tracé à vitesse constante : les vis et les roues tournent à la
+  vitesse qui va avec. La combinaison dépend du type d'instrument et de sa variante.
 - **Clavier à billes** : la bille tombe sur la touche, qui s'enfonce à l'impact et actionne son marteau ; elle
   rebondit vers l'avant dans un cornet. Blanches et noires sont frappées à des profondeurs différentes (deux rangées
   de cornets), mais toutes les buses sortent d'une même rampe, chacune orientée pour cela.

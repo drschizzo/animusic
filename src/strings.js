@@ -8,6 +8,7 @@
 // Coordonnées locales : x le long du rail, y vers le haut, z vers le centre de
 // la scène (côté médiator). Le placement dans la scène est donné par origin + yaw.
 
+import { recipeFor } from './circuits.js';
 import { upperBound, smoothstep, lerp, springSum } from './util.js';
 import { buildBallRow } from './ballRow.js';
 
@@ -29,18 +30,31 @@ export const STRING_DEFAULTS = {
 };
 
 /**
+ * Variantes d'une instance à l'autre (voir l'arrangeur) : facture du châssis (stringsView.js),
+ * profil des cordes et circuit des billes. `arch` : exposant du profil des longueurs (1 =
+ * poutre haute droite, < 1 = poutre cintrée) ; `vIn` : arrivée de la bille sur la corde ;
+ * `mirror` : colonnes du réseau à droite.
+ */
+export const STRING_VARIANTS = [
+  {},
+  { arch: 0.55, ballHeight: 0.5, mirror: true, vIn: [0, -2.3, -2.7] },
+  { arch: 1.6, ballHeight: 0.62, mirror: true, vIn: [0, -1.1, -3.4] },
+];
+
+/**
  * @param {Array<{midi,time,duration,velocity,track}>} notes
  * @param {{origin?:number[], yaw?:number}} options
  */
 export function buildBassStrings(notes, options = {}) {
-  const o = { ...STRING_DEFAULTS, ...options };
+  const variant = options.variant ?? 0;
+  const o = { ...STRING_DEFAULTS, ...STRING_VARIANTS[variant % STRING_VARIANTS.length], ...options };
   const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
   const pitches = [...new Set(sorted.map((n) => n.midi))].sort((a, b) => a - b);
   const n = pitches.length;
   const spacing = Math.min(o.spacing, o.maxWidth / Math.max(1, n));
   const strings = pitches.map((midi, i) => {
     const u = n > 1 ? i / (n - 1) : 0.5;
-    return { index: i, midi, u, x: (i - (n - 1) / 2) * spacing, length: lerp(o.lenLow, o.lenHigh, u), hits: [] };
+    return { index: i, midi, u, x: (i - (n - 1) / 2) * spacing, length: lerp(o.lenLow, o.lenHigh, u ** (o.arch ?? 1)), hits: [] };
   });
   const byMidi = new Map(strings.map((s) => [s.midi, s]));
 
@@ -83,6 +97,7 @@ export function buildBassStrings(notes, options = {}) {
   const width = n * spacing + 0.6;
   const model = {
     options: o,
+    variant,
     origin: o.origin ?? [0, 0, 0],
     yaw: o.yaw ?? 0,
     spacing,
@@ -94,7 +109,7 @@ export function buildBassStrings(notes, options = {}) {
   // Billes : pas de chariots ; chaque corde est frappée de face, toutes à la même hauteur.
   if (o.player === 'balls') {
     model.carriers = [];
-    model.row = buildBallRow(strings, { y: o.bottom + o.lenHigh * o.ballHeight, z: 0.022 }, spacing, { drop: 0.5 });
+    model.row = buildBallRow(strings, { y: o.bottom + o.lenHigh * o.ballHeight, z: 0.022 }, spacing, { drop: 0.5, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'bass', variant), ...(o.vIn ? { vIn: o.vIn } : {}) });
   }
   return model;
 }

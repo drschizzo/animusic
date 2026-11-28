@@ -9,6 +9,7 @@
 // cibles voisines ne peuvent pas se croiser.
 
 import { planStrike, buildStation, assignShots, maxConcurrent, fallTime, fillet, stationBall } from './ballistics.js';
+import { planCircuit, CIRCUIT_RECIPES } from './circuits.js';
 
 export const ROW_DEFAULTS = {
   vIn: [0, -1.5, -3.2], // vitesse à l'impact : vers la cible, en descendant
@@ -64,7 +65,7 @@ export function buildBallRow(targets, face, spacing, options = {}) {
     maxBalls: maxConcurrent(shots),
     before: first.before,
     after: first.after,
-    ...circuit(first, targets[0].x - o.margin, targets[targets.length - 1].x + o.margin, o.pipeRadius),
+    ...circuit(first, targets[0].x - o.margin, targets[targets.length - 1].x + o.margin, o.pipeRadius, o, ballRadius),
   };
 }
 
@@ -138,41 +139,56 @@ export function buildCupRow(targets, place, spacing, options = {}) {
     maxBalls: maxConcurrent(shots),
     before: first.before,
     after: first.after + Math.max(0, ...shots.map((s) => s.hold)),
-    ...circuit(first, targets[0].x - o.margin, targets[targets.length - 1].x + o.margin, o.pipeRadius),
+    ...circuit(first, targets[0].x - o.margin, targets[targets.length - 1].x + o.margin, o.pipeRadius, o, ballRadius),
   };
 }
 
-/** Circuit d'une rangée : collecteur, coude et montée à droite, rampe ; poteaux et entretoise. */
-function circuit(first, W0, W1, R) {
+/**
+ * Circuit d'une rangée : collecteur, coude et montée, rampe ; poteaux et entretoise ; et
+ * les deux machines du réseau (voir circuits.js). L'alimentation entre par le bout de la
+ * rampe du côté In (W0, ou W1 avec `mirror`), le retour sort par le bout du collecteur côté
+ * Out, à travers le coude. `loop[0]` est le bout du collecteur côté In.
+ */
+function circuit(first, W0, W1, R, o, ballRadius) {
+  const mirror = !!o.mirror;
   const [, yc, zc] = first.drain.points[first.drain.points.length - 1];
   const [, ym, zm] = first.feed.points[0];
-  const lip = R + 0.012; // les colonnes se posent contre les bouts des tuyaux, sans y entrer
+  // In : côté de l'alimentation ; Out : côté du coude et du retour ; dir : de l'un vers l'autre.
+  const [In, Out, dir] = mirror ? [W1, W0, -1] : [W0, W1, 1];
+  const machines = planCircuit({ feedEnd: [In, ym, zm], feedSide: -dir, backStart: [Out, yc, zc], backSide: dir, ballRadius, recipe: o.recipe ?? CIRCUIT_RECIPES[0] });
+  const e = machines.extent;
   return {
     loop: fillet(
       [
-        [W0, yc, zc],
-        [W1, yc, zc],
-        [W1, yc, zm],
-        [W1, ym, zm],
-        [W0, ym, zm],
+        [In, yc, zc],
+        [Out, yc, zc],
+        [Out, yc, zm],
+        [Out, ym, zm],
+        [In, ym, zm],
       ],
       0.15,
     ),
     posts: [
-      [W0, ym - R, zm],
-      [W1, yc - R, zm],
+      [In, ym - R, zm],
+      [Out, yc - R, zm],
     ],
     strut: [
-      [W0, yc, zm],
-      [W0, yc, zc],
+      [In, yc, zm],
+      [In, yc, zc],
     ],
-    // Colonnes de verre du réseau, plantées dans l'estrade à gauche de la rangée : l'alimentation
-    // monte et entre par le bout de la rampe ; le retour sort du bout du collecteur et redescend.
-    risers: {
-      feed: fillet([[W0 - 0.5, 0, zm], [W0 - 0.5, ym, zm], [W0 - lip, ym, zm]], 0.12, 0.04),
-      back: fillet([[W0 - lip, yc, zc], [W0 - 0.25, yc, zc], [W0 - 0.25, 0, zc]], 0.1, 0.04),
+    // Tracés des billes dans les machines : l'alimentation monte du sol jusqu'au bout de la
+    // rampe ; le retour part du bout du collecteur et finit au sol.
+    risers: { feed: machines.feed.points, back: machines.back.points },
+    machines,
+    backAt: Out,
+    dir,
+    extent: {
+      minX: Math.min(W0 - R, e.minX),
+      maxX: Math.max(W1 + R, e.maxX),
+      maxZ: Math.max(Math.abs(zm), Math.abs(zc)) + R,
+      machineZ: e.maxZ,
+      top: Math.max(ym, first.mouth[1], e.top) + R + 0.05,
     },
-    extent: { minX: W0 - 0.5 - 0.12, maxX: W1 + R, maxZ: Math.max(Math.abs(zm), Math.abs(zc)) + R, top: Math.max(ym, first.mouth[1]) + R + 0.05 },
   };
 }
 
@@ -231,10 +247,12 @@ export function buildKeyRow(groups, spacing, options = {}) {
   // … et monte jusqu'à la rampe la plus haute ; les autres rampes s'y raccordent de même.
   const ramps = sets.map((set) => set[0].feed.points[0]);
   const top = ramps.reduce((a, b) => (b[1] > a[1] ? b : a));
-  const c = circuit({ drain: front.drain, feed: { points: [top] }, mouth: front.mouth }, W0, W1, o.pipeRadius);
+  const c = circuit({ drain: front.drain, feed: { points: [top] }, mouth: front.mouth }, W0, W1, o.pipeRadius, o, ballRadius);
+  // Bout bouché du côté des colonnes, raccord au coude de l'autre côté.
+  const [In, Out] = o.mirror ? [W1, W0] : [W0, W1];
   const extra = [...ends.filter((e) => e !== front.drain.points[1]), ...ramps.filter((e) => e !== top)].map((e) => [
-    [W0, e[1], e[2]],
-    [W1, e[1], e[2]],
+    [In, e[1], e[2]],
+    [Out, e[1], e[2]],
   ]);
   return {
     kind: 'keys',

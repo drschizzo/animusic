@@ -330,23 +330,23 @@ const rowSeat = (model, kind) =>
   model.row
     ? {
         seat: {
-          depth: Math.max(SEATS[kind].depth, 2 * (model.row.extent.maxZ + 0.3)),
+          depth: Math.max(SEATS[kind].depth, 2 * (Math.max(model.row.extent.maxZ, model.row.extent.machineZ ?? 0) + 0.3)),
           height: Math.max(SEATS[kind].height, model.row.extent.top + 0.1),
-          // Les colonnes du réseau sont plantées à gauche de la rangée (l'estrade est centrée, d'où le facteur 2).
-          width: Math.max(model.width + (SEATS[kind].extraW ?? 0), 2 * (-model.row.extent.minX + 0.15)),
+          // Les colonnes du réseau sont plantées au bout de la rangée, à gauche ou à droite (l'estrade est centrée, d'où le facteur 2).
+          width: Math.max(model.width + (SEATS[kind].extraW ?? 0), 2 * (Math.max(-model.row.extent.minX, model.row.extent.maxX) + 0.15)),
         },
       }
     : {};
 
 const FACTORIES = {
   bass: (notes, ctx) => {
-    const model = buildBassStrings(notes, { player: ctx.style === 'balls' ? 'balls' : 'picks' });
+    const model = buildBassStrings(notes, { variant: ctx.variant, player: ctx.style === 'balls' ? 'balls' : 'picks' });
     return { model, focusY: 1.6, ...rowSeat(model, 'bass'), busy: spansOf(notes, leadOf(model, 0.3), 1), start: model.onsets[0] - leadOf(model, 0.3), end: lastEnd(notes) + 1 };
   },
   plucked: (notes, ctx) => {
     // Guitare, shamisen, harpe : cordes plus courtes, autant de médiators que d'accords serrés.
     const carriers = clamp(Math.ceil(trackStats(notes).polyphony) + 1, 2, 4);
-    const model = buildBassStrings(notes, { lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, maxWidth: 4.2, bottom: 0.55, pickY: 0.9, carriers, player: ctx.style === 'balls' ? 'balls' : 'picks' });
+    const model = buildBassStrings(notes, { lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, maxWidth: 4.2, bottom: 0.55, pickY: 0.9, carriers, kind: 'plucked', variant: ctx.variant, player: ctx.style === 'balls' ? 'balls' : 'picks' });
     model.style = 'plucked';
     return { model, focusY: 1.3, ...rowSeat(model, 'plucked'), busy: spansOf(notes, leadOf(model, 0.3), 1), start: model.onsets[0] - leadOf(model, 0.3), end: lastEnd(notes) + 1 };
   },
@@ -394,7 +394,7 @@ const FACTORIES = {
     };
   },
   winds: (notes, ctx) => {
-    const model = buildWinds(notes, { style: windStyle(ctx.program), controls: ctx.controlsFor(['mod']), player: ctx.style === 'balls' ? 'balls' : 'valves' });
+    const model = buildWinds(notes, { variant: ctx.variant, style: windStyle(ctx.program), controls: ctx.controlsFor(['mod']), player: ctx.style === 'balls' ? 'balls' : 'valves' });
     const o = model.options;
     return {
       model,
@@ -408,7 +408,7 @@ const FACTORIES = {
   },
   keys: (notes, ctx) => {
     const sustain = mergeEvents(ctx.tracks.map((tr) => ctx.controls[tr]?.sustain));
-    const model = buildKeyboard(notes, ctx.style === 'balls' ? { sustain, player: 'balls', press: 0.04 } : { sustain });
+    const model = buildKeyboard(notes, ctx.style === 'balls' ? { sustain, variant: ctx.variant, player: 'balls', press: 0.04 } : { sustain, variant: ctx.variant });
     return {
       model,
       ...rowSeat(model, 'keys'),
@@ -550,12 +550,16 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   const drumNotes = all('drums');
   yield;
   const others = [];
+  // Variante de chaque instance d'un même type : la plus fournie garde le modèle de base, les
+  // suivantes ont leur facture et leur circuit de billes (voir les tables *_VARIANTS).
+  const variants = {};
   for (const p of list.filter((p) => FACTORIES[p.kind] && p.notes.length).sort((a, b) => b.notes.length - a.notes.length)) {
     {
       const tracks = p.tracks ?? tracksOf(p.notes);
       const main = mainTrack(p.notes);
       const ctx = {
         style,
+        variant: (variants[p.kind] = (variants[p.kind] ?? -1) + 1),
         tracks,
         controls,
         program: programs[main] ?? -1,
@@ -632,14 +636,22 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   });
   // Claviers : rangée au premier plan, devant la tourelle, au sol.
   const front = others.filter((it) => seatOf(it).tier < 0);
-  const totalFront = front.reduce((a, it) => a + it.width + 0.8, -0.8);
+  // Débords à gauche et à droite du centre : le meuble, ou les colonnes du réseau s'il y en a.
+  const reachOf = (it) => {
+    const e = it.model.row?.extent;
+    return [Math.max(it.width / 2, e ? -e.minX : 0), Math.max(it.width / 2, e ? e.maxX : 0)];
+  };
+  const totalFront = front.reduce((a, it) => a + reachOf(it)[0] + reachOf(it)[1] + 0.8, -0.8);
   let x = -totalFront / 2;
   for (const it of front) {
+    const [left, right] = reachOf(it);
     // Devant la tourelle, à distance fixe : la place de la tour du réseau, quel que soit le rayon de l'arc.
-    it.origin = [x + it.width / 2, 0, Math.max(3.36, R * 0.42)];
+    // Une estrade plus profonde que celle d'un clavier seul (machines du réseau) recule d'autant,
+    // pour que son bord arrière reste à la même distance de la tourelle.
+    it.origin = [x + left, 0, Math.max(3.36, R * 0.42) + Math.max(0, it.seatD / 2 - 2.1)];
     it.yaw = 0;
     it.riser = 0;
-    x += it.width + 0.8;
+    x += left + right + 0.8;
   }
 
   for (const it of others) {

@@ -7,6 +7,7 @@
 //
 // Coordonnées locales : x le long du portique, y vers le haut, z vers le public.
 
+import { recipeFor } from './circuits.js';
 import { lerp, lowerBound, strikeLift, lastHitPulse } from './util.js';
 import { buildBallRow } from './ballRow.js';
 
@@ -60,7 +61,7 @@ export function buildBells(notes, options = {}) {
     onsets: sorted.map((n) => n.time),
   };
   // Billes : elles frappent la face avant du tube, à la hauteur où tapait le marteau.
-  if (o.player === 'balls') model.row = buildBallRow(bells, { y: o.top - o.cord - 0.1, z: model.radius }, spacing);
+  if (o.player === 'balls') model.row = buildBallRow(bells, { y: o.top - o.cord - 0.1, z: model.radius }, spacing, { recipe: recipeFor('bells') });
   return model;
 }
 
