@@ -475,7 +475,7 @@ const reachOfYaw = (it) => {
 // Allée entre deux gradins (et entre l'arc de lames et le premier) et espace entre deux estrades
 // voisines. Dans le style « billes », ils sont plus larges : c'est là que court le réseau de tuyaux.
 const SPACING = { arms: { aisle: 0.7, gap: 0.8 }, balls: { aisle: 1.5, gap: 1.5 } };
-const ROW_HALF = 14; // demi-largeur maximale d'une rangée d'estrades (style « billes »)
+const ROW_HALF = 24; // demi-largeur maximale d'une rangée d'estrades (style « billes »)
 let AISLE = SPACING.arms.aisle;
 let SEAT_GAP = SPACING.arms.gap;
 
