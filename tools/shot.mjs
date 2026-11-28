@@ -57,7 +57,11 @@ try {
         const a = window.animusic;
         a.stage.setIndirectLight(gi !== 'off');
         a.stage.post.ssgi.debug = gi === 'debug';
-        if (!ui) document.getElementById('panel').style.display = 'none';
+        if (!ui) {
+          const style = document.createElement('style');
+          style.textContent = '.chrome,#toasts,#bigPlay,.sheet{display:none!important}';
+          document.head.appendChild(style);
+        }
         document.getElementById('quality').value = quality;
         document.getElementById('quality').dispatchEvent(new Event('change'));
         // Après le réglage de qualité, qui réactive la sonde.

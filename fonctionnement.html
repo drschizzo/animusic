@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Comment fonctionne Animusic</title>
+    <meta name="description" content="Comment l'application transforme un fichier MIDI en une machine animée qui joue le morceau." />
+  </head>
+  <body>
+    <nav class="top">
+      <a href="./" class="back">← Retour à l’application</a>
+    </nav>
+
+    <main>
+      <header class="intro">
+        <h1>Comment fonctionne Animusic</h1>
+        <p class="lead">
+          L’application lit un fichier MIDI et construit une machine qui le joue : des billes lancées vers des
+          lames, des cloches, des cordes ou des touches, acheminées par un réseau de tapis roulants, et filmées
+          par une caméra automatique. Cette page décrit les grandes étapes, sans entrer dans le code. Les schémas
+          sont interactifs ; ils sont simplifiés par rapport à la scène.
+        </p>
+        <ol class="toc">
+          <li><a href="#midi">Ce que contient un fichier MIDI</a></li>
+          <li><a href="#etapes">Du fichier à l’image</a></li>
+          <li><a href="#avance">Des mouvements calculés à l’avance</a></li>
+          <li><a href="#trajet">Le trajet d’une bille</a></li>
+          <li><a href="#tenues">Les notes tenues</a></li>
+          <li><a href="#instruments">Quel instrument pour quelle piste</a></li>
+          <li><a href="#disposition">La disposition de la scène</a></li>
+          <li><a href="#realisateur">La caméra</a></li>
+          <li><a href="#synchro">Le son et l’image</a></li>
+          <li><a href="#rendu">Le rendu et les vérifications</a></li>
+        </ol>
+      </header>
+
+      <!-- 1 -->
+      <section id="midi">
+        <h2><span class="num">1</span>Ce que contient un fichier MIDI</h2>
+        <p>
+          Un fichier MIDI ne contient pas de son. C’est une partition numérique : une liste de notes rangées par
+          pistes. Pour chaque note, le fichier indique la hauteur, l’instant où elle commence, sa durée et la force
+          avec laquelle elle est jouée, appelée vélocité. Chaque piste indique en plus le son qu’elle devrait
+          avoir, choisi dans une liste normalisée de 128 instruments (General MIDI) ; la batterie dispose d’un
+          canal réservé.
+        </p>
+        <p>
+          L’application produit le son à partir de ces notes, avec une banque d’instruments enregistrés, et
+          l’image à partir des mêmes notes. C’est ce qui permet de les faire correspondre exactement.
+        </p>
+        <figure class="fig" id="fig-roll">
+          <div class="fig-body"></div>
+          <figcaption>
+            Quelques mesures représentées en « rouleau de piano » : le temps de gauche à droite, la hauteur de bas
+            en haut, une couleur par piste. Survolez ou touchez une note pour voir ce que le fichier en dit.
+          </figcaption>
+          <p class="readout" aria-live="polite">Aucune note sélectionnée.</p>
+        </figure>
+      </section>
+
+      <!-- 2 -->
+      <section id="etapes">
+        <h2><span class="num">2</span>Du fichier à l’image</h2>
+        <p>
+          Le traitement se fait en cinq étapes. Les quatre premières ont lieu une seule fois, au chargement du
+          morceau, et prennent quelques secondes. Seule la dernière se répète pendant la lecture, à chaque image.
+        </p>
+        <figure class="fig" id="fig-pipeline">
+          <div class="fig-body"></div>
+          <div class="panel" aria-live="polite"></div>
+          <figcaption>Choisissez une étape pour la voir décrite.</figcaption>
+        </figure>
+      </section>
+
+      <!-- 3 -->
+      <section id="avance">
+        <h2><span class="num">3</span>Des mouvements calculés à l’avance</h2>
+        <p>
+          Pour animer des billes, on pourrait les simuler : leur donner une vitesse, laisser agir la gravité et
+          détecter les chocs, image après image. Cette méthode ne garantit pas qu’une bille touche sa lame à
+          l’instant exact de la note, et les petites erreurs s’additionnent au fil du morceau. L’application
+          procède dans l’autre sens.
+        </p>
+        <p>
+          Pour chaque note, on connaît l’instant où elle doit sonner et la position de la lame qui la joue. On
+          fixe une durée de vol (1,2 seconde pour le marimba), ce qui donne l’instant du tir. Il reste à trouver
+          la vitesse de départ qui amène la bille du canon à la lame en exactement ce temps. Soumise à la seule
+          gravité, la bille décrit une parabole, et cette vitesse se calcule directement :
+        </p>
+        <p class="formula">
+          vitesse de départ = (position de la lame − position du canon) ÷ T &nbsp;+&nbsp; ½ × g × T vers le haut
+        </p>
+        <p class="note">T est la durée du vol et g l’accélération de la pesanteur (9,8 m/s²).</p>
+        <p>
+          La position d’une bille à un instant quelconque se déduit ensuite de cette seule formule, sans avoir
+          besoin des instants précédents. Il en va de même pour toutes les pièces de la scène : un bras, une
+          touche, une roue, la caméra. C’est pourquoi on peut sauter n’importe où dans le morceau, exporter une
+          vidéo image par image, ou revoir exactement la même chose à chaque lecture.
+        </p>
+        <figure class="fig" id="fig-ballistic">
+          <div class="fig-body"></div>
+          <div class="controls">
+            <button type="button" class="play" aria-label="Lecture">Pause</button>
+            <label class="ctl">Instant <input type="range" class="t" min="0" max="8" step="0.01" value="0" /><output class="tv">0,00 s</output></label>
+            <label class="ctl">Durée du vol <input type="range" class="T" min="0.6" max="2" step="0.05" value="1.2" /><output class="Tv">1,2 s</output></label>
+          </div>
+          <p class="readout" aria-live="polite"></p>
+          <figcaption>
+            Vue de côté, un seul canon et trois lames. Les notes de la partition (en bas) fixent les instants
+            d’impact ; chaque tir part T secondes plus tôt. Déplacez le curseur Instant : la scène se recalcule
+            directement pour l’instant choisi. Changez la durée du vol : les trajectoires changent, les impacts
+            restent sur les notes.
+          </figcaption>
+        </figure>
+      </section>
+
+      <!-- 4 -->
+      <section id="trajet">
+        <h2><span class="num">4</span>Le trajet d’une bille</h2>
+        <p>
+          Avec le réglage par défaut, <em>Tout en billes</em>, presque tous les instruments sont joués par des
+          billes. Le marimba, au centre de la scène, a sa propre tourelle de canons : après sa lame, la bille tombe
+          dans une gouttière et revient à la tourelle par un tube de verre. Pour les autres instruments, les billes
+          circulent dans un réseau de tapis roulants qui part du pied de cette tourelle et dessert chaque estrade.
+          Chaque instrument a un tapis d’alimentation et un tapis de retour.
+        </p>
+        <p>
+          Ce trajet est lui aussi calculé à rebours. De l’instant de la note, on déduit l’instant où la bille doit
+          quitter la porte d’échappement, puis celui où elle doit être peinte, puis celui où elle sort du
+          distributeur.
+        </p>
+        <figure class="fig" id="fig-loop">
+          <div class="fig-body"></div>
+          <div class="panel" aria-live="polite"></div>
+          <div class="controls">
+            <button type="button" class="play" aria-label="Lecture">Pause</button>
+          </div>
+          <figcaption>
+            Le circuit d’un instrument, déplié. Les billes sont grises tant qu’elles ne sont pas peintes. Elles
+            arrivent en avance à la porte et y attendent leur tour. Choisissez une étape pour la voir décrite.
+          </figcaption>
+        </figure>
+        <p>
+          Aucune pièce ne bouge sans raison visible. Les tapis sont entraînés par un arbre de transmission,
+          lui-même mû par une machine à vapeur. Son régulateur à boules s’affaisse quand beaucoup de billes sont
+          lâchées en même temps, puis se relève. Aux deux bouts de chaque rangée de buses, de petites machines (vis,
+          rails en lacets, roues) montent et descendent les billes ; elles tournent à la vitesse qui correspond au
+          passage des billes.
+        </p>
+      </section>
+
+      <!-- 5 -->
+      <section id="tenues">
+        <h2><span class="num">5</span>Les notes tenues</h2>
+        <p>
+          Le choc d’une bille produit un son bref. Pour l’orgue, les vents et la harpe laser, dont les notes
+          durent, la bille tombe dans une coupelle montée sur un poussoir. Son poids enfonce le poussoir, qui ouvre
+          la valve, la soupape ou l’émetteur de la note. La note dure tant que la bille reste dans la coupelle. À la
+          fin de la note, le poussoir remonte d’un coup et éjecte la bille vers un cornet.
+        </p>
+        <figure class="fig" id="fig-cup">
+          <div class="fig-body"></div>
+          <div class="controls">
+            <label class="ctl">Durée de la note <input type="range" class="d" min="0.3" max="3" step="0.1" value="1.5" /><output class="dv">1,5 s</output></label>
+          </div>
+          <figcaption>Une coupelle d’orgue : la colonne de lumière reste allumée tant que la bille est posée.</figcaption>
+        </figure>
+        <p>
+          Le second réglage, <em>Bras et mécanismes</em>, remplace les billes par des bras articulés, des
+          médiators et des marteaux. Le principe ne change pas : chaque geste est calculé pour que le contact ait
+          lieu à l’instant de la note. Les cordes frottées sont jouées par des archets dans les deux réglages.
+        </p>
+      </section>
+
+      <!-- 6 -->
+      <section id="instruments">
+        <h2><span class="num">6</span>Quel instrument pour quelle piste</h2>
+        <p>
+          L’application cherche à ce que chaque partie musicale corresponde à un instrument visible dont le geste
+          ressemble au son : on frappe un marimba, on pince une guitare, on frotte un violon, on souffle dans un
+          cor. Elle part de l’instrument General MIDI demandé par la piste, puis tient compte des notes elles-mêmes :
+          une ligne grave jouée note par note devient une basse, des accords tenus vont à l’orgue.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Instrument à l’écran</th><th>Pistes concernées</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Marimba à billes</td><td>Marimba, xylophone, percussions accordées. Si cette partie manque ou est trop maigre, la meilleure partie de clavier ou de cordes pincées la rejoint.</td></tr>
+              <tr><td>Clavier</td><td>Pianos, clavecin, clavinet</td></tr>
+              <tr><td>Carillon</td><td>Célesta, glockenspiel, vibraphone, cloches tubulaires, boîte à musique</td></tr>
+              <tr><td>Cordes pincées</td><td>Guitares, harpe, banjo, sitar, koto</td></tr>
+              <tr><td>Basse</td><td>Basses, et toute ligne grave jouée note par note</td></tr>
+              <tr><td>Cordes frottées</td><td>Violon, alto, violoncelle, ensembles de cordes jouant une ligne</td></tr>
+              <tr><td>Vents</td><td>Cuivres, anches, flûtes</td></tr>
+              <tr><td>Orgue</td><td>Orgues, chœurs, nappes de synthétiseur, cordes en accords</td></tr>
+              <tr><td>Harpe laser</td><td>Sons de synthétiseur solistes</td></tr>
+              <tr><td>Batterie</td><td>Canal de percussion</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Une piste qu’on n’entend presque pas, parce que son volume est très bas ou qu’elle double une piste plus
+          forte, est jouée sans instrument à l’écran (<em>Son seul</em>). Au-delà de dix instruments, les plus
+          petites parties rejoignent un instrument de même famille. Le panneau <em>Pistes et instruments</em>
+          permet de modifier chaque attribution.
+        </p>
+      </section>
+
+      <!-- 7 -->
+      <section id="disposition">
+        <h2><span class="num">7</span>La disposition de la scène</h2>
+        <p>
+          Les instruments sont posés sur des estrades tournées vers le public. Les rangées sont de plus en plus
+          hautes vers le fond, pour que chaque instrument reste visible par-dessus ceux de devant. L’emplacement de
+          chaque famille reprend celui d’un orchestre : les voix mélodiques devant, la section rythmique au milieu,
+          les grands instruments au fond.
+        </p>
+        <figure class="fig" id="fig-layout">
+          <div class="fig-body"></div>
+          <figcaption>
+            Coupe de la scène, de face à gauche jusqu’au fond à droite. Les hauteurs d’estrade sont celles de
+            l’application ; la place exacte de chaque instrument dépend du morceau.
+          </figcaption>
+        </figure>
+        <p>
+          Entre les rangées, des allées de 1,5 m laissent passer les tapis. Le tracé des tapis est cherché sur une
+          grille : il préfère les longues lignes droites, évite les virages inutiles, contourne tout ce qui est posé
+          au sol, et deux tapis n’occupent jamais la même case. Une fois les instruments et les tapis placés,
+          des objets de coulisse (caisses, établi, micros, retours de scène, amplis) occupent les places restées
+          libres.
+        </p>
+      </section>
+
+      <!-- 8 -->
+      <section id="realisateur">
+        <h2><span class="num">8</span>La caméra</h2>
+        <p>
+          Comme la partition est connue, la suite des plans est préparée pour tout le morceau avant la lecture. Le
+          réalisateur automatique choisit d’abord ce qu’il faut montrer : en général la voix qu’on écoute, c’est-à-dire
+          la mélodie, un instrument qui entre, un instrument qui répond à un autre, ou la batterie quand elle joue
+          seule. Quand deux instruments voisins se répondent, il les cadre ensemble. Il veille aussi à ce que chaque
+          instrument apparaisse en proportion de ce qu’il joue : un instrument qu’on n’a pas vu depuis longtemps
+          finit par passer à l’image.
+        </p>
+        <p>
+          Un plan dure une phrase musicale et se termine avec elle. Si le cadrage suivant est proche, la caméra s’y
+          rend par un mouvement lent ; sinon, l’image change d’un coup, sur un temps fort. Le cadrage suit des
+          règles courantes de prise de vue : le sujet est placé sur un tiers de l’image plutôt qu’au centre, la
+          caméra avance quand la musique monte et recule quand elle retombe, et les plans raccourcissent quand le
+          morceau devient dense. La caméra ne traverse jamais un instrument et choisit un angle d’où son sujet
+          n’est pas masqué.
+        </p>
+        <figure class="fig" id="fig-director">
+          <div class="fig-body"></div>
+          <div class="panel" aria-live="polite"></div>
+          <figcaption>
+            Exemple construit pour l’explication : l’activité de quatre instruments, et la suite de plans qu’en
+            tirerait le réalisateur. Choisissez un plan pour voir pourquoi il a été retenu.
+          </figcaption>
+        </figure>
+      </section>
+
+      <!-- 9 -->
+      <section id="synchro">
+        <h2><span class="num">9</span>Le son et l’image</h2>
+        <p>
+          Le son et l’image suivent une seule horloge : celle du système audio du navigateur. Les notes sont
+          envoyées au lecteur de sons un peu avant l’instant où elles doivent sonner, pour qu’il ait le temps de
+          les préparer. L’image ne se cale pas sur cet instant d’envoi, mais sur le son qui sort réellement des
+          haut-parleurs, que le navigateur sait estimer. Le retard propre au lecteur de sons est mesuré et
+          compensé.
+        </p>
+        <p>
+          Une image calculée à un moment donné n’apparaît à l’écran qu’au rafraîchissement suivant. L’image est
+          donc calculée pour l’instant où elle sera vue, avec une image d’avance.
+        </p>
+        <figure class="fig" id="fig-sync">
+          <div class="fig-body"></div>
+          <figcaption>Le parcours d’une note dans le temps, de son envoi au lecteur jusqu’à l’écran.</figcaption>
+        </figure>
+        <p>
+          Certains appareils, notamment les casques Bluetooth, annoncent mal leur retard. Le réglage
+          <em>Retard de l’image</em> permet alors de le corriger à la main.
+        </p>
+      </section>
+
+      <!-- 10 -->
+      <section id="rendu">
+        <h2><span class="num">10</span>Le rendu et les vérifications</h2>
+        <p>
+          L’image est produite par la bibliothèque Three.js, avec WebGPU quand le navigateur le permet et WebGL
+          sinon. Les matériaux (laque, métal, verre, bois) sont décrits par des formules plutôt que par des images.
+          En qualité haute s’ajoutent les reflets du plancher, les ombres portées, la lumière renvoyée par les
+          surfaces proches, le flou de mouvement, la profondeur de champ et les faisceaux des projecteurs dans la
+          brume. En mode <em>Auto</em>, la qualité baisse d’un cran si l’animation ralentit.
+        </p>
+        <p>
+          À chaque publication, des tests vérifient par exemple qu’une bille touche sa cible à l’instant de la note.
+          Un second programme construit la scène complète hors du navigateur et vérifie que rien ne se traverse :
+          ni une bille et une pièce solide, ni deux instruments. Il contrôle aussi que chaque instrument tient dans
+          l’encombrement qu’il déclare, sur lequel s’appuient la caméra et le tracé des tapis.
+        </p>
+      </section>
+
+      <footer class="end">
+        <a href="./" class="back">← Retour à l’application</a>
+        <a href="https://github.com/drschizzo/animusic">Code source</a>
+      </footer>
+    </main>
+
+    <script type="module" src="./src/fonctionnement.js"></script>
+  </body>
+</html>

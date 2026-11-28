@@ -1,0 +1,351 @@
+/* Page « Comment fonctionne Animusic » : texte à lire, schémas interactifs. Mêmes teintes
+   que l'application (fond nuit, texte blanc à différentes opacités, couleurs de pistes). */
+:root {
+  --bg: #07080d;
+  --surface: #0f1118;
+  --surface-2: #151823;
+  --ink: #eceef4;
+  --ink-2: rgba(236, 238, 244, 0.7);
+  --ink-3: rgba(236, 238, 244, 0.42);
+  --line: rgba(255, 255, 255, 0.1);
+  --line-2: rgba(255, 255, 255, 0.18);
+  --accent: #ffd27a;
+  --c0: #ff8a3d;
+  --c1: #3dc6ff;
+  --c2: #b56bff;
+  --c3: #5cff8f;
+  --c4: #ff5c8a;
+  --c5: #ffe14d;
+  --steel: #9aa1ad;
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+}
+html {
+  background: var(--bg);
+  scroll-behavior: smooth;
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+body {
+  margin: 0;
+  color: var(--ink);
+  font: 16px/1.65 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  background: radial-gradient(ellipse 120% 60% at 50% 0%, #121522 0%, var(--bg) 60%) no-repeat;
+}
+a {
+  color: var(--ink);
+  text-decoration-color: var(--ink-3);
+  text-underline-offset: 3px;
+}
+a:hover {
+  text-decoration-color: var(--ink);
+}
+:focus-visible {
+  outline: 1.5px solid rgba(255, 255, 255, 0.6);
+  outline-offset: 2px;
+}
+
+.top {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 20px 24px 0;
+}
+.back {
+  color: var(--ink-2);
+  font-size: 14px;
+  text-decoration: none;
+}
+.back:hover {
+  color: var(--ink);
+}
+
+main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 8px 24px 64px;
+}
+h1 {
+  margin: 40px 0 16px;
+  font-size: clamp(28px, 5vw, 38px);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+.lead {
+  color: var(--ink-2);
+  font-size: 17px;
+}
+.toc {
+  margin: 28px 0 0;
+  padding: 16px 20px 16px 40px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  columns: 2;
+  column-gap: 32px;
+  font-size: 14px;
+  color: var(--ink-3);
+}
+.toc li {
+  break-inside: avoid;
+  padding: 2px 0;
+}
+.toc a {
+  color: var(--ink-2);
+  text-decoration: none;
+}
+.toc a:hover {
+  color: var(--ink);
+}
+@media (max-width: 560px) {
+  .toc {
+    columns: 1;
+  }
+}
+
+section {
+  margin-top: 64px;
+  scroll-margin-top: 24px;
+}
+h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0 0 16px;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.num {
+  color: var(--ink-3);
+  font-size: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+p {
+  margin: 0 0 16px;
+}
+em {
+  font-style: normal;
+  color: var(--accent);
+}
+.formula {
+  margin: 20px 0 8px;
+  padding: 14px 18px;
+  border-left: 2px solid var(--accent);
+  background: var(--surface);
+  border-radius: 0 8px 8px 0;
+  font-size: 15px;
+}
+.note {
+  color: var(--ink-3);
+  font-size: 14px;
+}
+
+/* ---- Schémas ---- */
+.fig {
+  margin: 28px 0 24px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.fig svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.fig figcaption {
+  margin-top: 12px;
+  color: var(--ink-3);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.fig text {
+  fill: var(--ink-2);
+  font: 12px system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+.fig text.small {
+  font-size: 10.5px;
+  fill: var(--ink-3);
+}
+.fig text.strong {
+  fill: var(--ink);
+}
+.readout {
+  min-height: 1.5em;
+  margin: 10px 0 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.panel {
+  min-height: 5.2em;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 15px;
+  line-height: 1.55;
+}
+.panel h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.panel p {
+  margin: 0;
+  color: var(--ink-2);
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 22px;
+  margin-top: 14px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.controls button {
+  min-width: 78px;
+  padding: 5px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.controls button:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.ctl {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ctl output {
+  min-width: 4.2em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+input[type='range'] {
+  width: 150px;
+  accent-color: var(--accent);
+}
+
+/* Éléments cliquables des schémas. */
+.hit {
+  cursor: pointer;
+}
+.hit:focus {
+  outline: none;
+}
+.hit:focus-visible .box,
+.hit:focus-visible .mark {
+  stroke: #fff;
+  stroke-width: 2;
+}
+.box {
+  fill: var(--surface-2);
+  stroke: var(--line-2);
+  stroke-width: 1;
+  transition: fill 0.15s, stroke 0.15s;
+}
+.hit:hover .box {
+  stroke: rgba(255, 255, 255, 0.4);
+}
+.hit.on .box {
+  fill: #232838;
+  stroke: var(--accent);
+}
+.mark {
+  fill: var(--surface-2);
+  stroke: var(--line-2);
+  transition: fill 0.15s, stroke 0.15s;
+}
+.hit:hover .mark {
+  stroke: rgba(255, 255, 255, 0.5);
+}
+.hit.on .mark {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+.hit.on text {
+  fill: var(--ink);
+}
+
+/* ---- Tableau ---- */
+.table-wrap {
+  margin: 24px 0;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+th,
+td {
+  padding: 10px 14px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+th {
+  white-space: nowrap;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 500;
+}
+td:first-child {
+  white-space: nowrap;
+  color: var(--ink);
+}
+td {
+  color: var(--ink-2);
+}
+
+.end {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 72px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.end a {
+  color: var(--ink-2);
+}
+
+@media (max-width: 560px) {
+  main,
+  .top {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .fig {
+    margin-left: -6px;
+    margin-right: -6px;
+    padding: 10px;
+  }
+  .ctl {
+    white-space: nowrap;
+  }
+  input[type='range'] {
+    width: 120px;
+  }
+}
