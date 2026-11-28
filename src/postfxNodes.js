@@ -16,6 +16,7 @@
 // L'ordre et l'occlusion viennent de github.com/marcofugaro/three-advanced-techniques
 // (copie dans src/vendor/).
 
+import { pauseNodeUpdate } from './threeInternals.js';
 import { RenderPipeline, HalfFloatType, UnsignedByteType, RedFormat, BlendMode, MaterialBlending, Matrix4, Vector2, Vector3, DepthTexture, LessEqualCompare, AgXToneMapping, SRGBColorSpace, NearestFilter } from 'three/webgpu';
 import {
   Fn,
@@ -590,9 +591,7 @@ export class PostFX {
     this.uniforms.ao.value = high ? 1 : 0;
     // L'occlusion est câblée dans les matériaux de la scène : pour la couper sans tout
     // recompiler, elle cesse simplement d'être calculée.
-    const occlusion = this.occlusion;
-    occlusion._updateBefore ??= occlusion.updateBefore;
-    occlusion.updateBefore = high ? occlusion._updateBefore : () => {};
+    pauseNodeUpdate(this.occlusion, !high);
     const wanted = this.outputs[high ? 'high' : 'medium'];
     if (this.pipeline.outputNode !== wanted) {
       this.pipeline.outputNode = wanted;

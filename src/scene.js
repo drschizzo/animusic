@@ -20,6 +20,7 @@ import { buildProps, buildTape } from './backstage.js';
 import { lowerBound, drain, sliced, breathe } from './util.js';
 import { freezeStatic } from './freeze.js';
 import { WEBGPU, RAW, gpuRenderer, hideUnsupported, NodePostFX } from './gpu.js';
+import { withAsyncPipelines, checkInternals } from './threeInternals.js';
 
 /** Résolution interne par niveau : rapport maximal et nombre de pixels maximal. */
 const PIXEL_BUDGET = {
@@ -178,6 +179,7 @@ export class Stage {
     const ground = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.001)];
     if (!WEBGPU) renderer.clippingPlanes = ground;
     container.appendChild(renderer.domElement);
+    checkInternals(renderer, THREE.REVISION);
 
     const scene = (this.scene = new THREE.Scene());
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 250);
@@ -358,10 +360,7 @@ export class Stage {
    * de la sonde, et rien d'écarté hors du champ (la caméra du réalisateur ira partout).
    */
   async warmUpGPU(onProgress) {
-    const pipelines = this.renderer._pipelines;
     const pending = [];
-    const update = pipelines.updateForRender;
-    pipelines.updateForRender = (renderObject) => pipelines.getForRender(renderObject, pending);
     const culled = [];
     this.scene.traverse((o) => {
       if (o.frustumCulled) {
@@ -397,21 +396,22 @@ export class Stage {
       this.environment.renderProbe(6);
     };
     try {
-      const lifts = this.lifts ?? [];
-      for (let k = -1; k < lifts.length; k++) {
-        lifts.forEach((lift, i) => (lift.visible = i === k));
+      await withAsyncPipelines(this.renderer, pending, async () => {
+        const lifts = this.lifts ?? [];
+        for (let k = -1; k < lifts.length; k++) {
+          lifts.forEach((lift, i) => (lift.visible = i === k));
+          await pass();
+          onProgress(0.4 + (0.2 * (k + 2)) / (lifts.length + 1), 'scène');
+        }
+        lifts.forEach((lift) => (lift.visible = true));
         await pass();
-        onProgress(0.4 + (0.2 * (k + 2)) / (lifts.length + 1), 'scène');
-      }
-      lifts.forEach((lift) => (lift.visible = true));
-      await pass();
-      await settle(0.6, 0.95);
-      // Une fois tout dessiné pour de bon, quelques variantes peuvent encore apparaître
-      // (sonde refaite, environnement remplacé) : un dernier tour, attendu lui aussi.
-      await pass();
-      await settle(0.95, 1);
+        await settle(0.6, 0.95);
+        // Une fois tout dessiné pour de bon, quelques variantes peuvent encore apparaître
+        // (sonde refaite, environnement remplacé) : un dernier tour, attendu lui aussi.
+        await pass();
+        await settle(0.95, 1);
+      });
     } finally {
-      pipelines.updateForRender = update;
       for (const o of culled) o.frustumCulled = true;
     }
     // Tout est prêt : la sonde refaite pour de bon (ses dessins sautés l'avaient laissée
