@@ -46,7 +46,8 @@ Les grandes étapes :
 4. **Mise en scène** : sections du morceau et éclairage (`src/core/sections.js`), plans de caméra
    (`src/core/director.js`).
 5. **Rendu** avec Three.js (WebGPURenderer : WebGPU, ou WebGL 2 en secours, avec les mêmes matériaux
-   et effets en nœuds TSL), et **son** avec un lecteur SoundFont (SpessaSynth, banque *MuseScore General*) piloté par l'horloge de Tone.js.
+   et effets en nœuds TSL), et **son** avec un lecteur SoundFont (SpessaSynth, banque
+   *MuseScore General*) piloté par l'horloge de Tone.js.
 
 ## Organisation du code
 
@@ -67,6 +68,11 @@ Les modules purs (`core/`, `models/`) ne dépendent ni de Three.js ni d'une couc
 (vérifié par `test/architecture.test.js`) : ils sont testés sous Node et réutilisés par l'export et par
 les outils.
 
+Ajouter un genre d'instrument : l'inscrire dans `src/core/instruments.js` (nom, voix de synthèse, état
+pour les outils), lui donner une fabrique et une place dans `src/core/arranger.js`, ses mouvements dans
+`src/models/` et sa vue dans `src/views/` (inscrite dans `instrumentViews.js`, en général dérivée de
+`InstrumentView`).
+
 ## Développement
 
 ```bash
@@ -86,6 +92,13 @@ et effets sont écrits une seule fois, en nœuds TSL). Ajouter `?webgl` à l'adr
 et `?raw` un rendu sans post-traitement. Le panneau *Réglages* affiche le moteur utilisé et le temps de rendu
 par image.
 
+Le coût d'une image tient surtout au nombre d'appels de rendu (chaque objet, à chaque passe : image,
+ombres, sonde de reflets). Les pièces de même apparence sont donc fusionnées pour tout le plateau
+(`src/stage/freeze.js`). En développement, la console donne les mesures (lecture en pause, son coupé) :
+`await animusic.measure()` (appels de rendu, temps processeur et intervalle entre images, sur un plan
+large fixe) et `await animusic.drawsByOwner()` (appels d'une image, par instrument et par passe). Mesurer
+la fenêtre visible : un onglet en arrière-plan est bridé.
+
 **Déploiement** : à chaque push sur la branche par défaut, `.github/workflows/deploy.yml` lance les
 tests et `collide`, construit le site et le publie sur GitHub Pages. Le test de fumée n'y tourne pas
 (trop lent sans GPU) : il faut le lancer à la main avant de pousser.
@@ -96,5 +109,5 @@ tests et `collide`, construit le site et le publie sur GitHub Pages. Le test de 
   General MIDI* de Frank Wen, licence MIT (voir `public/soundfonts/LICENSE.md`).
 - Lecteur SoundFont : SpessaSynth, licence Apache-2.0.
 - Modèle de transcription `public/models/basic-pitch/` : Basic Pitch (Spotify), licence Apache-2.0.
-- `src/vendor/three-advanced-techniques/` : modules de rendu copiés du projet de Marco Fugaro, licence
+- `src/render/vendor/three-advanced-techniques/` : modules de rendu copiés du projet de Marco Fugaro, licence
   MIT (voir le dossier).
