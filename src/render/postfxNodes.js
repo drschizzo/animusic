@@ -160,6 +160,12 @@ export class PostFX {
       shadowTint: uniform(new Vector3(-0.008, 0.003, 0.012)),
       highlightTint: uniform(new Vector3(1.03, 1.0, 0.955)),
       saturation: uniform(1.15),
+      // HDR : pic des hautes lumières, en multiples du blanc SDR (1 : sortie SDR, inchangée).
+      // Au-dessus du seuil (luminance de la scène exposée), l'image gagne en éclat jusqu'au
+      // pic, à moitié chemin à seuil + douceur.
+      hdrPeak: uniform(1),
+      hdrKnee: uniform(1.5),
+      hdrSoft: uniform(6),
     });
     this._viewProjection = new Matrix4();
 
@@ -624,7 +630,7 @@ export class PostFX {
       const h = (o) => fract(sin(dot(i.add(vec2(...o)), vec2(12.9898, 78.233))).mul(43758.5453));
       const s = f.mul(f).mul(f.mul(-2).add(3));
       const n = mix(mix(h([0, 0]), h([1, 0]), s.x), mix(h([0, 1]), h([1, 1]), s.x), s.y);
-      const l = luminance(colour);
+      const l = min(luminance(colour), 1); // au-delà du blanc (HDR), le grain des hautes lumières
       const weight = l.mul(l.oneMinus()).mul(4).add(0.15);
       return colour.add(n.sub(0.5).mul(u.grain).mul(weight));
     });
@@ -633,6 +639,9 @@ export class PostFX {
         const centre = uv().sub(0.5);
         const lit = max(image.rgb.mul(smoothstep(0.12, 0.75, dot(centre, centre).mul(1.7)).mul(u.vignette).oneMinus()), 0);
         const toned = vec3(lit.toneMapping(AgXToneMapping, toneMappingExposure).rgb);
+        // Éclat HDR, calculé sur la scène exposée avant la courbe (qui écrase tout vers 1).
+        const over = max(luminance(lit.mul(toneMappingExposure)).sub(u.hdrKnee), 0);
+        const boost = u.hdrPeak.sub(1).mul(over.div(over.add(u.hdrSoft))).add(1);
         // Étalonnage après la courbe. Contraste autour du gris moyen, plus doux sous le gris
         // (pied) qu'au-dessus : les hautes lumières gardent leur éclat, les ombres leur détail
         // au lieu de s'effondrer. Puis, en valeurs perçues (gamma 2,2) comme un étalonneur, des
@@ -647,7 +656,9 @@ export class PostFX {
         const split = p.add(u.shadowTint.mul(dark)).mul(mix(vec3(1), u.highlightTint, p.mul(p)));
         const tinted = clamp(split, 0, 1).pow(vec3(2.2));
         const colour = clamp(mix(vec3(luminance(tinted)), tinted, u.saturation), 0, 1);
-        return vec4(grain(workingToColorSpace(colour, SRGBColorSpace).rgb), 1);
+        // L'image SDR reste celle de l'étalonnage ; seules les hautes lumières montent au-delà
+        // du blanc, sans changer de teinte. sRVB étendu : la courbe vaut aussi au-delà de 1.
+        return vec4(grain(workingToColorSpace(colour.mul(boost), SRGBColorSpace).rgb), 1);
       })();
     // Halation : sur la pellicule, la lumière vive traverse l'émulsion, se réfléchit sur le
     // support et revient voiler la couche rouge autour des hautes lumières. Le halo y gagne
@@ -688,6 +699,11 @@ export class PostFX {
   setMotion(shutter, dt) {
     this.uniforms.shutter.value = shutter;
     motion.uDt.value = dt;
+  }
+
+  /** Pic HDR (multiples du blanc SDR) ; 1 : sortie SDR. */
+  setHDRPeak(peak) {
+    this.uniforms.hdrPeak.value = Math.max(1, peak);
   }
 
   /** Étalonnage de la section : virage des noirs et des hautes lumières, saturation. */

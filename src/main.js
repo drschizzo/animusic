@@ -18,6 +18,7 @@ import { load, save, persistCheckbox } from './ui/settings.js';
 import { Playlist, isMidi } from './ui/playlist.js';
 import { VideoRecorder, exportScene, safeName } from './ui/capture.js';
 import { Quality } from './ui/quality.js';
+import { HDR_CANVAS, setCanvasHDR, watchHDRScreen } from './render/gpu.js';
 
 // Import d'enregistrements (mp3, wav…) : désactivé pour l'instant (trop lent, résultat
 // pas encore satisfaisant). Le code reste en place : passer à true pour le réactiver.
@@ -423,6 +424,35 @@ $('samples').addEventListener('change', (e) => {
   player.useSamples = e.target.checked;
   if (ensemble) rebuild();
 });
+
+// HDR : proposé si l'écran le permet au démarrage (canevas en flottants), actif seulement
+// tant que la fenêtre est sur un écran HDR.
+if (HDR_CANVAS) {
+  let screenHDR = true;
+  const applyHDR = () => {
+    const on = setCanvasHDR($('hdr').checked && screenHDR);
+    stage.post.setHDRPeak?.(on ? Number($('hdrPeak').value) : 1);
+    $('hdrPeakRow').hidden = !$('hdr').checked;
+  };
+  $('hdrRow').hidden = false;
+  $('hdrPeak').value = load('hdrPeak', '4');
+  const showPeak = () => {
+    $('hdrPeakVal').textContent = `${$('hdrPeak').value}×`;
+    fillRange($('hdrPeak'));
+  };
+  showPeak();
+  $('hdrPeak').addEventListener('input', () => {
+    showPeak();
+    save('hdrPeak', $('hdrPeak').value);
+    applyHDR();
+  });
+  persistCheckbox($('hdr'), 'hdr', { initial: true, onChange: applyHDR });
+  watchHDRScreen((capable) => {
+    screenHDR = capable;
+    applyHDR();
+  });
+  applyHDR();
+}
 
 // Caméra : réalisateur automatique, orbite lente ou libre (souris).
 let camMode = 'director';

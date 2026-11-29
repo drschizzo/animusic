@@ -4,6 +4,7 @@
 //
 //   (par défaut)  WebGPU si l'adaptateur accepte la passe de scène, sinon WebGL 2
 //   ?webgl        moteur WebGL 2 forcé (essais)
+//   ?sdr          canevas 8 bits même sur un écran HDR (pas d'option HDR)
 //   ?raw          scène « brute » : matériaux, lumières et ombres, sans post-traitement
 //                 ni sonde de reflets (pour comparer)
 //
@@ -25,6 +26,14 @@ const attachmentBytes = adapter?.limits.maxColorAttachmentBytesPerSample ?? 0;
 export const WEBGPU = attachmentBytes >= SCENE_BYTES;
 if (wanted && !WEBGPU) console.warn('WebGPU absent ou trop limité sur cette machine : moteur WebGL 2.');
 
+/**
+ * Écran capable d'afficher plus lumineux que le blanc (HDR / EDR) au démarrage. Le canevas
+ * est alors en flottants 16 bits : la sortie peut dépasser 1, et l'HDR s'active ou se coupe
+ * ensuite sans rien recompiler (seul le mode du canevas change, voir setCanvasHDR).
+ */
+const hdrScreen = () => browser && matchMedia('(dynamic-range: high)').matches;
+export const HDR_CANVAS = WEBGPU && hdrScreen() && !params.has('sdr');
+
 /** Retouches de matériaux et effets en TSL. */
 export const nodes = await import('./nodes.js');
 
@@ -42,15 +51,40 @@ export const RAW = params.has('raw') || (gpuRenderer !== null && !WEBGPU && draw
 export const NodePostFX = gpuRenderer && !RAW ? (await import('./postfxNodes.js')).PostFX : null;
 
 async function createRenderer() {
-  const { WebGPURenderer } = await import('three/webgpu');
+  const { WebGPURenderer, HalfFloatType } = await import('three/webgpu');
   const renderer = new WebGPURenderer({
     antialias: true,
     powerPreference: 'high-performance',
     forceWebGL: !WEBGPU,
+    ...(HDR_CANVAS && { outputType: HalfFloatType }),
     ...(WEBGPU && { requiredLimits: { maxColorAttachmentBytesPerSample: attachmentBytes } }),
   });
   await renderer.init();
   return renderer;
+}
+
+/**
+ * Canevas en HDR étendu (valeurs au-delà de 1 plus lumineuses que le blanc, jusqu'à la marge
+ * de l'écran) ou en SDR (écrêtées à 1). Même format : les pipelines restent valables.
+ * Renvoie l'état effectif (faux si le canevas n'est pas en flottants).
+ */
+export function setCanvasHDR(on) {
+  if (!HDR_CANVAS || !gpuRenderer) return false;
+  const context = gpuRenderer.domElement.getContext('webgpu');
+  context.configure({
+    device: gpuRenderer.backend.device,
+    format: 'rgba16float',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+    alphaMode: 'opaque',
+    toneMapping: { mode: on ? 'extended' : 'standard' },
+  });
+  return on;
+}
+
+/** Suit l'écran courant (fenêtre déplacée d'un écran à l'autre) : `onChange(capable)`. */
+export function watchHDRScreen(onChange) {
+  if (!browser) return;
+  matchMedia('(dynamic-range: high)').addEventListener('change', (e) => onChange(e.matches));
 }
 
 function drawBuffers(renderer) {
