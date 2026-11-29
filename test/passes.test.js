@@ -88,34 +88,13 @@ test('échanges : aucune bille de passe ne touche une bille de la rangée', () =
   }
 });
 
-// Marimba continu, basse par phrases séparées de silences : le morceau a plusieurs sections.
-const phrases = [1, 33, 65].flatMap((t0) => Array.from({ length: 40 }, (_, i) => ({ midi: 36 + (i % 7), time: t0 + i * 0.5, duration: 0.3, velocity: 0.8, track: 2 })));
-const marimba = Array.from({ length: 340 }, (_, i) => ({ midi: 60 + (i % 7), time: 1 + i * 0.25, duration: 0.2, velocity: 0.8, track: 0 }));
-
-test('le canon central donne le départ : une bille par instrument au début de chaque section, rien entre', () => {
-  assert.equal(buildEnsemble({ balls: marimba, bass: phrases }).passes, undefined, 'pas de passes hors du style « billes »');
-  const e = buildEnsemble({ balls: marimba, bass: phrases }, [], [], { style: 'balls' });
-  const { cues, options } = e.passes;
-  assert.ok(cues.length >= 2, `${cues.length} débuts de section`);
-  const cannon = e.passes.cannons.find((c) => c.mount === 'hub');
-  assert.ok(cannon, 'le canon central tire');
-  assert.equal(e.instruments[cannon.sender].kind, 'balls');
-  close(cannon.pivot, [0, options.hubHeight, 0]);
-  assert.ok(cannon.shots.length >= 1);
-  // Chaque bille sert la première note de la basse après un début de section, une seule par section.
-  const notes = phrases.map((n) => n.time);
-  for (const shot of cannon.shots) {
-    const cue = cues.find((c) => shot.time >= c - 0.1 && shot.time < c + options.cueWindow);
-    assert.ok(cue !== undefined, `passe hors d'un départ à ${shot.time}`);
-    assert.ok(!notes.some((t) => t >= cue - 0.1 && t < shot.time - 1e-6), 'la première note de la section');
-  }
-  assert.ok(cannon.shots.length <= cues.length);
-  // Long lob : plus d'une seconde de vol, bien au-dessus des billes du marimba.
-  const st = cannon.shots[0].station;
-  assert.ok(st.flightIn > 1 && st.flightIn <= options.hubMaxFlight);
-  // Mât haut : la rotule domine les estrades, ses lobs passent au-dessus de toute la scène.
-  assert.ok(cannon.pivot[1] > 4);
-  // Les tirs du mât sont triés et espacés, même s'il sert plusieurs instruments.
-  for (const c of e.passes.cannons.filter((x) => x.mount === 'hub')) for (let i = 1; i < c.launches.length; i++) assert.ok(c.launches[i].time - c.launches[i - 1].time >= options.cannonGap - 1e-9);
+test('pas de canon central : seuls les instruments voisins se passent des billes', () => {
+  assert.equal(buildEnsemble({ balls: line(60, 0), bass: line(36, 2) }).passes, undefined, 'pas de passes hors du style « billes »');
+  // Sans voisin bien placé, la basse garde ses propres buses : la tourelle du marimba ne tire pas pour elle.
+  const alone = buildEnsemble({ balls: line(60, 0), bass: line(36, 2) }, [], [], { style: 'balls' });
+  assert.equal(alone.passes.cannons.length, 0);
+  const e = build();
+  const marimba = e.instruments.findIndex((i) => i.kind === 'balls');
+  assert.ok(e.passes.cannons.every((c) => c.sender !== marimba));
   assert.equal(typeof planPasses, 'function');
 });

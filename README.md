@@ -5,8 +5,8 @@
 Une application web qui lit un fichier MIDI et le fait jouer, en 3D, par une machine : des billes
 lancées vers des lames, des cloches, des cordes, des touches ou des peaux, et acheminées vers chaque
 instrument par un réseau de tapis roulants, depuis deux salles des machines (machine à vapeur,
-calibreuses, cabines de peinture) de part et d'autre du marimba. Au centre, un pylône de verre
-monte les billes jusqu'au canon qui les lance d'un bout à l'autre de la scène. Chaque mouvement est calculé à partir de la partition, si
+calibreuses, cabines de peinture) de part et d'autre du marimba. Par moments, des canons se
+passent des billes d'un instrument à son voisin. Chaque mouvement est calculé à partir de la partition, si
 bien que chaque impact tombe exactement sur sa note. Une caméra automatique filme l'ensemble.
 
 Le projet s'inspire des films d'*Animusic* (*Pipe Dream*). C'est un prototype personnel.

@@ -26,9 +26,9 @@ export const TRUNK_DEFAULTS = {
   spacing: 2.2, // écart d'axe en axe de deux billes dans la file, en rayons
   paintAt: 0.9, // abscisse de la cabine de peinture le long d'un tapis d'alimentation
   paintLength: 0.26, // longueur de la cabine, avant agrandissement (voir boothScale)
-  boothScale: 2.2, // cabines de peinture agrandies : elles se voient du plan d'ensemble
+  boothScale: 1.6, // cabines de peinture agrandies (même facteur que les calibreuses : un seul gabarit pour les carters du réseau)
   grindAt: 0.32, // abscisse de la calibreuse (avant la peinture)
-  grinderScale: 1.5, // calibreuses agrandies autour du point où la meule touche la bille
+  grinderScale: 1.6, // calibreuses agrandies autour du point où la meule touche la bille
   rawScale: 1.15, // une bille brute est un peu trop grosse : la calibreuse la ramène à la bonne taille
   tankAhead: 0.07, // le bac de décapage est devant le bout du tapis de retour, sous l'arbre
   liftZ: 0.12, // colonne de la vis qui sort les billes du bac (en avant du bout du tapis)
@@ -45,7 +45,7 @@ export const TRUNK_DEFAULTS = {
   pitch: 3, // écart entre deux départs, en cases
   shaftAhead: 0.2, // l'arbre de transmission court à cette distance devant la rangée des départs
   shaftY: 0.4, // hauteur de l'arbre
-  engineScale: 2.5, // machine à vapeur agrandie (volant de 1,5 m) : la pièce maîtresse de chaque salle
+  engineScale: 2, // machine à vapeur agrandie (volant de 1,25 m) : la pièce maîtresse de chaque salle, sans écraser les carters
   engineAhead: 1.3, // (m) l'arbre de la machine est en avant de l'arbre des tapis, une courroie les relie
   shaftSpin: 2, // tours par seconde de l'arbre et du volant
   lead: 9, // longueur (en cases) du tronçon droit de départ (distributeur, calibreuse, cabine de peinture)

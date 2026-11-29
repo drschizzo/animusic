@@ -1,7 +1,7 @@
 // Passes : par moments, la bille d'une note n'est pas crachée par la buse de son
 // instrument mais tirée, d'un long lob, par un canon : celui dressé derrière l'instrument
-// voisin de devant s'il y en a un bien placé, sinon le canon central de la tourelle du
-// marimba, qui traverse la scène. Module pur (sans Three.js), en coordonnées de la scène.
+// voisin de devant, s'il y en a un bien placé. Module pur (sans Three.js), en coordonnées
+// de la scène.
 //
 // La cible (tube de cloche, corde) est un cylindre vertical : on choisit le point
 // d'impact sur son pourtour pour que le rebond (loi de réflexion) retombe dans le cornet
@@ -11,7 +11,6 @@
 
 import { GRAVITY, buildStation, stationBall, maxConcurrent } from './ballistics.js';
 import { analyzeSong, deployAt } from '../core/sections.js';
-import { activeBallRange, ballPosition, ballScale } from './choreography.js';
 import { trunkDistance } from './trunks.js';
 
 export const PASS_DEFAULTS = {
@@ -20,14 +19,7 @@ export const PASS_DEFAULTS = {
   behind: 0.36, // distance du canon derrière le bord arrière de cette estrade
   minRange: 2, // portée (distance horizontale canon → cible), dans le repère de la cible
   maxRange: 14,
-  hubRange: 26, // portée du canon central de la tourelle du marimba
-  hubHeight: 4.2, // hauteur de sa rotule : un grand mât au centre de la machine, qui se voit de partout
-  hubAzimuth: 1.1, // écart latéral maximal (rad) du canon central, vu de la cible
-  cueWindow: 1.6, // (s) une salve du canon central sert la première note de chaque instrument dans ce délai après un début de section
-  maxFlight: 2.6, // durée maximale (s) d'un lob…
-  liftSpeed: 2.4, // (m/s) montée des billes dans la colonne de verre du canon central
-  hubMaxFlight: 3.1, // … et d'un lob du canon central (le plus haut et le plus long de la scène)
-  hubBase: 0.2, // hauteur du plateau de la tourelle, où son mât est boulonné
+  maxFlight: 2.6, // durée maximale (s) d'un lob
   maxAzimuth: 0.8, // écart latéral maximal (rad) du canon, vu de la cible
   cannonGap: 0.25, // délai minimal entre deux tirs d'un canon (le temps de viser)
   aimWindow: 0.3,
@@ -274,9 +266,6 @@ export function planPasses(ensemble, options = {}) {
   const cannons = [];
   const taken = []; // emplacements de canon déjà pris
   const mounts = new Map(); // un canon (mât, fût) peut servir plusieurs instruments : ses tirs sont communs
-  const hub = inst.findIndex((i) => i.kind === 'balls');
-  // Départs de section : le canon central y lance ses salves.
-  const cues = song.sections.slice(1).map((x) => x.start);
 
   inst.forEach((recv, k) => {
     const row = recv.model.row;
@@ -320,26 +309,10 @@ export function planPasses(ensemble, options = {}) {
       if (blocked || o.trunks?.occupied(x, z, 0.32) || taken.some((t) => Math.hypot(t[0] - x, t[1] - z) < 0.8)) return;
       if (!best || range < best.range) best = { j, k, x, z, range };
     });
-    // Le canon central de la tourelle du marimba, d'un bout à l'autre de la scène. Il ne sert
-    // pas de buse de plus : il donne le départ. Au début de chaque section, il lance une salve,
-    // une bille vers chaque instrument qu'il atteint, pour sa première note de la section ;
-    // le reste du temps il se tait, et les échanges se font entre voisins.
-    let central = null;
-    if (hub >= 0 && hub !== k) {
-      const q = frame.toLocal([0, 0, 0]);
-      o.debug?.(`${recv.kind} ← tourelle : portée ${q[2].toFixed(1)}, latéral ${(q[0] - mid).toFixed(1)}`);
-      if (q[2] >= o.minRange && q[2] <= o.hubRange && Math.abs(Math.atan2(q[0] - mid, q[2])) <= o.hubAzimuth) central = { j: hub, k, x: 0, z: 0, range: q[2], hub: true };
-    }
-    // Première frappe de la rangée dans chaque fenêtre de départ (index dans row.shots, triés).
-    const cueShots = new Set();
-    for (const c of cues) {
-      const first = row.shots.filter((x) => x.time >= c - 0.1 && x.time < c + o.cueWindow).reduce((m, x) => (!m || x.time < m.time ? x : m), null);
-      if (first) cueShots.add(first);
-    }
-    for (const cand of [central, best]) if (cand) install(cand, cand.hub ? (shot) => cueShots.has(shot) : (shot) => inWindow(shot.time));
+    if (best) install(best, (shot) => inWindow(shot.time));
   });
   for (const mount of mounts.values()) mount.launches.sort((a, b) => a.time - b.time);
-  return { options: o, cannons, windows, cues };
+  return { options: o, cannons, windows };
 
   /** Installe le canon `best` vers la rangée de `recv` et lui confie les frappes que `accept` retient. */
   function install(best, accept) {
@@ -354,10 +327,9 @@ export function planPasses(ensemble, options = {}) {
     let stations = null;
     const obstacles = [...inst.filter((other, i) => other.footprint && i !== k && i !== best.j).map((other) => other.footprint), ...(ensemble.props ?? [])];
     obstacles.trunks = o.trunks;
-    for (const above of best.hub ? [o.hubHeight] : o.pivotAbove) {
+    for (const above of o.pivotAbove) {
       best.pivot = [best.x, (inst[best.j].riser ?? 0) + above, best.z];
-      const reach = best.hub ? { ...o, maxFlight: o.hubMaxFlight } : o;
-      const tried = row.stations.map((target) => passStation(best.pivot, receiver, target, reach, obstacles));
+      const tried = row.stations.map((target) => passStation(best.pivot, receiver, target, o, obstacles));
       if (tried.filter(Boolean).length >= o.solvable * tried.length) {
         stations = tried;
         break;
@@ -365,7 +337,7 @@ export function planPasses(ensemble, options = {}) {
     }
     if (!stations) return;
     taken.push([best.pivot[0], best.pivot[2]]);
-    const key = best.hub ? 'hub' : cannons.length;
+    const key = cannons.length;
     if (!mounts.has(key)) mounts.set(key, { launches: [] });
     const mount = mounts.get(key);
     const toRow = unit(sub(frame.toWorld(aim), best.pivot));
@@ -374,7 +346,7 @@ export function planPasses(ensemble, options = {}) {
       receiver: k,
       pivot: best.pivot,
       mount: key,
-      baseY: best.hub ? o.hubBase : 0,
+      baseY: 0,
       restDir: unit([toRow[0], 1.1, toRow[2]]),
       barrel: o.barrel,
       ballRadius: row.ballRadius,
@@ -387,7 +359,6 @@ export function planPasses(ensemble, options = {}) {
     // Billes de la rangée à l'instant t, en coordonnées de la scène (pour les croisements).
     const p = [0, 0, 0];
     const q = [0, 0, 0];
-    const ch = best.hub ? inst[hub].model : null;
     const clear = (station, time, hold) => {
       const need = 2 * row.ballRadius * o.clearance;
       const others = [
@@ -400,14 +371,6 @@ export function planPasses(ensemble, options = {}) {
           if (!stationBall(other.station, time + dt - other.time, q, other.hold ?? 0)) continue;
           const w = other.local ? frame.toWorld(q) : q;
           if (Math.hypot(p[0] - w[0], p[1] - w[1], p[2] - w[2]) < need) return false;
-        }
-        // Le canon central tire au-dessus des billes du marimba : aucune ne doit être sur le passage.
-        if (!best.hub) continue;
-        const [a, b] = activeBallRange(ch, time + dt);
-        for (let i = a; i < b; i++) {
-          if (ballScale(ch.balls[i], time + dt) <= 0) continue;
-          ballPosition(ch, ch.balls[i], time + dt, q);
-          if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < (row.ballRadius + ch.options.ballRadius) * o.clearance) return false;
         }
       }
       return true;

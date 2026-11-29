@@ -25,7 +25,6 @@
 
 import { countOnsets, smoothstep, lerp, clamp, lowerBound, spreadOf } from './util.js';
 import { ballPosition } from '../models/choreography.js';
-import { stationBall } from '../models/ballistics.js';
 import { SECTION_DEFAULTS, introGrace, analyzeSong } from './sections.js';
 import { planShow, strongBeats } from './show.js';
 import { PROP_SIZES } from './props.js';
@@ -119,14 +118,6 @@ export const DIRECTOR_DEFAULTS = {
   overshoot: 0.05,
   // Poursuite : l'opérateur suit la bille avec un temps de retard (s).
   followLag: 0.12,
-  // Lob : la caméra part du pylône central et accompagne une passe d'un bout à l'autre de la
-  // scène, jusqu'à l'impact sur l'instrument qui la reçoit (le plan emblématique de la machine).
-  lobChance: 0.45, // probabilité, quand une longue passe part au début du plan
-  salvoChance: 0.6, // part des salves du canon central qu'on filme de près
-  lobMin: 1.3, // (s) durée de vol minimale d'une passe filmée
-  lobGap: 14, // (s) au moins entre deux plans de lob
-  lobTravel: 0.45, // part du trajet de la bille que la caméra parcourt avec elle
-  lobLag: 0.1,
 };
 
 /** Matériel de sonorisation que les plans « à travers » mettent au premier plan. */
@@ -137,7 +128,7 @@ const GEAR = new Set(['mic', 'wedge', 'amp', 'stagebox']);
  * réglées pour 40° ; un plan à l'objectif plus long recule d'autant (même cadrage du
  * sujet, arrière-plan écrasé et plus flou), un plan au grand-angle s'approche.
  */
-export const LENS = { reveal: 30, wide: 30, close: 30, low: 48, dolly: 35, crane: 40, duo: 34, follow: 40, machine: 32, through: 30, lob: 42 };
+export const LENS = { reveal: 30, wide: 30, close: 30, low: 48, dolly: 35, crane: 40, duo: 34, follow: 40, machine: 32, through: 30 };
 const REFERENCE_FOV = 40;
 const half = (fov) => Math.tan((fov * Math.PI) / 360);
 /** Facteur de recul pour garder le cadrage de référence avec l'objectif d'un type de plan. */
@@ -207,12 +198,15 @@ function outside(o, x, z) {
  * Hauteur minimale de la caméra au point (x, z) : au-dessus de tout instrument dont
  * elle approche, avec une rampe douce (la caméra monte en approchant, pas d'à-coup).
  */
+const RAMP = 2.5;
 export function minCameraHeight(obstacles, x, z, margin = 0.6) {
   let h = 0;
   for (const o of obstacles) {
+    // Rampe d'approche de 2,5 m : sur 1,5 m, une caméra qui glissait vers un instrument haut
+    // montait de plusieurs mètres par seconde (un sursaut à l'image).
     const d = outside(o, x, z);
-    if (d >= 1.5) continue;
-    h = Math.max(h, (o.top + margin) * (1 - smoothstep(d / 1.5)));
+    if (d >= RAMP) continue;
+    h = Math.max(h, (o.top + margin) * (1 - smoothstep(d / RAMP)));
   }
   return h;
 }
@@ -616,26 +610,6 @@ export function planShots(ensemble, options = {}) {
     return best;
   };
 
-  // Passes du canon central, triées par instant de tir : candidates à un plan de lob.
-  const lobs = (ensemble.passes?.cannons ?? [])
-    .flatMap((c) => (c.mount === 'hub' ? c.shots.map((s) => ({ c, s, launch: s.time - s.station.flightIn })) : []))
-    .filter((l) => l.s.station.flightIn >= o.lobMin)
-    .sort((a, b) => a.launch - b.launch);
-  let lastLob = -Infinity;
-  // Salves du canon central (une par début de section, voir passes.js) choisies pour être
-  // filmées : le plan qui les précède s'arrête juste avant le premier tir, la caméra suit la bille.
-  const salvos = [];
-  for (const l of lobs) if (!salvos.length || l.launch - salvos[salvos.length - 1] > 3) salvos.push(l.launch);
-  const filmed = salvos.filter(() => random() < o.salvoChance);
-  /** Passe à suivre : tirée dans la première seconde du plan, la plus longue (la plus haute). */
-  const lobAt = (t) => {
-    let best = null;
-    for (let i = lowerBound(lobs, t + 0.35, (l) => l.launch); i < lobs.length && lobs[i].launch < t + 1.1; i++) {
-      if (!best || lobs[i].s.station.flightIn > best.s.station.flightIn) best = lobs[i];
-    }
-    return best;
-  };
-
   // Insert sur une machine : celle qui alimente l'instrument qu'on écoute, ou à défaut le
   // plus en vue de ceux qui jouent et ont une ligne (le marimba et les archets n'en ont pas).
   const machines = machinePoints(ensemble);
@@ -786,7 +760,7 @@ export function planShots(ensemble, options = {}) {
     const [e0, e1] = [energy(start, mid), energy(mid, end)];
     const side = random() < 0.5 ? -1 : 1;
     shot.spin = 0;
-    if (shot.type === 'dolly' || shot.type === 'crane' || shot.type === 'reveal' || shot.type === 'follow' || shot.type === 'lob' || shot.type === 'through' || shot.type === 'machine') return;
+    if (shot.type === 'dolly' || shot.type === 'crane' || shot.type === 'reveal' || shot.type === 'follow' || shot.type === 'through' || shot.type === 'machine') return;
     const busy = 1 / pace(start); // > 1 : plus dense que d'habitude
     const r = random();
     if (e0 > 0 && e1 > e0 * o.swell) shot.move = 'push';
@@ -913,9 +887,7 @@ export function planShots(ensemble, options = {}) {
       const imminent = e && e.time < end + 1.5;
       // Un solo qui commence pendant le plan : on coupe sur le soliste juste avant sa première note.
       const soloNext = !imminent && solos.find((so) => so.start > t + 1.5 && so.start < end + 1);
-      const salvo = imminent || soloNext ? undefined : filmed.find((l) => l - 0.7 > t + 1.5 && l - 0.7 < end + 0.5 && l - lastLob >= o.lobGap);
       if (imminent) end = Math.max(t + 1.5, e.time);
-      else if (salvo !== undefined) end = salvo - 0.7;
       else if (soloNext) {
         end = Math.max(t + 1.5, soloNext.start - 0.15);
         cutPending = true;
@@ -1004,8 +976,6 @@ export function planShots(ensemble, options = {}) {
       } else {
         sinceMachine++;
         const ball = best === ballsIndex && random() < o.followChance ? followBall(t) : -1;
-        const queued = filmed.some((l) => Math.abs(l - 0.7 - t) < 1e-6);
-        const lob = ball < 0 && !onSoloist && t - lastLob >= o.lobGap && (queued || random() < o.lobChance) ? lobAt(t) : null;
         // Partenaire de dialogue : une autre voix mélodique presque aussi présente, qui alterne avec le sujet.
         let partner = -1;
         if (MELODIC.has(inst[best].kind) && !onSoloist) {
@@ -1023,17 +993,6 @@ export function planShots(ensemble, options = {}) {
           shot = { type: 'follow', subject: best, ball, center: inst[best].focus.center, side: random() < 0.5 ? -1 : 1 };
           end = Math.min(t1, Math.max(end, b.lastImpact + 0.7));
           cutPending = false;
-        } else if (lob) {
-          // Le sujet est l'instrument qui reçoit la passe : c'est lui qu'on entend à l'impact.
-          shot = { type: 'lob', subject: lob.c.receiver, lob: { station: lob.s.station, time: lob.s.time, hold: lob.s.hold ?? 0, pivot: lob.c.pivot }, center: inst[lob.c.receiver].focus.center, side: random() < 0.5 ? -1 : 1 };
-          // Fin peu après l'impact, sur un temps fort s'il y en a un tout proche (coupe franche).
-          end = Math.min(t1, lob.s.time + 1.1);
-          const i = lowerBound(beats, lob.s.time + 0.5);
-          if (beats[i] !== undefined && beats[i] < lob.s.time + 1.7) {
-            end = Math.min(t1, beats[i]);
-            cutPending = true;
-          }
-          lastLob = end;
         } else if (partner >= 0) shot = duo(best, partner, end - t);
         else {
           const prevShot = shots.at(-1);
@@ -1085,7 +1044,7 @@ export function planShots(ensemble, options = {}) {
   // sursaut de montage : le plan précédent le garde.
   for (let i = shots.length - 1; i > 0; i--) {
     const [prev, cur] = [shots[i - 1], shots[i]];
-    if (cur.end - cur.start >= 2 || cur.entry || cur.type === 'machine' || prev.type === 'machine' || prev.type === 'follow' || prev.type === 'lob') continue;
+    if (cur.end - cur.start >= 2 || cur.entry || cur.type === 'machine' || prev.type === 'machine' || prev.type === 'follow') continue;
     if (prev.behind && cur.end - prev.start > o.backMax + 1) continue; // un plan de dos reste bref
     prev.end = cur.end;
     shots.splice(i, 1);
@@ -1230,7 +1189,6 @@ const SHAKE = {
   low: { pos: 0.03, rot: 0.006, jitter: 0.3 },
   follow: { pos: 0.05, rot: 0.006, jitter: 0.3 },
   reveal: { pos: 0.12, rot: 0.004, jitter: 0 },
-  lob: { pos: 0.05, rot: 0.005, jitter: 0.2 },
   machine: { pos: 0.02, rot: 0.003, jitter: 0.12 },
   through: { pos: 0.03, rot: 0.004, jitter: 0.2 },
 };
@@ -1316,29 +1274,6 @@ function shotPose(plan, shot, t, aspect = 16 / 9) {
     const back = ch.options.launcherRadius + 1.5;
     const position = [(-bx / l) * back + (-bz / l) * shot.side * 1.3, 2.9, (-bz / l) * back + (bx / l) * shot.side * 1.3];
     return { position, target, aperture: 1, fov: LENS.follow };
-  }
-  if (shot.type === 'lob') {
-    // Départ derrière le pylône central, un peu de côté et au-dessus de la rotule ; la caméra
-    // accompagne ensuite la bille sur une partie de son trajet (grue qui avance avec elle) et
-    // finit cadrée sur l'impact. Avant le tir, elle vise la rotule.
-    const { station, time, hold, pivot } = shot.lob;
-    const aim = (u) => {
-      const q = [0, 0, 0];
-      const dt = clamp(u - time, -station.flightIn, hold + 0.6);
-      if (!stationBall(station, dt, q, hold)) stationBall(station, -station.flightIn, q, hold);
-      return q;
-    };
-    const start = aim(time - station.flightIn);
-    const hit = station.hit;
-    const dx = hit[0] - pivot[0];
-    const dz = hit[2] - pivot[2];
-    const l = Math.hypot(dx, dz) || 1;
-    const [fx, fz] = [dx / l, dz / l];
-    const origin = [pivot[0] - fx * 3.2 + -fz * shot.side * 1.6, pivot[1] + 1.1, pivot[2] - fz * 3.2 + fx * shot.side * 1.6];
-    const ball = aim(t - (plan.options.lobLag ?? 0));
-    const k = plan.options.lobTravel ?? 0.45;
-    const position = [origin[0] + (ball[0] - start[0]) * k, Math.max(1.6, origin[1] + (ball[1] - start[1]) * k * 0.6), origin[2] + (ball[2] - start[2]) * k];
-    return { position, target: ball, aperture: 0.6, fov: LENS.lob };
   }
   if (shot.type === 'through') {
     // Caméra posée, léger glissement latéral : l'objet du premier plan défile devant l'instrument.

@@ -20,8 +20,12 @@ export const DRUM_DEFAULTS = {
 
   // Batterie jouée par des billes (player: 'balls') : une station par élément.
   player: 'arms', // 'arms' = bras robotisés, 'balls' = billes
+  // Taille du kit joué par des billes, rapportée à PIECES : environ 1,3 fois une vraie batterie
+  // (grosse caisse de 70 cm), à l'échelle des micros, retours et amplis grandeur nature qui
+  // l'entourent ; à 1, elle faisait 1,7 fois le réel et semblait perdue sous ses tuyaux.
+  ballKitScale: 0.76,
   ballRadius: 0.04,
-  ballDrop: 1.0, // hauteur de la bouche du tuyau au-dessus du point de frappe
+  ballDrop: 0.8, // hauteur de la bouche du tuyau au-dessus du point de frappe (les tuyaux ne dominent pas le kit)
   ballFlight: 0.265, // durée du vol de la bouche à la peau
   ballDrift: 1.5, // vitesse horizontale (m/s) : écarte la bille qui repart de celle qui arrive
   ballBounce: 0.55, // restitution du rebond
@@ -117,7 +121,9 @@ export function buildDrumKit(notes, options = {}) {
   const pieces = Object.keys(PIECES)
     .filter((name) => byPiece.has(name))
     .map((name) => {
-      const def = PIECES[name];
+      const k = o.player === 'balls' ? o.ballKitScale : 1;
+      const ref = PIECES[name];
+      const def = { ...ref, radius: ref.radius * k, depth: ref.depth === undefined ? undefined : ref.depth * k, y: ref.y * k, pos: [ref.pos[0] * k, ref.pos[1] * k] };
       const pos = [center[0] + def.pos[0], def.y, center[2] + def.pos[1]];
       const piece = { name, ...def, position: pos, hits: byPiece.get(name) };
       if (o.player === 'balls') return withStation(piece, o);
@@ -193,7 +199,9 @@ function withStation(piece, o) {
     const T = 0.26;
     const v0 = [-0.3 / T, (0.25 + 0.5 * GRAVITY * T * T) / T, -0.8 / T];
     const vIn = [v0[0], v0[1] - GRAVITY * T, v0[2]];
-    const flightOut = fallTime(vIn[1], 0.25); // la vitesse verticale est conservée par la peau verticale
+    // La vitesse verticale est conservée par la peau verticale. Le cornet reste à 32 cm du sol au
+    // moins (assez de place pour son coude), même sur une grosse caisse plus petite.
+    const flightOut = fallTime(vIn[1], Math.min(0.25, hit[1] - 0.32));
     strike = planStrike({ hit, normal: [0, 0, 1], vIn, flightIn: T, restitution: o.ballBounce, flightOut });
     const m = unit3(strike.vCatch);
     const n = unit3(strike.v0);
