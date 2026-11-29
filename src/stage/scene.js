@@ -233,8 +233,6 @@ export class Stage {
     this.renderer.setPixelRatio(Math.max(1, Math.min(dpr, cap, Math.sqrt(budget / (w * h)))));
     this.renderer.setSize(w, h);
     this.post.setSize(w, h);
-    const ratio = this.renderer.getPixelRatio();
-    this.environment.setSize(w * ratio, h * ratio);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -535,6 +533,7 @@ export class Stage {
     last.time = this.time;
     last.eye.copy(this.camera.position);
     this.environment.update(wall, this.pulse, this.mood, this.spots);
+    this.environment.followCamera(this.camera);
     this.post.setGrade?.(this.environment.grade);
     // Matrices du monde : une fois par image ici (les passes ne les refont pas, voir le
     // constructeur), puis recopiées pour les pièces du plateau fusionnées (freeze.js).

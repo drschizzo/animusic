@@ -392,7 +392,11 @@ export class PostFX {
       // Les points lumineux pèsent plus lourd : hors du point, une source devient un disque net.
       const glint = (c) => min(luminance(c), 8).add(1);
       const z = viewDist(uv()).toVar();
-      const c = coc(z).toVar();
+      // Poussières (canal z de la vitesse, voir nodes.dust) : elles n'écrivent pas la profondeur,
+      // leur flou serait celui du décor derrière elles, nettes ici et effacées là. Elles restent
+      // nettes, et n'entrent pas dans le flou de leurs voisins.
+      const dustAt = (at) => speed.sample(at).level(0).z.clamp(0, 1);
+      const c = coc(z).mul(dustAt(uv()).oneMinus()).toVar();
       If(c.greaterThanEqual(0.6), () => {
         const total = glint(base.rgb).toVar();
         const sum = base.rgb.mul(total).toVar();
@@ -404,7 +408,7 @@ export class PostFX {
           const at = uv().add(vec2(cos(a).mul(u.squeeze), sin(a)).mul(r).div(u.size));
           const zs = viewDist(at);
           const s = moving.sample(at).level(0).rgb;
-          const w = select(coc(zs).greaterThanEqual(r.mul(0.9)).or(zs.greaterThan(z)), glint(s), 0);
+          const w = select(coc(zs).greaterThanEqual(r.mul(0.9)).or(zs.greaterThan(z)), glint(s), 0).mul(dustAt(at).oneMinus());
           sum.addAssign(s.mul(w));
           total.addAssign(w);
         });

@@ -521,23 +521,37 @@ export class Environment {
       return { pivot, beam, beamMat, lensMat: lens.material, phase: i * 2.399, target: new THREE.Vector3(), goal: new THREE.Vector3() };
     });
 
-    // --- Poussières en suspension, accrochant la lumière.
-    const count = 700;
-    const pos = new Float32Array(count * 3);
-    const seed = new Float32Array(count);
-    for (let i = 0; i < count; i++) {
-      const r = Math.sqrt(Math.random());
-      const a = Math.random() * Math.PI * 2;
-      pos.set([Math.cos(a) * r, Math.random(), Math.sin(a) * r], i * 3);
-      seed[i] = Math.random();
-    }
-    const dustUniforms = { uTime: { value: 0 }, uRadius: { value: 12 }, uScale: { value: 1 } };
-    // Des lutins instanciés : des points n'y feraient qu'un pixel.
-    const sprites = nodes.dust(pos, seed, dustUniforms);
-    this.dustMat = sprites.material;
-    this.dust = fx(sprites);
-    this.dust.frustumCulled = false;
-    root.add(this.dust);
+    // --- Poussières en suspension, accrochant la lumière. Deux couches, chacune un cube qui
+    // accompagne la caméra (voir followCamera) : 12 m en plan serré, 40 m en plan d'ensemble.
+    // Le même nombre de grains dans un cube à l'échelle du plan en met à peu près autant à
+    // l'écran ; chaque cube garde sa taille (un cube qui grandirait ferait glisser les grains).
+    // Les vecteurs des faisceaux sont partagés par les deux couches (voir update).
+    const beamUniforms = {};
+    this.heads.forEach((h, i) => {
+      beamUniforms[`uApex${i}`] = { value: new THREE.Vector4(0, -100, 0, 1) }; // w = cosinus du demi-angle
+      beamUniforms[`uAxis${i}`] = { value: new THREE.Vector3(0, -1, 0) };
+      beamUniforms[`uTint${i}`] = { value: new THREE.Vector3() };
+    });
+    this.beamUniforms = beamUniforms;
+    // Nombres réglés pour voir à peu près autant de grains dans les deux sortes de plans
+    // (mesuré sur l'image) : la couche serrée perd ceux qui frôlent l'objectif (fondu sous 4 m).
+    this.dusts = [
+      [12, 2800],
+      [40, 900],
+    ].map(([box, count]) => {
+      const pos = new Float32Array(count * 3);
+      const seed = new Float32Array(count);
+      for (let i = 0; i < count; i++) {
+        pos.set([Math.random(), Math.random(), Math.random()], i * 3);
+        seed[i] = Math.random();
+      }
+      const spec = { uTime: { value: 0 }, uCenter: { value: new THREE.Vector3(0, 4, 0) }, uBox: { value: box }, uCeiling: { value: 12 }, uOpacity: { value: 1 }, ...beamUniforms };
+      // Des lutins instanciés : des points n'y feraient qu'un pixel.
+      const sprites = fx(nodes.dust(pos, seed, spec));
+      sprites.frustumCulled = false;
+      root.add(sprites);
+      return sprites;
+    });
 
     this.setQuality('high');
     this.setRadius(8);
@@ -556,7 +570,6 @@ export class Environment {
     this.edge.scale.z = 1;
     this.curb.scale.setScalar(stageR);
     this.curb.scale.z = 1;
-    this.dustMat.uniforms.uRadius.value = stageR;
     this.panels.scale.setScalar(stageR / 14.2);
     this.probePosition.set(0, 2.8 + R * 0.1, -R * 0.2);
     this.probe.face = 0;
@@ -583,6 +596,7 @@ export class Environment {
     // de la caméra (voir director.js : plan d'ensemble à 0,42 × rayon du plateau + 4,5).
     const wallR = (this.wallRadius = stageR + 5);
     const grilY = (this.grilY = Math.max(rigY + 4, stageR * 0.42 + 6));
+    for (const d of this.dusts) d.material.uniforms.uCeiling.value = grilY - 1;
     this.shell.layout(wallR, grilY + 2.5);
     this.rigging.layout(ax, az, grilY, wallR);
     this.heads.forEach((h, i) => {
@@ -714,7 +728,22 @@ export class Environment {
     this.key.intensity = 0.6 * (0.85 + 0.3 * wide);
     // Contre-jours : stables (un liseré qui clignote se lirait comme une panne), à peine animés.
     for (const l of this.rims) l.intensity = this.rimGain * (0.85 + 0.25 * energy + 0.15 * pulse);
-    this.dustMat.uniforms.uTime.value = wall;
+    for (const d of this.dusts) d.material.uniforms.uTime.value = wall;
+    // Les grains prennent la lumière des faisceaux visibles, à proportion de leur éclat.
+    const du = this.beamUniforms;
+    this.heads.forEach((h, i) => {
+      // Même pondération que la brume (beams) : une poursuite est large et brille avec sa
+      // flaque au sol ; une tête d'ambiance respire avec la section, en retrait.
+      const follow = this.follows.find((f) => f.head === i);
+      const apex = du[`uApex${i}`].value;
+      apex.copy(this.rig.position).add(h.pivot.position);
+      apex.w = Math.cos(follow ? follow.light.angle : 0.13);
+      du[`uAxis${i}`].value.set(0, -1, 0).applyQuaternion(h.pivot.quaternion);
+      const breath = h.beamMat.uniforms.uIntensity.value / Math.max(this.beamGain, 1e-4);
+      const gain = follow ? 2 * (follow.light.intensity / this.followGain) : 0.5 * breath;
+      const c = h.beamMat.uniforms.uColor.value;
+      du[`uTint${i}`].value.set(c.r, c.g, c.b).multiplyScalar(gain);
+    });
     this.backdrop.material.uniforms.uPulse.value = pulse + 0.6 * energy;
     this.shell.uniforms.uWash.value = this.washGain * (0.55 + 0.6 * energy + 0.35 * pulse);
     this.edgeMat.emissiveIntensity = 0.4 + 0.8 * energy + 2 * pulse;
@@ -812,7 +841,7 @@ export class Environment {
       if ((this.shadowFrame ?? 0) % 6 !== 1) return;
       faces = this.probeFaces;
     }
-    const hidden = [this.dust, ...this.heads.map((h) => h.beam), ...this.probeClutter()];
+    const hidden = [...this.dusts, ...this.heads.map((h) => h.beam), ...this.probeClutter()];
     const visible = hidden.map((o) => o.visible);
     hidden.forEach((o) => (o.visible = false));
     // Pas de cartes d'ombres pendant la sonde : elles se dessineraient sans les petites pièces
@@ -831,8 +860,18 @@ export class Environment {
     if (fresh) this.scene.environment = fresh;
   }
 
-  setSize(w, h) {
-    this.dustMat.uniforms.uScale.value = h / 720;
+  /**
+   * Centre chaque couche de poussières un peu devant la caméra et les fond selon l'ouverture
+   * du plan (wide : 0 = serré, 1 = ensemble). Une fois par image.
+   */
+  followCamera(camera) {
+    const w = this.wide;
+    this.dusts.forEach((d, i) => {
+      const u = d.material.uniforms;
+      camera.getWorldDirection(u.uCenter.value).multiplyScalar(u.uBox.value * 0.4).add(camera.position);
+      const k = i === 0 ? 1 - w : w;
+      u.uOpacity.value = k * k * (3 - 2 * k);
+    });
   }
 
   setQuality(level) {
@@ -854,7 +893,7 @@ export class Environment {
     this.rimGain = 1.4;
     this.washGain = 7;
     this.beamGain = level === 'low' ? 0 : 0.05;
-    this.dust.visible = level !== 'low';
+    for (const d of this.dusts) d.visible = level !== 'low';
     // Qualité haute : faisceaux tracés dans la brume ; moyenne : cônes lumineux (repli).
     this.volumetric = level === 'high';
     this.volumeGain = 0.22; // pondéré par la diffusion vers l'avant (postfxNodes.js)

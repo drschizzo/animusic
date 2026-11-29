@@ -16,6 +16,9 @@ import {
   Matrix4,
   Vector2,
   AdditiveBlending,
+  CustomBlending,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
   DataTexture,
   RGBAFormat,
   FloatType,
@@ -602,40 +605,90 @@ export function beam(spec, options) {
 
 /**
  * Poussières en suspension (environment.js) : lutins instanciés, WebGPU ne dessinant les
- * points qu'à un pixel. positions (0..1, x et z dans le disque, y en hauteur), seeds : une
- * entrée par grain. spec : { uTime, uRadius, uScale }.
+ * points qu'à un pixel. positions (0..1 sur les trois axes), seeds : une entrée par grain.
+ * Les grains remplissent un cube de côté uBox centré sur uCenter (devant la caméra) : fixes
+ * dans le monde, ils sont recyclés d'un bord du cube à l'autre (en fondu), si bien que la
+ * densité ne dépend ni de la taille de la scène ni du plan.
+ * spec : { uTime, uCenter, uBox, uCeiling, uOpacity, uApexN, uAxisN, uTintN } (N = faisceau).
  */
 export function dust(positions, seeds, spec) {
   const u = uniforms(spec);
-  const material = new PointsNodeMaterial({ transparent: true, blending: AdditiveBlending, depthWrite: false, sizeAttenuation: false });
+  // Mélange « prémultiplié » : chaque sortie de la passe de scène se mélange avec son propre
+  // alpha. La couleur sort avec un alpha nul (addition pure, comme AdditiveBlending) ; la
+  // vitesse sort avec la couverture du grain et remplace celle du décor derrière lui (voir
+  // plus bas). Les autres sorties (normales, couleur de base) ajoutent un zéro.
+  const material = new PointsNodeMaterial({
+    transparent: true,
+    blending: CustomBlending,
+    blendSrc: OneFactor,
+    blendDst: OneMinusSrcAlphaFactor,
+    blendSrcAlpha: OneFactor,
+    blendDstAlpha: OneMinusSrcAlphaFactor,
+    depthWrite: false,
+    sizeAttenuation: false,
+  });
   material.fog = false;
   material.lights = false;
   material.uniforms = u;
   const seed = instancedBufferAttribute(new InstancedBufferAttribute(seeds, 1));
   const start = instancedBufferAttribute(new InstancedBufferAttribute(positions, 3));
   const t = u.uTime;
-  const spread = u.uRadius.mul(1.35);
-  const p = vec3(
-    start.x.mul(spread).add(sin(t.mul(0.21).add(seed.mul(40))).mul(0.4)),
-    mod(start.y.mul(9).add(t.mul(seed.mul(0.05).add(0.03))), 9),
-    start.z.mul(spread).add(cos(t.mul(0.17).add(seed.mul(70))).mul(0.4)),
+  const B = u.uBox;
+  // Position libre (dérive lente, chute très lente), puis ramenée dans le cube autour du centre.
+  const free = vec3(
+    start.x.mul(B).add(sin(t.mul(0.21).add(seed.mul(40))).mul(0.4)),
+    start.y.mul(B).sub(t.mul(seed.mul(0.05).add(0.03))),
+    start.z.mul(B).add(cos(t.mul(0.17).add(seed.mul(70))).mul(0.4)),
   );
+  const local = mod(free.sub(u.uCenter).add(B.mul(0.5)), B).sub(B.mul(0.5));
+  const p = u.uCenter.add(local);
   material.positionNode = p;
   const distance = modelViewMatrix.mul(vec4(p, 1)).z.negate();
-  // Taille à l'écran proportionnelle à la hauteur de l'image (uScale = hauteur en pixels /
-  // 720), exprimée en part de la hauteur de la cible : juste aussi quand TAAU rend plus petit.
-  material.sizeNode = viewportSize.y.mul(seed.mul(2.5).add(1.5)).mul(6 / 720).div(max(distance, 0.05)).div(screenDPR);
-  const fade = varying(
-    smoothstep(0, 1, p.y)
-      .mul(smoothstep(6, 9, p.y).oneMinus())
-      .mul(smoothstep(1, 4, distance))
-      .mul(seed.mul(0.6).add(0.4)),
-    'vDustFade',
-  );
-  // Coin du quad (−0,5 à 0,5) : la géométrie des lutins n'a pas d'uv pour WebGPU.
+  // Taille à l'écran en part de la hauteur de la cible (juste aussi quand TAAU rend plus
+  // petit), bornée en pixels d'une image de 720 de haut : la perspective joue un peu, mais un
+  // grain proche ne devient pas une tache, ni un grain lointain une poussière d'un pixel.
+  const px = min(max(float(16).div(max(distance, 0.05)), 1.6), 2.3).mul(seed.mul(0.5).add(0.75));
+  material.sizeNode = viewportSize.y.mul(px).div(720).div(screenDPR);
+  // Fondu aux bords du cube (recyclage invisible), au sol et sous le gril.
+  const edge = max(max(local.x.abs(), local.y.abs()), local.z.abs()).div(B.mul(0.5));
+  const fade = smoothstep(1, 0.7, edge)
+    .mul(smoothstep(0, 1, p.y))
+    .mul(smoothstep(u.uCeiling.sub(3), u.uCeiling, p.y).oneMinus())
+    .mul(smoothstep(1, 4, distance))
+    .mul(seed.mul(0.6).add(0.4));
+  // Lumière reçue : un grain qui traverse un faisceau du pont (uApexN, uAxisN, uTintN : sommet,
+  // axe, teinte déjà pondérée par l'intensité du faisceau) s'allume de sa couleur ; ailleurs, il reste
+  // une poussière à peine devinée. uApexN.w = cosinus du demi-angle du faisceau.
+  // L'apport des faisceaux est comprimé (x / (1 + x)) : au plus, un grain dans une poursuite
+  // à pleine puissance (ou au croisement de deux faisceaux) brille un peu plus de deux fois
+  // plus qu'ailleurs, quel que soit le niveau des projecteurs.
+  const base = 0.45;
+  let beams = vec3(0);
+  for (let i = 0; u[`uApex${i}`]; i++) {
+    const apex = u[`uApex${i}`];
+    const v = p.sub(apex.xyz);
+    const c = v.dot(u[`uAxis${i}`]).div(max(length(v), 1e-3));
+    beams = beams.add(u[`uTint${i}`].mul(smoothstep(apex.w, mix(apex.w, 1, 0.6), c)));
+  }
+  const lit = vec3(0.75, 0.85, 1).mul(base).add(beams.div(beams.add(1)).mul(base * 1.8));
+  // Paillettes qui tournent sur elles-mêmes : de temps en temps, un reflet un peu plus vif.
+  const turn = sin(t.mul(seed.mul(1.3).add(0.7)).add(seed.mul(90))).mul(0.5).add(0.5);
+  const glint = pow(turn, 3).mul(0.6).add(0.55);
+  const light = varying(lit.mul(fade).mul(glint).mul(u.uOpacity), 'vDustLight');
+  // Coin du quad (−0,5 à 0,5) : la géométrie des lutins n'a pas d'uv pour WebGPU. Cœur
+  // net et bord doux, comme un grain hors du plan de netteté.
   const d = length(positionGeometry.xy);
-  material.outputNode = vec4(vec3(0.75, 0.85, 1).mul(fade).mul(smoothstep(0, 0.5, d).oneMinus()).mul(0.5), 1);
-  seeThrough(material);
+  const disc = smoothstep(0, 0.5, d).oneMinus();
+  const glow = light.mul(disc.mul(disc).mul(0.6).add(disc.mul(0.4)));
+  material.outputNode = vec4(glow, 0);
+  // Vitesse à l'écran du grain lui-même (fixe dans le monde : seul le mouvement de la caméra
+  // compte), pondérée par sa visibilité. Sans elle, TAAU et le flou de mouvement le recalaient
+  // sur le décor vu derrière : traînées et glissements quand la caméra bouge.
+  // Le canal z, que les opaques laissent à 0, reçoit la couverture du grain : la profondeur de
+  // champ, qui ne connaît que la distance du décor derrière lui, ne le floute pas (postfxNodes.js).
+  const cover = max(glow.x, max(glow.y, glow.z)).mul(4).clamp(0, 1);
+  const vel = screenVelocity(p, p);
+  overrideVelocity(material, mrt({ velocity: vec4(vel.mul(cover), cover, cover) }));
   const sprites = new Sprite(material);
   sprites.count = seeds.length;
   return sprites;
