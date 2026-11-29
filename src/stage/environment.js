@@ -39,6 +39,9 @@ const HOLD = 2.5; // (s) une tête de poursuite garde son instrument au moins ce
 const SLEW = 3; // (m/s) vitesse maximale du point visé au sol par une tête
 const FOLLOW_RANK = { 7: 0, 1: 1, 3: 2, 5: 3 };
 
+/** Niveaux sans conduite lumière : tout allumé. */
+const FULL_POWER = { base: 1, rims: 1, beams: 1, house: 1, flash: 0, tension: 0, surge: 0 };
+
 const PROBE_LAYER = 1; // objets visibles seulement par la sonde de reflets
 const PROBE_BLEND = 0.35; // part de la face nouvelle dans la sonde (le reste : l'ancienne)
 
@@ -632,8 +635,11 @@ export class Environment {
   /**
    * @param wall temps réel (s) : balayage lent des projecteurs, dérive des poussières
    * @param pulse battue du morceau (0..1, grosse caisse) : les lumières respirent avec elle
+   * @param show niveaux de la conduite lumière (voir show.js) : allumage, montées, coups de
+   *   lumière, extinction ; sans conduite, tout est allumé
    */
-  update(wall, pulse = 0, mood = null, spots = []) {
+  update(wall, pulse = 0, mood = null, spots = [], show = null) {
+    const lit = show ?? FULL_POWER;
     const R = this.radius;
     const down = new THREE.Vector3(0, -1, 0);
     const dir = new THREE.Vector3();
@@ -657,7 +663,6 @@ export class Environment {
         // Têtes paires : ambiance (accent) ; têtes impaires : poursuites (blanc de la section).
         const tint = i % 2 ? 'key' : 'accent';
         h.beamMat.uniforms.uColor.value.setHex(a[tint]).lerp(this._tmpColor.setHex(b[tint]), mood.blend);
-        h.lensMat.color.copy(h.beamMat.uniforms.uColor.value).multiplyScalar(2.2);
       });
       for (const f of this.follows) f.light.color.copy(this.heads[f.head].beamMat.uniforms.uColor.value);
       const g = this.grade;
@@ -671,7 +676,7 @@ export class Environment {
     const dt = Math.min(0.1, Math.max(0, wall - (this._wall ?? wall)));
     this._wall = wall;
     const ranked = spots.filter((s) => s.level > 0.05).sort((p, q) => q.level - p.level);
-    const speed = 0.6 + 0.9 * energy;
+    const speed = 0.6 + 0.9 * energy + 1.6 * lit.tension; // une montée affole les têtes
     const taken = new Set();
     for (const i of Object.keys(FOLLOW_RANK).map(Number).sort((a, b) => FOLLOW_RANK[a] - FOLLOW_RANK[b])) {
       const h = this.heads[i];
@@ -705,7 +710,8 @@ export class Environment {
       dir.normalize();
       h.pivot.quaternion.setFromUnitVectors(down, dir);
       h.beam.scale.set(h.throw * 0.13, h.throw, h.throw * 0.13);
-      h.beamMat.uniforms.uIntensity.value = this.beamGain * (0.45 + 0.7 * energy + 0.6 * pulse);
+      h.beamMat.uniforms.uIntensity.value = this.beamGain * (0.45 + 0.7 * energy + 0.6 * pulse) * lit.beams;
+      h.lensMat.color.copy(h.beamMat.uniforms.uColor.value).multiplyScalar(2.2 * Math.min(1.5, lit.beams));
     });
     // Les poursuites partent de leur tête et visent le même point que son faisceau ; elles
     // montent quand l'instrument suivi joue et retombent (sans s'éteindre) entre deux phrases.
@@ -719,15 +725,18 @@ export class Environment {
       const x = Math.min(1, f.level * 1.4);
       // En plan d'ensemble, la base éclaire déjà tout : la poursuite désigne (un diaphragme ou
       // deux au-dessus) au lieu d'allumer, et son faisceau voile moins l'image.
-      f.light.intensity = this.followGain * (1 - 0.4 * this.wide) * (0.4 + 0.6 * x * x * (3 - 2 * x));
+      f.light.intensity = this.followGain * (1 - 0.4 * this.wide) * (0.4 + 0.6 * x * x * (3 - 2 * x)) * Math.min(1.4, lit.beams);
     }
     // Base du plateau : plus généreuse en plan d'ensemble (tout l'orchestre doit se lire), plus
     // retenue en plan serré, où les poursuites et les contre-jours font l'ambiance de concert.
     const wide = this.wide;
-    for (const l of this.washes) l.intensity = this.frontGain * (0.45 + 0.55 * wide);
-    this.key.intensity = 0.6 * (0.85 + 0.3 * wide);
+    for (const l of this.washes) l.intensity = this.frontGain * (0.45 + 0.55 * wide) * lit.base;
+    this.key.intensity = 0.6 * (0.85 + 0.3 * wide) * lit.base;
+    this.fill.intensity = 0.25 * lit.base;
+    this.sky.intensity = 0.2 * (0.15 + 0.85 * lit.base);
+    this.scene.environmentIntensity = 0.8 * (0.12 + 0.88 * lit.base);
     // Contre-jours : stables (un liseré qui clignote se lirait comme une panne), à peine animés.
-    for (const l of this.rims) l.intensity = this.rimGain * (0.85 + 0.25 * energy + 0.15 * pulse);
+    for (const l of this.rims) l.intensity = this.rimGain * (0.85 + 0.25 * energy + 0.15 * pulse) * lit.rims;
     for (const d of this.dusts) d.material.uniforms.uTime.value = wall;
     // Les grains prennent la lumière des faisceaux visibles, à proportion de leur éclat.
     const du = this.beamUniforms;
@@ -744,9 +753,10 @@ export class Environment {
       const c = h.beamMat.uniforms.uColor.value;
       du[`uTint${i}`].value.set(c.r, c.g, c.b).multiplyScalar(gain);
     });
-    this.backdrop.material.uniforms.uPulse.value = pulse + 0.6 * energy;
-    this.shell.uniforms.uWash.value = this.washGain * (0.55 + 0.6 * energy + 0.35 * pulse);
-    this.edgeMat.emissiveIntensity = 0.4 + 0.8 * energy + 2 * pulse;
+    this.backdrop.material.uniforms.uPulse.value = (pulse + 0.6 * energy) * lit.house;
+    this.shell.uniforms.uWash.value = this.washGain * (0.55 + 0.6 * energy + 0.35 * pulse) * (lit.house + 0.6 * lit.surge);
+    // Les liserés des estrades sont les veilleuses de la machine : ils restent faiblement allumés dans le noir.
+    this.edgeMat.emissiveIntensity = (0.4 + 0.8 * energy + 2 * pulse) * (0.25 + 0.75 * lit.house);
   }
 
   /**

@@ -463,12 +463,17 @@ const ROW_HALF = 24; // demi-largeur maximale d'une rangée d'estrades (style «
 let AISLE = SPACING.arms.aisle;
 let SEAT_GAP = SPACING.arms.gap;
 
-/** Hauteur d'estrade de chaque gradin, demi-ouverture maximale. */
+/**
+ * Hauteur d'estrade de chaque gradin, demi-ouverture maximale. Style « billes » : des gradins
+ * nettement plus hauts (`steep`), pour que l'ensemble se lise comme une seule machine en
+ * terrasses, chaque rangée dépassant franchement de celle de devant, plutôt que comme des
+ * îlots posés sur un plancher.
+ */
 export const TIERS = [
-  { riser: 0.45, maxA: (95 * Math.PI) / 180 },
-  { riser: 1.35, maxA: (80 * Math.PI) / 180 },
-  { riser: 2.25, maxA: (70 * Math.PI) / 180 },
-  { riser: 3.1, maxA: (62 * Math.PI) / 180 },
+  { riser: 0.45, steep: 0.5, maxA: (95 * Math.PI) / 180 },
+  { riser: 1.35, steep: 2.0, maxA: (80 * Math.PI) / 180 },
+  { riser: 2.25, steep: 3.4, maxA: (70 * Math.PI) / 180 },
+  { riser: 3.1, steep: 4.6, maxA: (62 * Math.PI) / 180 },
 ];
 
 /**
@@ -730,7 +735,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
         const j = handPlaced(it.index);
         it.origin = [x, 0, -r + j.dz];
         it.yaw = j.yaw;
-        it.riser = tier.riser + j.dh;
+        it.riser = tier.steep + j.dh;
         placed.push(it);
       });
       outer = Math.max(outer, r + Math.max(...items.map((it) => it.seatD / 2 + reachOfYaw(it))));
@@ -753,7 +758,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     const [x, , z] = side((k % 2 ? 1 : -1) * (0.3 + 0.25 * k), outer + AISLE + it.seatD / 2);
     it.origin = [x, 0, z];
     it.yaw = facing(it.origin, R * 0.8);
-    it.riser = lastTier?.riser ?? 0;
+    it.riser = (style === 'balls' ? lastTier?.steep : lastTier?.riser) ?? 0;
   });
   // Claviers : rangée au premier plan, devant la tourelle, au sol.
   const front = others.filter((it) => seatOf(it).tier < 0);

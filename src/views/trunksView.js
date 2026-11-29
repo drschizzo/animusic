@@ -450,7 +450,8 @@ export class TrunksView {
       this.lines.push(yield* buildLine(line));
       yield;
     }
-    if (trunks.engine) this.buildEngine(trunks.engine);
+    this.engines = [];
+    for (const e of trunks.engines ?? (trunks.engine ? [trunks.engine] : [])) this.buildEngine(e);
     yield;
     kit.build(g, 'réseau');
     this.batchSpinners();
@@ -489,7 +490,7 @@ export class TrunksView {
     };
     const kinds = new Map();
     for (const { group } of this.spinners)
-      for (const mesh of group.children) {
+      for (const mesh of group.userData.alone ? [] : group.children) {
         if (!mesh.isMesh) continue;
         const key = shape(mesh);
         if (!kinds.has(key)) kinds.set(key, []);
@@ -539,7 +540,10 @@ export class TrunksView {
     const W = o.radius;
     const top = o.beltY;
     const r = line.ballRadius;
-    const m = frameAt(path, line.grindAt);
+    // Agrandie autour du point où la meule touche la bille : elle la calibre toujours.
+    const G = o.grinderScale ?? 1;
+    const contact = top + 2 * r;
+    const m = frameAt(path, line.grindAt).multiply(new THREE.Matrix4().makeTranslation(0, contact, 0).scale(new THREE.Vector3(G, G, G)).multiply(new THREE.Matrix4().makeTranslation(0, -contact, 0)));
     const axis = top + 2 * r + 0.052;
     const plateTop = axis + 0.08;
     const motorY = plateTop + 0.016 + 0.028;
@@ -596,7 +600,9 @@ export class TrunksView {
     const o = this.trunks.options;
     const W = o.radius;
     const top = o.beltY;
-    const m = frameAt(path, line.paintAt);
+    // Cabine agrandie (boothScale) : le tapis la traverse, on la voit du plan d'ensemble.
+    const B = o.boothScale ?? 1;
+    const m = frameAt(path, line.paintAt).multiply(new THREE.Matrix4().makeScale(B, B, B));
     const L = o.paintLength;
     const H = 0.24;
     const side0 = W + 0.012;
@@ -797,58 +803,101 @@ export class TrunksView {
     const zz = (k) => z + dir * k; // le long du cylindre
     const shaftR = 0.018;
     const omega = 2 * Math.PI * o.shaftSpin;
-    // Arbre : de l'autre bout jusqu'au plateau de manivelle (ou au moteur).
-    const xEnd = steam ? u(0.33) : e.xb + 0.04;
+    // Machine agrandie (voir engineScale, trunks.js) : elle est construite à sa taille d'origine
+    // dans le repère `eg`, agrandi de S autour de son pied (`anchor`), en avant de l'arbre des
+    // tapis. L'arbre des tapis, ses poulies, ses courroies et ses chevalets restent à l'échelle
+    // du réseau ; une grande courroie descend du volant à la poulie motrice, au bout de l'arbre.
+    const S = steam ? e.scale ?? 1 : 1;
+    const big = S !== 1;
+    const eg = new THREE.Group();
+    const [ax, az] = e.anchor ?? [e.xe, z];
+    eg.position.set(ax - S * e.xe, 0, az - S * z);
+    eg.scale.setScalar(S);
+    g.add(eg);
+    const ek = big ? new Kit() : kit;
+    const own = (grp) => {
+      grp.userData.alone = true; // tourne dans le repère agrandi : pas d'instanciation avec les autres poulies
+      eg.add(grp);
+      return grp;
+    };
+    // Arbre : de l'autre bout jusqu'au plateau de manivelle (ou au moteur), ou jusqu'à la poulie motrice.
+    const xEnd = big ? e.drive + side * 0.1 : steam ? u(0.33) : e.xb + 0.04;
     const xStart = side > 0 ? e.xa - 0.04 : e.xb + 0.04;
     const [x0, x1] = [Math.min(xStart, xEnd), Math.max(xStart, xEnd)];
+    // Têtes des tapis de ce banc (l'autre banc peut être sur la même rangée, plus loin en x).
+    const mine = (h) => Math.abs(h[2] - e.z0) < 0.05 && h[0] > e.xa - 0.1 && h[0] < e.xb + 0.1;
+    // Pièces tournantes de la machine à vapeur (sur son arbre) : volant, plateau de manivelle, poulie du compresseur.
+    const steamRotor = (k) => {
+      // Volant : jante, six bras ovales, moyeu claveté.
+      const R = 0.31;
+      k.add(M.paint, toX(turn([[R - 0.04, -0.03], [R - 0.004, -0.03], [R, -0.026], [R, 0.026], [R - 0.004, 0.03], [R - 0.04, 0.03], [R - 0.046, 0.024], [R - 0.046, -0.024], [R - 0.04, -0.03]], { segments: 64 })).translate(u(0.16), 0, 0));
+      for (let n = 0; n < 6; n++) {
+        const spoke = new THREE.CylinderGeometry(0.011, 0.018, R - 0.1, 12).toNonIndexed();
+        spoke.scale(1, 1, 0.6).translate(0, 0.055 + (R - 0.1) / 2, 0).rotateX((n / 6) * Math.PI * 2);
+        spoke.computeVertexNormals();
+        k.add(M.paint, spoke.translate(u(0.16), 0, 0));
+      }
+      k.add(M.iron, toX(cylinder(0.06, 0.09, 0.008)).translate(u(0.16), 0, 0));
+      k.add(M.steel, rbox(0.1, 0.008, 0.012, 0.002).translate(u(0.16), shaftR + 0.003, 0));
+      // Plateau de manivelle avec contrepoids, maneton et son écrou.
+      k.add(M.iron, toX(cylinder(0.13, 0.03, 0.005, 48)).translate(u(0.33), 0, 0));
+      k.add(M.iron, rbox(0.03, 0.06, 0.16, 0.01).translate(u(0.33), -0.08, 0));
+      k.add(M.steel, toX(cylinder(0.016, 0.06, 0.003)).translate(u(0.375), 0.1, 0));
+      k.add(M.steel, nut(0.012).rotateZ((-side * Math.PI) / 2).translate(u(0.405), 0.1, 0));
+      // Poulie du compresseur.
+      const cp = spokedPulley(0.06, 0.02, { spokes: 4, hubR: 0.024 });
+      k.add(M.paint, cp.rim.translate(u(0.045), 0, 0));
+      k.add(M.iron, cp.hub.translate(u(0.045), 0, 0));
+    };
+
     const rotor = this.spinner(new THREE.Matrix4().makeTranslation(0, y, z), omega, (k) => {
       k.add(M.steel, toX(cylinder(shaftR, x1 - x0, 0.004, 20)).translate((x0 + x1) / 2, 0, 0));
       // Poulies (une par tapis), colliers de part et d'autre.
       for (const { line, path } of this.lines) {
         const hub = line.kind === 'feed' ? path.pointAt(0) : path.pointAt(path.length);
-        if (Math.abs(hub[2] - e.z0) > 0.05) continue;
+        if (!mine(hub)) continue;
         const x = hub[0] + o.radius + 0.025;
         const p = spokedPulley(0.09, 0.03, { spokes: 4, hubR: 0.03 });
         k.add(M.paint, p.rim.translate(x, 0, 0));
         k.add(M.iron, p.hub.translate(x, 0, 0));
         for (const s of [-1, 1]) k.add(M.steel, toX(ring(0.026, shaftR, 0.008, 0.002)).translate(x + s * 0.024, 0, 0));
       }
-      if (steam) {
-        // Volant : jante, six bras ovales, moyeu claveté.
-        const R = 0.31;
-        k.add(M.paint, toX(turn([[R - 0.04, -0.03], [R - 0.004, -0.03], [R, -0.026], [R, 0.026], [R - 0.004, 0.03], [R - 0.04, 0.03], [R - 0.046, 0.024], [R - 0.046, -0.024], [R - 0.04, -0.03]], { segments: 64 })).translate(u(0.16), 0, 0));
-        for (let n = 0; n < 6; n++) {
-          const spoke = new THREE.CylinderGeometry(0.011, 0.018, R - 0.1, 12).toNonIndexed();
-          spoke.scale(1, 1, 0.6).translate(0, 0.055 + (R - 0.1) / 2, 0).rotateX((n / 6) * Math.PI * 2);
-          spoke.computeVertexNormals();
-          k.add(M.paint, spoke.translate(u(0.16), 0, 0));
-        }
-        k.add(M.iron, toX(cylinder(0.06, 0.09, 0.008)).translate(u(0.16), 0, 0));
-        k.add(M.steel, rbox(0.1, 0.008, 0.012, 0.002).translate(u(0.16), shaftR + 0.003, 0));
-        // Plateau de manivelle avec contrepoids, maneton et son écrou.
-        k.add(M.iron, toX(cylinder(0.13, 0.03, 0.005, 48)).translate(u(0.33), 0, 0));
-        k.add(M.iron, rbox(0.03, 0.06, 0.16, 0.01).translate(u(0.33), -0.08, 0));
-        k.add(M.steel, toX(cylinder(0.016, 0.06, 0.003)).translate(u(0.375), 0.1, 0));
-        k.add(M.steel, nut(0.012).rotateZ((-side * Math.PI) / 2).translate(u(0.405), 0.1, 0));
-        // Poulie du compresseur.
-        const cp = spokedPulley(0.06, 0.02, { spokes: 4, hubR: 0.024 });
-        k.add(M.paint, cp.rim.translate(u(0.045), 0, 0));
-        k.add(M.iron, cp.hub.translate(u(0.045), 0, 0));
-      } else {
+      if (steam && !big) steamRotor(k);
+      else if (big) {
+        // Poulie motrice, au droit du volant de la machine.
+        const p = spokedPulley(0.13, 0.12, { spokes: 6, hubR: 0.04 });
+        k.add(M.paint, p.rim.translate(e.drive, 0, 0));
+        k.add(M.iron, p.hub.translate(e.drive, 0, 0));
+      }
+      if (!steam) {
         const p = spokedPulley(0.08, 0.026, { spokes: 4, hubR: 0.028 });
         k.add(M.paint, p.rim.translate(e.motor[0] + 0.12, 0, 0));
         k.add(M.iron, p.hub.translate(e.motor[0] + 0.12, 0, 0));
       }
       // Accouplement à plateaux au milieu de l'arbre.
-      const hubs = this.lines.map(({ line: l, path: p }) => (l.kind === 'feed' ? p.pointAt(0) : p.pointAt(p.length))).filter((h) => Math.abs(h[2] - e.z0) < 0.05).map((h) => h[0]).sort((a, b) => a - b);
-      const xm = (hubs[Math.floor(hubs.length / 2) - 1] ?? hubs[0] ?? 0) + 0.243; // entre deux poulies
+      const hubs = this.lines.map(({ line: l, path: p }) => (l.kind === 'feed' ? p.pointAt(0) : p.pointAt(p.length))).filter(mine).map((h) => h[0]).sort((a, b) => a - b);
+      const xm = (hubs[Math.floor(hubs.length / 2) - 1] ?? hubs[0] ?? 0) + o.radius + 0.025 + (o.pitch * o.cell) / 2; // entre deux poulies
       for (const s of [-1, 1]) k.add(M.iron, toX(cylinder(0.04, 0.016, 0.003)).translate(xm + s * 0.009, 0, 0));
       k.add(M.steel, toX(boltCircle(6, 0.03, 0, 0.004)).translate(xm + 0.017, 0, 0));
     }, 'arbre');
+    if (big) {
+      // Arbre de la machine (dans son repère agrandi) : volant, manivelle, poulie du compresseur.
+      own(this.spinner(new THREE.Matrix4().makeTranslation(0, y, z), omega, (k) => {
+        k.add(M.steel, toX(cylinder(shaftR * 1.2, 0.4, 0.004, 20)).translate(u(0.13), 0, 0));
+        steamRotor(k);
+      }, 'volant'));
+      // Palier extérieur de l'arbre de la machine, sur son socle.
+      const ob = pillowBlock(0.022, y - 0.02);
+      ek.add(M.paint, rbox(0.08, y - 0.06, 0.16, 0.01).translate(u(-0.012), (y - 0.06) / 2, z));
+      ek.add(M.iron, ob.iron.translate(u(-0.012), y, z));
+      ek.add(M.steel, ob.steel.translate(u(-0.012), y, z));
+      // Grande courroie de cuir : du volant (en haut, en avant) à la poulie motrice de l'arbre des tapis.
+      kit.add(M.leather, beltLoop(e.drive, [y, z], 0.134, [y * S, az], 0.31 * S + 0.004, 0.05));
+    }
 
     // Chevalets : deux jambes, entretoise, platine, palier ; semelles boulonnées au sol.
     const pb = pillowBlock(shaftR, 0.05);
-    for (const x of e.supports) {
+    for (const x of big ? [...e.supports, e.drive - side * 0.16] : e.supports) {
       for (const s of [-1, 1]) {
         kit.add(M.paint, between(rbox(0.026, Math.hypot(y - 0.077, 0.15), 0.026, 0.005), [x, 0.012, z + s * 0.17], [x, y - 0.065, z + s * 0.02]));
         kit.add(M.iron, rbox(0.06, 0.012, 0.06, 0.004).translate(x, 0.006, z + s * 0.17));
@@ -864,7 +913,7 @@ export class TrunksView {
     // Courroies de cuir et poulies de tête des tapis (elles tournent avec les rouleaux).
     for (const { line, path } of this.lines) {
       const hub = line.kind === 'feed' ? path.pointAt(0) : path.pointAt(path.length);
-      if (Math.abs(hub[2] - e.z0) > 0.05) continue;
+      if (!mine(hub)) continue;
       const x = hub[0] + o.radius + 0.025;
       kit.add(M.leather, beltLoop(x, [y, z], 0.0925, [top - 0.022, hub[2]], 0.0325, 0.009));
       this.spinner(new THREE.Matrix4().makeTranslation(x, top - 0.022, hub[2]), omega * 3, (k) => {
@@ -894,7 +943,7 @@ export class TrunksView {
         k.add(M.iron, p.rim);
         k.add(M.steel, p.hub);
       }, 'poulie du moteur');
-      this.engine = { e, rotor };
+      this.engines.push({ e, rotor });
       return;
     }
 
@@ -904,47 +953,47 @@ export class TrunksView {
     const bedY = 0.2;
     const bz0 = zz(-0.16);
     const bz1 = zz(1.1);
-    kit.add(M.paint, rbox(0.23, bedY, Math.abs(bz1 - bz0), 0.02).translate(u(0.375), bedY / 2, (bz0 + bz1) / 2));
-    kit.add(M.iron, rbox(0.26, 0.02, Math.abs(bz1 - bz0) + 0.03, 0.006).translate(u(0.375), 0.01, (bz0 + bz1) / 2));
-    for (const k of [-0.1, 0.25, 0.6, 1.0]) for (const s of [-1, 1]) kit.add(M.steel, nut(0.008).translate(u(0.375) + s * 0.1, bedY, zz(k)));
-    kit.add(M.paint, rbox(0.2, 0.09, 0.32, 0.012).translate(xc, bedY + 0.045, zz(0.84)));
-    kit.add(M.paint, rbox(0.13, 0.1, 0.42, 0.012).translate(xc, bedY + 0.05, zz(0.45)));
+    ek.add(M.paint, rbox(0.23, bedY, Math.abs(bz1 - bz0), 0.02).translate(u(0.375), bedY / 2, (bz0 + bz1) / 2));
+    ek.add(M.iron, rbox(0.26, 0.02, Math.abs(bz1 - bz0) + 0.03, 0.006).translate(u(0.375), 0.01, (bz0 + bz1) / 2));
+    for (const k of [-0.1, 0.25, 0.6, 1.0]) for (const s of [-1, 1]) ek.add(M.steel, nut(0.008).translate(u(0.375) + s * 0.1, bedY, zz(k)));
+    ek.add(M.paint, rbox(0.2, 0.09, 0.32, 0.012).translate(xc, bedY + 0.045, zz(0.84)));
+    ek.add(M.paint, rbox(0.13, 0.1, 0.42, 0.012).translate(xc, bedY + 0.05, zz(0.45)));
     // Palier principal sur le bâti.
     const main = pillowBlock(0.022, y - bedY);
-    kit.add(M.iron, main.iron.translate(u(0.28), y, z));
-    kit.add(M.steel, main.steel.translate(u(0.28), y, z));
+    ek.add(M.iron, main.iron.translate(u(0.28), y, z));
+    ek.add(M.steel, main.steel.translate(u(0.28), y, z));
     // Glissières : deux flasques, deux règles d'acier, entretoises.
     for (const s of [-1, 1]) {
-      kit.add(M.paint, rbox(0.01, 0.2, 0.4, 0.004).translate(xc + s * 0.045, y, zz(0.45)));
-      for (const k of [0.27, 0.63]) kit.add(M.steel, nut(0.005).rotateZ((-s * Math.PI) / 2).translate(xc + s * 0.05, y + 0.08, zz(k)));
+      ek.add(M.paint, rbox(0.01, 0.2, 0.4, 0.004).translate(xc + s * 0.045, y, zz(0.45)));
+      for (const k of [0.27, 0.63]) ek.add(M.steel, nut(0.005).rotateZ((-s * Math.PI) / 2).translate(xc + s * 0.05, y + 0.08, zz(k)));
     }
-    for (const s of [-1, 1]) kit.add(M.steel, toZ(cylinder(0.008, 0.31, 0.002)).translate(xc, y + s * 0.05, zz(0.465)));
-    kit.add(M.paint, rbox(0.1, 0.012, 0.03, 0.004).translate(xc, y + 0.105, zz(0.63)));
+    for (const s of [-1, 1]) ek.add(M.steel, toZ(cylinder(0.008, 0.31, 0.002)).translate(xc, y + s * 0.05, zz(0.465)));
+    ek.add(M.paint, rbox(0.1, 0.012, 0.03, 0.004).translate(xc, y + 0.105, zz(0.63)));
     // Cylindre : couvercles boulonnés, presse-étoupe, douelles de bois cerclées de laiton.
     const cyl = (k) => new THREE.Matrix4().makeRotationX(dir * Math.PI / 2).setPosition(xc, y, zz(k));
-    kit.add(M.iron, cylinder(0.126, 0.024, 0.005, 48), cyl(0.672));
-    kit.add(M.iron, cylinder(0.126, 0.024, 0.005, 48), cyl(1.008));
-    kit.add(M.steel, boltCircle(10, 0.112, 0.012, 0.0065), cyl(1.008));
-    kit.add(M.steel, boltCircle(10, 0.112, 0.012, 0.0065).rotateX(Math.PI), cyl(0.672));
-    kit.add(M.wood, cylinder(0.112, 0.31, 0.003, 22), cyl(0.84));
-    for (const k of [0.71, 0.84, 0.97]) kit.add(M.brass, ring(0.116, 0.111, 0.014, 0.003, 48), cyl(k));
-    kit.add(M.brass, turn([[0.013, -0.04], [0.03, -0.04], [0.032, -0.036], [0.032, -0.02], [0.022, -0.016], [0.022, 0], [0.013, 0]], { segments: 24 }), cyl(0.66));
-    for (const s of [-1, 1]) kit.add(M.brass, rod([xc + s * 0.05, y - 0.1, zz(0.8)], [xc + s * 0.05, y - 0.125, zz(0.8)], 0.006, 8)); // purgeurs
+    ek.add(M.iron, cylinder(0.126, 0.024, 0.005, 48), cyl(0.672));
+    ek.add(M.iron, cylinder(0.126, 0.024, 0.005, 48), cyl(1.008));
+    ek.add(M.steel, boltCircle(10, 0.112, 0.012, 0.0065), cyl(1.008));
+    ek.add(M.steel, boltCircle(10, 0.112, 0.012, 0.0065).rotateX(Math.PI), cyl(0.672));
+    ek.add(M.wood, cylinder(0.112, 0.31, 0.003, 22), cyl(0.84));
+    for (const k of [0.71, 0.84, 0.97]) ek.add(M.brass, ring(0.116, 0.111, 0.014, 0.003, 48), cyl(k));
+    ek.add(M.brass, turn([[0.013, -0.04], [0.03, -0.04], [0.032, -0.036], [0.032, -0.02], [0.022, -0.016], [0.022, 0], [0.013, 0]], { segments: 24 }), cyl(0.66));
+    for (const s of [-1, 1]) ek.add(M.brass, rod([xc + s * 0.05, y - 0.1, zz(0.8)], [xc + s * 0.05, y - 0.125, zz(0.8)], 0.006, 8)); // purgeurs
     // Boîte à vapeur et son couvercle, tige de tiroir, arrivée de vapeur.
     const chestY = y + 0.112 + 0.035;
-    kit.add(M.paint, rbox(0.085, 0.07, 0.3, 0.008).translate(xc, chestY, zz(0.84)));
-    kit.add(M.iron, rbox(0.095, 0.012, 0.31, 0.004).translate(xc, chestY + 0.041, zz(0.84)));
-    for (let n = 0; n < 5; n++) for (const s of [-1, 1]) kit.add(M.steel, nut(0.0045).translate(xc + s * 0.038, chestY + 0.047, zz(0.72 + n * 0.06)));
-    kit.add(M.brass, toZ(cylinder(0.014, 0.03, 0.003)).translate(xc, chestY, zz(0.675)));
-    kit.add(M.steel, toZ(cylinder(0.005, 0.16)).translate(xc, chestY, zz(0.6)));
+    ek.add(M.paint, rbox(0.085, 0.07, 0.3, 0.008).translate(xc, chestY, zz(0.84)));
+    ek.add(M.iron, rbox(0.095, 0.012, 0.31, 0.004).translate(xc, chestY + 0.041, zz(0.84)));
+    for (let n = 0; n < 5; n++) for (const s of [-1, 1]) ek.add(M.steel, nut(0.0045).translate(xc + s * 0.038, chestY + 0.047, zz(0.72 + n * 0.06)));
+    ek.add(M.brass, toZ(cylinder(0.014, 0.03, 0.003)).translate(xc, chestY, zz(0.675)));
+    ek.add(M.steel, toZ(cylinder(0.005, 0.16)).translate(xc, chestY, zz(0.6)));
     const steamPipe = [[xc, chestY + 0.047, zz(0.92)], [xc, chestY + 0.14, zz(0.92)], [u(0.52), chestY + 0.14, zz(0.92)], [u(0.52), 0, zz(0.92)]];
     const bent = [steamPipe[0], ...fillet3(steamPipe.slice(0, 3), 0.05).slice(1, -1), ...fillet3(steamPipe.slice(1), 0.05).slice(1)];
-    kit.add(M.iron, sweepGeometry(bent, 0.016, 14));
-    kit.add(M.iron, ring(0.03, 0.016, 0.012).translate(xc, chestY + 0.053, zz(0.92)));
-    kit.add(M.iron, ring(0.035, 0.016, 0.012).translate(u(0.52), 0.006, zz(0.92)));
-    kit.add(M.brass, toX(cylinder(0.024, 0.04, 0.004)).translate((xc + u(0.52)) / 2, chestY + 0.14, zz(0.92))); // vanne d'arrêt
-    kit.add(M.brass, cylinder(0.004, 0.04).translate((xc + u(0.52)) / 2, chestY + 0.17, zz(0.92)));
-    kit.add(M.brass, toZ(ring(0.03, 0.025, 0.004)).translate((xc + u(0.52)) / 2, chestY + 0.19, zz(0.92)));
+    ek.add(M.iron, sweepGeometry(bent, 0.016, 14));
+    ek.add(M.iron, ring(0.03, 0.016, 0.012).translate(xc, chestY + 0.053, zz(0.92)));
+    ek.add(M.iron, ring(0.035, 0.016, 0.012).translate(u(0.52), 0.006, zz(0.92)));
+    ek.add(M.brass, toX(cylinder(0.024, 0.04, 0.004)).translate((xc + u(0.52)) / 2, chestY + 0.14, zz(0.92))); // vanne d'arrêt
+    ek.add(M.brass, cylinder(0.004, 0.04).translate((xc + u(0.52)) / 2, chestY + 0.17, zz(0.92)));
+    ek.add(M.brass, toZ(ring(0.03, 0.025, 0.004)).translate((xc + u(0.52)) / 2, chestY + 0.19, zz(0.92)));
 
     // Bielle : tête (coussinet et chapeau boulonné), corps fuselé, pied ; posée à chaque image.
     const L = 0.42;
@@ -967,15 +1016,15 @@ export class TrunksView {
       k.add(M.steel, toZ(cylinder(0.011, 0.42, 0.002)).translate(0, 0, dir * 0.21));
       k.build(slider, 'crosse');
     }
-    g.add(rodGroup, slider);
+    eg.add(rodGroup, slider);
 
     // Régulateur : renvoi d'angle sur le palier principal, colonne, bras pesants, manchon.
     const gx = u(0.28);
     const govBase = y + 0.08;
     const govTop = y + 0.55;
-    kit.add(M.paint, rbox(0.055, 0.04, 0.06, 0.008).translate(gx, govBase, z));
-    kit.add(M.brass, cylinder(0.014, 0.03, 0.003).translate(gx, govBase + 0.035, z));
-    kit.add(M.steel, rod([gx, govBase + 0.05, z], [gx, govTop, z], 0.0065, 12));
+    ek.add(M.paint, rbox(0.055, 0.04, 0.06, 0.008).translate(gx, govBase, z));
+    ek.add(M.brass, cylinder(0.014, 0.03, 0.003).translate(gx, govBase + 0.035, z));
+    ek.add(M.steel, rod([gx, govBase + 0.05, z], [gx, govTop, z], 0.0065, 12));
     const spinner = new THREE.Group();
     spinner.position.set(gx, govTop, z);
     const La = 0.16;
@@ -1002,7 +1051,7 @@ export class TrunksView {
     });
     const sleeve = new THREE.Mesh(ring(0.016, 0.006, 0.02, 0.003), M.brass);
     spinner.add(sleeve);
-    g.add(spinner);
+    eg.add(spinner);
 
     // --- Réservoir d'air et compresseur ----------------------------------------------
     const tx = u(0.15);
@@ -1012,59 +1061,60 @@ export class TrunksView {
     for (let n = 0; n <= 8; n++) prof.push([tr * Math.sin((n / 8) * (Math.PI / 2)), 0.09 + 0.035 * (1 - Math.cos((n / 8) * (Math.PI / 2)))]);
     prof.push([tr, 0.125], [tr, 0.47]);
     for (let n = 0; n <= 8; n++) prof.push([tr * Math.cos((n / 8) * (Math.PI / 2)), 0.47 + 0.04 * Math.sin((n / 8) * (Math.PI / 2))]);
-    kit.add(M.paint, turn(prof, { segments: 40, smooth: 35 }).translate(tx, 0, tz));
-    for (const yy of [0.15, 0.44]) kit.add(M.iron, ring(tr + 0.004, tr - 0.001, 0.01, 0.002, 40).translate(tx, yy, tz));
+    ek.add(M.paint, turn(prof, { segments: 40, smooth: 35 }).translate(tx, 0, tz));
+    for (const yy of [0.15, 0.44]) ek.add(M.iron, ring(tr + 0.004, tr - 0.001, 0.01, 0.002, 40).translate(tx, yy, tz));
     for (let n = 0; n < 3; n++) {
       const a = (n / 3) * Math.PI * 2 + 0.3;
-      kit.add(M.iron, between(rbox(0.016, 0.13, 0.016, 0.004), [tx + Math.cos(a) * 0.1, 0.006, tz + Math.sin(a) * 0.1], [tx + Math.cos(a) * 0.06, 0.12, tz + Math.sin(a) * 0.06]));
-      kit.add(M.iron, cylinder(0.016, 0.008).translate(tx + Math.cos(a) * 0.104, 0.004, tz + Math.sin(a) * 0.104));
+      ek.add(M.iron, between(rbox(0.016, 0.13, 0.016, 0.004), [tx + Math.cos(a) * 0.1, 0.006, tz + Math.sin(a) * 0.1], [tx + Math.cos(a) * 0.06, 0.12, tz + Math.sin(a) * 0.06]));
+      ek.add(M.iron, cylinder(0.016, 0.008).translate(tx + Math.cos(a) * 0.104, 0.004, tz + Math.sin(a) * 0.104));
     }
     // Soupape de sûreté, purge, sortie vers la tourelle (sous le sol).
-    kit.add(M.brass, turn([[0, 0.5], [0.012, 0.5], [0.012, 0.53], [0.008, 0.535], [0.008, 0.56], [0.014, 0.565], [0.014, 0.575], [0, 0.58]], { segments: 16 }).translate(tx, 0.005, tz - dir * 0.04));
-    kit.add(M.brass, cylinder(0.008, 0.02).translate(tx, 0.08, tz));
+    ek.add(M.brass, turn([[0, 0.5], [0.012, 0.5], [0.012, 0.53], [0.008, 0.535], [0.008, 0.56], [0.014, 0.565], [0.014, 0.575], [0, 0.58]], { segments: 16 }).translate(tx, 0.005, tz - dir * 0.04));
+    ek.add(M.brass, cylinder(0.008, 0.02).translate(tx, 0.08, tz));
     // Sortie vers la tourelle : elle part du côté de l'arbre et plonge dans le sol.
-    kit.add(M.iron, sweepGeometry(fillet3([[u(0.08), 0.2, tz], [u(0.03), 0.2, tz], [u(0.03), 0, tz]], 0.03), 0.012, 12));
-    kit.add(M.iron, ring(0.022, 0.012, 0.01).translate(u(0.03), 0.005, tz));
+    ek.add(M.iron, sweepGeometry(fillet3([[u(0.08), 0.2, tz], [u(0.03), 0.2, tz], [u(0.03), 0, tz]], 0.03), 0.012, 12));
+    ek.add(M.iron, ring(0.022, 0.012, 0.01).translate(u(0.03), 0.005, tz));
     // Compresseur sur le dôme : carter, cylindre à ailettes, culasse, tuyau vers le réservoir.
     const cy0 = 0.53;
-    kit.add(M.paint, rbox(0.075, 0.06, 0.08, 0.01).translate(tx, cy0 + 0.03, tz));
-    for (let n = 0; n < 7; n++) kit.add(M.iron, ring(0.032, 0.02, 0.004, 0.001).translate(tx, cy0 + 0.07 + n * 0.012, tz));
-    kit.add(M.iron, cylinder(0.022, 0.09).translate(tx, cy0 + 0.105, tz));
-    kit.add(M.paint, rbox(0.06, 0.02, 0.06, 0.006).translate(tx, cy0 + 0.16, tz));
-    kit.add(M.steel, boltCircle(4, 0.03, cy0 + 0.17, 0.0035, Math.PI / 4).translate(tx, 0, tz));
-    kit.add(M.steel, sweepGeometry(fillet3([[tx + 0.03, cy0 + 0.16, tz], [tx + 0.06, cy0 + 0.16, tz], [tx + 0.06, 0.48, tz]], 0.03), 0.006, 10));
+    ek.add(M.paint, rbox(0.075, 0.06, 0.08, 0.01).translate(tx, cy0 + 0.03, tz));
+    for (let n = 0; n < 7; n++) ek.add(M.iron, ring(0.032, 0.02, 0.004, 0.001).translate(tx, cy0 + 0.07 + n * 0.012, tz));
+    ek.add(M.iron, cylinder(0.022, 0.09).translate(tx, cy0 + 0.105, tz));
+    ek.add(M.paint, rbox(0.06, 0.02, 0.06, 0.006).translate(tx, cy0 + 0.16, tz));
+    ek.add(M.steel, boltCircle(4, 0.03, cy0 + 0.17, 0.0035, Math.PI / 4).translate(tx, 0, tz));
+    ek.add(M.steel, sweepGeometry(fillet3([[tx + 0.03, cy0 + 0.16, tz], [tx + 0.06, cy0 + 0.16, tz], [tx + 0.06, 0.48, tz]], 0.03), 0.006, 10));
     // Manomètre sur sa colonnette, tourné vers le public.
-    kit.add(M.steel, rod([tx, 0.42, tz + tr], [tx, 0.42, tz + tr + 0.035], 0.004, 8));
+    ek.add(M.steel, rod([tx, 0.42, tz + tr], [tx, 0.42, tz + tr + 0.035], 0.004, 8));
     const gz = tz + tr + 0.04;
-    kit.add(M.brass, toZ(turn([[0, -0.012], [0.046, -0.012], [0.05, -0.008], [0.05, 0.006], [0.046, 0.01], [0.042, 0.01], [0.042, 0.004], [0, 0.004]], { segments: 36 })).translate(tx, 0.42, gz));
+    ek.add(M.brass, toZ(turn([[0, -0.012], [0.046, -0.012], [0.05, -0.008], [0.05, 0.006], [0.046, 0.01], [0.042, 0.01], [0.042, 0.004], [0, 0.004]], { segments: 36 })).translate(tx, 0.42, gz));
     const face = new THREE.Mesh(new THREE.CircleGeometry(0.042, 32), new THREE.MeshStandardMaterial({ color: 0xf1ead8, roughness: 0.5, emissive: 0x2a2620 }));
     face.position.set(tx, 0.42, gz + 0.0045);
-    g.add(face);
+    eg.add(face);
     for (let n = 0; n <= 16; n++) {
       const a = -2.2 + (4.4 * n) / 16;
       const big = n % 2 === 0;
       const tick = new THREE.Mesh(new THREE.BoxGeometry(0.0018, big ? 0.008 : 0.004, 0.001), n < 3 ? new THREE.MeshBasicMaterial({ color: 0xc0201a }) : new THREE.MeshBasicMaterial({ color: 0x222222 }));
       tick.position.set(tx + Math.sin(a) * 0.034, 0.42 + Math.cos(a) * 0.034, gz + 0.005);
       tick.rotation.z = -a;
-      g.add(tick);
+      eg.add(tick);
     }
     const needle = new THREE.Group();
     needle.position.set(tx, 0.42, gz + 0.006);
     needle.add(new THREE.Mesh(new THREE.BoxGeometry(0.0025, 0.036, 0.0012).translate(0, 0.014, 0), new THREE.MeshBasicMaterial({ color: 0xc0201a })));
     needle.add(new THREE.Mesh(cylinder(0.004, 0.003), M.brass).rotateX(Math.PI / 2));
-    g.add(needle);
+    eg.add(needle);
     // Poulie du compresseur et sa courroie (depuis l'arbre).
     const cpx = u(0.045);
     const cpy = cy0 + 0.03;
-    kit.add(M.steel, toX(cylinder(0.006, Math.abs(tx - cpx))).translate((tx + cpx) / 2, cpy, tz));
-    kit.add(M.leather, beltLoop(cpx, [y, z], 0.0625, [cpy, tz], 0.0365, 0.008));
-    this.spinner(new THREE.Matrix4().makeTranslation(cpx, cpy, tz), omega * (0.06 / 0.035), (k) => {
+    ek.add(M.steel, toX(cylinder(0.006, Math.abs(tx - cpx))).translate((tx + cpx) / 2, cpy, tz));
+    ek.add(M.leather, beltLoop(cpx, [y, z], 0.0625, [cpy, tz], 0.0365, 0.008));
+    own(this.spinner(new THREE.Matrix4().makeTranslation(cpx, cpy, tz), omega * (0.06 / 0.035), (k) => {
       const p = spokedPulley(0.035, 0.018, { spokes: 3, hubR: 0.012 });
       k.add(M.paint, p.rim);
       k.add(M.iron, p.hub);
-    }, 'poulie du compresseur');
+    }, 'poulie du compresseur'));
 
-    this.engine = { e, rotor, rodGroup, slider, spinner, arms, links, sleeve, rc: 0.1, L, x: xc, gx, govTop, La, Ll, needle };
+    if (big) ek.build(eg, 'machine à vapeur');
+    this.engines.push({ e, rotor, rodGroup, slider, spinner, arms, links, sleeve, rc: 0.1, L, x: xc, gx, govTop, La, Ll, needle });
   }
 
   /** Meules qui tournent, étincelles quand une bille passe dessous. */
@@ -1106,8 +1156,7 @@ export class TrunksView {
     if (sparks.instanceColor) sparks.instanceColor.needsUpdate = true;
   }
 
-  updateEngine(t) {
-    const en = this.engine;
+  updateEngine(en, t) {
     if (!en.rodGroup) return;
     const { e } = en;
     const o = this.trunks.options;
@@ -1144,7 +1193,7 @@ export class TrunksView {
       });
       batch.instanceMatrix.needsUpdate = true;
     }
-    if (this.engine) this.updateEngine(t);
+    for (const en of this.engines) this.updateEngine(en, t);
     for (const { screw, pitch } of this.screws) screw.rotation.y = ((2 * Math.PI * tr.options.riserSpeed * t) / pitch) % (2 * Math.PI);
     this.updateGrinders(t);
     for (const rc of this.recyclers) {

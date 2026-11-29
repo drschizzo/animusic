@@ -24,9 +24,11 @@ export const TRUNK_DEFAULTS = {
   slack: 0.6, // avance (s) d'une bille sur sa porte : elle attend dans la file au bout du tapis
   gateSetback: 0.16, // la porte d'échappement est à cette distance du bout du tapis
   spacing: 2.2, // écart d'axe en axe de deux billes dans la file, en rayons
-  paintAt: 0.36, // abscisse de la cabine de peinture le long d'un tapis d'alimentation
-  paintLength: 0.26,
-  grindAt: 0.17, // abscisse de la calibreuse (avant la peinture)
+  paintAt: 0.9, // abscisse de la cabine de peinture le long d'un tapis d'alimentation
+  paintLength: 0.26, // longueur de la cabine, avant agrandissement (voir boothScale)
+  boothScale: 2.2, // cabines de peinture agrandies : elles se voient du plan d'ensemble
+  grindAt: 0.32, // abscisse de la calibreuse (avant la peinture)
+  grinderScale: 1.5, // calibreuses agrandies autour du point où la meule touche la bille
   rawScale: 1.15, // une bille brute est un peu trop grosse : la calibreuse la ramène à la bonne taille
   tankAhead: 0.07, // le bac de décapage est devant le bout du tapis de retour, sous l'arbre
   liftZ: 0.12, // colonne de la vis qui sort les billes du bac (en avant du bout du tapis)
@@ -35,12 +37,18 @@ export const TRUNK_DEFAULTS = {
   stackTop: 0.66,
   cell: 0.16, // pas de la grille au sol : deux tapis voisins sont à 16 cm d'axe en axe
   margin: 0.11, // distance minimale de l'axe d'un tuyau à un obstacle
-  manifold: 2.6, // les lignes partent alignées à cette distance derrière l'axe de la tourelle
-  pitch: 2, // écart entre deux départs, en cases
+  // Salles des machines : deux bancs de départs, de part et d'autre du marimba (les lignes
+  // de la moitié gauche de la scène partent du banc de gauche, et inversement), chacun avec
+  // son arbre de transmission et sa machine à vapeur, bien en vue au lieu d'être cachés
+  // derrière la tourelle.
+  bankGap: 2.2, // (m) écart minimal entre le bout de l'arc de lames et le banc
+  pitch: 3, // écart entre deux départs, en cases
   shaftAhead: 0.2, // l'arbre de transmission court à cette distance devant la rangée des départs
   shaftY: 0.4, // hauteur de l'arbre
+  engineScale: 2.5, // machine à vapeur agrandie (volant de 1,5 m) : la pièce maîtresse de chaque salle
+  engineAhead: 1.3, // (m) l'arbre de la machine est en avant de l'arbre des tapis, une courroie les relie
   shaftSpin: 2, // tours par seconde de l'arbre et du volant
-  lead: 4, // longueur (en cases) du tronçon droit de départ (distributeur, cabine de peinture)
+  lead: 9, // longueur (en cases) du tronçon droit de départ (distributeur, calibreuse, cabine de peinture)
   turnCost: 14, // coût d'un coude, en cases : de longs tronçons droits, peu de coudes
   bundle: 0.3, // rabais d'une case le long d'un tuyau déjà posé : les lignes se rangent en faisceaux
   rounds: 1, // essais de tracé par ordre de départ (la négociation rend l'ordre de tracé presque indifférent)
@@ -379,23 +387,27 @@ function smoothJoints(points, radius) {
  * @returns les lignes tracées (avec leurs cases), et une note : le nombre de lignes
  *   arrivées au pied de leur estrade, puis la brièveté de l'ensemble
  */
-function* layoutSteps(ensemble, order, sequence, o) {
+function* layoutSteps(ensemble, banks, sequence, o) {
   const grid = floorGrid(ensemble, o);
   const pipes = new Uint8Array(grid.blocked.length); // cases occupées par un tuyau
   const mark = (cells) => {
     for (const [i, j] of cells) grid.blocked[grid.index(i, j)] = pipes[grid.index(i, j)] = 1;
   };
-  // Départs : alignés derrière la tourelle, dans l'ordre des arrivées (de gauche à droite).
-  const j0 = -Math.round(o.manifold / o.cell);
-  const hubs = order.map((_, k) => Math.round((k - (order.length - 1) / 2) * o.pitch));
-  const engine = hubs.length ? placeEngine(grid, Math.min(...hubs), Math.max(...hubs), j0, o) : null;
+  // Départs : alignés sur la rangée de chaque banc, dans l'ordre des arrivées (de gauche à droite).
+  // La machine du banc est au bout extérieur de sa rangée (côté coulisse), si la place le permet.
   const stubs = new Map();
-  order.forEach((l, k) => {
-    const i = Math.round((k - (order.length - 1) / 2) * o.pitch);
-    const stub = Array.from({ length: o.lead + 1 }, (_, q) => [i, j0 - q]);
-    if (stub.every(([a, b]) => grid.inside(a, b) && !grid.blocked[grid.index(a, b)])) stubs.set(l, stub);
-    else o.debug?.(`départ bouché : ${ensemble.instruments[l.instrument].kind} ${l.kind}`);
-  });
+  const engines = [];
+  for (const { order, i0, j0, side } of banks) {
+    const hubs = order.map((_, k) => i0 + Math.round((k - (order.length - 1) / 2) * o.pitch));
+    const engine = hubs.length ? placeEngine(grid, Math.min(...hubs), Math.max(...hubs), j0, o, side) : null;
+    if (engine) engines.push(engine);
+    order.forEach((l, k) => {
+      const i = hubs[k];
+      const stub = Array.from({ length: o.lead + 1 }, (_, q) => [i, j0 - q]);
+      if (stub.every(([a, b]) => grid.inside(a, b) && !grid.blocked[grid.index(a, b)])) stubs.set(l, stub);
+      else o.debug?.(`départ bouché : ${ensemble.instruments[l.instrument].kind} ${l.kind}`);
+    });
+  }
   for (const stub of stubs.values()) mark(stub);
 
   // Négociation (comme pour les pistes d'un circuit imprimé) : toutes les lignes sont d'abord
@@ -472,7 +484,7 @@ function* layoutSteps(ensemble, order, sequence, o) {
     lines.push({ ...l, port: l, cells: [...stub.slice(0, -1), ...rest], arrived: ok });
     yield;
   }
-  return { lines, grid, pipes, engine, score: arrived * 1e6 - length };
+  return { lines, grid, pipes, engines, banks, score: arrived * 1e6 - length };
 }
 
 /**
@@ -482,7 +494,7 @@ function* layoutSteps(ensemble, order, sequence, o) {
  * Les cases occupées sont réservées avant le tracé des lignes.
  * @returns null si la place manque (les tapis tournent alors sans arbre visible)
  */
-function placeEngine(grid, iMin, iMax, j0, o) {
+function placeEngine(grid, iMin, iMax, j0, o, prefer = 1) {
   const cell = o.cell;
   const cells = (x0, x1, z0, z1) => {
     const out = [];
@@ -506,22 +518,43 @@ function placeEngine(grid, iMin, iMax, j0, o) {
     o.debug?.('arbre de transmission : pas de place');
     return null;
   }
-  // Machine à vapeur complète si la place le permet.
-  const options = [
-    ...[1, -1].flatMap((side) => [1, -1].map((dir) => ({ kind: 'steam', side, dir, u: [0.05, 0.55], z: [-0.4, 1.1] }))),
-  ];
-  for (const { kind, side, dir, u, z: zr } of options) {
-    const xe = side > 0 ? xb : xa;
-    const us = u.map((k) => xe + side * k);
-    const zs = zr.map((k) => z + dir * k);
-    const room = cells(Math.min(...us), Math.max(...us), Math.min(...zs), Math.max(...zs));
-    if (!free(room)) {
-      o.debug?.(`machine : pas de place (${kind}, côté ${side}, sens ${dir})`);
-      continue;
+  // Machine à vapeur agrandie (`engineScale`), au bout de la rangée, en avant de l'arbre des
+  // tapis (`engineAhead`) : son arbre est à la hauteur où la porte son bâti agrandi, une grande
+  // courroie descend de son volant à une poulie au bout de l'arbre des tapis. Côté préféré d'abord.
+  const S = o.engineScale;
+  for (const side of [prefer, -prefer])
+    for (const dir of [1, -1]) {
+      const xe = side > 0 ? xb : xa;
+      const ax = xe + side * 0.2; // pied de la machine, au bout de l'arbre des tapis
+      const az = z + dir * o.engineAhead;
+      const us = [ax - side * 0.06 * S, ax + side * 0.6 * S];
+      const zs = [z, az + dir * 1.15 * S, az - dir * 0.45 * S];
+      const room = cells(Math.min(...us), Math.max(...us), Math.min(...zs), Math.max(...zs));
+      if (!free(room)) {
+        o.debug?.(`machine : pas de place (côté ${side}, sens ${dir})`);
+        continue;
+      }
+      for (const [i, j] of [...strip, ...room]) grid.blocked[grid.index(i, j)] = 1;
+      const drive = ax + side * 0.16 * S; // plan du volant et de la poulie motrice
+      return {
+        kind: 'steam',
+        y: o.shaftY,
+        z,
+        z0,
+        xa,
+        xb,
+        xe,
+        side,
+        dir,
+        supports,
+        scale: S,
+        anchor: [ax, az],
+        drive,
+        // Encombrement au sol (réalisateur : plans d'insert, caméra qui ne traverse pas).
+        box: { x0: Math.min(...us), x1: Math.max(...us), z0: Math.min(...zs), z1: Math.max(...zs), top: 0.62 * S },
+        center: [ax + side * 0.3 * S, 0.45 * S, az + dir * 0.45 * S],
+      };
     }
-    for (const [i, j] of [...strip, ...room]) grid.blocked[grid.index(i, j)] = 1;
-    return { kind, y: o.shaftY, z, z0, xa, xb, xe, side, dir, supports };
-  }
   // Sinon un moteur électrique, posé devant l'arbre (côté tourelle) et relié à lui par une courroie.
   for (const di of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
     const i = Math.round((iMin + iMax) / 2) + di;
@@ -535,6 +568,58 @@ function placeEngine(grid, iMin, iMax, j0, o) {
 }
 
 /**
+ * Bancs de départ : les instruments de la moitié gauche de la scène sont servis par un banc
+ * à gauche du marimba, les autres par un banc à droite (les deux lignes d'un instrument
+ * restent ensemble). Chaque banc est posé à la place libre la plus proche du bout de l'arc
+ * de lames, assez grande pour sa rangée de départs, ses tronçons droits et sa machine.
+ * Sans place, un seul banc derrière la tourelle, comme une salle des machines centrale.
+ * @returns [{ lines, i0, j0, side }] (i0, j0 : case du milieu de la rangée des départs)
+ */
+function placeBanks(ensemble, all, o, shift = 0) {
+  const grid = floorGrid(ensemble, o);
+  const cell = o.cell;
+  const R = ensemble.radius ?? 6;
+  // Répartition : instruments rangés de gauche à droite (abscisse moyenne de leurs pieds).
+  const byInst = new Map();
+  for (const l of all) byInst.set(l.instrument, [...(byInst.get(l.instrument) ?? []), l]);
+  const groups = [...byInst.values()].sort((a, b) => a.reduce((x, l) => x + l.foot[0], 0) / a.length - b.reduce((x, l) => x + l.foot[0], 0) / b.length);
+  // Partage au milieu, déplacé de `shift` instruments (autre répartition candidate).
+  let split = 0;
+  for (let n = 0; split < groups.length && n + groups[split].length <= all.length / 2 + 0.5; split++) n += groups[split].length;
+  split = Math.max(0, Math.min(groups.length, split + shift));
+  const left = groups.slice(0, split).flat();
+  const right = groups.slice(split).flat();
+  const free = (i0, i1, j0, j1) => {
+    for (let i = Math.min(i0, i1); i <= Math.max(i0, i1); i++) for (let j = Math.min(j0, j1); j <= Math.max(j0, j1); j++) if (!grid.inside(i, j) || grid.blocked[grid.index(i, j)]) return false;
+    return true;
+  };
+  const S = o.engineScale;
+  const banks = [];
+  for (const [lines, side] of [[left, -1], [right, 1]]) {
+    if (!lines.length) continue;
+    const span = Math.round((lines.length - 1) * o.pitch); // largeur de la rangée, en cases
+    const engine = Math.ceil((0.2 + 0.7 * S) / cell); // machine, au bout extérieur
+    const ahead = Math.ceil((o.engineAhead + 1.2 * S) / cell);
+    let found = null;
+    for (const z of [-0.55, -0.4, -0.7, -0.25, -0.85, -0.1, -1.0].map((k) => k * R))
+      for (let d = 0; d < 40 && !found; d++) {
+        const inner = Math.round((R + o.bankGap) / cell) + d * 2; // bord intérieur de la rangée
+        const i0 = side * (inner + Math.ceil(span / 2) + 1);
+        const j0 = Math.round(z / cell);
+        const iIn = i0 - side * (Math.ceil(span / 2) + 1);
+        const iOut = i0 + side * (Math.ceil(span / 2) + 1 + engine);
+        if (free(iIn, iOut, j0 - o.lead - 1, j0 + 3) && free(i0 + side * Math.ceil(span / 2), iOut, j0, j0 + ahead)) found = { lines, i0, j0, side };
+      }
+    if (!found) {
+      o.debug?.(`banc ${side < 0 ? 'gauche' : 'droit'} : pas de place, salle des machines centrale`);
+      return [{ lines: all, i0: 0, j0: -Math.round(2.6 / cell), side: 1 }];
+    }
+    banks.push(found);
+  }
+  return banks;
+}
+
+/**
  * Ordre des départs, de gauche à droite. Deux lignes posées ne se croisent pas : si une
  * ligne part à droite de sa voisine mais doit passer à sa gauche, l'une barre la route de
  * l'autre dès la sortie. On trace donc d'abord chaque ligne seule (sans les autres), toutes
@@ -543,15 +628,14 @@ function placeEngine(grid, iMin, iMax, j0, o) {
  * d'un instrument restent voisines (le retour recycle ses billes dans la réserve de
  * l'alimentation, voir recycle).
  */
-function departureOrder(ensemble, all, o) {
+function departureOrder(ensemble, all, o, i0 = 0, j0 = 0) {
   const grid = floorGrid(ensemble, o);
   const none = new Uint8Array(grid.blocked.length);
-  const j0 = -Math.round(o.manifold / o.cell);
-  const stub = Array.from({ length: o.lead + 1 }, (_, q) => [0, j0 - q]);
-  const tip = { i: 0, j: j0 - o.lead };
+  const stub = Array.from({ length: o.lead + 1 }, (_, q) => [i0, j0 - q]);
+  const tip = { i: i0, j: j0 - o.lead };
   // Repli (tracé impossible) : l'angle du pied, de la gauche vers la droite en passant par le fond.
   const sweep = (l) => {
-    const a = Math.atan2(-(l.foot[1] - j0 * o.cell), -l.foot[0]);
+    const a = Math.atan2(-(l.foot[1] - j0 * o.cell), -(l.foot[0] - i0 * o.cell));
     return a < -Math.PI / 2 ? a + 2 * Math.PI : a;
   };
   const path = new Map();
@@ -603,9 +687,20 @@ export function* planTrunkSteps(ensemble, options = {}) {
   const o = { ...TRUNK_DEFAULTS, ...options };
   const all = ports(ensemble, o).filter((l) => !o.only || o.only(ensemble.instruments[l.instrument], l));
   const far = (l) => Math.hypot(...l.foot);
-  // Ordres de départ candidats : aucun ne gagne à tous les coups, on garde le meilleur tracé.
-  const byFoot = [...all].sort((a, b) => Math.atan2(a.foot[0], -a.foot[1]) - Math.atan2(b.foot[0], -b.foot[1])); // foot = [x, z]
-  const orders = [departureOrder(ensemble, all, o), byFoot];
+  // Bancs de départ, puis ordres de départ candidats dans chaque banc : aucun ne gagne à tous
+  // les coups, on garde le meilleur tracé.
+  const byFoot = (b) => [...b.lines].sort((p, q) => Math.atan2(p.foot[0] - b.i0 * o.cell, -(p.foot[1] - b.j0 * o.cell)) - Math.atan2(q.foot[0] - b.i0 * o.cell, -(q.foot[1] - b.j0 * o.cell))); // foot = [x, z]
+  // Répartitions candidates entre les deux bancs : au milieu, puis l'instrument du milieu passé
+  // d'un banc à l'autre (un passage entre estrades saturé d'un côté se libère ainsi).
+  const orders = [];
+  const seen = new Set();
+  for (const shift of [0, 1, -1]) {
+    const banks = placeBanks(ensemble, all, o, shift);
+    const key = banks.map((b) => b.lines.map((l) => all.indexOf(l)).sort((x, y) => x - y).join(',')).join('|');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    orders.push(banks.map((b) => ({ ...b, order: departureOrder(ensemble, b.lines, o, b.i0, b.j0) })), banks.map((b) => ({ ...b, order: byFoot(b) })));
+  }
   let best = null;
   // Réglages de négociation essayés tour à tour : le résultat en dépend beaucoup, et aucun ne
   // l'emporte sur tous les morceaux. On s'arrête dès qu'il manque au plus une ligne sur huit
@@ -621,7 +716,8 @@ export function* planTrunkSteps(ensemble, options = {}) {
       // recommence en la traçant avant les autres, et on garde le meilleur essai.
       // Premier essai, des bords vers le centre : la ligne la plus à droite tourne la première, sa
       // voisine la contourne par l'extérieur, et ainsi de suite (idem à gauche).
-      const edge = (l) => Math.min(order.indexOf(l), order.length - 1 - order.indexOf(l));
+      const bankOf = (l) => order.find((b) => b.order.includes(l)).order;
+      const edge = (l) => Math.min(bankOf(l).indexOf(l), bankOf(l).length - 1 - bankOf(l).indexOf(l));
       let sequence = [...all].sort((a, b) => edge(a) - edge(b) || far(b) - far(a));
       for (let round = 0; round < o.rounds; round++) {
         const attempt = yield* layoutSteps(ensemble, order, sequence, { ...o, ...tuning, ...options });
@@ -635,7 +731,7 @@ export function* planTrunkSteps(ensemble, options = {}) {
       }
     }
   }
-  const { lines, grid, pipes, engine } = best;
+  const { lines, grid, pipes, engines } = best;
   for (const l of lines) {
     const m = trace(l.cells, grid, o);
     // Alimentation : de la tourelle vers l'instrument ; retour : dans l'autre sens. La bande
@@ -668,7 +764,7 @@ export function* planTrunkSteps(ensemble, options = {}) {
     });
   const occupied = (x, z, r = 0) => lines.some((l) => near(l.maze.points, x, z, r + 0.12));
   void pipes;
-  return { options: o, lines, engine, dropped: all.length - lines.length, arrived: lines.filter((l) => l.arrived).length, segments, occupied };
+  return { options: o, lines, engines, engine: engines[0] ?? null, banks: best.banks.map(({ i0, j0, side }) => ({ x: i0 * o.cell, z: j0 * o.cell, side })), dropped: all.length - lines.length, arrived: lines.filter((l) => l.arrived).length, segments, occupied };
 }
 
 /**
@@ -739,7 +835,7 @@ function recycle(trunks) {
   for (const back of trunks.lines) {
     if (back.kind !== 'back') continue;
     const [xr, , z0] = hubOf(back);
-    const feed = trunks.lines.find((l) => l.kind === 'feed' && l.instrument === back.instrument && Math.abs(hubOf(l)[0] - xr) < 0.33 && Math.abs(hubOf(l)[2] - z0) < 0.01);
+    const feed = trunks.lines.find((l) => l.kind === 'feed' && l.instrument === back.instrument && Math.abs(hubOf(l)[0] - xr) < o.pitch * o.cell + 0.01 && Math.abs(hubOf(l)[2] - z0) < 0.01);
     if (!feed) continue;
     const r = back.ballRadius;
     const xf = hubOf(feed)[0];

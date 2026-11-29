@@ -7,6 +7,7 @@ import './style.css';
 import { ensembleSteps, assignRoles, groupParts } from './core/arranger.js';
 import { INSTRUMENTS, ROLES } from './core/instruments.js';
 import { planShots, cameraAt } from './core/director.js';
+import { showLead } from './core/show.js';
 import { parseMidi, demoSong } from './core/midi.js';
 import { isAudioFile, importAudio } from './transcription/audioImport.js';
 import { Player } from './audio/audio.js';
@@ -171,8 +172,9 @@ function prepareSound(parts) {
   const kit = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
   const drumHits = kit ? kit.pieces.flatMap((p) => p.hits.map((h) => ({ ...h, piece: p.name }))) : [];
   duration = ensemble.end;
-  // Pré-roll : laisse le temps à la première bille de voler / au premier bras de se lever.
-  player.load(notes, drumHits, Math.max(0, -ensemble.start) + 0.5, song.audio ?? null, song.tracks);
+  // Pré-roll : laisse le temps à la première bille de voler / au premier bras de se lever, et
+  // à la salle de s'allumer (voir show.js).
+  player.load(notes, drumHits, showLead(ensemble), song.audio ?? null, song.tracks);
   if (song.audio) player.setListenOriginal($('listen').value === 'original');
   $('seek').max = duration.toFixed(2);
   $('seek').value = 0;
@@ -571,7 +573,8 @@ function frame(now = performance.now()) {
       $('seek').value = Math.max(0, ui);
       fillRange($('seek'));
     }
-    if (player.playing && t > duration + 0.5) endOfSong();
+    // Fin : après l'extinction de la salle (voir show.js).
+    if (player.playing && t > Math.max(duration + 0.5, stage.showPlan?.end ?? 0)) endOfSong();
   }
   const before = performance.now();
   stage.render();

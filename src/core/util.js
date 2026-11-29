@@ -187,3 +187,28 @@ export async function sliced(steps, budget = 8) {
   }
   return r.value;
 }
+
+/**
+ * Emprise au sol de l'ensemble, symétrique en x (le plateau l'est) : centre en z et
+ * demi-étendues, estrades comprises. Le pont des projecteurs s'y ajuste.
+ */
+export function spreadOf(ensemble) {
+  let halfX = 0;
+  let zMin = Infinity;
+  let zMax = -Infinity;
+  for (const inst of [...ensemble.instruments, ...(ensemble.props ?? []).map((footprint) => ({ footprint }))]) {
+    const f = inst.footprint;
+    const [x, z] = f ? f.center : [inst.focus.center[0], inst.focus.center[2]];
+    // Boîte de l'estrade tournée de son lacet (ou disque du foyer, sans estrade).
+    const c = Math.abs(Math.cos(f?.yaw ?? 0));
+    const s = Math.abs(Math.sin(f?.yaw ?? 0));
+    const ex = f ? f.halfW * c + f.halfD * s : inst.focus.radius;
+    const ez = f ? f.halfW * s + f.halfD * c : inst.focus.radius;
+    halfX = Math.max(halfX, Math.abs(x) + ex);
+    zMin = Math.min(zMin, z - ez);
+    zMax = Math.max(zMax, z + ez);
+  }
+  if (!Number.isFinite(zMin)) return null;
+  return { cz: (zMin + zMax) / 2, halfX, halfZ: (zMax - zMin) / 2 };
+}
+

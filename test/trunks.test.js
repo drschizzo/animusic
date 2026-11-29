@@ -23,9 +23,9 @@ test('réseau : au sol, de la tourelle vers les estrades, en tronçons droits su
   for (const l of tr.lines) {
     const pts = l.maze.points;
     for (const p of pts) assert.ok(Math.abs(p[1] - o.beltY) < 1e-9, 'tapis à plat, à hauteur de bande');
-    // L'un des bouts est dans la rangée des départs, derrière la tourelle.
+    // L'un des bouts est dans la rangée des départs d'un banc.
     const hub = l.kind === 'feed' ? pts[0] : pts[pts.length - 1];
-    assert.ok(Math.abs(hub[2] + o.manifold) < o.cell);
+    assert.ok(tr.banks.some((k) => Math.abs(hub[2] - k.z) < o.cell), 'départ sur la rangée d\'un banc');
     // Tracé propre : des tronçons parallèles ou perpendiculaires au bord de scène, peu de coudes.
     const flat = pts;
     let skew = 0;
@@ -158,12 +158,27 @@ test('passes au large des colonnes ; tous les instruments en place dès le débu
   assert.equal(deployAt(analyzeSong(without), without.instruments.findIndex((i) => i.kind === 'bass'), without.start), 0);
 });
 
+test('salles des machines : un banc de chaque côté du marimba, hors de l\'arc de lames, chacun sa machine', () => {
+  assert.equal(tr.banks.length, 2);
+  const R = e.instruments.find((i) => i.kind === 'balls').model.radius;
+  assert.deepEqual(tr.banks.map((k) => Math.sign(k.x)), [-1, 1]);
+  for (const k of tr.banks) assert.ok(Math.abs(k.x) > R + o.bankGap, `banc en x = ${k.x.toFixed(2)}`);
+  assert.equal(tr.engines.length, 2);
+  // Chaque ligne part du banc de son côté de la scène (à une répartition près au milieu).
+  for (const l of tr.lines) if (Math.abs(l.foot[0]) > 6) assert.equal(Math.sign((l.kind === 'feed' ? l.maze.pointAt(0) : l.maze.pointAt(l.maze.length))[0]), Math.sign(l.foot[0]));
+});
+
 test('salle des machines : un arbre devant la rangée des départs, que les tapis ne traversent pas', () => {
-  const en = tr.engine;
-  assert.ok(en && ['steam', 'motor'].includes(en.kind));
-  assert.ok(en.z > en.z0 && en.z - en.z0 < 0.3, 'entre la rangée des départs et la tourelle');
-  for (const l of tr.lines)
-    for (const p of l.maze.points) assert.ok(!(p[0] > en.xa - 0.1 && p[0] < en.xb + 0.1 && p[2] > en.z0 + 0.1 && p[2] < en.z + 0.2), `tapis sous l'arbre en ${p[0].toFixed(2)}, ${p[2].toFixed(2)}`);
+  for (const en of tr.engines) {
+    assert.ok(['steam', 'motor'].includes(en.kind));
+    assert.ok(en.z > en.z0 && en.z - en.z0 < 0.3, 'entre la rangée des départs et la tourelle');
+    for (const l of tr.lines)
+      for (const p of l.maze.points) {
+        assert.ok(!(p[0] > en.xa - 0.1 && p[0] < en.xb + 0.1 && p[2] > en.z0 + 0.1 && p[2] < en.z + 0.2), `tapis sous l'arbre en ${p[0].toFixed(2)}, ${p[2].toFixed(2)}`);
+        // Ni sous la machine à vapeur agrandie.
+        if (en.box) assert.ok(!(p[0] > en.box.x0 && p[0] < en.box.x1 && p[2] > en.box.z0 + 0.3 && p[2] < en.box.z1), `tapis sous la machine en ${p[0].toFixed(2)}, ${p[2].toFixed(2)}`);
+      }
+  }
   // Le régulateur sent la charge : nulle avant la première bille lâchée, forte juste après une rafale.
   const gates = tr.gates;
   assert.equal(engineLoad(tr, gates[0] - 0.01), 0);

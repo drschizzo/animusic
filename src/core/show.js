@@ -1,0 +1,140 @@
+// Conduite lumière : module pur. Comme une régie de concert, elle découpe le morceau en
+// moments de spectacle, calculés d'avance à partir de sa structure (sections.js) :
+//
+//  - l'allumage : salle noire, seules les veilleuses de la machine luisent ; les contre-jours
+//    claquent (silhouette de la machine), puis les têtes de projecteurs s'ouvrent, puis la
+//    face monte, juste avant la première note ;
+//  - les montées : avant une section nettement plus intense, la face baisse et les faisceaux
+//    se resserrent et s'avivent (la tension monte) ;
+//  - les coups de lumière : à l'entrée de cette section, un éclat de toute la salle, puis les
+//    faisceaux à pleine puissance qui retombent ;
+//  - la finale : après la dernière note, un dernier éclat, puis la machine s'éteint (la face,
+//    les faisceaux, enfin les contre-jours) jusqu'au noir.
+//
+// `showAt` donne à chaque instant les niveaux de chaque famille de lumières (0..1, multipliés
+// aux réglages de l'éclairage) et l'éclat (surcroît d'exposition).
+
+import { clamp, smoothstep, lowerBound } from './util.js';
+
+export const SHOW_DEFAULTS = {
+  opening: 4.2, // (s) durée de l'allumage, ajoutée avant le morceau
+  standby: 0.7, // (s) salle noire, veilleuses seules
+  rimsAt: 0.7, // (s, depuis le début de l'allumage) les contre-jours claquent
+  beamsAt: 1.6, // les têtes de projecteurs s'ouvrent…
+  baseAt: 2.5, // … puis la face monte…
+  baseRise: 1.4, // … en tant de secondes
+  build: 3.2, // (s) durée d'une montée avant un coup de lumière
+  jump: 0.18, // hausse d'intensité minimale d'une section à la suivante pour un coup de lumière
+  minEnergy: 0.5, // intensité minimale de la section qui arrive
+  gap: 20, // (s) au moins entre deux coups de lumière
+  flash: 0.55, // surcroît d'exposition de l'éclat
+  flashDecay: 0.35, // (s) constante de retombée de l'éclat
+  surge: 0.9, // surcroît des faisceaux après un coup de lumière…
+  surgeDecay: 1.8, // … qui retombe en tant de secondes
+  dip: 0.45, // part de la face retirée au plus bas d'une montée
+  finale: 4.5, // (s) après la dernière note : l'extinction, jusqu'au noir
+  fadeAfter: 0.9, // (s) après la dernière note, la face commence à baisser
+};
+
+/** Temps forts : grosse caisse et caisse claire s'il y a une batterie, sinon toutes les attaques. */
+export function strongBeats(ensemble) {
+  const kit = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
+  const times = kit
+    ? kit.pieces.filter((p) => p.name === 'kick' || p.name === 'snare' || p.name === 'crash').flatMap((p) => p.hits.filter((h) => h.velocity >= 0.6).map((h) => h.time))
+    : [];
+  const all = times.length ? times : ensemble.instruments.flatMap((i) => i.onsets);
+  return [...new Set(all)].sort((a, b) => a - b);
+}
+
+/** Instant où commence l'allumage (début de la lecture), pour un ensemble donné. */
+export function openingStart(ensemble, options = {}) {
+  const o = { ...SHOW_DEFAULTS, ...options };
+  return Math.min(ensemble.start, 0) - 0.5 - o.opening;
+}
+
+/** Préroll (s) à laisser au lecteur avant l'instant 0 du morceau : billes en vol et allumage. */
+export function showLead(ensemble, options = {}) {
+  return -openingStart(ensemble, options);
+}
+
+/**
+ * Conduite du morceau.
+ * @param ensemble résultat de buildEnsemble (onsets de chaque instrument)
+ * @param song résultat de analyzeSong (sections et leur intensité)
+ * @returns { start, firstNote, lastNote, end, drops: [instant], options }
+ */
+export function planShow(ensemble, song, options = {}) {
+  const o = { ...SHOW_DEFAULTS, ...options };
+  const onsets = ensemble.instruments.flatMap((i) => (i.onsets.length ? [i.onsets[0], i.onsets[i.onsets.length - 1]] : []));
+  const firstNote = onsets.length ? Math.min(...onsets) : 0;
+  const lastNote = onsets.length ? Math.max(...onsets) : ensemble.end;
+  const drops = [];
+  const secs = song?.sections ?? [];
+  const beats = strongBeats(ensemble);
+  for (let k = 1; k < secs.length; k++) {
+    // Une section nettement plus intense que la plus calme des deux qui la précèdent (une
+    // reprise après un pont se fait souvent en deux temps).
+    const b = secs[k];
+    const calm = Math.min(...secs.slice(Math.max(0, k - 2), k).map((x) => x.energy));
+    if (b.energy - calm < o.jump || b.energy < o.minEnergy) continue;
+    // L'éclat tombe sur le temps fort le plus proche du début de la section (les sections sont
+    // découpées sur une grille d'une demi-seconde).
+    const i = lowerBound(beats, b.start);
+    const near = [beats[i - 1], beats[i]].filter((x) => x !== undefined && Math.abs(x - b.start) < 0.8).sort((x, y) => Math.abs(x - b.start) - Math.abs(y - b.start));
+    if (!near.length) continue;
+    const d = near[0];
+    if (d - firstNote < o.build + 2 || lastNote - d < 6) continue;
+    if (drops.length && d - drops[drops.length - 1] < o.gap) continue;
+    drops.push(d);
+  }
+  return { start: openingStart(ensemble, o), firstNote, lastNote, end: lastNote + o.finale, drops, options: o };
+}
+
+/** Rampe 0 → 1 en `d` secondes à partir de `t0`, adoucie. */
+const ramp = (t, t0, d) => smoothstep(clamp((t - t0) / Math.max(1e-3, d), 0, 1));
+
+/**
+ * Niveaux à l'instant t : { base (face, lumière principale, ambiance), rims (contre-jours),
+ * beams (têtes et poursuites), house (conque et fond), flash (surcroît d'exposition),
+ * tension (0..1, montée en cours), surge (surcroît des faisceaux) }.
+ */
+export function showAt(plan, t, out = {}) {
+  const o = plan.options;
+  const s = plan.start;
+  // Allumage, en paliers.
+  let base = ramp(t, s + o.baseAt, o.baseRise);
+  let rims = t >= s + o.rimsAt ? 1 - 0.35 * Math.exp(-(t - s - o.rimsAt) / 0.12) * Math.cos((t - s - o.rimsAt) * 40) : 0; // claque, avec un petit scintillement de lampe qui chauffe
+  let beams = ramp(t, s + o.beamsAt, 0.5);
+  let house = ramp(t, s + o.rimsAt, o.baseAt + o.baseRise - o.rimsAt);
+  let flash = 0;
+  let tension = 0;
+  let surge = 0;
+  // Montées et coups de lumière.
+  for (const d of plan.drops) {
+    if (t > d - o.build && t < d) tension = Math.max(tension, ramp(t, d - o.build, o.build));
+    if (t >= d && t < d + 6) {
+      flash = Math.max(flash, o.flash * Math.exp(-(t - d) / o.flashDecay));
+      surge = Math.max(surge, o.surge * Math.exp(-(t - d) / o.surgeDecay));
+    }
+  }
+  base *= 1 - o.dip * tension * tension;
+  beams *= 1 + 0.6 * tension + surge;
+  // Finale : un dernier éclat sur la dernière note, puis l'extinction.
+  const L = plan.lastNote;
+  if (t >= L) {
+    flash = Math.max(flash, 0.7 * o.flash * Math.exp(-(t - L) / o.flashDecay));
+    const f = (t - L - o.fadeAfter) / (o.finale - o.fadeAfter);
+    base *= 1 - ramp(f, 0, 0.55);
+    beams *= 1 - ramp(f, 0.1, 0.55);
+    house *= 1 - ramp(f, 0.2, 0.6);
+    rims *= 1 - ramp(f, 0.45, 0.55);
+  }
+  out.base = clamp(base, 0, 1);
+  out.rims = clamp(rims, 0, 1.2);
+  out.beams = Math.max(0, beams);
+  out.house = clamp(house, 0, 1);
+  out.flash = flash;
+  out.tension = tension;
+  out.surge = surge;
+  return out;
+}

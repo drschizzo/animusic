@@ -19,17 +19,25 @@ export const PASS_DEFAULTS = {
   pivotAbove: [0.75, 1.4, 2.1, 2.8], // hauteurs possibles de la rotule au-dessus de l'estrade de l'instrument qui tire (la plus basse qui convient)
   behind: 0.36, // distance du canon derrière le bord arrière de cette estrade
   minRange: 2, // portée (distance horizontale canon → cible), dans le repère de la cible
-  maxRange: 9.5,
+  maxRange: 14,
   hubRange: 26, // portée du canon central de la tourelle du marimba
-  hubHeight: 1.9, // hauteur de sa rotule
+  hubHeight: 4.2, // hauteur de sa rotule : un grand mât au centre de la machine, qui se voit de partout
+  hubAzimuth: 1.1, // écart latéral maximal (rad) du canon central, vu de la cible
+  cueWindow: 1.6, // (s) une salve du canon central sert la première note de chaque instrument dans ce délai après un début de section
+  maxFlight: 2.6, // durée maximale (s) d'un lob…
+  liftSpeed: 2.4, // (m/s) montée des billes dans la colonne de verre du canon central
+  hubMaxFlight: 3.1, // … et d'un lob du canon central (le plus haut et le plus long de la scène)
   hubBase: 0.2, // hauteur du plateau de la tourelle, où son mât est boulonné
-  maxAzimuth: 0.55, // écart latéral maximal (rad) du canon, vu de la cible
+  maxAzimuth: 0.8, // écart latéral maximal (rad) du canon, vu de la cible
   cannonGap: 0.25, // délai minimal entre deux tirs d'un canon (le temps de viser)
   aimWindow: 0.3,
   hide: 0.3,
   clearance: 1.12, // distance minimale entre deux billes, en diamètres
   solvable: 0.5, // part minimale de cibles atteignables pour installer un canon
   windowMax: 12, // durée maximale (s) d'un échange dans une section
+  windowPeak: 30, // … dans une section du sommet du morceau
+  peakShare: 0.7, // sommet : les sections au-dessus de ce rang d'intensité (part des sections)…
+  peakEnergy: 0.5, // … et d'au moins cette intensité
   windowOn: 8, // sans sections : durée (s) d'un échange…
   windowOff: 16, // … et de la pause qui le suit
 };
@@ -204,7 +212,7 @@ function passStation(pivot, receiver, target, o, obstacles = []) {
   const caught = f.toWorld(target.catch);
   const strike = solvePass({ pivot, axis: [ax, az], y, rho, caught, restitution: row.options.restitution, barrel: o.barrel });
   if (!strike) return o.debug?.('pas de solution') ?? null;
-  if (strike.flightOut < 0.045 || strike.flightOut > 0.5 || strike.flightIn < 0.45 || strike.flightIn > 2.6) return o.debug?.(`durées ${strike.flightIn.toFixed(2)} ${strike.flightOut.toFixed(2)}`) ?? null;
+  if (strike.flightOut < 0.045 || strike.flightOut > 0.5 || strike.flightIn < 0.45 || strike.flightIn > o.maxFlight) return o.debug?.(`durées ${strike.flightIn.toFixed(2)} ${strike.flightOut.toFixed(2)}`) ?? null;
   // Rebond franc, sur la face avant du cylindre.
   const n = strike.normal;
   if (-dot(unit(strike.vIn), n) < 0.55) return o.debug?.('rasant') ?? null;
@@ -233,11 +241,20 @@ function passStation(pivot, receiver, target, o, obstacles = []) {
   return station;
 }
 
-/** Fenêtres d'échange : une section sur deux, ou une alternance régulière s'il n'y en a qu'une. */
-function exchangeWindows(song, ensemble, o) {
+/**
+ * Fenêtres d'échange : le début d'une section sur deux, et tout le sommet du morceau (ses
+ * sections les plus intenses), où la scène se couvre de lobs ; ou une alternance régulière
+ * s'il n'y a qu'une section.
+ */
+export function exchangeWindows(song, ensemble, o = PASS_DEFAULTS) {
   const secs = song.sections;
-  // Un échange reste un moment : le début d'une section sur deux, pas la section entière.
-  if (secs.length >= 3) return secs.filter((s) => s.index % 2 === 1).map((s) => [s.start, Math.min(s.end, s.start + o.windowMax)]);
+  if (secs.length >= 3) {
+    const ranked = secs.map((s) => s.energy).sort((a, b) => a - b);
+    const peak = Math.max(o.peakEnergy, ranked[Math.floor(o.peakShare * (ranked.length - 1))]);
+    return secs
+      .filter((s) => s.index % 2 === 1 || s.energy >= peak)
+      .map((s) => [s.start, Math.min(s.end, s.start + (s.energy >= peak ? o.windowPeak : o.windowMax))]);
+  }
   const out = [];
   for (let t = ensemble.start + o.windowOn; t < ensemble.end; t += o.windowOn + o.windowOff) out.push([t, t + o.windowOn]);
   return out;
@@ -258,6 +275,8 @@ export function planPasses(ensemble, options = {}) {
   const taken = []; // emplacements de canon déjà pris
   const mounts = new Map(); // un canon (mât, fût) peut servir plusieurs instruments : ses tirs sont communs
   const hub = inst.findIndex((i) => i.kind === 'balls');
+  // Départs de section : le canon central y lance ses salves.
+  const cues = song.sections.slice(1).map((x) => x.start);
 
   inst.forEach((recv, k) => {
     const row = recv.model.row;
@@ -299,23 +318,46 @@ export function planPasses(ensemble, options = {}) {
       if (blocked) o.debug?.(`${send.kind} : emplacement occupé`);
       // … et pas sur un tuyau du réseau posé au sol.
       if (blocked || o.trunks?.occupied(x, z, 0.32) || taken.some((t) => Math.hypot(t[0] - x, t[1] - z) < 0.8)) return;
-      if (!best || range < best.range) best = { j, x, z, range };
+      if (!best || range < best.range) best = { j, k, x, z, range };
     });
-    // Sinon, le canon central de la tourelle du marimba, d'un bout à l'autre de la scène.
-    if (!best && hub >= 0 && hub !== k) {
+    // Le canon central de la tourelle du marimba, d'un bout à l'autre de la scène. Il ne sert
+    // pas de buse de plus : il donne le départ. Au début de chaque section, il lance une salve,
+    // une bille vers chaque instrument qu'il atteint, pour sa première note de la section ;
+    // le reste du temps il se tait, et les échanges se font entre voisins.
+    let central = null;
+    if (hub >= 0 && hub !== k) {
       const q = frame.toLocal([0, 0, 0]);
       o.debug?.(`${recv.kind} ← tourelle : portée ${q[2].toFixed(1)}, latéral ${(q[0] - mid).toFixed(1)}`);
-      if (q[2] >= o.minRange && q[2] <= o.hubRange && Math.abs(Math.atan2(q[0] - mid, q[2])) <= o.maxAzimuth) best = { j: hub, x: 0, z: 0, range: q[2], hub: true };
+      if (q[2] >= o.minRange && q[2] <= o.hubRange && Math.abs(Math.atan2(q[0] - mid, q[2])) <= o.hubAzimuth) central = { j: hub, k, x: 0, z: 0, range: q[2], hub: true };
     }
-    if (!best) return;
+    // Première frappe de la rangée dans chaque fenêtre de départ (index dans row.shots, triés).
+    const cueShots = new Set();
+    for (const c of cues) {
+      const first = row.shots.filter((x) => x.time >= c - 0.1 && x.time < c + o.cueWindow).reduce((m, x) => (!m || x.time < m.time ? x : m), null);
+      if (first) cueShots.add(first);
+    }
+    for (const cand of [central, best]) if (cand) install(cand, cand.hub ? (shot) => cueShots.has(shot) : (shot) => inWindow(shot.time));
+  });
+  for (const mount of mounts.values()) mount.launches.sort((a, b) => a.time - b.time);
+  return { options: o, cannons, windows, cues };
 
+  /** Installe le canon `best` vers la rangée de `recv` et lui confie les frappes que `accept` retient. */
+  function install(best, accept) {
+    const recv = inst[best.k];
+    const k = best.k;
+    const row = recv.model.row;
+    const frame = frameOf(recv);
+    const receiver = { inst: recv, frame };
+    const mid = (row.stations[0].hit[0] + row.stations[row.stations.length - 1].hit[0]) / 2;
+    const aim = [mid, row.stations[0].hit[1], 0];
     // Rotule à la plus petite hauteur d'où la plupart des cibles sont atteignables.
+    let stations = null;
     const obstacles = [...inst.filter((other, i) => other.footprint && i !== k && i !== best.j).map((other) => other.footprint), ...(ensemble.props ?? [])];
     obstacles.trunks = o.trunks;
-    let stations = null;
     for (const above of best.hub ? [o.hubHeight] : o.pivotAbove) {
       best.pivot = [best.x, (inst[best.j].riser ?? 0) + above, best.z];
-      const tried = row.stations.map((target) => passStation(best.pivot, receiver, target, o, obstacles));
+      const reach = best.hub ? { ...o, maxFlight: o.hubMaxFlight } : o;
+      const tried = row.stations.map((target) => passStation(best.pivot, receiver, target, reach, obstacles));
       if (tried.filter(Boolean).length >= o.solvable * tried.length) {
         stations = tried;
         break;
@@ -373,7 +415,7 @@ export function planPasses(ensemble, options = {}) {
 
     for (const shot of [...row.shots]) {
       const station = stations[shot.index];
-      if (!station || !inWindow(shot.time)) continue;
+      if (!station || !accept(shot)) continue;
       const launch = shot.time - station.flightIn;
       if (mount.launches.some((l) => Math.abs(l.time - launch) < o.cannonGap)) continue;
       // Les deux instruments sont en place du tir à la capture.
@@ -396,7 +438,5 @@ export function planPasses(ensemble, options = {}) {
     cannon.after = Math.max(...cannon.shots.map((s) => s.station.after + s.hold));
     cannon.maxBalls = maxConcurrent(cannon.shots);
     cannons.push(cannon);
-  });
-  for (const mount of mounts.values()) mount.launches.sort((a, b) => a.time - b.time);
-  return { options: o, cannons, windows };
+  }
 }

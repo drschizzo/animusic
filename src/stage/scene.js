@@ -6,9 +6,10 @@ import { TrunksView } from '../views/trunksView.js';
 import { Environment } from './environment.js';
 import { hitPulse } from '../models/drums.js';
 import { analyzeSong, deployAt, sectionAt } from '../core/sections.js';
+import { planShow, showAt } from '../core/show.js';
 import { floorHalo, riserBlock } from '../views/parts.js';
 import { buildProps, buildTape } from '../views/backstage.js';
-import { lowerBound, drain, sliced } from '../core/util.js';
+import { lowerBound, drain, sliced, spreadOf } from '../core/util.js';
 import { freezeStatic, batchStage } from './freeze.js';
 import { ClippingGroup } from 'three/webgpu';
 import { gpuRenderer, NodePostFX } from '../render/gpu.js';
@@ -259,6 +260,9 @@ export class Stage {
     this.kick = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
     this.kickPiece = this.kick?.pieces.find((p) => p.name === 'kick');
     this.song = analyzeSong(ensemble);
+    // Conduite lumière : allumage, montées, coups de lumière, extinction (voir show.js).
+    this.showPlan = planShow(ensemble, this.song);
+    this.lights = showAt(this.showPlan, ensemble.start, {});
     onProgress(0, 'machines');
     Object.assign(this, await sliced(mountSteps(ensemble, trackColors, this.content)));
     this.lamps = [];
@@ -429,8 +433,12 @@ export class Stage {
       this.spots[k].level = d >= 1 ? activity : 0;
       if (halo) {
         const rising = d > 0 && d < 1 ? Math.sin(Math.PI * Math.min(1, d)) : 0;
+        // Mise sous tension : le liseré s'embrase dans la seconde qui précède la première note
+        // de l'instrument (une entrée tardive se voit), puis il garde sa veilleuse.
+        const first = on[0] ?? Infinity;
+        const waking = t > first - 1.2 && t < first + 0.4 ? Math.sin((Math.PI * (t - first + 1.2)) / 1.6) : 0;
         halo.visible = d > 0;
-        halo.material.uniforms.uIntensity.value = 2.5 * rising + (d >= 1 ? 0.05 + 0.35 * activity : 0);
+        halo.material.uniforms.uIntensity.value = 2.5 * Math.max(rising, waking) + (d >= 1 ? (t < first - 1.2 ? 0.02 : 0.05 + 0.35 * activity) : 0);
       }
     });
     this.passView?.update(t);
@@ -438,6 +446,7 @@ export class Stage {
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();
     this.assignLamps();
     if (this.song) this.mood = sectionAt(this.song, t);
+    if (this.showPlan) showAt(this.showPlan, t, this.lights);
     // Battue du morceau (grosse caisse) : le décor respire avec elle.
     this.pulse = this.kickPiece ? hitPulse(this.kick, this.kickPiece, t).pulse : 0;
   }
@@ -528,11 +537,12 @@ export class Stage {
     const open = x * x * (3 - 2 * x);
     const env = this.environment;
     env.wide += (open - env.wide) * (steady ? Math.min(1, frame * 2) : 1);
-    this.renderer.toneMappingExposure = this.exposure * (1 + 0.12 * env.wide);
+    // Coup de lumière (voir show.js) : un éclat de toute l'image, qui retombe vite.
+    this.renderer.toneMappingExposure = this.exposure * (1 + 0.12 * env.wide) * (1 + (this.lights?.flash ?? 0));
     last.wall = wall;
     last.time = this.time;
     last.eye.copy(this.camera.position);
-    this.environment.update(wall, this.pulse, this.mood, this.spots);
+    this.environment.update(wall, this.pulse, this.mood, this.spots, this.lights);
     this.environment.followCamera(this.camera);
     this.post.setGrade?.(this.environment.grade);
     // Matrices du monde : une fois par image ici (les passes ne les refont pas, voir le
@@ -549,28 +559,3 @@ export class Stage {
     this.post.render(wall);
   }
 }
-
-/**
- * Emprise au sol de l'ensemble, symétrique en x (le plateau l'est) : centre en z et
- * demi-étendues, estrades comprises. Le pont des projecteurs s'y ajuste.
- */
-export function spreadOf(ensemble) {
-  let halfX = 0;
-  let zMin = Infinity;
-  let zMax = -Infinity;
-  for (const inst of [...ensemble.instruments, ...(ensemble.props ?? []).map((footprint) => ({ footprint }))]) {
-    const f = inst.footprint;
-    const [x, z] = f ? f.center : [inst.focus.center[0], inst.focus.center[2]];
-    // Boîte de l'estrade tournée de son lacet (ou disque du foyer, sans estrade).
-    const c = Math.abs(Math.cos(f?.yaw ?? 0));
-    const s = Math.abs(Math.sin(f?.yaw ?? 0));
-    const ex = f ? f.halfW * c + f.halfD * s : inst.focus.radius;
-    const ez = f ? f.halfW * s + f.halfD * c : inst.focus.radius;
-    halfX = Math.max(halfX, Math.abs(x) + ex);
-    zMin = Math.min(zMin, z - ez);
-    zMax = Math.max(zMax, z + ez);
-  }
-  if (!Number.isFinite(zMin)) return null;
-  return { cz: (zMin + zMax) / 2, halfX, halfZ: (zMax - zMin) / 2 };
-}
-

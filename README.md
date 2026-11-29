@@ -4,7 +4,9 @@
 
 Une application web qui lit un fichier MIDI et le fait jouer, en 3D, par une machine : des billes
 lancées vers des lames, des cloches, des cordes, des touches ou des peaux, et acheminées vers chaque
-instrument par un réseau de tapis roulants. Chaque mouvement est calculé à partir de la partition, si
+instrument par un réseau de tapis roulants, depuis deux salles des machines (machine à vapeur,
+calibreuses, cabines de peinture) de part et d'autre du marimba. Au centre, un pylône de verre
+monte les billes jusqu'au canon qui les lance d'un bout à l'autre de la scène. Chaque mouvement est calculé à partir de la partition, si
 bien que chaque impact tombe exactement sur sa note. Une caméra automatique filme l'ensemble.
 
 Le projet s'inspire des films d'*Animusic* (*Pipe Dream*). C'est un prototype personnel.
@@ -58,7 +60,9 @@ Les grandes étapes :
    tenues, accords…), puis les instruments sont placés sur des estrades en gradins (`src/core/arranger.js`).
 3. **Chorégraphie** : les mouvements de chaque instrument et de chaque bille, calculés en fonction du
    temps, sans Three.js (`src/models/`).
-4. **Mise en scène** : sections du morceau et éclairage (`src/core/sections.js`), plans de caméra
+4. **Mise en scène** : sections du morceau et éclairage (`src/core/sections.js`), conduite lumière
+   (`src/core/show.js` : allumage de la salle avant la première note, montées et coups de lumière
+   sur les sections les plus intenses, extinction après la dernière note), plans de caméra
    (`src/core/director.js`).
 5. **Rendu** avec Three.js (WebGPURenderer : WebGPU, ou WebGL 2 en secours, avec les mêmes matériaux
    et effets en nœuds TSL), et **son** avec un lecteur SoundFont (SpessaSynth, banque
