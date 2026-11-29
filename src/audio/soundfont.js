@@ -88,6 +88,57 @@ export class SoundFontEngine {
     // sortirait d'autant après l'instant prévu, donc après l'image.
     this.clockOffset = 0;
     this.clockSamples = [];
+    // Volume réglé par l'utilisateur, par canal (1 = celui du morceau), et dernier
+    // volume de canal (CC7) voulu par le morceau, avant ce réglage.
+    this.gains = new Map();
+    this.hitGains = new Map();
+    this.rawVolume = new Map();
+  }
+
+  /**
+   * Applique le volume de l'utilisateur à un message : le volume de canal (CC7) est
+   * multiplié ; au-delà de 127, le reste du gain passe par la vélocité des attaques.
+   * Une frappe de percussion porte sa piste : celle-ci peut être baissée seule (vélocité).
+   * Renvoie null pour une attaque rendue muette.
+   */
+  scale(m) {
+    const ch = m[1];
+    const isVolume = m[0] === 'cc' && m[2] === 7;
+    if (isVolume) this.rawVolume.set(ch, m[3]);
+    const f = this.gains.get(ch) ?? 1;
+    if (isVolume) return f === 1 ? m : ['cc', ch, 7, Math.min(127, Math.round(m[3] * f))];
+    if (m[0] !== 'on') return m;
+    let v = m[3];
+    const hit = m[4] === undefined ? 1 : (this.hitGains.get(m[4]) ?? 1);
+    if (hit === 0 || f === 0) return null;
+    v *= hit;
+    if (f > 1) {
+      const raw = this.rawVolume.get(ch) ?? 100;
+      const wanted = raw * f;
+      if (raw > 0 && wanted > 127) v *= wanted / 127;
+    }
+    return v === m[3] ? m : ['on', ch, m[2], Math.max(1, Math.min(127, Math.round(v)))];
+  }
+
+  /**
+   * Volume de l'utilisateur, appliqué tout de suite sans couper ce qui sonne.
+   * @param gains Map canal → facteur (0 = muet)
+   * @param hitGains Map piste → facteur des frappes de percussion (≤ 1, voir Player.applyGains)
+   */
+  setGains(gains, hitGains = new Map()) {
+    const changed = new Set([...this.gains.keys(), ...gains.keys()]);
+    this.gains = gains;
+    this.hitGains = hitGains;
+    const s = this.synth;
+    if (!s) return;
+    // Aussi après les messages déjà en file, qui portent encore l'ancien réglage.
+    const later = Math.max(s.currentTime, this.queuedUntil ?? 0) + 0.002;
+    for (const ch of changed) {
+      if (ch >= s.midiChannels.length) continue;
+      const msg = [['cc', ch, 7, this.rawVolume.get(ch) ?? 100]];
+      this.send(msg);
+      this.send(msg, later);
+    }
   }
 
   /**
@@ -172,6 +223,9 @@ export class SoundFontEngine {
     for (let k = have; k < needed; k++) s.addNewChannel();
     this.requestedChannels.set(s, Math.max(have, needed));
     for (const { channel, program } of channels) s.programChange(channel, program);
+    // reset() remet le volume de canal à sa valeur par défaut (100) : on y applique le réglage.
+    this.rawVolume.clear();
+    for (const ch of this.gains.keys()) if (ch < needed) this.send([['cc', ch, 7, 100]]);
   }
 
   /** Envoie une trame de messages (voir buildSynthEvents) à l'instant time (horloge AudioContext). */
@@ -182,8 +236,9 @@ export class SoundFontEngine {
     const opt = time === undefined ? undefined : { time: this.synthTime(time) };
     if (time !== undefined) this.queuedUntil = Math.max(this.queuedUntil ?? 0, time);
     if (this.pending.length > 64) this.pending = this.pending.filter((p) => p.time > s.currentTime - 0.5);
-    for (const m of msgs) {
-      switch (m[0]) {
+    for (const raw of msgs) {
+      const m = this.scale(raw);
+      switch (m?.[0]) {
         case 'on':
           s.noteOn(m[1], m[2], m[3], opt);
           if (time !== undefined) this.pending.push({ channel: m[1], note: m[2], time });

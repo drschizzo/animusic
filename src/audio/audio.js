@@ -1,7 +1,7 @@
 import * as Tone from 'tone';
 
 import { SoundFontEngine } from './soundfont.js';
-import { buildSynthEvents, controllerStateAt, notesSoundingAt } from './synthEvents.js';
+import { DRUM_CHANNEL, buildSynthEvents, controllerStateAt, notesSoundingAt } from './synthEvents.js';
 
 /** Synthés de batterie, un par élément (voir drums.js). */
 function createDrumSynths() {
@@ -153,29 +153,33 @@ export class Player {
     }
 
     const melodic = notes.map((n) => ({ ...n, time: n.time + lead }));
-    const drums = drumHits.map((h) => ({ time: h.time + lead, piece: h.piece, midi: h.midi, velocity: h.velocity }));
+    const drums = drumHits.map((h) => ({ time: h.time + lead, piece: h.piece, midi: h.midi, velocity: h.velocity, track: h.track }));
     // Les synthés monophoniques refusent deux attaques au même instant (ex. 38 + 40 → caisse claire).
     const last = this.lastDrum;
     last.clear();
     this.source = { notes, drumHits, tracks, lead };
     this.sf = buildSynthEvents(notes, drumHits, tracks, lead, this.balanced);
     this.soundfont.setup(this.sf.channels);
+    this.applyGains();
     this.parts = [
       this.soundfontPart(),
       new Tone.Part((time, ev) => {
         if (this.soundfontOn) return;
         const synth = this.voices[ev.voice] ?? this.synth;
         const dur = ev.voice === 'mallet' ? 0.4 : Math.max(0.05, ev.duration);
-        synth.triggerAttackRelease(Tone.Frequency(ev.midi, 'midi').toFrequency(), dur, time, ev.velocity);
+        const velocity = Math.min(1, ev.velocity * this.trackGain(ev.track));
+        if (velocity > 0) synth.triggerAttackRelease(Tone.Frequency(ev.midi, 'midi').toFrequency(), dur, time, velocity);
       }, melodic).start(0),
       new Tone.Part((time, ev) => {
         // Si le navigateur prend du retard, Tone ramène les attaques passées à « maintenant » :
         // on décale légèrement pour garder des instants strictement croissants par synthé.
         if (this.soundfontOn) return;
+        const velocity = Math.min(1, ev.velocity * this.trackGain(ev.track));
+        if (velocity <= 0) return;
         const t = Math.max(time, Tone.now(), (last.get(ev.piece) ?? -1) + 0.005);
         last.set(ev.piece, t);
         try {
-          this.playDrum(ev.piece, t, ev.velocity);
+          this.playDrum(ev.piece, t, velocity);
         } catch (err) {
           console.warn('Frappe ignorée :', err.message);
         }
@@ -204,6 +208,43 @@ export class Player {
     this.soundfont.silence(false, Tone.now());
     this.soundfont.setup(this.sf.channels);
     this.restoreState(this.transport.seconds, Tone.now(), this.playing);
+  }
+
+  /** Volume réglé par l'utilisateur pour la piste i (1 = celui du morceau, 0 = muette). */
+  trackGain(i) {
+    return this.source?.tracks[i]?.gain ?? 1;
+  }
+
+  /** Règle le volume de la piste i, sans interrompre la lecture. */
+  setTrackGain(i, gain) {
+    const track = this.source?.tracks[i];
+    if (!track) return;
+    track.gain = gain;
+    this.applyGains();
+  }
+
+  /**
+   * Transmet les volumes de piste au lecteur SoundFont : un facteur par canal (CC7).
+   * Les percussions partagent un seul canal : il suit la plus forte des pistes de
+   * batterie, et les frappes des autres sont adoucies d'autant (vélocité).
+   */
+  applyGains() {
+    const gains = new Map();
+    for (const { channel, track } of this.sf.channels) {
+      const g = this.trackGain(track);
+      if (g !== 1) gains.set(channel, g);
+    }
+    const hitGains = new Map();
+    const drumTracks = (this.source?.tracks ?? []).map((t, i) => (t.percussion ? i : -1)).filter((i) => i >= 0);
+    if (drumTracks.length) {
+      const top = Math.max(...drumTracks.map((i) => this.trackGain(i)));
+      if (top !== 1) gains.set(DRUM_CHANNEL, top);
+      for (const i of drumTracks) {
+        const g = top > 0 ? this.trackGain(i) / top : 0;
+        if (g !== 1) hitGains.set(i, g);
+      }
+    }
+    this.soundfont.setGains(gains, hitGains);
   }
 
   /** Avec un enregistrement importé : l'entendre lui (true) ou la transcription jouée (false). */

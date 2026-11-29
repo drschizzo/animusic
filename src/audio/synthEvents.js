@@ -20,7 +20,7 @@ const vel = (v) => Math.max(1, Math.min(127, Math.round((v ?? 0.8) * 127)));
  *   piste animée ne se perde dans le mix. Vélocités et durées restent celles du morceau :
  *   les relever gommait les accents et rendait les notes étouffées legato (attaques floues).
  * @returns { channels: [{channel, program, track}], frames: [{time, msgs}] }
- *   msgs : ['cc', ch, numéro, valeur] | ['bend', ch, 0..16383] | ['off', ch, note] | ['on', ch, note, vélocité]
+ *   msgs : ['cc', ch, numéro, valeur] | ['bend', ch, 0..16383] | ['off', ch, note] | ['on', ch, note, vélocité, piste?]
  *   Dans une même trame : contrôleurs, puis relâchés, puis attaques.
  */
 export function buildSynthEvents(notes, drumHits, tracks, lead = 0, balanced = false) {
@@ -41,7 +41,9 @@ export function buildSynthEvents(notes, drumHits, tracks, lead = 0, balanced = f
     push(n.time + Math.max(0.02, n.held ?? n.duration), ['off', ch, n.midi]);
   }
   for (const h of drumHits) {
-    push(h.time, ['on', DRUM_CHANNEL, h.midi, vel(h.velocity)]);
+    // Piste d'origine en 5e élément : les percussions partagent un canal, le volume de
+    // chaque piste passe par la vélocité de ses frappes (voir SoundFontEngine.scale).
+    push(h.time, ['on', DRUM_CHANNEL, h.midi, vel(h.velocity), h.track]);
     push(h.time + 0.2, ['off', DRUM_CHANNEL, h.midi]);
   }
   for (const t of used) {

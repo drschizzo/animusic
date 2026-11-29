@@ -200,9 +200,28 @@ function loadSong(s) {
   s.tracks.forEach((t, i) => {
     const li = document.createElement('li');
     li.innerHTML = `<span class="swatch" style="background:${PALETTE[i % PALETTE.length]}"></span>
-      <span class="name"></span><span class="muted"></span><select aria-label="Instrument"></select>`;
+      <div class="track"><span class="name"></span>
+        <input type="range" class="gain" min="0" max="150" step="5" aria-label="Volume de la piste" /></div>
+      <span class="muted"></span><select aria-label="Instrument"></select>`;
     li.querySelector('.name').textContent = t.name;
     li.querySelector('.muted').textContent = t.notes.length;
+    // Volume de la piste (100 % = celui du morceau) : réglé à chaud, sans reconstruire la scène.
+    const gain = li.querySelector('.gain');
+    const showGain = () => {
+      gain.title = `Volume : ${gain.value} % (double-clic : 100 %)`;
+      li.classList.toggle('silent', gain.value === '0');
+      fillRange(gain);
+    };
+    gain.value = Math.round((t.gain ?? 1) * 100);
+    showGain();
+    gain.addEventListener('input', () => {
+      player.setTrackGain(i, gain.value / 100);
+      showGain();
+    });
+    gain.addEventListener('dblclick', () => {
+      gain.value = 100;
+      gain.dispatchEvent(new Event('input'));
+    });
     const select = li.querySelector('select');
     for (const [value, label] of Object.entries(ROLES)) select.add(new Option(label, value, false, value === t.role));
     select.addEventListener('change', (e) => {
