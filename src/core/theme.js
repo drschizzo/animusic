@@ -25,6 +25,8 @@ const CURRENT_MOODS = [
 // de l'éclairage d'environnement (`env`), des boîtes à lumière vues dans les reflets (`studio`)
 // et des contre-jours (`rim`). Pour faire briller les métaux, renforcer `studio` (des reflets
 // nets) plutôt que `env` : l'environnement est neutre et blanchit tout, l'image se délave.
+// Facultatifs : `glass` (opacité et reflets du verre de la scène) et `crystal` (familles de
+// pièces qui deviennent du cristal, voir glassy dans materials.js).
 
 export const THEMES = {
   /**
@@ -140,6 +142,13 @@ export const THEMES = {
     ],
     shell: [0.035, 0.05, 0.1], // lattes laquées bleu nuit
     light: { env: 1.1, studio: 1.6, rim: 1.35 },
+    // Le verre se voit : plus opaque et plus réfléchissant (tuyaux d'orgue, tubes du réseau…),
+    // et les lames de l'arche et les cloches tubulaires deviennent du cristal.
+    glass: { opacity: 0.3, env: 3.2 },
+    // Peu opaque de face : une matière claire (bois cérusé) diffuse la lumière, plus opaque elle
+    // paraît laiteuse au lieu de transparente.
+    // Les tuyaux des billes de la batterie aussi : on y voit les billes circuler (buildCircuit).
+    crystal: { bars: { opacity: 0.16, env: 3.5 }, bells: { opacity: 0.16, env: 3.5 }, tubes: { opacity: 0.18, env: 3.5 } },
     haze: 0x050a18,
     accents: [0x3dc6ff, 0x7ff4ff, 0x2f6dff, 0xa77dff],
     rimCool: 0xd6f0ff,
@@ -321,9 +330,47 @@ let active = THEMES.kaleidoscope;
 /** Thème actif. */
 export const theme = () => active;
 
+/** Couleur de la piste `i` (chaîne CSS) : palette des notes du thème actif. */
+export const noteColor = (i) => active.notes[i % active.notes.length];
+
 /** Choisit le thème (nom de THEMES) ; inconnu → Kaléidoscope. Rend le thème choisi. */
 export function setTheme(name) {
   active = THEMES[name] ?? THEMES.kaleidoscope;
+  return active;
+}
+
+// Changement de thème à chaud : au lieu de reconstruire la scène (arrangement, montage,
+// rodage des matières : une dizaine de secondes), chaque pièce dont la couleur dépend du thème
+// inscrit ici de quoi se recolorer ; `retheme` les rejoue. Seules des couleurs changent : aucun
+// shader n'est recompilé. La scène efface ces inscriptions avant chaque construction.
+const hooks = [];
+
+/** Inscrit `apply`, rejoué à chaque changement de thème à chaud (dans l'ordre d'inscription). */
+export function onRetheme(apply) {
+  hooks.push(apply);
+}
+
+/** Applique `apply` tout de suite, et à chaque changement de thème à chaud. */
+export function themed(apply) {
+  apply();
+  onRetheme(apply);
+}
+
+/** Couleur de matériau `hex` (couleur d'origine) retraduite dans le thème, maintenant et à chaque changement. */
+export function themedColor(material, hex) {
+  themed(() => material.color.setHex(tone(hex)));
+  return material;
+}
+
+/** Oublie les inscriptions (la scène va être reconstruite). */
+export function clearRetheme() {
+  hooks.length = 0;
+}
+
+/** Passe au thème `name` et recolore tout ce qui s'est inscrit. Rend le thème choisi. */
+export function retheme(name) {
+  setTheme(name);
+  for (const apply of hooks) apply();
   return active;
 }
 

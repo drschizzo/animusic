@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { keyDepth, keyHammerAngle, tineVibration, sustainPedal } from '../models/keys.js';
 import { mat, instanceGlow } from '../render/materials.js';
-import { tone } from '../core/theme.js';
+import { themedColor } from '../core/theme.js';
 import { rod, roundedBox, lathe, Piston, V } from './parts.js';
 
 const KEY_TOP = 0.92; // hauteur du dessus des touches blanches
@@ -158,7 +158,7 @@ export class KeysView extends InstrumentView {
     this.damperZ = combZ - 0.035;
     const damper = new THREE.Group();
     const felt2 = roundedBox(model.width - 0.5, 0.05, 0.04, 0.012, mat.rubber());
-    felt2.material = new THREE.MeshStandardMaterial({ color: tone(0x6b1420), roughness: 0.9 });
+    felt2.material = themedColor(new THREE.MeshStandardMaterial({ roughness: 0.9 }), 0x6b1420);
     const bar = roundedBox(model.width - 0.45, 0.03, 0.03, 0.01, chrome);
     bar.position.z = -0.03;
     damper.add(felt2, bar);

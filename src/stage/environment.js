@@ -237,7 +237,8 @@ class StageShell {
     const slats = this.slats;
     const tint = new THREE.Color();
     let seed = 7;
-    for (let i = 0; i < slats.count; i++) {
+    // Toutes les lattes allouées, pas seulement celles affichées : la conque en ajoute en s'agrandissant.
+    for (let i = 0, n = slats.instanceColor?.count ?? slats.count; i < n; i++) {
       seed = (seed * 16807) % 2147483647;
       const k = 0.8 + 0.4 * (seed / 2147483647);
       slats.setColorAt(i, tint.setRGB(r * k, g * k, b * k));

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { activeBallRange, ballPosition, ballScale, barPulse, launcherPose } from '../models/choreography.js';
 import { lowerBound, upperBound } from '../core/util.js';
-import { mat, fx, ballMaterial } from '../render/materials.js';
+import { mat, fx, ballMaterial, glassy } from '../render/materials.js';
 import { roundedBox, lathe, rod, ringOf, footShadow, channelGeometry, V, lamp } from './parts.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -41,7 +41,7 @@ export class BallsView {
 
     // --- Lames de marimba (palissandre verni) + résonateurs en laiton
     this.barMeshes = ch.bars.map((bar) => {
-      const material = mat.wood();
+      const material = glassy(mat.wood(), 'bars'); // cristal sous certains thèmes (Verre et cristal)
       material.emissive = new THREE.Color(0x000000);
       // Arêtes juste cassées, comme une lame usinée (un grand arrondi lui donne l'air d'un jouet).
       const mesh = roundedBox(bar.length, o.barThickness, bar.width, 0.012, material);

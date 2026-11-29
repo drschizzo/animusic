@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { armAngles, hitPulse } from '../models/drums.js';
-import { BallPool } from './ballPool.js';
-import { mat, twoSided } from '../render/materials.js';
+import { circuitBalls } from '../models/ballistics.js';
+import { BallPool, VELOCITY_STEP } from './ballPool.js';
+import { mat, twoSided, glassy } from '../render/materials.js';
 import { nodes, shared as uniforms } from '../render/gpu.js';
 import { lathe, ringOf, rod, roundedBox, V } from './parts.js';
 import { upperBound } from '../core/util.js';
@@ -268,9 +269,8 @@ export class DrumKitView {
       robot: mat.shell(),
       // Tubes et pavillons ouverts : vus des deux faces, mais seules les faces arrière (vues de la
       // lumière) vont dans les cartes d'ombres (voir twoSided dans materials.js).
-      pipe: twoSided(mat.steel()),
+      pipe: glassy(twoSided(mat.steel()), 'tubes'), // verre sous Verre et cristal : on y voit circuler les billes
       horn: twoSided(mat.brass()),
-      bore: new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }),
       joint: mat.gunmetal(),
       rubber: mat.rubber(),
       stick: mat.paleWood(),
@@ -501,13 +501,6 @@ export class DrumKitView {
     const nozzleMat = mat.glow(0xffc46b, 0.2);
     ringAt(path.length - 0.004, R + 0.006, 0.012, nozzleMat);
     ringAt(path.length - 0.09, R + 0.004, 0.009, m.chrome);
-    // Fond noir des deux bouts : la bille y naît et y disparaît hors de vue.
-    for (const s of [st.hideOut + 0.08, path.length - st.hideIn - 0.08]) {
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(R * 0.97, 16), m.bore);
-      disc.position.copy(at(s));
-      disc.quaternion.setFromUnitVectors(V(0, 0, 1), dirAt(s));
-      this.group.add(disc);
-    }
     // Colliers réguliers sur les parties droites et hautes, et pieds boulonnés au sol.
     for (let s = hornDepth + 0.5; s < path.length - 0.6; s += 0.8) ringAt(s, R + 0.004, 0.008, m.chrome);
     const floorY = this.kit.options.pipeFloorY;
@@ -525,7 +518,7 @@ export class DrumKitView {
   /** Billes en vie à l'instant t, et éclat des bouches et des cornets. */
   updateBalls(t) {
     const kit = this.kit;
-    this.pool.drawStations(t, kit.shots, kit, this.trackColors);
+    this.pool.drawStations(t, kit.shots, kit, this.trackColors, (pool) => this.drawTubes(t, pool));
     for (const v of this.views) {
       const st = v.piece.station;
       const shots = v.piece.shots;
@@ -537,6 +530,38 @@ export class DrumKitView {
       };
       glow(v.nozzleMat, -st.flightIn);
       glow(v.catchMat, st.flightOut);
+    }
+  }
+
+  /**
+   * Billes dans les tuyaux (circuit fermé, voir buildCircuit) : elles y circulent du cornet à la
+   * bouche, en file. Leur couleur passe de la piste de la frappe qu'elles viennent de jouer à
+   * celle de la prochaine, au fil du tuyau.
+   */
+  drawTubes(t, pool) {
+    const p = (this._tp ??= [0, 0, 0]);
+    const v = (this._tv ??= [0, 0, 0]);
+    const c = (this._tc ??= new THREE.Color());
+    const back = (this._tb ??= new Map());
+    for (const view of this.views) {
+      const circuit = view.piece.circuit;
+      if (!circuit) continue;
+      const shots = circuit.shots;
+      // Vitesse : abscisses un peu plus tôt (même calcul), pour le flou de mouvement.
+      back.clear();
+      circuitBalls(circuit, t - VELOCITY_STEP, (s, k) => back.set(k, s));
+      circuitBalls(circuit, t, (s, k, from, to) => {
+        circuit.tube.pointAt(s, p);
+        const before = back.get(k);
+        if (before === undefined) v[0] = v[1] = v[2] = 0;
+        else {
+          const d = circuit.tube.tangentAt(s);
+          const speed = (s - before) / VELOCITY_STEP;
+          for (let i = 0; i < 3; i++) v[i] = d[i] * speed;
+        }
+        c.copy(this.trackColors[shots[from].track]).lerp(this.trackColors[shots[to].track], Math.min(1, s / circuit.length));
+        pool.add(p, v, c);
+      });
     }
   }
 

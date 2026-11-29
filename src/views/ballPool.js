@@ -4,7 +4,7 @@ import { stationBall } from '../models/ballistics.js';
 import { lowerBound, upperBound } from '../core/util.js';
 
 const TRAIL_STEP = 0.012; // écart (s) entre deux fantômes d'une bille
-const VELOCITY_STEP = 1 / 120; // pas (s) de la différence qui donne la vitesse d'une bille
+export const VELOCITY_STEP = 1 / 120; // pas (s) de la différence qui donne la vitesse d'une bille
 
 const TRAIL = 5; // fantômes lumineux derrière chaque bille (qualité moyenne et basse)
 
@@ -48,8 +48,9 @@ export class BallPool {
    * Pose les billes de stations (voir ballistics.js) en vie à l'instant t.
    * @param shots [{ time, station, track }] triées par instant de frappe
    * @param span { before, after } vie maximale d'une bille autour de sa frappe
+   * @param more(pool) pose d'autres billes avant la fin (billes dans les tuyaux, par exemple)
    */
-  drawStations(t, shots, span, trackColors) {
+  drawStations(t, shots, span, trackColors, more = null) {
     this.begin();
     const first = lowerBound(shots, t - span.after, (s) => s.time);
     const last = upperBound(shots, t + span.before, (s) => s.time);
@@ -73,6 +74,7 @@ export class BallPool {
         this.ghost(this._q, color, j);
       }
     }
+    more?.(this);
     this.end();
   }
 

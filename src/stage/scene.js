@@ -4,7 +4,7 @@ import { VIEWS } from '../views/instrumentViews.js';
 import { PassesView } from '../views/passesView.js';
 import { TrunksView } from '../views/trunksView.js';
 import { Environment } from './environment.js';
-import { theme } from '../core/theme.js';
+import { theme, noteColor, onRetheme, clearRetheme } from '../core/theme.js';
 import { hitPulse } from '../models/drums.js';
 import { analyzeSong, deployAt, sectionAt } from '../core/sections.js';
 import { planShow, showAt } from '../core/show.js';
@@ -256,6 +256,11 @@ export class Stage {
    */
   async build(ensemble, trackColors, onProgress = () => {}) {
     this.clear();
+    // Changement de thème à chaud (voir retheme) : d'abord les couleurs de piste, recolorées sur
+    // place (les vues les lisent par référence), puis la salle ; les pièces s'inscrivent ensuite.
+    clearRetheme();
+    onRetheme(() => trackColors.forEach((c, i) => c.set(noteColor(i))));
+    onRetheme(() => this.environment.setTheme(theme()));
     this.ensemble = ensemble;
     this.environment.setTheme(theme());
     this.environment.setRadius(ensemble.radius, ensemble.stageRadius, spreadOf(ensemble));
@@ -267,6 +272,12 @@ export class Stage {
     this.lights = showAt(this.showPlan, ensemble.start, {});
     onProgress(0, 'machines');
     Object.assign(this, await sliced(mountSteps(ensemble, trackColors, this.content)));
+    // En dernier, une fois toutes les pièces recolorées : la sonde de reflets refaite d'un coup
+    // (fondue face par face, elle aurait gardé quelques secondes les reflets de l'ancien thème).
+    onRetheme(() => {
+      this.environment.probe.filled.clear();
+      this.environment.renderProbe(6);
+    });
     this.lamps = [];
     this.lifts.forEach((lift, k) => lift.traverse((o) => o.userData.lamp && this.lamps.push({ o, k })));
     this.mood = sectionAt(this.song, 0);

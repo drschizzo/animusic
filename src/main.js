@@ -8,7 +8,7 @@ import { ensembleSteps, assignRoles, groupParts } from './core/arranger.js';
 import { INSTRUMENTS, ROLES } from './core/instruments.js';
 import { planShots, cameraAt } from './core/director.js';
 import { showLead } from './core/show.js';
-import { THEMES, theme, setTheme } from './core/theme.js';
+import { THEMES, setTheme, retheme, noteColor } from './core/theme.js';
 import { parseMidi, demoSong } from './core/midi.js';
 import { isAudioFile, importAudio } from './transcription/audioImport.js';
 import { Player } from './audio/audio.js';
@@ -30,7 +30,6 @@ const DEMO_URL = `${import.meta.env?.BASE_URL ?? './'}demo/chameleon.mid`;
 const DEMO_NAME = 'Chameleon (Herbie Hancock)';
 
 // Couleur de chaque piste : la palette des notes du thème du morceau (core/theme.js).
-const noteColor = (i) => theme().notes[i % theme().notes.length];
 const colorFor = (i) => new THREE.Color(noteColor(i));
 const trackColors = () => song.tracks.map((_, i) => colorFor(i));
 
@@ -511,15 +510,24 @@ setInterval(() => {
   if (player.playing) $('latency').textContent = `Latence du son compensée : ${Math.round(player.compensation() * 1000)} ms.`;
 }, 500);
 
-// Thème de couleurs (core/theme.js) : la scène et la liste des pistes sont reconstruites.
+// Thème de couleurs (core/theme.js) : la scène et la liste des pistes sont recolorées.
 $('theme').innerHTML = Object.entries(THEMES).map(([key, t]) => `<option value="${key}">${t.name}</option>`).join('');
 $('theme').value = load('theme') in THEMES ? load('theme') : 'kaleidoscope'; // « actuel » : ancien nom du Kaléidoscope
 setTheme($('theme').value);
 $('theme').addEventListener('change', (e) => {
   save('theme', e.target.value);
-  setTheme(e.target.value);
+  // À chaud : seules des couleurs changent, la scène n'est pas reconstruite (voir retheme).
+  if (ensemble && !building) {
+    retheme(e.target.value);
+    // Certaines lueurs ne prennent la couleur de leur piste qu'au passage d'une note : à
+    // l'arrêt, on rejoue la dernière seconde (l'image suivante revient à l'instant courant).
+    if (!player.playing) stage.update(stage.time - 1);
+  }
+  else {
+    setTheme(e.target.value);
+    if (ensemble) rebuild(); // construction en cours : elle est refaite avec le nouveau thème
+  }
   $('tracks').querySelectorAll('.swatch').forEach((el, i) => (el.style.background = noteColor(i)));
-  if (ensemble) rebuild();
 });
 
 // Style de jeu : billes ou bras et mécanismes. La scène est reconstruite au changement.

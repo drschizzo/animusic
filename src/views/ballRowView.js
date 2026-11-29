@@ -4,7 +4,7 @@ import { polyline, cupLift } from '../models/ballistics.js';
 import { mat, fx, twoSided } from '../render/materials.js';
 import { lathe, rod, V } from './parts.js';
 import { upperBound } from '../core/util.js';
-import { tone } from '../core/theme.js';
+import { tone, themed } from '../core/theme.js';
 import { sweepGeometry } from './trunksView.js';
 import { buildMachines } from './circuitView.js';
 
@@ -140,7 +140,8 @@ export class BallRowView {
     this.balls = this.pool.balls;
     this.trails = this.pool.trails;
     this._c = new THREE.Color();
-    this._idle = new THREE.Color(tone(0xffc46b)).multiplyScalar(0.12);
+    this._idle = new THREE.Color();
+    themed(() => this._idle.setHex(tone(0xffc46b)).multiplyScalar(0.12));
   }
 
   /**

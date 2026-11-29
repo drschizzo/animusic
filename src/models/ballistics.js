@@ -7,6 +7,8 @@
 // cornet sont donc fixes, et la position d'une bille ne dépend que de (t − instant de
 // frappe). Rien n'est simulé : tout se calcule à n'importe quel instant.
 
+import { upperBound } from '../core/util.js';
+
 export const GRAVITY = 9.8;
 
 const add = (a, b, s = 1) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
@@ -233,4 +235,68 @@ export function maxConcurrent(shots) {
   let max = 0;
   for (const [, d] of events) max = Math.max(max, (alive += d));
   return max;
+}
+
+/**
+ * Circuit fermé d'une station dont le tuyau va du cornet à la bouche (`feed`, abscisse 0 au
+ * cornet, L à la bouche) : au lieu de naître et de disparaître cachées dans le tuyau, les
+ * billes y circulent pour de bon, et le tuyau peut être transparent. Chaque station garde
+ * un nombre fixe de billes (`balls`) : une bille avalée par le cornet parcourt tout le
+ * tuyau, se range en file derrière les autres, attend son tour en tête de file et repart
+ * par la bouche pour une frappe suivante (premier entré, premier sorti).
+ *
+ * La bille n° k (dans l'ordre des sorties) part pour la frappe k ; elle est entrée au cornet
+ * après la frappe k − balls (les `balls` premières sont dans le tuyau dès le début). Sa
+ * position est la plus petite de trois limites, toutes croissantes avec le temps (la bille
+ * n'avance donc jamais à reculons) :
+ *  - son avance depuis le cornet, à la vitesse de capture ;
+ *  - la tête de file, puis la poussée finale (`launch` s) qui l'amène à la bouche, pile à
+ *    l'instant et à la vitesse du tir ;
+ *  - la bille de devant, moins `spacing` : deux billes ne se touchent jamais.
+ * Le nombre de billes est le plus petit qui laisse à chacune le temps de traverser le tuyau.
+ * @param shots frappes retenues (triées), au moins minGap d'écart (voir assignShots)
+ */
+export function buildCircuit(station, shots, { spacing = 2 * station.ballRadius + 0.01, launch = 0.14, margin = 0.15 } = {}) {
+  const tube = station.feed;
+  const L = tube.length;
+  const vIn = station.speedIn;
+  const vOut = station.speedOut;
+  const head = Math.max(0, L - launch * vIn);
+  const n = shots.length;
+  const exits = shots.map((s) => s.time - station.flightIn);
+  const catches = shots.map((s) => s.time + (s.hold ?? 0) + station.flightOut);
+  const fits = (N) => {
+    for (let k = N; k < n; k++) {
+      const c = catches[k - N];
+      if ((exits[k] - margin - c) * vOut < L || (exits[k] - launch - margin - c) * vOut < head) return false;
+    }
+    return true;
+  };
+  let balls = n ? 1 : 0;
+  while (balls < n && !fits(balls)) balls++;
+  return { station, tube, length: L, head, spacing, launch, vIn, vOut, balls, shots, exits, catches };
+}
+
+/**
+ * Billes dans le tuyau d'un circuit à l'instant t : visit(s, k, from, to) pour chacune, de la
+ * plus proche de la bouche à la plus proche du cornet ; s abscisse dans le tuyau, k numéro de
+ * la bille, `from` la frappe qu'elle vient de jouer et `to` celle qu'elle va jouer (numéros
+ * dans circuit.shots ; la même si elle n'en a pas d'autre).
+ */
+export function circuitBalls(circuit, t, visit) {
+  const { exits, catches, balls, length: L, head, spacing, vIn, vOut } = circuit;
+  const n = exits.length;
+  if (!balls) return;
+  const a = upperBound(exits, t); // premières billes : déjà sorties
+  const last = Math.min(n + balls - 1, balls + upperBound(catches, t) - 1); // dernières : pas encore entrées
+  let ahead = a === 0 ? Infinity : L + (t - exits[a - 1]) * vIn; // la bille de devant, déjà en vol
+  for (let k = a; k <= last; k++) {
+    const fromEntry = k >= balls ? (t - catches[k - balls]) * vOut : Infinity;
+    const fromHead = k < n ? Math.max(head, L - (exits[k] - t) * vIn) : head;
+    const s = Math.min(fromEntry, fromHead, ahead - spacing, L);
+    const from = k >= balls ? k - balls : k;
+    const to = k < n ? k : from;
+    visit(s, k, from, to);
+    ahead = s;
+  }
 }

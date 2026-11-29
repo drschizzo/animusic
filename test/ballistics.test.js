@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planStrike, buildStation, stationBall, shotClearance, assignShots, bounce, fillet, polyline, fallTime, GRAVITY } from '../src/models/ballistics.js';
+import { planStrike, buildStation, stationBall, shotClearance, assignShots, bounce, fillet, polyline, fallTime, circuitBalls, GRAVITY } from '../src/models/ballistics.js';
 import { buildDrumKit, PIECES } from '../src/models/drums.js';
 import { buildEnsemble } from '../src/core/arranger.js';
 
@@ -90,7 +90,38 @@ test('batterie à billes : une station par élément, la bille touche la surface
     close(st.tube[st.tube.length - 1], st.mouth);
     for (const q of st.tube) assert.ok(q[1] >= kit.options.pipeFloorY - 1e-9);
   }
-  assert.ok(kit.maxBalls >= 2 && kit.maxBalls <= 16);
+  // Circuits fermés : toutes les billes du kit, en vol ou dans les tuyaux, au moins une par élément.
+  assert.equal(kit.maxBalls, kit.pieces.reduce((n, p) => n + p.circuit.balls, 0));
+  assert.ok(kit.maxBalls >= kit.pieces.length);
+});
+
+test('batterie à billes : les billes circulent dans tout le tuyau, en file, sans se toucher', () => {
+  // Frappes serrées sur deux éléments : files d'attente dans les tuyaux.
+  const hits = [];
+  for (let i = 0; i < 64; i++) hits.push({ midi: 42, time: 1 + i * 0.12, velocity: 1, track: 0 }, { midi: 38, time: 1.06 + i * 0.25, velocity: 1, track: 1 });
+  const kit = buildDrumKit(hits.sort((a, b) => a.time - b.time), { player: 'balls' });
+  for (const piece of kit.pieces) {
+    const c = piece.circuit;
+    const st = piece.station;
+    assert.ok(c.balls >= 1 && c.balls < c.shots.length, `${piece.name} : ${c.balls} billes`);
+    const seen = new Map();
+    for (let t = -2; t < 25; t += 1 / 480) {
+      let ahead = null;
+      circuitBalls(c, t, (s, k) => {
+        assert.ok(s >= -1e-9 && s <= c.length + 1e-9, `${piece.name} : bille ${k} hors du tuyau (${s})`);
+        if (ahead !== null) assert.ok(ahead - s >= c.spacing - 1e-9, `${piece.name} : billes ${k - 1} et ${k} trop proches`);
+        assert.ok(!seen.has(k) || s >= seen.get(k) - 1e-9, `${piece.name} : bille ${k} recule`);
+        seen.set(k, s);
+        ahead = s;
+      });
+    }
+    // Chaque bille arrive à la bouche à l'instant de son tir, et entre au cornet à l'instant de la capture.
+    c.shots.forEach((shot, k) => {
+      let at = null;
+      circuitBalls(c, shot.time - st.flightIn - 1e-6, (s, j) => j === k && (at = s));
+      assert.ok(at !== null && c.length - at < 1e-3, `${piece.name} : bille ${k} pas à la bouche (${at})`);
+    });
+  }
 });
 
 test('batterie à billes : les billes de deux éléments ne se croisent pas', () => {

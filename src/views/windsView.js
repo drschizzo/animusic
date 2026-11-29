@@ -178,12 +178,14 @@ export class WindsView extends InstrumentView {
       if (level > best && color) {
         best = level;
         this._c.copy(color);
+        this._lit = color;
       }
     }
     energy = Math.min(1, energy / 2);
     this.lamp.color.copy(this._c);
     this.lamp.intensity = 8 * energy;
-    if (best > 0) this.led.emissive.copy(this._c);
+    // Le voyant garde la couleur de la dernière piste jouée : sa couleur par référence (elle suit le thème).
+    if (this._lit) this.led.emissive.copy(this._lit);
     this.led.emissiveIntensity = 0.25 + 3 * energy;
   }
 }

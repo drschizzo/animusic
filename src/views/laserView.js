@@ -163,13 +163,15 @@ export class LaserView extends InstrumentView {
       if (level > best) {
         best = level;
         this._c.copy(color);
+        this._lit = color;
       }
     }
     energy = Math.min(1, energy);
     this.crystal.rotation.y = t * 0.7;
     this.gimbal.rotation.set(t * 0.9, t * 0.5, 0);
     this.crystal.scale.set(1 + 0.12 * energy, 1.55 * (1 + 0.12 * energy), 1 + 0.12 * energy);
-    if (best > 0) this.crystalMat.emissive.copy(this._c);
+    // Le voyant garde la couleur de la dernière piste jouée : sa couleur par référence (elle suit le thème).
+    if (this._lit) this.crystalMat.emissive.copy(this._lit);
     this.crystalMat.emissiveIntensity = 0.05 + 3.5 * energy;
     this.haloMat.color.copy(this._c).multiplyScalar(0.35 * energy);
     this.halo.visible = this.sky.visible = energy > 0.004;

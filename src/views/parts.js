@@ -319,7 +319,8 @@ export function floorHalo(halfX, halfZ, color = 0x49d8ff) {
   const uniforms = {
     uSize: { value: new THREE.Vector2(sx, sz) },
     uHalf: { value: new THREE.Vector2(halfX, halfZ) },
-    uColor: { value: new THREE.Color(tone(color)) },
+    // Couleur de piste : la même instance (recolorée sur place quand le thème change).
+    uColor: { value: color.isColor ? color : new THREE.Color(tone(color)) },
     uIntensity: { value: 0 },
   };
   const options = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false };

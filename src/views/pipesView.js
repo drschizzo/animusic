@@ -90,13 +90,15 @@ export class PipesView extends InstrumentView {
       if (level > best) {
         best = level;
         this._c.copy(color);
+        this._lit = color;
       }
     }
     const energy = Math.min(1, total / 2.5);
     if (best > 0) {
       this.lamp.color.copy(this._c);
-      this.led.emissive.copy(this._c);
     }
+    // Le voyant garde la couleur de la dernière piste jouée : sa couleur par référence (elle suit le thème).
+    if (this._lit) this.led.emissive.copy(this._lit);
     this.lamp.intensity = 9 * energy;
     this.led.emissiveIntensity = 0.25 + 3 * energy;
 

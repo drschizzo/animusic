@@ -14,6 +14,7 @@ import {
   InstancedBufferAttribute,
   Sprite,
   Matrix4,
+  Color,
   Vector2,
   AdditiveBlending,
   CustomBlending,
@@ -86,6 +87,9 @@ import {
 } from 'three/tsl';
 
 export const standard = (o) => new MeshStandardNodeMaterial(o);
+
+/** Teinte propre (cristal teinté, materials.js `glassy`) : remplace la couleur sans toucher à `color`. */
+export const tint = (hex) => uniform(new Color(hex));
 export const physical = (o) => new MeshPhysicalNodeMaterial(o);
 export const basic = (o) => new MeshBasicNodeMaterial(o);
 

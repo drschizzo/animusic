@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { hammerAngle, bellState } from '../models/bells.js';
-import { mat } from '../render/materials.js';
+import { mat, glassy } from '../render/materials.js';
 import { rod, plinth, V } from './parts.js';
 
 /** Rendu du carillon de cloches tubulaires (voir bells.js). */
@@ -44,7 +44,7 @@ export class BellsView extends InstrumentView {
 
     this.bellViews = model.bells.map((b) => {
       const r = model.radius;
-      const tubeMat = mat.gold();
+      const tubeMat = glassy(mat.gold(), 'bells'); // cristal sous certains thèmes (Verre et cristal)
       tubeMat.emissive = new THREE.Color(0x000000);
       const pivot = new THREE.Group();
       pivot.position.set(b.x, top, 0);

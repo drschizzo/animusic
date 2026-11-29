@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { nodes, shared } from './gpu.js';
-import { tone, metal, woodTone } from '../core/theme.js';
+import { tone, metal, woodTone, onRetheme, theme } from '../core/theme.js';
 
 /**
  * Taille apparente des lampes. Les lumières de three.js sont des points : sur une matière
@@ -698,31 +698,116 @@ export const mat = {
       roughness: 0.04,
       metalness: 0,
       transparent: true,
-      opacity: 0.16,
+      opacity: theme().glass?.opacity ?? 0.16,
       depthWrite: false,
       side: THREE.DoubleSide,
       clearcoat: 1,
       clearcoatRoughness: 0.03,
-      envMapIntensity: 2.2,
+      envMapIntensity: theme().glass?.env ?? 2.2,
     })),
   /** Surface lumineuse (éteinte par défaut) : l'intensité est pilotée par la vue. */
   glow: (color = 0xffffff, intensity = 0) => S({ color: 0x050506, roughness: 0.4, emissive: tone(color), emissiveIntensity: intensity }),
   /** Lumière pure additive (rayons, halos), ignorée par les ombres et l'occlusion. */
   light: (color = 0xffffff) =>
-    lightMaterial({ color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
+    lightMaterial({ color: tone(color), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
 };
 
 // Recette de chaque matériau (fabrique et arguments) : deux matériaux de même recette et
 // de mêmes réglages s'affichent à l'identique, la fusion des pièces fixes (freeze.js) les
 // confond. Sans cela, chaque pièce ayant son propre matériau, presque rien ne fusionnait.
 // Les cymbales n'en ont pas : leurs sillons tournent autour de l'axe de chaque pièce.
+//
+// Changement de thème à chaud (voir onRetheme) : la fabrique est rejouée avec les mêmes
+// arguments sous le nouveau thème, et le matériau en reprend la couleur et la lueur, si une vue
+// ne les a pas changées entre-temps (une lueur animée, une teinte posée à la main gardent la leur).
+// Les couleurs neuves sont mises en commun par recette le temps d'un changement de thème.
+let fresh = new Map();
+let freshTheme = null;
+function freshLook(name, make, args) {
+  if (freshTheme !== theme()) [fresh, freshTheme] = [new Map(), theme()];
+  const key = args.every((a) => typeof a !== 'object') ? `${name}(${args.join(',')})` : null;
+  if (key && fresh.has(key)) return fresh.get(key);
+  const m = make(...args);
+  const look = { color: m.color?.getHex(), emissive: m.emissive?.getHex(), opacity: m.opacity, env: m.envMapIntensity };
+  m.dispose();
+  if (key) fresh.set(key, look);
+  return look;
+}
 for (const [name, make] of Object.entries(mat)) {
-  if (name === 'cymbal') continue;
   mat[name] = (...args) => {
     const material = make(...args);
-    material.userData.recipe = `${name}(${args.join(',')})`;
+    // Les cymbales n'ont pas de recette : leurs sillons tournent autour de l'axe de chaque pièce.
+    if (name !== 'cymbal') material.userData.recipe = `${name}(${args.join(',')})`;
+    const made = { color: material.color?.getHex(), emissive: material.emissive?.getHex(), opacity: material.opacity, env: material.envMapIntensity };
+    onRetheme(() => {
+      const look = freshLook(name, make, args);
+      if (material.opacity === made.opacity) material.opacity = made.opacity = look.opacity;
+      if (material.envMapIntensity === made.env) material.envMapIntensity = made.env = look.env;
+      if (material.color && material.color.getHex() === made.color) material.color.setHex((made.color = look.color));
+      if (material.emissive && material.emissive.getHex() === made.emissive) material.emissive.setHex((made.emissive = look.emissive));
+    });
+    followedClones(material);
     return material;
   };
+}
+
+/**
+ * Les copies d'un matériau de fabrique (pavillon cloné d'un tube, fusion des pièces fixes…)
+ * suivent l'original au changement de thème, tant qu'une vue n'a pas changé leur couleur.
+ */
+function followedClones(material) {
+  const clone = material.clone;
+  material.clone = function () {
+    const copy = clone.call(this);
+    const made = { color: copy.color?.getHex() };
+    onRetheme(() => {
+      if (copy.color && copy.color.getHex() === made.color) copy.color.copy(material.color), (made.color = copy.color.getHex());
+    });
+    followedClones(copy);
+    if (glassyKinds.has(material)) glassy(copy, glassyKinds.get(material));
+    return copy;
+  };
+}
+
+/**
+ * Cristal : sous un thème qui le demande (`crystal[kind]`, voir theme.js), la pièce devient du
+ * verre (transparente, plus opaque sur les bords qu'en face, polie, sans métal ni texture) ;
+ * sous les autres, elle reste exactement le matériau d'origine. La couleur n'est pas touchée :
+ * le verre prend la teinte que le thème donne à la matière (bois cérusé, or devenu platine…).
+ * Le thème peut aussi teinter le verre (`tint` : verre fumé, par exemple) : la teinte passe
+ * par un nœud de couleur, `color` reste celle de la matière (suivie par le changement de thème).
+ * Le passage d'un état à l'autre recompile ce matériau (en arrière-plan) : seules ces pièces
+ * l'attendent, un court instant, au changement de thème à chaud.
+ * @param kind famille de pièces (`bars`, `bells`…), réglée par le thème
+ */
+const glassyKinds = new WeakMap();
+const GLASS_KEYS = ['transparent', 'opacity', 'depthWrite', 'map', 'roughnessMap', 'metalnessMap', 'metalness', 'roughness', 'envMapIntensity', 'side'];
+export function glassy(material, kind) {
+  glassyKinds.set(material, kind);
+  // Recette à part : la fusion des pièces fixes ne doit pas la confondre avec la matière d'origine.
+  if (material.userData.recipe) material.userData.recipe += `|cristal:${kind}`;
+  const solid = Object.fromEntries(GLASS_KEYS.map((k) => [k, material[k]]));
+  let glass = false;
+  const apply = () => {
+    const look = theme().crystal?.[kind];
+    if (Boolean(look) !== glass) {
+      glass = Boolean(look);
+      if (glass) {
+        // Le rebord n'est lu que si le matériau est transparent : sans effet sur la version opaque.
+        if (!material.opacityNode) rimmed(material, Math.max(0.75, look.opacity ?? 0.3)); // bords au moins aussi opaques que la face
+        Object.assign(material, { transparent: true, depthWrite: false, map: null, roughnessMap: null, metalnessMap: null, metalness: 0, roughness: 0.04, side: THREE.DoubleSide });
+        material.colorNode = look.tint === undefined ? null : nodes.tint(look.tint);
+      } else {
+        Object.assign(material, solid);
+        material.colorNode = null;
+      }
+      material.needsUpdate = true;
+    }
+    if (glass) Object.assign(material, { opacity: look.opacity ?? 0.3, envMapIntensity: look.env ?? 2.5 });
+  };
+  apply();
+  onRetheme(apply);
+  return material;
 }
 
 /**

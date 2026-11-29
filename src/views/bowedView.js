@@ -157,6 +157,7 @@ export class BowedView extends InstrumentView {
       if (amp > glow && color) {
         glow = amp;
         this._c.copy(color);
+        this._lit = color;
       }
     }
     for (const v of this.bowViews) {
@@ -181,6 +182,7 @@ export class BowedView extends InstrumentView {
     this.lamp.color.copy(this._c);
     this.lamp.intensity = 7 * glow;
     this.ledMat.emissiveIntensity = 0.25 + 3 * glow;
-    if (glow > 0) this.ledMat.emissive.copy(this._c);
+    // Le voyant garde la couleur de la dernière piste jouée : sa couleur par référence (elle suit le thème).
+    if (this._lit) this.ledMat.emissive.copy(this._lit);
   }
 }

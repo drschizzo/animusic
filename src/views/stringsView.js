@@ -140,11 +140,13 @@ export class StringsView extends InstrumentView {
       if (color) {
         v.blurMat.color.copy(color).multiplyScalar(Math.min(0.9, amp * 0.9));
         v.coreMat.emissive.copy(color);
-        if (amp > glow) this.led.emissive.copy(color);
+        if (amp > glow) this._lit = color;
       }
       v.coreMat.emissiveIntensity = amp * 3;
       glow = Math.max(glow, amp);
     }
+    // Le voyant garde la couleur de la dernière piste jouée : sa couleur par référence (elle suit le thème).
+    if (this._lit) this.led.emissive.copy(this._lit);
     this.led.emissiveIntensity = 0.25 + 3 * glow;
     this.rowView?.update(t);
     m.carriers.forEach((c, i) => {

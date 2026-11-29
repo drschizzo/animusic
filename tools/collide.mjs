@@ -25,7 +25,7 @@ globalThis.document ??= {
 const { parseMidi, demoSong } = await import('../src/core/midi.js');
 const { assignRoles, buildEnsemble, groupParts } = await import('../src/core/arranger.js');
 const { ballPosition, ballScale, activeBallRange } = await import('../src/models/choreography.js');
-const { stationBall } = await import('../src/models/ballistics.js');
+const { stationBall, circuitBalls } = await import('../src/models/ballistics.js');
 const { lowerBound, upperBound } = await import('../src/core/util.js');
 const { mountInstruments } = await import('../src/stage/scene.js');
 
@@ -151,7 +151,7 @@ function check(name, song, style) {
     const m = v.inst.model;
     const matrix = (v.view.group ?? v.view.content).matrixWorld; // l'instrument est posé sur son estrade
     if (v.inst.kind === 'drums' && m.player === 'balls')
-      return [{ name: 'batterie', matrix, shots: m.shots, before: m.before, after: m.after, stations: m.pieces.map((p) => [p.name, p.station]) }];
+      return [{ name: 'batterie', matrix, shots: m.shots, before: m.before, after: m.after, stations: m.pieces.map((p) => [p.name, p.station]), circuits: m.pieces.flatMap((p) => (p.circuit ? [[p.name, p.circuit]] : [])) }];
     if (m.row) return [{ name: `${v.inst.kind}#${views.indexOf(v)}`, matrix, shots: m.row.shots, before: m.row.before, after: m.row.after, stations: m.row.stations.map((st, i) => [`${v.inst.kind} n° ${i + 1}`, st]) }];
     return [];
   });
@@ -191,6 +191,18 @@ function check(name, song, style) {
         }
         for (const [key, h] of hits) problems.push(`bille de ${label} ↔ ${key} : pénétration ${(h.depth * 100).toFixed(1)} cm, ex. ${h.dt.toFixed(3)} s après la frappe ${h.at}`);
       }
+    // Circuits fermés (batterie) : la bille parcourt tout le tuyau, du cornet à la bouche.
+    for (const source of sources)
+      for (const [label, circuit] of source.circuits ?? []) {
+        const r0 = circuit.station.ballRadius;
+        let worst = null;
+        for (let s = 0; s <= circuit.length; s += 0.01) {
+          c.set(...circuit.tube.pointAt(s, tmp)).applyMatrix4(source.matrix);
+          const hit = sphereHit(grid, c, r0 * 0.97, source.skip);
+          if (hit && (!worst || r0 - hit.d > worst.depth)) worst = { depth: r0 - hit.d, name: `${hit.e.name} [${hit.e.mesh.material?.userData?.recipe ?? hit.e.mesh.geometry.type}]`, s };
+        }
+        if (worst) problems.push(`bille dans le tuyau de ${label} ↔ ${worst.name} : pénétration ${(worst.depth * 100).toFixed(1)} cm, à ${worst.s.toFixed(2)} m du cornet`);
+      }
   }
 
   // 1 ter. Billes entre elles, à chaque 1/240 s du morceau.
@@ -220,6 +232,11 @@ function check(name, song, style) {
           lifted.set(...tmp).applyMatrix4(source.matrix);
           active.push([lifted.x, lifted.y, lifted.z, shot.station.ballRadius, source.name]);
         }
+        for (const [label, circuit] of source.circuits ?? [])
+          circuitBalls(circuit, t, (s) => {
+            lifted.set(...circuit.tube.pointAt(s, tmp)).applyMatrix4(source.matrix);
+            active.push([lifted.x, lifted.y, lifted.z, circuit.station.ballRadius, `${source.name} (tuyau ${label})`]);
+          });
       });
       for (let i = 0; i < active.length; i++)
         for (let j = i + 1; j < active.length; j++) {

@@ -80,7 +80,7 @@ function upperBound(arr, value) {
 }
 
 import { springSum } from '../core/util.js';
-import { planStrike, buildStation, assignShots, maxConcurrent, fallTime, fillet, GRAVITY } from './ballistics.js';
+import { planStrike, buildStation, assignShots, buildCircuit, maxConcurrent, fallTime, fillet, GRAVITY } from './ballistics.js';
 
 const smoothstep = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -157,11 +157,13 @@ export function buildDrumKit(notes, options = {}) {
       return piece;
     });
 
+  if (o.player === 'balls') separateTubes(pieces, o);
   const kit = { options: o, center, pieces, player: o.player, lead: o.strikeTime };
   if (o.player === 'balls') {
     // Toutes les billes du kit, triées par instant de frappe (réservoir de rendu).
     kit.shots = pieces.flatMap((p, i) => p.shots.map((h) => ({ time: h.time, track: h.track, velocity: h.velocity, piece: i, station: p.station }))).sort((a, b) => a.time - b.time);
-    kit.maxBalls = maxConcurrent(kit.shots);
+    // Circuits fermés : chaque élément garde ses billes, en vol ou dans son tuyau.
+    kit.maxBalls = pieces.reduce((sum, p) => sum + p.circuit.balls, 0);
     kit.before = Math.max(...pieces.map((p) => p.station.before));
     kit.after = Math.max(...pieces.map((p) => p.station.after));
     kit.lead = kit.before;
@@ -236,16 +238,54 @@ function withStation(piece, o) {
     corners = [strike.catch, cb, cc, cd, [cd[0], c1[1], cd[2]], c1, strike.mouth];
     bar = [corners[4], c1]; // traverse en haut de la crosse
   }
-  // Axe du tuyau, du cornet à la bouche ; la bille n'en parcourt que les deux bouts.
+  // Axe du tuyau, du cornet à la bouche. La bille le parcourt en entier (voir buildCircuit) :
+  // elle n'y naît ni n'y disparaît, d'où une station sans partie cachée.
   const tube = fillet(corners, 0.17);
-  piece.station = buildStation(strike, { ballRadius: r, feed: tube, drain: tube });
+  piece.station = buildStation(strike, { ballRadius: r, feed: tube, drain: tube, hide: 0 });
   piece.station.tube = tube;
   piece.station.bar = bar;
   // Pieds : sous le milieu de chaque tronçon posé au sol (là où l'arrondi des coudes ne l'a pas décollé).
   const low = (c) => Math.abs(c[1] - o.pipeFloorY) < 1e-6;
   piece.station.feet = corners.slice(1).flatMap((c, i) => (low(c) && low(corners[i]) ? [[(c[0] + corners[i][0]) / 2, 0, (c[2] + corners[i][2]) / 2]] : []));
+  // Deux tirs assez espacés pour que la bille suivante, en tête de file, ne touche pas celle qui part.
+  const spacing = 2 * r + 0.01;
+  piece.station.minGap = Math.max(piece.station.minGap, spacing / piece.station.speedIn + 0.01);
   piece.shots = assignShots(piece.station, piece.hits);
+  piece.circuit = buildCircuit(piece.station, piece.shots, { spacing });
   return piece;
+}
+
+/** Plus courte distance entre les axes de deux tuyaux (échantillonnés tous les 2 cm). */
+function tubeGap(a, b) {
+  const sample = (path) => Array.from({ length: Math.ceil(path.length / 0.02) + 1 }, (_, i) => path.pointAt(i * 0.02));
+  const pa = sample(a.station.feed);
+  const pb = sample(b.station.feed);
+  let best = Infinity;
+  for (const p of pa) for (const q of pb) best = Math.min(best, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
+  return best;
+}
+
+/**
+ * Tuyaux qui se croisent : les traverses hautes de deux éléments voisins peuvent passer
+ * l'une dans l'autre. On allonge alors la crosse du second (sa traverse remonte le long de
+ * l'axe de tir, la bouche et le vol de la bille ne changent pas), jusqu'à ce que les deux
+ * tuyaux, colliers compris, ne se touchent plus. Les billes circulent dans tout le tuyau
+ * (voir buildCircuit) et le tuyau peut être transparent : un croisement se verrait.
+ */
+function separateTubes(pieces, o) {
+  const clearance = 2 * o.pipeRadius + 0.035; // deux rayons de tuyau, colliers et un jour
+  const extra = new Map();
+  for (let pass = 0; pass < 12; pass++) {
+    let moved = false;
+    for (let i = 0; i < pieces.length; i++)
+      for (let j = 0; j < i; j++) {
+        if (pieces[i].kind === 'kick' || tubeGap(pieces[i], pieces[j]) >= clearance) continue;
+        extra.set(i, (extra.get(i) ?? 0) + 0.12);
+        withStation(pieces[i], { ...o, nozzleLength: o.nozzleLength + extra.get(i) });
+        moved = true;
+      }
+    if (!moved) return;
+  }
 }
 
 /** Encombrement du kit à billes autour de son centre (tuyaux et éléments compris). */
