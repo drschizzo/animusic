@@ -214,9 +214,9 @@ export class Player {
   }
 
   /** Charge le lecteur SoundFont ; renvoie false (synthèse de secours) en cas d'échec. */
-  async prepareSounds() {
+  async prepareSounds(onProgress) {
     try {
-      await this.soundfont.load();
+      await this.soundfont.load(onProgress);
     } catch (err) {
       console.warn('Lecteur SoundFont indisponible, synthèse utilisée :', err?.message ?? err);
       return false;

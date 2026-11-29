@@ -5,6 +5,60 @@ import { DRUM_CHANNEL } from './synthEvents.js';
 
 // Banque General MIDI (MuseScore General, licence MIT, voir public/soundfonts/LICENSE.md).
 const BANK_URL = `${import.meta.env?.BASE_URL ?? './'}soundfonts/MuseScore_General.sf3`;
+// Banque gardée dans le Cache API : 40 Mo téléchargés une seule fois. Changer de banque
+// (ou de version de la banque) : changer ce nom, l'ancien cache est effacé.
+const BANK_CACHE = 'animusic-sons-1';
+
+/**
+ * Banque SoundFont, depuis le cache si possible, sinon téléchargée (et mise en cache).
+ * @param onProgress(fraction) avancement du téléchargement, de 0 à 1
+ */
+async function fetchBank(onProgress) {
+  const cache = await openBankCache();
+  const cached = await cache?.match(BANK_URL);
+  if (cached) {
+    onProgress(1);
+    return cached.arrayBuffer();
+  }
+  const res = await fetch(BANK_URL);
+  if (!res.ok) throw new Error(`banque SoundFont : HTTP ${res.status}`);
+  const size = Number(res.headers.get('content-length')) || 0;
+  let buffer;
+  if (res.body && size) {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.length;
+      onProgress(Math.min(1, received / size));
+    }
+    const bytes = new Uint8Array(received);
+    let at = 0;
+    for (const c of chunks) {
+      bytes.set(c, at);
+      at += c.length;
+    }
+    buffer = bytes.buffer;
+  } else buffer = await res.arrayBuffer();
+  onProgress(1);
+  // Mise en cache sans attendre : un échec (quota, navigation privée) n'empêche pas de jouer.
+  cache?.put(BANK_URL, new Response(buffer.slice(0), { headers: { 'content-type': 'application/octet-stream' } })).catch((err) => console.warn('Banque de sons non mise en cache :', err));
+  return buffer;
+}
+
+/** Cache de la banque (null sans Cache API : page hors contexte sécurisé). */
+async function openBankCache() {
+  if (typeof caches === 'undefined') return null;
+  try {
+    for (const name of await caches.keys()) if (name.startsWith('animusic-sons-') && name !== BANK_CACHE) await caches.delete(name);
+    return await caches.open(BANK_CACHE);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Lecteur SoundFont (SpessaSynth, dans un AudioWorklet) : joue les messages MIDI
@@ -67,8 +121,11 @@ export class SoundFontEngine {
     return time + this.clockOffset;
   }
 
-  /** Charge le processeur et la banque (une seule fois). Rejette en cas d'échec. */
-  load() {
+  /**
+   * Charge le processeur et la banque (une seule fois). Rejette en cas d'échec.
+   * @param onProgress(fraction) avancement du téléchargement de la banque (premier appel seulement)
+   */
+  load(onProgress = () => {}) {
     this.loading ??= (async () => {
       const ctx = Tone.getContext().rawContext;
       await ctx.audioWorklet.addModule(processorUrl);
@@ -87,9 +144,7 @@ export class SoundFontEngine {
       const tap = ctx.createGain();
       synth.connect(tap);
       Tone.connect(tap, this.output);
-      const res = await fetch(BANK_URL);
-      if (!res.ok) throw new Error(`banque SoundFont : HTTP ${res.status}`);
-      await synth.soundBankManager.addSoundBank(await res.arrayBuffer(), 'main');
+      await synth.soundBankManager.addSoundBank(await fetchBank(onProgress), 'main');
       await synth.isReady;
       this.synth = synth;
       await this.calibrate();

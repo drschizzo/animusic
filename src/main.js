@@ -60,6 +60,10 @@ const fileName = () => safeName(song?.name);
 let buildQueue = Promise.resolve();
 let buildCount = 0;
 let pending = 0;
+// Accueil (premier lancement) : tout est chargé, l'écran propose la démo ou un fichier.
+let welcoming = false;
+// Morceau choisi depuis l'accueil : il démarre dès qu'il est construit (le clic a débloqué l'audio).
+let playWhenBuilt = false;
 /**
  * Construction d'un morceau, changement de qualité, lumière indirecte : l'un après
  * l'autre. L'écran ne disparaît qu'une fois la file vide.
@@ -73,7 +77,10 @@ function enqueue(job) {
     .finally(() => {
       if (--pending) return; // une demande arrivée entre-temps prend la suite : l'écran reste
       building = false;
+      if (welcoming) return loader.welcome();
       loader.hide();
+      if (playWhenBuilt && ensemble) player.play().then(updatePlayButton);
+      playWhenBuilt = false;
       updatePlayButton();
     });
   return buildQueue;
@@ -117,6 +124,7 @@ async function construct() {
     return;
   }
   showError('');
+  welcoming = false;
   await loader.show(song.name, 'model');
   loader.progress(0, 'model');
   try {
@@ -543,7 +551,53 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-loadDemo();
+/**
+ * Premier lancement : banque de sons (téléchargée ou lue dans le cache), pendant ce temps
+ * rodage du décor (ses matières et la chaîne d'effets, que tout morceau réutilisera) et
+ * mesure de la qualité. Puis l'accueil : démo ou fichier, au choix.
+ */
+function boot() {
+  return enqueue(async () => {
+    let sounds = player.useSamples ? 0 : 1;
+    let decor = 0;
+    const show = (step) => loader.progress(0.6 * sounds + 0.4 * decor, step);
+    show('sounds');
+    const soundsReady = player.useSamples
+      ? player
+          .prepareSounds((f) => {
+            sounds = f;
+            show();
+          })
+          .then((ok) => ok || toast('sound', 'Les sons réalistes n’ont pas pu être chargés : synthèse utilisée.', 6000))
+      : null;
+    await stage.warmUp((f, step) => {
+      decor = 0.7 * f;
+      show(step);
+    });
+    await quality.measure((f) => {
+      decor = 0.7 + 0.3 * f;
+      show('quality');
+    });
+    show('sounds');
+    await soundsReady;
+    sounds = 1;
+    show();
+    welcoming = true;
+  });
+}
+
+$('welcomeDemo').addEventListener('click', () => $('demo').click());
+// Le clic sur « Choisir » débloque l'audio : le morceau partira une fois construit.
+$('welcomePick').addEventListener('click', () => player.unlock());
+$('welcomeFile').addEventListener('change', (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (!files.length) return;
+  playWhenBuilt = true;
+  openFiles(files);
+});
+
+boot();
 frame();
 
 // Accès pour le débogage depuis la console.

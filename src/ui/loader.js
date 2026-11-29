@@ -6,6 +6,7 @@
 // recompile (pièces à moitié montées, matières pas encore prêtes, image figée).
 
 const LABELS = {
+  sounds: 'Chargement des sons',
   model: 'Écriture de la chorégraphie',
   machines: 'Montage des machines',
   shaders: 'Préparation des lumières et des matières',
@@ -19,6 +20,7 @@ export class Loader {
     this.bar = root.querySelector('.loader-bar > div');
     this.text = root.querySelector('.loader-text');
     this.title = root.querySelector('.loader-title');
+    this.welcomeBox = root.querySelector('.loader-welcome');
     this.value = 0;
   }
 
@@ -30,6 +32,7 @@ export class Loader {
    */
   async show(title, step) {
     this.value = 0;
+    this.root.classList.remove('welcome');
     if (LABELS[step]) this.text.textContent = LABELS[step];
     this.bar.style.transform = 'scaleX(0)';
     if (title !== undefined) this.title.textContent = title || 'Animusic';
@@ -58,7 +61,17 @@ export class Loader {
     return !this.root.classList.contains('done');
   }
 
+  /** Accueil : tout est prêt, l'écran propose de lancer la démo ou d'ouvrir un fichier. */
+  welcome() {
+    this.title.textContent = 'Animusic';
+    this.bar.style.transform = 'scaleX(1)';
+    this.root.classList.add('welcome');
+    this.root.setAttribute('aria-busy', 'false');
+    this.welcomeBox.querySelector('button')?.focus({ preventScroll: true });
+  }
+
   hide() {
+    this.root.classList.remove('welcome');
     this.bar.style.transform = 'scaleX(1)';
     this.root.classList.add('done');
     this.root.setAttribute('aria-busy', 'false');

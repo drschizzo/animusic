@@ -4,10 +4,16 @@
 
 import { $ } from './shell.js';
 import { load, save } from './settings.js';
-import { RAW, backendName, gpuRenderer } from '../render/gpu.js';
+import { RAW, WEBGPU, backendName, gpuRenderer } from '../render/gpu.js';
 import { GPUTierDetector } from '../render/vendor/three-advanced-techniques/utils/GPUTierDetector.js';
 
 const LEVELS = ['high', 'medium', 'low'];
+// Mesure au démarrage, sur le décor seul (sans instruments) : temps d'une image, processeur
+// et GPU compris (ms, médiane). Au-delà, un cran plus bas. Étalonné sur le morceau de démo
+// (M-series, 1092×966 à 2×) : la scène complète coûte le décor + 7 à 10 ms ; décor à 15,5 ms
+// → 39 img/s, sous le seuil de 40 de la baisse en lecture. 14 ms garde la marge.
+const DECOR_BUDGET = 14;
+const MEASURED_FRAMES = 24;
 const NAMES = { high: 'haute', medium: 'moyenne', low: 'basse' };
 
 /** Niveau de départ du mode auto, d'après l'adaptateur WebGPU. */
@@ -39,14 +45,71 @@ export class Quality {
   async init() {
     this.autoStart = await startingQuality();
     $('quality').addEventListener('change', (e) => this.setMode(e.target.value));
+    $('welcomeQuality')?.addEventListener('change', (e) => this.setMode(e.target.value));
+    this.showAutoLevel();
     this.setMode(load('quality', 'auto'));
     $('gi').addEventListener('change', (e) => this.setIndirectLight(e.target.checked));
     this.setIndirectLight(load('gi') !== '0');
   }
 
+  /**
+   * Niveau du mode auto : mesure, derrière l'écran de chargement, le temps d'une image du
+   * décor à chaque niveau, du niveau de départ vers le bas, et garde le premier qui tient le
+   * budget. Faite quel que soit le mode : l'accueil affiche ce que donnerait « Auto ».
+   * Les matières doivent être compilées (rodage fait) : sinon on mesurerait leur compilation.
+   * @param onProgress(fraction) avancement, de 0 à 1
+   */
+  async measure(onProgress = () => {}) {
+    const device = gpuRenderer?.backend?.device;
+    if (!WEBGPU || RAW || !device) {
+      this.showAutoLevel();
+      return onProgress(1);
+    }
+    const stage = this.stage;
+    const tried = [];
+    let i = LEVELS.indexOf(this.autoStart);
+    for (; i < LEVELS.length; i++) {
+      const level = LEVELS[i];
+      if (level !== stage.quality) {
+        stage.setQuality(level);
+        // Vers « basse », les matières changent : rodage, pour ne pas mesurer leur compilation.
+        if (level === 'low') await stage.warmUp();
+      }
+      const times = [];
+      for (let f = 0; f < MEASURED_FRAMES + 4; f++) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const t0 = performance.now();
+        stage.render();
+        await device.queue.onSubmittedWorkDone();
+        // Les premières images ne comptent pas (cibles allouées, caches remplis).
+        if (f >= 4) times.push(performance.now() - t0);
+      }
+      times.sort((a, b) => a - b);
+      const ms = times[times.length >> 1];
+      tried.push(`${level} ${ms.toFixed(1)} ms`);
+      onProgress((i + 1) / LEVELS.length);
+      if (ms <= DECOR_BUDGET) break;
+    }
+    this.autoStart = LEVELS[Math.min(i, LEVELS.length - 1)];
+    const level = this.mode === 'auto' ? this.autoStart : this.mode;
+    if (stage.quality !== level) stage.setQuality(level);
+    this.showAutoLevel();
+    console.info(`Qualité mesurée : ${this.autoStart} (${tried.join(', ')})`);
+    onProgress(1);
+  }
+
+  /** Libellé de l'option « Auto » des deux listes : le niveau qu'elle donnera. */
+  showAutoLevel() {
+    for (const id of ['quality', 'welcomeQuality']) {
+      const option = $(id)?.querySelector('option[value="auto"]');
+      if (option) option.textContent = `Auto (${NAMES[this.autoStart]})`;
+    }
+  }
+
   setMode(mode) {
     this.mode = mode;
     $('quality').value = mode;
+    if ($('welcomeQuality')) $('welcomeQuality').value = mode;
     const level = mode === 'auto' ? this.autoStart : mode;
     if (level !== this.stage.quality) this.refresh(() => this.stage.setQuality(level));
     save('quality', mode);

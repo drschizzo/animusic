@@ -145,6 +145,90 @@
         transition: transform 0.35s ease-out;
         will-change: transform;
       }
+      /* Accueil : la barre laisse place au choix du morceau. */
+      .loader-welcome {
+        display: none;
+        flex-direction: column;
+        gap: 10px;
+        width: 240px;
+        margin-top: 8px;
+      }
+      #loader.welcome .loader-welcome {
+        display: flex;
+        animation: loader-in 0.5s ease both;
+      }
+      #loader.welcome .loader-text,
+      #loader.welcome .loader-bar {
+        display: none;
+      }
+      .loader-welcome button,
+      #welcomePick {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 11px 14px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.04);
+        color: inherit;
+        font: inherit;
+        font-size: 13px;
+        cursor: pointer;
+        transition: background 0.2s, border-color 0.2s;
+      }
+      .loader-welcome button {
+        border-color: transparent;
+        background: rgba(255, 255, 255, 0.9);
+        color: #0d0e13;
+        font-weight: 500;
+      }
+      .loader-welcome button:hover {
+        background: #fff;
+      }
+      #welcomePick:hover,
+      #welcomePick:focus-within {
+        background: rgba(255, 255, 255, 0.09);
+      }
+      .loader-welcome button:focus-visible,
+      #welcomePick:focus-within {
+        outline: 2px solid rgba(255, 255, 255, 0.5);
+        outline-offset: 2px;
+      }
+      .loader-quality {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        margin-top: 14px;
+        padding-top: 14px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        color: rgba(233, 234, 240, 0.55);
+        font-size: 12px;
+      }
+      .loader-quality select {
+        padding: 5px 8px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.04);
+        color: #e9eaf0;
+        font: inherit;
+        cursor: pointer;
+      }
+      .loader-quality option {
+        background: #141826;
+      }
+      .loader-hint {
+        margin-top: 4px;
+        color: rgba(233, 234, 240, 0.4);
+        font-size: 11.5px;
+      }
+      @keyframes loader-in {
+        from {
+          opacity: 0;
+          transform: translateY(6px);
+        }
+      }
       @media (prefers-reduced-motion: reduce) {
         .loader-keys i {
           animation: none;
@@ -346,6 +430,23 @@
         <div class="loader-title">Animusic</div>
         <div class="loader-text">Chargement</div>
         <div class="loader-bar"><div></div></div>
+        <div class="loader-welcome">
+          <button id="welcomeDemo" type="button">Lancer la démo : <i>Chameleon</i></button>
+          <label id="welcomePick">
+            Choisir un fichier MIDI
+            <input id="welcomeFile" type="file" accept=".mid,.midi" multiple hidden />
+          </label>
+          <div class="loader-hint">ou dépose-le ici</div>
+          <div class="loader-quality">
+            <label for="welcomeQuality">Qualité de l’image</label>
+            <select id="welcomeQuality">
+              <option value="auto">Auto</option>
+              <option value="high">Haute</option>
+              <option value="medium">Moyenne</option>
+              <option value="low">Basse</option>
+            </select>
+          </div>
+        </div>
       </div>
     </div>
     <noscript>Cette page a besoin de JavaScript.</noscript>
