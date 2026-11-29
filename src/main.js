@@ -8,6 +8,7 @@ import { ensembleSteps, assignRoles, groupParts } from './core/arranger.js';
 import { INSTRUMENTS, ROLES } from './core/instruments.js';
 import { planShots, cameraAt } from './core/director.js';
 import { showLead } from './core/show.js';
+import { THEMES, theme, setTheme } from './core/theme.js';
 import { parseMidi, demoSong } from './core/midi.js';
 import { isAudioFile, importAudio } from './transcription/audioImport.js';
 import { Player } from './audio/audio.js';
@@ -28,8 +29,9 @@ const AUDIO_IMPORT = false;
 const DEMO_URL = `${import.meta.env?.BASE_URL ?? './'}demo/chameleon.mid`;
 const DEMO_NAME = 'Chameleon (Herbie Hancock)';
 
-const PALETTE = ['#ff8a3d', '#3dc6ff', '#b56bff', '#5cff8f', '#ff5c8a', '#ffe14d', '#4dffe1', '#ff4d4d'];
-const colorFor = (i) => new THREE.Color(PALETTE[i % PALETTE.length]);
+// Couleur de chaque piste : la palette des notes du thème du morceau (core/theme.js).
+const noteColor = (i) => theme().notes[i % theme().notes.length];
+const colorFor = (i) => new THREE.Color(noteColor(i));
 const trackColors = () => song.tracks.map((_, i) => colorFor(i));
 
 const loader = new Loader();
@@ -202,7 +204,7 @@ function loadSong(s) {
   list.innerHTML = '';
   s.tracks.forEach((t, i) => {
     const li = document.createElement('li');
-    li.innerHTML = `<span class="swatch" style="background:${PALETTE[i % PALETTE.length]}"></span>
+    li.innerHTML = `<span class="swatch" style="background:${noteColor(i)}"></span>
       <div class="track"><span class="name"></span>
         <input type="range" class="gain" min="0" max="150" step="5" aria-label="Volume de la piste" /></div>
       <span class="muted"></span><select aria-label="Instrument"></select>`;
@@ -508,6 +510,17 @@ setOffset(Number(load('offsetMs')) || 0);
 setInterval(() => {
   if (player.playing) $('latency').textContent = `Latence du son compensée : ${Math.round(player.compensation() * 1000)} ms.`;
 }, 500);
+
+// Thème de couleurs (core/theme.js) : la scène et la liste des pistes sont reconstruites.
+$('theme').innerHTML = Object.entries(THEMES).map(([key, t]) => `<option value="${key}">${t.name}</option>`).join('');
+$('theme').value = load('theme') in THEMES ? load('theme') : 'kaleidoscope'; // « actuel » : ancien nom du Kaléidoscope
+setTheme($('theme').value);
+$('theme').addEventListener('change', (e) => {
+  save('theme', e.target.value);
+  setTheme(e.target.value);
+  $('tracks').querySelectorAll('.swatch').forEach((el, i) => (el.style.background = noteColor(i)));
+  if (ensemble) rebuild();
+});
 
 // Style de jeu : billes ou bras et mécanismes. La scène est reconstruite au changement.
 $('style').value = load('style') === 'arms' ? 'arms' : 'balls';

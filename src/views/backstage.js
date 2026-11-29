@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mat } from '../render/materials.js';
+import { tone } from '../core/theme.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { rod as fullRod, V } from './parts.js';
 import { electronicMaterials, mixingConsole, rackCase, micStand, wedge, guitarAmp, stageBox } from './electronics.js';
@@ -466,7 +467,7 @@ export function buildTape(seats) {
   });
   const make = (geos, color, roughness) => {
     if (!geos.length) return;
-    const material = new THREE.MeshStandardMaterial({ color, roughness, metalness: 0 });
+    const material = new THREE.MeshStandardMaterial({ color: tone(color), roughness, metalness: 0 });
     const mesh = new THREE.Mesh(mergeGeometries(geos), material);
     mesh.receiveShadow = true;
     mesh.name = 'repères';

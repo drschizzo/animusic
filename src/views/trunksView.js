@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { lineBalls, gateOpening, lastPainted, engineLoad, stackBalls, airPressure } from '../models/trunks.js';
 import { BallPool } from './ballPool.js';
 import { mat } from '../render/materials.js';
+import { tone } from '../core/theme.js';
 import { lowerBound, upperBound, drain } from '../core/util.js';
 import { Kit, turn, cylinder, ring, rbox, nut, boltCircle, toX, toZ, between, rod, pillowBlock, spokedPulley, extrude, mirror, beltLoop } from './machineKit.js';
 
@@ -724,7 +725,7 @@ export class TrunksView {
     tank.renderOrder = 2;
     tank.name = 'bac de décapage';
     g.add(tank);
-    const bath = new THREE.Mesh(new THREE.BoxGeometry(2 * hw - 0.012, 0.07, 2 * hd - 0.012), new THREE.MeshStandardMaterial({ color: 0x3fae7c, transparent: true, opacity: 0.4, roughness: 0.12, depthWrite: false }));
+    const bath = new THREE.Mesh(new THREE.BoxGeometry(2 * hw - 0.012, 0.07, 2 * hd - 0.012), new THREE.MeshStandardMaterial({ color: tone(0x3fae7c), transparent: true, opacity: 0.4, roughness: 0.12, depthWrite: false }));
     bath.position.set(xr, 0.014 + 0.035, zt);
     bath.renderOrder = 1;
     g.add(bath);
@@ -738,7 +739,7 @@ export class TrunksView {
     kit.add(M.brass, toZ(cylinder(0.007, 0.02)).translate(xr + 0.03, 0.02, zt + hd + 0.01));
     kit.add(M.brass, rbox(0.024, 0.004, 0.004, 0.001).translate(xr + 0.03, 0.03, zt + hd + 0.02));
     // Bulles du bain (posées à chaque image).
-    const bubbles = new THREE.InstancedMesh(new THREE.SphereGeometry(0.005, 6, 4), mat.light(0x9fffd0), 6);
+    const bubbles = new THREE.InstancedMesh(new THREE.SphereGeometry(0.005, 6, 4), mat.light(tone(0x9fffd0)), 6);
     bubbles.userData.fx = true;
     bubbles.frustumCulled = false;
     g.add(bubbles);

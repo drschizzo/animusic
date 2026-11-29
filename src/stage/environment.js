@@ -6,32 +6,18 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { tex, mat, fx, base } from '../render/materials.js';
 import { RAW, nodes, shared } from '../render/gpu.js';
+import { theme } from '../core/theme.js';
 // Préfiltrage d'environnement en une passe pour tous les niveaux (three en fait une par
 // face et par niveau) : la sonde de reflets le refait toutes les six images.
 import { SlicedPMREMGenerator as PMREM } from '../render/vendor/three-advanced-techniques/rendering/environment-lighting/SlicedPMREMGenerator.js';
 
-const HAZE = 0x070a14;
 const HAZE_TINT = 0.2; // part de la couleur d'horizon de la section dans la brume
-const ACCENTS = [0x49d8ff, 0xff4fa3, 0xffc46b, 0x8f7bff];
 
-/**
- * Ambiances successives des sections. Chacune tient en une température dominante et un
- * seul accent : horizon (a, b) sombre et peu saturé, `key` = blanc des poursuites qui
- * éclairent les instruments, `accent` = couleur des faisceaux d'ambiance, du contre-jour
- * et de la bordure du plateau. Les couleurs vives restent aux notes (couleurs de piste).
- */
-const MOODS = [
-  // Nuit bleue : noirs bleu-vert, hautes lumières à peine chaudes.
-  { a: 0x14294a, b: 0x1c1a3c, key: 0xffe9cc, accent: 0x4fb8e8, grade: { shadow: [-0.008, 0.003, 0.012], high: [1.03, 1, 0.955], sat: 1.15 } },
-  // Ambre : tout bascule vers l'or, noirs brun chaud, plus saturé.
-  { a: 0x40230f, b: 0x2c1524, key: 0xfff2e0, accent: 0xf0a550, grade: { shadow: [0.008, 0.002, -0.006], high: [1.05, 1, 0.9], sat: 1.22 } },
-  // Sarcelle : froid et retenu, un peu désaturé.
-  { a: 0x0d3234, b: 0x151d3c, key: 0xffecd6, accent: 0x58d0a8, grade: { shadow: [-0.01, 0.006, 0.007], high: [1, 1.02, 0.98], sat: 1.04 } },
-  // Violet : noirs pourpres, hautes lumières neutres.
-  { a: 0x281746, b: 0x111e40, key: 0xf3eeff, accent: 0x8a78f0, grade: { shadow: [0.004, -0.004, 0.014], high: [1.02, 0.99, 1], sat: 1.12 } },
-  // Rouge : noirs carmin, hautes lumières chaudes, contraste de couleur fort.
-  { a: 0x401016, b: 0x200e2e, key: 0xffe4cf, accent: 0xf06058, grade: { shadow: [0.011, -0.003, 0.003], high: [1.04, 0.98, 0.93], sat: 1.2 } },
-];
+// Ambiances successives des sections : elles viennent du thème du morceau (core/theme.js).
+// Chacune tient en une température dominante et un seul accent : horizon (a, b) sombre et
+// peu saturé, `key` = blanc des poursuites qui éclairent les instruments, `accent` = couleur
+// des faisceaux d'ambiance, du contre-jour et de la bordure du plateau. Les couleurs vives
+// restent aux notes (couleurs de piste).
 
 /** Têtes du pont qui portent une vraie lumière (les deux de face) et rang de l'instrument suivi par chaque tête. */
 const FOLLOW_HEADS = [7, 1];
@@ -46,21 +32,23 @@ const PROBE_LAYER = 1; // objets visibles seulement par la sonde de reflets
 const PROBE_BLEND = 0.35; // part de la face nouvelle dans la sonde (le reste : l'ancienne)
 
 /** Boîtes à lumière du « studio » : elles n'existent que dans les reflets. */
-function studioPanels() {
+function studioPanels(t = theme()) {
   const group = new THREE.Group();
-  const panel = (color, gain, w, h, pos, look = [0, 0, 0]) => {
+  const panel = (role, gain, w, h, pos, look = [0, 0, 0]) => {
+    const color = role in t.studio ? t.studio[role] : role;
     const m = new THREE.Mesh(
       new THREE.PlaneGeometry(w, h),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(gain), side: THREE.DoubleSide, fog: false }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(gain * (t.light?.studio ?? 1)), side: THREE.DoubleSide, fog: false }),
     );
     m.position.set(...pos);
     m.lookAt(...look);
+    m.userData.studio = { role, gain };
     group.add(m);
   };
-  panel(0xfff2e0, 2.2, 14, 8, [0, 11.5, 2]); // grande boîte zénithale chaude
-  panel(0x7fd4ff, 3.5, 3, 14, [-19, 3, -4]); // bandes latérales froides
-  panel(0x7fd4ff, 2.5, 3, 14, [19, 3, 6]);
-  panel(0xff5fae, 3, 10, 2.5, [6, 4, -19]); // accent magenta au fond
+  panel('top', 2.2, 14, 8, [0, 11.5, 2]); // grande boîte zénithale chaude
+  panel('sides', 3.5, 3, 14, [-19, 3, -4]); // bandes latérales froides
+  panel('sides', 2.5, 3, 14, [19, 3, 6]);
+  panel('back', 3, 10, 2.5, [6, 4, -19]); // accent au fond
   panel(0xffffff, 2, 16, 1.2, [0, 1.5, 19]); // liseré bas côté public
   for (let i = 0; i < 6; i++) panel(0xffffff, 7, 1.2, 1.2, [-12.5 + i * 5, 9, -12 + (i % 2) * 20]); // spots ponctuels
   return group;
@@ -237,15 +225,24 @@ class StageShell {
     ));
     slats.receiveShadow = true;
     slats.frustumCulled = false;
-    // Noyer, chaque latte d'une nuance un peu différente (tirage fixe : même décor à chaque fois).
+    this.paint(theme().shell);
+    this.group.add(this.wall, this.plinth, this.slats);
+  }
+
+  /**
+   * Essence des lattes (couleur linéaire, voir le thème ; noyer par défaut), chaque latte
+   * d'une nuance un peu différente (tirage fixe : même décor à chaque fois).
+   */
+  paint([r, g, b] = [0.14, 0.082, 0.046]) {
+    const slats = this.slats;
     const tint = new THREE.Color();
     let seed = 7;
     for (let i = 0; i < slats.count; i++) {
       seed = (seed * 16807) % 2147483647;
       const k = 0.8 + 0.4 * (seed / 2147483647);
-      slats.setColorAt(i, tint.setRGB(0.14 * k, 0.082 * k, 0.046 * k));
+      slats.setColorAt(i, tint.setRGB(r * k, g * k, b * k));
     }
-    this.group.add(this.wall, this.plinth, this.slats);
+    slats.instanceColor.needsUpdate = true;
   }
 
   /** Dimensionne la conque : rayon de la paroi et hauteur. */
@@ -400,7 +397,7 @@ class Rigging {
 
 /** Lointain, au-delà de la conque et côté salle : brume à l'horizon et colonnes de lumière perdues dans le noir. */
 function makeBackdrop() {
-  const uniforms = { uHaze: { value: new THREE.Color(HAZE) }, uA: { value: new THREE.Color(0x1a3a6a) }, uB: { value: new THREE.Color(0x4a1848) }, uPulse: { value: 0 } };
+  const uniforms = { uHaze: { value: new THREE.Color(theme().haze) }, uA: { value: new THREE.Color(0x1a3a6a) }, uB: { value: new THREE.Color(0x4a1848) }, uPulse: { value: 0 } };
   const options = { side: THREE.BackSide, depthWrite: false };
   const material = nodes.backdrop(uniforms, options);
   const mesh = new THREE.Mesh(new THREE.CylinderGeometry(85, 85, 90, 96, 1, true), material);
@@ -416,8 +413,10 @@ export class Environment {
     this.scene = scene;
     this.radius = 8;
     this._tmpColor = new THREE.Color();
-    scene.background = new THREE.Color(HAZE);
-    scene.fog = new THREE.FogExp2(HAZE, 0.016);
+    this.renderer = renderer;
+    this.theme = theme();
+    scene.background = new THREE.Color(this.theme.haze);
+    scene.fog = new THREE.FogExp2(this.theme.haze, 0.016);
     this.studio = studioEnvironment(renderer);
     scene.environment = this.studio;
     scene.environmentIntensity = 0.8;
@@ -435,7 +434,7 @@ export class Environment {
     // Éclairage de plateau, comme au théâtre : une base (ambiance, lumière principale, rampes
     // de face) qui fait lire tout l'orchestre au repos, des contre-jours qui détachent chaque
     // estrade du fond, et deux poursuites qui désignent ceux qui jouent.
-    this.sky = new THREE.HemisphereLight(0x8fa4ff, 0x1a120c, 0.2);
+    this.sky = new THREE.HemisphereLight(this.theme.sky[0], this.theme.sky[1], 0.2);
     root.add(this.sky);
     const key = (this.key = new THREE.DirectionalLight(0xffe8d0, 0.6));
     key.castShadow = true;
@@ -456,15 +455,15 @@ export class Environment {
     // Contre-jours : deux projecteurs en hauteur derrière l'ensemble, chacun sur sa moitié du
     // plateau. Ils tracent un liseré sur les tubes, les lames et les billes, qui se découpent
     // ainsi sur la conque sombre : acier froid à jardin, accent de la section à cour.
-    this.rims = [0, 1].map((i) => spot(i % 2 ? 0xff4fa3 : 0xbcd4ff, 0, 0.6, 0.85));
+    this.rims = [0, 1].map((i) => spot(i % 2 ? this.theme.rimWarm : this.theme.rimCool, 0, 0.6, 0.85));
     // Rampe de face : une découpe large et très fondue depuis la passerelle de la salle,
     // blanc chaud, qui baigne tout le plateau (le remplissage doux d'un plan d'ensemble).
     this.washes = [spot(0xffe2c4, 0, 0.55, 1)];
-    const fill = (this.fill = new THREE.DirectionalLight(0x9fb6ff, 0.25));
+    const fill = (this.fill = new THREE.DirectionalLight(this.theme.fill, 0.25));
     root.add(fill);
     this.wide = 0;
     // Étalonnage de la section (fondu d'une section à l'autre), lu par la chaîne d'effets.
-    this.grade = { shadow: new THREE.Vector3(...MOODS[0].grade.shadow), high: new THREE.Vector3(...MOODS[0].grade.high), sat: MOODS[0].grade.sat };
+    this.grade = { shadow: new THREE.Vector3(...this.theme.moods[0].grade.shadow), high: new THREE.Vector3(...this.theme.moods[0].grade.high), sat: this.theme.moods[0].grade.sat };
     // Poursuites : projecteurs à ombres portées, accrochés aux deux têtes de face du pont.
     // Leur nombre est fixe (pas de recompilation des shaders), seule leur visée change.
     // Gobo glissé dans chaque poursuite (voir tex.gobo) ; la brume le lit aussi (postfxNodes.js).
@@ -491,7 +490,7 @@ export class Environment {
     root.add(this.shell.group);
 
     // Bordure lumineuse du plateau.
-    this.edgeMat = mat.glow(ACCENTS[0], 1);
+    this.edgeMat = mat.glow(this.theme.accents[0], 1);
     this.edge = new THREE.Mesh(new THREE.TorusGeometry(1, 0.035, 8, 200), this.edgeMat);
     this.edge.rotation.x = Math.PI / 2;
     this.edge.position.y = 0.02;
@@ -508,7 +507,8 @@ export class Environment {
     const headGeo = new THREE.CylinderGeometry(0.2, 0.26, 0.45, 20);
     const lensGeo = new THREE.CircleGeometry(0.17, 20);
     this.heads = Array.from({ length: 8 }, (_, i) => {
-      const color = new THREE.Color(i % 2 ? ACCENTS[(i >> 1) % ACCENTS.length] : 0xdfe8ff);
+      const accents = this.theme.accents;
+      const color = new THREE.Color(i % 2 ? accents[(i >> 1) % accents.length] : 0xdfe8ff);
       const pivot = new THREE.Group();
       const body = new THREE.Mesh(headGeo, mat.gunmetal());
       body.position.y = 0.2;
@@ -565,6 +565,38 @@ export class Environment {
    * @param spread emprise au sol des instruments { cz, halfX, halfZ } : le pont des
    *   projecteurs la couvre (sans elle, il ne couvre que l'arc de lames)
    */
+  /**
+   * Thème du morceau (core/theme.js) : brume, ciel, contre-jour froid, lentilles des têtes,
+   * boîtes à lumière des reflets et environnement de repli. Les ambiances de section suivent
+   * d'elles-mêmes (lues à chaque image dans le thème).
+   */
+  setTheme(t = theme()) {
+    if (t === this.theme) return;
+    this.theme = t;
+    this.scene.background.setHex(t.haze);
+    this.scene.fog.color.setHex(t.haze);
+    this.backdrop.material.uniforms.uHaze.value.setHex(t.haze);
+    this.sky.color.setHex(t.sky[0]);
+    this.sky.groundColor.setHex(t.sky[1]);
+    this.fill.color.setHex(t.fill);
+    this.shell.paint(t.shell);
+    this.rims[0].color.setHex(t.rimCool);
+    this.rims[1].color.setHex(t.rimWarm);
+    this.edgeMat.emissive.setHex(t.accents[0]);
+    this.heads.forEach((h, i) => {
+      const hex = i % 2 ? t.accents[(i >> 1) % t.accents.length] : 0xdfe8ff;
+      h.lensMat.color.setHex(hex).multiplyScalar(2.2);
+    });
+    this.panels.traverse((o) => {
+      const p = o.userData.studio;
+      if (p) o.material.color.setHex(p.role in t.studio ? t.studio[p.role] : p.role).multiplyScalar(p.gain * (t.light?.studio ?? 1));
+    });
+    const old = this.studio;
+    this.studio = studioEnvironment(this.renderer);
+    if (this.scene.environment === old) this.scene.environment = this.studio;
+    old.dispose();
+  }
+
   setRadius(R, stage = R + 6.2, spread = null) {
     this.radius = R;
     const stageR = (this.stageRadius = Math.max(R + 6.2, stage));
@@ -646,14 +678,15 @@ export class Environment {
     const energy = mood?.energy ?? 0.5;
     // Ambiance de la section : palette (fondu depuis la section précédente) et énergie.
     if (mood) {
-      const a = MOODS[mood.from % MOODS.length];
-      const b = MOODS[mood.index % MOODS.length];
+      const moods = this.theme.moods;
+      const a = moods[mood.from % moods.length];
+      const b = moods[mood.index % moods.length];
       const u = this.backdrop.material.uniforms;
       u.uA.value.setHex(a.a).lerp(this._tmpColor.setHex(b.a), mood.blend);
       u.uB.value.setHex(a.b).lerp(this._tmpColor.setHex(b.b), mood.blend);
       // Perspective aérienne : la brume prend un peu de la couleur de l'horizon. Le lointain
       // s'éclaircit et se teinte au lieu de sombrer dans le noir.
-      this.scene.fog.color.setHex(HAZE).lerp(u.uA.value, HAZE_TINT);
+      this.scene.fog.color.setHex(this.theme.haze).lerp(u.uA.value, HAZE_TINT);
       u.uHaze.value.copy(this.scene.fog.color);
       this.shell.uniforms.uWashA.value.copy(u.uA.value);
       this.shell.uniforms.uWashB.value.copy(u.uB.value);
@@ -734,9 +767,9 @@ export class Environment {
     this.key.intensity = 0.6 * (0.85 + 0.3 * wide) * lit.base;
     this.fill.intensity = 0.25 * lit.base;
     this.sky.intensity = 0.2 * (0.15 + 0.85 * lit.base);
-    this.scene.environmentIntensity = 0.8 * (0.12 + 0.88 * lit.base);
+    this.scene.environmentIntensity = 0.8 * (this.theme.light?.env ?? 1) * (0.12 + 0.88 * lit.base);
     // Contre-jours : stables (un liseré qui clignote se lirait comme une panne), à peine animés.
-    for (const l of this.rims) l.intensity = this.rimGain * (0.85 + 0.25 * energy + 0.15 * pulse) * lit.rims;
+    for (const l of this.rims) l.intensity = this.rimGain * (this.theme.light?.rim ?? 1) * (0.85 + 0.25 * energy + 0.15 * pulse) * lit.rims;
     for (const d of this.dusts) d.material.uniforms.uTime.value = wall;
     // Les grains prennent la lumière des faisceaux visibles, à proportion de leur éclat.
     const du = this.beamUniforms;
@@ -906,7 +939,10 @@ export class Environment {
     for (const d of this.dusts) d.visible = level !== 'low';
     // Qualité haute : faisceaux tracés dans la brume ; moyenne : cônes lumineux (repli).
     this.volumetric = level === 'high';
-    this.volumeGain = 0.22; // pondéré par la diffusion vers l'avant (postfxNodes.js)
+    // Pondéré par la diffusion vers l'avant (postfxNodes.js). La brume s'ajoute partout où passe
+    // une lumière : à 0,22, elle voilait les noirs de toute l'image (2 % les plus sombres à 0,08
+    // de luminance au lieu de 0,02) et la délavait.
+    this.volumeGain = 0.14;
     for (const h of this.heads) h.beam.visible = level === 'medium';
   }
 }

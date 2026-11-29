@@ -156,7 +156,7 @@ export class PostFX {
       // Étalonnage (voir lens) : contraste au-dessus et au-dessous du gris moyen, virage des
       // noirs (ajouté) et des hautes lumières (multiplié), saturation.
       contrast: uniform(1.35),
-      toe: uniform(1.12),
+      toe: uniform(1.3), // pied marqué : des noirs francs, des couleurs qui tiennent dans les ombres
       shadowTint: uniform(new Vector3(-0.008, 0.003, 0.012)),
       highlightTint: uniform(new Vector3(1.03, 1.0, 0.955)),
       saturation: uniform(1.15),

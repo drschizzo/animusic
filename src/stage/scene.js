@@ -4,6 +4,7 @@ import { VIEWS } from '../views/instrumentViews.js';
 import { PassesView } from '../views/passesView.js';
 import { TrunksView } from '../views/trunksView.js';
 import { Environment } from './environment.js';
+import { theme } from '../core/theme.js';
 import { hitPulse } from '../models/drums.js';
 import { analyzeSong, deployAt, sectionAt } from '../core/sections.js';
 import { planShow, showAt } from '../core/show.js';
@@ -256,6 +257,7 @@ export class Stage {
   async build(ensemble, trackColors, onProgress = () => {}) {
     this.clear();
     this.ensemble = ensemble;
+    this.environment.setTheme(theme());
     this.environment.setRadius(ensemble.radius, ensemble.stageRadius, spreadOf(ensemble));
     this.kick = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
     this.kickPiece = this.kick?.pieces.find((p) => p.name === 'kick');

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mat, fx } from '../render/materials.js';
 import { nodes } from '../render/gpu.js';
+import { tone } from '../core/theme.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 export const V = (x, y, z = 0) => new THREE.Vector3(x, y, z);
@@ -318,7 +319,7 @@ export function floorHalo(halfX, halfZ, color = 0x49d8ff) {
   const uniforms = {
     uSize: { value: new THREE.Vector2(sx, sz) },
     uHalf: { value: new THREE.Vector2(halfX, halfZ) },
-    uColor: { value: new THREE.Color(color) },
+    uColor: { value: new THREE.Color(tone(color)) },
     uIntensity: { value: 0 },
   };
   const options = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false };
