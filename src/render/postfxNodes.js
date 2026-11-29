@@ -501,9 +501,11 @@ export class PostFX {
             const along = dot(rel, axis).toVar();
             const cosine = along.div(max(length(rel), 1e-4));
             // Dense dans l'axe, fondu sur le bord ; la lumière se dilue en s'élargissant
-            // et la brume l'éteint avant le bout du faisceau.
-            const radial = smoothstep(cosEdge, mix(cosEdge, 1, 0.7), cosine);
-            const spread = float(1).div(along.mul(along).mul(0.06).add(1));
+            // et la brume l'éteint avant le bout du faisceau. Cœur serré et dilution rapide :
+            // le faisceau est vif à la lentille et ne laisse pas un voile gris sur le sujet.
+            const core = smoothstep(cosEdge, mix(cosEdge, 1, 0.7), cosine);
+            const radial = core.mul(core);
+            const spread = float(1).div(along.mul(along).mul(0.1).add(1));
             const fade = smoothstep(len.mul(0.55), len, along).oneMinus();
             const visible = float(1).toVar();
             If(shape.z.greaterThanEqual(0), () => {

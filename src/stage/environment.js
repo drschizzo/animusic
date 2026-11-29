@@ -11,6 +11,7 @@ import { RAW, nodes, shared } from '../render/gpu.js';
 import { SlicedPMREMGenerator as PMREM } from '../render/vendor/three-advanced-techniques/rendering/environment-lighting/SlicedPMREMGenerator.js';
 
 const HAZE = 0x070a14;
+const HAZE_TINT = 0.2; // part de la couleur d'horizon de la section dans la brume
 const ACCENTS = [0x49d8ff, 0xff4fa3, 0xffc46b, 0x8f7bff];
 
 /**
@@ -621,6 +622,10 @@ export class Environment {
       const u = this.backdrop.material.uniforms;
       u.uA.value.setHex(a.a).lerp(this._tmpColor.setHex(b.a), mood.blend);
       u.uB.value.setHex(a.b).lerp(this._tmpColor.setHex(b.b), mood.blend);
+      // Perspective aérienne : la brume prend un peu de la couleur de l'horizon. Le lointain
+      // s'éclaircit et se teinte au lieu de sombrer dans le noir.
+      this.scene.fog.color.setHex(HAZE).lerp(u.uA.value, HAZE_TINT);
+      u.uHaze.value.copy(this.scene.fog.color);
       this.shell.uniforms.uWashA.value.copy(u.uA.value);
       this.shell.uniforms.uWashB.value.copy(u.uB.value);
       this.edgeMat.emissive.setHex(a.accent).lerp(this._tmpColor.setHex(b.accent), mood.blend);
@@ -685,7 +690,9 @@ export class Environment {
       f.light.target.position.copy(h.target);
       // Courbe douce : les dernières marches de l'intensité se gagnent lentement, le plein feu reste rare.
       const x = Math.min(1, f.level * 1.4);
-      f.light.intensity = this.followGain * (0.4 + 0.6 * x * x * (3 - 2 * x));
+      // En plan d'ensemble, la base éclaire déjà tout : la poursuite désigne (un diaphragme ou
+      // deux au-dessus) au lieu d'allumer, et son faisceau voile moins l'image.
+      f.light.intensity = this.followGain * (1 - 0.4 * this.wide) * (0.4 + 0.6 * x * x * (3 - 2 * x));
     }
     // Base du plateau : plus généreuse en plan d'ensemble (tout l'orchestre doit se lire), plus
     // retenue en plan serré, où les poursuites et les contre-jours font l'ambiance de concert.
@@ -830,12 +837,12 @@ export class Environment {
     this.followGain = 7;
     this.frontGain = 1;
     this.rimGain = 1.4;
-    this.washGain = 3.5;
+    this.washGain = 7;
     this.beamGain = level === 'low' ? 0 : 0.05;
     this.dust.visible = level !== 'low';
     // Qualité haute : faisceaux tracés dans la brume ; moyenne : cônes lumineux (repli).
     this.volumetric = level === 'high';
-    this.volumeGain = 0.1;
+    this.volumeGain = 0.15;
     for (const h of this.heads) h.beam.visible = level === 'medium';
   }
 }

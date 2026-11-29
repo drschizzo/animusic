@@ -464,7 +464,7 @@ function bendNode(u) {
 export function wash(material, u) {
   const p = positionWorld;
   const tint = mix(u.uWashA, u.uWashB, sin(atan(p.x, p.z.negate()).add(0.6)).mul(0.5).add(0.5));
-  material.emissiveNode = materialEmissive.add(diffuseColor.rgb.mul(tint).mul(u.uWash).mul(exp(max(p.y, 0).div(-5.5))));
+  material.emissiveNode = materialEmissive.add(diffuseColor.rgb.mul(tint).mul(u.uWash).mul(exp(max(p.y, 0).div(-8))));
   return material;
 }
 
