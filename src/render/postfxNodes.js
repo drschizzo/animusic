@@ -527,7 +527,9 @@ export class PostFX {
           // Diffusion vers l'avant (fonction de phase) : la brume renvoie la lumière surtout
           // dans le sens où elle va. Face au projecteur, le faisceau éclate ; de côté, il se lit ;
           // la lumière dans le dos (caméra derrière la poursuite), il ne voile plus le sujet.
-          const facing = float(1).sub(vd).mul(0.5);
+          // Écrêté : dans l'axe exact, vd dépasse 1 d'un rien (arrondi) et la racine d'un
+          // négatif donne NaN, que le halo étalait en un grand pan noir le temps d'une image.
+          const facing = float(1).sub(vd).mul(0.5).clamp(0, 1);
           const phase = facing.mul(facing.sqrt()).mul(1.4).add(0.25);
           sum.addAssign(color.mul(gathered).mul(stepLength).mul(phase));
         });
@@ -550,7 +552,9 @@ export class PostFX {
         sum.addAssign(beam.rgb.mul(w));
         total.addAssign(w);
       });
-      return vec4(base.rgb.add(sum.div(total)), base.a);
+      // Assaini comme l'image d'origine (voir sanitized) : la brume est ajoutée après, et
+      // c'est elle qui nourrit le halo, les traînées et la halation.
+      return vec4(sanitized(vec4(base.rgb.add(sum.div(max(total, 1e-6))), 1)).rgb, base.a);
     })();
     const sharp = rtt(hazed);
 
