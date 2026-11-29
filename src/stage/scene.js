@@ -540,6 +540,7 @@ export class Stage {
     last.time = this.time;
     last.eye.copy(this.camera.position);
     this.environment.update(wall, this.pulse, this.mood, this.spots);
+    this.post.setGrade?.(this.environment.grade);
     // Matrices du monde : une fois par image ici (les passes ne les refont pas, voir le
     // constructeur), puis recopiées pour les pièces du plateau fusionnées (freeze.js).
     this.scene.updateMatrixWorld();

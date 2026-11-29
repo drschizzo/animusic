@@ -21,11 +21,16 @@ const ACCENTS = [0x49d8ff, 0xff4fa3, 0xffc46b, 0x8f7bff];
  * et de la bordure du plateau. Les couleurs vives restent aux notes (couleurs de piste).
  */
 const MOODS = [
-  { a: 0x14294a, b: 0x1c1a3c, key: 0xffe9cc, accent: 0x4fb8e8 },
-  { a: 0x40230f, b: 0x2c1524, key: 0xfff2e0, accent: 0xf0a550 },
-  { a: 0x0d3234, b: 0x151d3c, key: 0xffecd6, accent: 0x58d0a8 },
-  { a: 0x281746, b: 0x111e40, key: 0xf3eeff, accent: 0x8a78f0 },
-  { a: 0x401016, b: 0x200e2e, key: 0xffe4cf, accent: 0xf06058 },
+  // Nuit bleue : noirs bleu-vert, hautes lumières à peine chaudes.
+  { a: 0x14294a, b: 0x1c1a3c, key: 0xffe9cc, accent: 0x4fb8e8, grade: { shadow: [-0.008, 0.003, 0.012], high: [1.03, 1, 0.955], sat: 1.15 } },
+  // Ambre : tout bascule vers l'or, noirs brun chaud, plus saturé.
+  { a: 0x40230f, b: 0x2c1524, key: 0xfff2e0, accent: 0xf0a550, grade: { shadow: [0.008, 0.002, -0.006], high: [1.05, 1, 0.9], sat: 1.22 } },
+  // Sarcelle : froid et retenu, un peu désaturé.
+  { a: 0x0d3234, b: 0x151d3c, key: 0xffecd6, accent: 0x58d0a8, grade: { shadow: [-0.01, 0.006, 0.007], high: [1, 1.02, 0.98], sat: 1.04 } },
+  // Violet : noirs pourpres, hautes lumières neutres.
+  { a: 0x281746, b: 0x111e40, key: 0xf3eeff, accent: 0x8a78f0, grade: { shadow: [0.004, -0.004, 0.014], high: [1.02, 0.99, 1], sat: 1.12 } },
+  // Rouge : noirs carmin, hautes lumières chaudes, contraste de couleur fort.
+  { a: 0x401016, b: 0x200e2e, key: 0xffe4cf, accent: 0xf06058, grade: { shadow: [0.011, -0.003, 0.003], high: [1.04, 0.98, 0.93], sat: 1.2 } },
 ];
 
 /** Têtes du pont qui portent une vraie lumière (les deux de face) et rang de l'instrument suivi par chaque tête. */
@@ -455,8 +460,12 @@ export class Environment {
     const fill = (this.fill = new THREE.DirectionalLight(0x9fb6ff, 0.25));
     root.add(fill);
     this.wide = 0;
+    // Étalonnage de la section (fondu d'une section à l'autre), lu par la chaîne d'effets.
+    this.grade = { shadow: new THREE.Vector3(...MOODS[0].grade.shadow), high: new THREE.Vector3(...MOODS[0].grade.high), sat: MOODS[0].grade.sat };
     // Poursuites : projecteurs à ombres portées, accrochés aux deux têtes de face du pont.
     // Leur nombre est fixe (pas de recompilation des shaders), seule leur visée change.
+    // Gobo glissé dans chaque poursuite (voir tex.gobo) ; la brume le lit aussi (postfxNodes.js).
+    this.gobo = tex.gobo();
     this.follows = FOLLOW_HEADS.map((head) => {
       const light = new THREE.SpotLight(0xffe9cc, 0, 0, 0.21, 0.95, 0); // bord très fondu : une découpe de théâtre, pas un disque
       light.castShadow = true;
@@ -637,6 +646,10 @@ export class Environment {
         h.lensMat.color.copy(h.beamMat.uniforms.uColor.value).multiplyScalar(2.2);
       });
       for (const f of this.follows) f.light.color.copy(this.heads[f.head].beamMat.uniforms.uColor.value);
+      const g = this.grade;
+      g.shadow.fromArray(a.grade.shadow).lerp(_p.fromArray(b.grade.shadow), mood.blend);
+      g.high.fromArray(a.grade.high).lerp(_p.fromArray(b.grade.high), mood.blend);
+      g.sat = a.grade.sat + (b.grade.sat - a.grade.sat) * mood.blend;
     }
     // Les instruments les plus actifs sont suivis par une tête sur deux. Une tête garde son
     // instrument un moment (HOLD) tant qu'il joue : suivre le classement image par image la
@@ -831,6 +844,8 @@ export class Environment {
     // Trois cartes d'ombres (ensemble + deux poursuites) : 2K en qualité haute, 1K en moyenne.
     for (const light of [this.key, ...this.follows.map((f) => f.light)]) {
       light.castShadow = level !== 'low';
+      // Le gobo est projeté par la matrice d'ombre : sans carte d'ombres, pas de gobo.
+      if (light !== this.key) light.map = light.castShadow ? this.gobo : null;
       // WebGPURenderer redimensionne lui-même la carte à la taille demandée.
       light.shadow.mapSize.setScalar(level === 'high' ? 2048 : 1024);
     }
@@ -842,7 +857,7 @@ export class Environment {
     this.dust.visible = level !== 'low';
     // Qualité haute : faisceaux tracés dans la brume ; moyenne : cônes lumineux (repli).
     this.volumetric = level === 'high';
-    this.volumeGain = 0.15;
+    this.volumeGain = 0.22; // pondéré par la diffusion vers l'avant (postfxNodes.js)
     for (const h of this.heads) h.beam.visible = level === 'medium';
   }
 }

@@ -172,6 +172,22 @@ function blotchTexture() {
 }
 
 /**
+ * Gobo de poursuite (« breakup ») : plaque ajourée de taches irrégulières et floues, comme
+ * le feuillage d'un gobo de théâtre. La flaque au sol et le faisceau dans la brume prennent
+ * de la matière au lieu d'un disque uniforme. Ouvert aux deux tiers : la lumière reste là.
+ */
+function goboTexture() {
+  const n = makeNoise(53);
+  const tex = pixelTexture('gobo', 256, (u, v) => {
+    const a = n(u * 5, v * 5, 5, 5) * 0.55 + n(u * 11 + 3, v * 11, 11, 11) * 0.3 + n(u * 23, v * 23 + 7, 23, 23) * 0.15;
+    const t = Math.max(0, Math.min(1, (a - 0.36) / 0.24));
+    return gray(0.28 + 0.72 * t * t * (3 - 2 * t));
+  });
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+/**
  * Fût d'acier peint (u : tour du fût, v : hauteur, 0 en haut) : émail bleu passé par le
  * soleil en haut, crasseux en bas ; éclats de peinture jusqu'à l'acier, bordés de rouille ;
  * coulures de rouille sous les cercles de roulement ; étiquette de papier déchirée et
@@ -555,7 +571,7 @@ function screenTexture() {
   return tex;
 }
 
-export const tex = { console: consoleTexture, screen: screenTexture, grille: grilleTexture, cloth: clothTexture, stencil: stencilTexture, barrel: barrelTexture, wood: woodTexture, brushed: brushedTexture, blotch: blotchTexture, drumhead: drumheadTexture, detail: detailTexture };
+export const tex = { console: consoleTexture, screen: screenTexture, grille: grilleTexture, cloth: clothTexture, stencil: stencilTexture, barrel: barrelTexture, wood: woodTexture, brushed: brushedTexture, blotch: blotchTexture, gobo: goboTexture, drumhead: drumheadTexture, detail: detailTexture };
 
 // Matériaux à nœuds (WebGPURenderer, voir gpu.js) : les retouches sont écrites en TSL (nodes.js).
 const P = (o) => nodes.physical(o);

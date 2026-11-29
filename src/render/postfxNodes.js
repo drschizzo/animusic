@@ -5,7 +5,8 @@
 //     → anticrénelage temporel (TAAU)
 //     → lumière indirecte → flou de mouvement → profondeur de champ
 //       → faisceaux dans la brume                      (qualité haute)
-//     → halo → objectif (vignettage, courbe de tons, étalonnage, grain)
+//     → halo, halation, traînées anamorphiques → objectif (vignettage, courbe de tons,
+//       étalonnage de la section, grain de film)
 //
 // Lumière indirecte (SSGI) : la lumière émise ou renvoyée par ce qui est visible à l'écran
 // éclaire les surfaces voisines (un tube d'orgue allumé teinte son socle). Pour chaque
@@ -146,7 +147,12 @@ export class PostFX {
       giClamp: uniform(8),
       time: uniform(0),
       vignette: uniform(0.3),
-      grain: uniform(0.02),
+      grain: uniform(0.03),
+      halation: uniform(new Vector3(0.22, 0.05, 0.005)), // frange de halo, par couche (rouge surtout)
+      streak: uniform(0.035), // intensité des traînées anamorphiques
+      streakThreshold: uniform(4),
+      squeeze: uniform(0.62), // largeur du bokeh rapportée à sa hauteur (optique anamorphique)
+      streakTint: uniform(new Vector3(0.55, 0.75, 1)),
       // Étalonnage (voir lens) : contraste au-dessus et au-dessous du gris moyen, virage des
       // noirs (ajouté) et des hautes lumières (multiplié), saturation.
       contrast: uniform(1.35),
@@ -388,7 +394,8 @@ export class PostFX {
         Loop(DOF_TAPS, ({ i }) => {
           const a = float(i).mul(2.39996).add(turn);
           const r = float(i).add(0.5).div(DOF_TAPS).sqrt().mul(c);
-          const at = uv().add(vec2(cos(a), sin(a)).mul(r).div(u.size));
+          // Disque de flou écrasé en largeur : le bokeh ovale d'une optique anamorphique.
+          const at = uv().add(vec2(cos(a).mul(u.squeeze), sin(a)).mul(r).div(u.size));
           const zs = viewDist(at);
           const s = moving.sample(at).level(0).rgb;
           const w = select(coc(zs).greaterThanEqual(r.mul(0.9)).or(zs.greaterThan(z)), glint(s), 0);
@@ -410,6 +417,9 @@ export class PostFX {
       blank.compareFunction = LessEqualCompare;
       return { map: texture(blank), matrix: uniform(new Matrix4()) };
     });
+    // Gobo des poursuites : il découpe aussi leur faisceau dans la brume (mêmes coordonnées
+    // que la projection de la lumière, la matrice d'ombre).
+    const gobo = environment?.gobo ? texture(environment.gobo) : null;
     const litBy = (slot, p) => {
       const visible = float(1).toVar();
       this.shadows.forEach(({ map, matrix }, index) => {
@@ -418,6 +428,7 @@ export class PostFX {
           const sh = c.xyz.div(c.w).toVar();
           If(c.w.greaterThan(0).and(sh.x.greaterThanEqual(0)).and(sh.x.lessThanEqual(1)).and(sh.y.greaterThanEqual(0)).and(sh.y.lessThanEqual(1)).and(sh.z.lessThanEqual(1)), () => {
             visible.assign(map.sample(vec2(sh.x, sh.y.oneMinus())).compare(sh.z.sub(0.0005)));
+            if (gobo) visible.mulAssign(gobo.sample(sh.xy).level(0).r);
           });
         });
       });
@@ -513,7 +524,12 @@ export class PostFX {
             });
             gathered.addAssign(radial.mul(spread).mul(fade).mul(visible));
           });
-          sum.addAssign(color.mul(gathered).mul(stepLength));
+          // Diffusion vers l'avant (fonction de phase) : la brume renvoie la lumière surtout
+          // dans le sens où elle va. Face au projecteur, le faisceau éclate ; de côté, il se lit ;
+          // la lumière dans le dos (caméra derrière la poursuite), il ne voile plus le sujet.
+          const facing = float(1).sub(vd).mul(0.5);
+          const phase = facing.mul(facing.sqrt()).mul(1.4).add(0.25);
+          sum.addAssign(color.mul(gathered).mul(stepLength).mul(phase));
         });
         // La distance marchée accompagne la lumière : l'agrandissement s'en sert.
         return vec4(sum, reach);
@@ -563,6 +579,51 @@ export class PostFX {
         })();
       return node;
     };
+    // Traînées anamorphiques : les points très lumineux (lentilles, billes, lames frappées)
+    // s'étirent en une strie horizontale fine et froide, comme à travers une optique
+    // anamorphique. Seuil haut (seules les vraies sources), au quart de la résolution.
+    const STREAK_TAPS = 24;
+    const streak = (image) => {
+      const options = { type: HalfFloatType, depthBuffer: false, resolutionScale: 0.25 };
+      const bright = rtt(
+        Fn(() => {
+          const c = image.sample(uv()).rgb;
+          const b = max(c.r, max(c.g, c.b));
+          // Seuil progressif, plafonné : un pixel isolé très vif ne fait pas une barre.
+          return vec4(c.mul(smoothstep(u.streakThreshold, u.streakThreshold.mul(3), b)).div(luminance(c).mul(0.25).add(1)), 1);
+        })(),
+        null,
+        null,
+        options,
+      );
+      return rtt(
+        Fn(() => {
+          const sum = vec3(0).toVar();
+          const step = float(1).div(u.size.x.mul(0.25)); // un texel : un pas plus grand laisse des pointillés
+          for (let i = -STREAK_TAPS; i <= STREAK_TAPS; i++) {
+            const w = Math.exp(-Math.abs(i) / (STREAK_TAPS * 0.35));
+            sum.addAssign(bright.sample(uv().add(vec2(step.mul(i), 0))).rgb.mul(w));
+          }
+          return vec4(sum.mul(u.streakTint).mul(u.streak), 1);
+        })(),
+        null,
+        null,
+        options,
+      );
+    };
+    // Grain de film : granules d'environ deux pixels (bruit de valeur interpolé, renouvelé à
+    // chaque image), plus marqués dans les tons moyens qu'en plein noir ou en plein blanc.
+    const grain = Fn(([colour]) => {
+      const cell = screenCoordinate.xy.div(1.8).add(fract(u.time.mul(7.13)).mul(vec2(113, 71))).toVar();
+      const i = cell.floor();
+      const f = cell.fract();
+      const h = (o) => fract(sin(dot(i.add(vec2(...o)), vec2(12.9898, 78.233))).mul(43758.5453));
+      const s = f.mul(f).mul(f.mul(-2).add(3));
+      const n = mix(mix(h([0, 0]), h([1, 0]), s.x), mix(h([0, 1]), h([1, 1]), s.x), s.y);
+      const l = luminance(colour);
+      const weight = l.mul(l.oneMinus()).mul(4).add(0.15);
+      return colour.add(n.sub(0.5).mul(u.grain).mul(weight));
+    });
     const lens = (image) =>
       Fn(() => {
         const centre = uv().sub(0.5);
@@ -582,10 +643,16 @@ export class PostFX {
         const split = p.add(u.shadowTint.mul(dark)).mul(mix(vec3(1), u.highlightTint, p.mul(p)));
         const tinted = clamp(split, 0, 1).pow(vec3(2.2));
         const colour = clamp(mix(vec3(luminance(tinted)), tinted, u.saturation), 0, 1);
-        const hash = fract(sin(dot(uv().mul(917).add(fract(u.time).mul(61)), vec2(12.9898, 78.233))).mul(43758.5453));
-        return vec4(workingToColorSpace(colour, SRGBColorSpace).rgb.add(hash.sub(0.5).mul(u.grain)), 1);
+        return vec4(grain(workingToColorSpace(colour, SRGBColorSpace).rgb), 1);
       })();
-    const finished = (image) => lens(vec4(image.rgb.add(halo(image).rgb), 1));
+    // Halation : sur la pellicule, la lumière vive traverse l'émulsion, se réfléchit sur le
+    // support et revient voiler la couche rouge autour des hautes lumières. Le halo y gagne
+    // une frange chaude, plus visible dans ses queues que dans son cœur.
+    const finished = (image) => {
+      const glow = halo(image).rgb;
+      const fringe = glow.mul(u.halation).div(luminance(glow).mul(0.5).add(1));
+      return lens(vec4(image.rgb.add(glow).add(fringe).add(streak(image).rgb), 1));
+    };
     this.outputs = { high: finished(sharp), medium: finished(steady) };
 
     const pipeline = (this.pipeline = new RenderPipeline(renderer));
@@ -617,6 +684,14 @@ export class PostFX {
   setMotion(shutter, dt) {
     this.uniforms.shutter.value = shutter;
     motion.uDt.value = dt;
+  }
+
+  /** Étalonnage de la section : virage des noirs et des hautes lumières, saturation. */
+  setGrade({ shadow, high, sat }) {
+    const u = this.uniforms;
+    u.shadowTint.value.copy(shadow);
+    u.highlightTint.value.copy(high);
+    u.saturation.value = sat;
   }
 
   /** Mise au point : distance (m) et ouverture relative (0 = tout net). Appelée à chaque image. */
