@@ -148,8 +148,8 @@ export class PostFX {
       time: uniform(0),
       vignette: uniform(0.3),
       grain: uniform(0.03),
-      halation: uniform(new Vector3(0.22, 0.05, 0.005)), // frange de halo, par couche (rouge surtout)
-      streak: uniform(0.035), // intensité des traînées anamorphiques
+      halation: uniform(new Vector3(0.15, 0.035, 0.003)), // frange de halo, par couche (rouge surtout)
+      streak: uniform(0.022), // intensité des traînées anamorphiques
       streakThreshold: uniform(4),
       squeeze: uniform(0.62), // largeur du bokeh rapportée à sa hauteur (optique anamorphique)
       streakTint: uniform(new Vector3(0.55, 0.75, 1)),
@@ -556,7 +556,7 @@ export class PostFX {
 
     // --- Halo, puis objectif.
     const halo = (image) => {
-      const node = bloom(image, 0.36, 0.75, 1.7);
+      const node = bloom(image, 0.31, 0.75, 1.7);
       // Filtre adouci (voir l'en-tête) : moyenne de Karis, genou doux, plafond.
       node.highPassFn = ({ input, threshold }) =>
         Fn(() => {
