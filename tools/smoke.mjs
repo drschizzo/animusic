@@ -140,8 +140,16 @@ try {
   const download = page.waitForEvent('download', { timeout: 240000 });
   await page.click('#exportGltf');
   const glb = await download;
-  const size = (await readFile(await glb.path())).byteLength;
+  const glbBytes = await readFile(await glb.path());
+  const size = glbBytes.byteLength;
   check(glb.suggestedFilename().endsWith('.glb') && size > 500_000, `export glTF ${glb.suggestedFilename()} (${(size / 1e6).toFixed(1)} Mo)`);
+  // Chaque primitive doit avoir des attributs de même longueur (sinon l'import Blender échoue).
+  const gltf = JSON.parse(glbBytes.toString('utf8', 20, 20 + glbBytes.readUInt32LE(12)));
+  const ragged = gltf.meshes.filter((m) => m.primitives.some((p) => new Set(Object.values(p.attributes).map((a) => gltf.accessors[a].count)).size > 1));
+  check(ragged.length === 0, `glTF : attributs cohérents (${ragged.length} maillage(s) fautif(s))`);
+  check(gltf.animations?.[0]?.channels.length > 0 && gltf.nodes.some((n) => n.name?.startsWith('bille_')), `glTF : billes et animation présentes`);
+  const blender = gltf.asset.extras?.animusic;
+  check(blender?.lights?.length > 0 && blender.camera?.fov?.t.length > 0, `glTF : description pour Blender (${blender?.lights?.length ?? 0} lumières, ${blender?.materials?.length ?? 0} lueurs)`);
 
   // Lecture d'un fichier MIDI généré à la volée.
   const { Midi } = midiPkg;

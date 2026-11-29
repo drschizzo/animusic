@@ -11,7 +11,8 @@
     "test": "node --test \"test/**/*.test.js\"",
     "smoke": "node tools/smoke.mjs",
     "bench": "node tools/bench.mjs",
-    "collide": "node tools/collide.mjs"
+    "collide": "node tools/collide.mjs",
+    "blend": "node tools/blend.mjs"
   },
   "dependencies": {
     "@spotify/basic-pitch": "^1.0.1",

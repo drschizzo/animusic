@@ -130,7 +130,7 @@ const hash = (a, b) => {
 };
 
 const BELT_PERIOD = 0.12; // longueur de bande couverte par la texture (deux chevrons)
-const RAW = new THREE.Color(0.3, 0.31, 0.34); // bille brute, pas encore peinte
+export const RAW = new THREE.Color(0.3, 0.31, 0.34); // bille brute, pas encore peinte
 const ZERO = [0, 0, 0];
 const Y = new THREE.Vector3(0, 1, 0);
 

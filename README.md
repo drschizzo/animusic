@@ -25,6 +25,21 @@ l'application (bouton **?**), explique le fonctionnement avec des schémas inter
   par défaut, ou *Bras et mécanismes*), sons SoundFont ou synthèse, mix équilibré, retard de l'image (pour
   un casque Bluetooth), export vidéo (MP4 ou WebM) et export glTF pour Blender.
 
+### Scène Blender
+
+L'export glTF (`.glb`) contient la géométrie, les matériaux, toutes les billes et tous les mouvements,
+lisibles par n'importe quel logiciel 3D. Il porte aussi une description de ce que le glTF ne sait pas
+animer (lumières, lueurs, optique de la caméra, exposition, brume). Pour en faire une scène Blender
+complète (lumières, poursuites à gobo en Cycles, lueurs animées, brume et halo au compositeur,
+profondeur de champ), avec Blender 4.4 ou plus récent :
+
+```bash
+npm run blend -- morceau.glb [morceau.blend] [--cycles] [--audio musique.wav]
+```
+
+Blender est cherché dans `$BLENDER`, puis dans `/Applications`. Le script
+(`tools/blender/animusic.py`) peut aussi se lancer depuis l'éditeur de texte de Blender.
+
 L'import d'enregistrements audio (mp3, wav…) existe dans le code mais est désactivé (`AUDIO_IMPORT` dans
 `src/main.js`) : la transcription est trop lente et pas encore assez fiable.
 
@@ -57,7 +72,7 @@ Les grandes étapes :
 | `src/core/` | Lecture MIDI, registre des instruments (`instruments.js`), arrangement et placement, structure du morceau, plans de caméra (pur) |
 | `src/models/` | Mouvements de chaque instrument et des billes : tirs, rangées de buses, machines, réseau de tapis, passes (pur) |
 | `src/views/` | Construction Three.js de chaque instrument (`instrumentViews.js` : la vue de chaque genre) et des machines |
-| `src/stage/` | Scène (`scene.js`), décor, fusion des pièces (`freeze.js`), export glTF |
+| `src/stage/` | Scène (`scene.js`), décor, fusion des pièces (`freeze.js`), export glTF et sa description pour Blender |
 | `src/render/` | Moteur de rendu (WebGPU ou WebGL 2), matériaux et effets en nœuds TSL, `vendor/` |
 | `src/audio/` | Horloge, lecteur SoundFont, synthèse de secours |
 | `src/ui/` | Habillage, réglages mémorisés, playlist, vidéo et glTF, qualité, outils de mesure (développement) |
