@@ -37,7 +37,6 @@ export class Quality {
   constructor({ stage, player, refresh, isBuilding }) {
     Object.assign(this, { stage, player, refresh, isBuilding });
     this.mode = 'auto';
-    this.indirect = null;
     this.meter = { frames: 0, since: performance.now(), slow: 0, cpu: 0, playingSince: null };
   }
 
@@ -48,8 +47,6 @@ export class Quality {
     $('welcomeQuality')?.addEventListener('change', (e) => this.setMode(e.target.value));
     this.showAutoLevel();
     this.setMode(load('quality', 'auto'));
-    $('gi').addEventListener('change', (e) => this.setIndirectLight(e.target.checked));
-    this.setIndirectLight(load('gi') !== '0');
   }
 
   /**
@@ -113,19 +110,6 @@ export class Quality {
     const level = mode === 'auto' ? this.autoStart : mode;
     if (level !== this.stage.quality) this.refresh(() => this.stage.setQuality(level));
     save('quality', mode);
-  }
-
-  /** Lumière indirecte (SSGI) : coûteuse, donc débrayable ; elle n'agit qu'en qualité haute. */
-  setIndirectLight(on) {
-    $('gi').checked = on;
-    // Sans effet hors qualité haute : rien à recompiler, la valeur est retenue pour plus tard.
-    if (on !== this.indirect) {
-      const changed = this.indirect !== null;
-      this.indirect = on;
-      if (changed && this.stage.quality === 'high') this.refresh(() => this.stage.setIndirectLight(on));
-      else this.stage.setIndirectLight(on);
-    }
-    save('gi', on ? '1' : '0');
   }
 
   /** À chaque image : `cpu` = temps processeur de stage.render (ms). Compteur, puis baisse automatique. */

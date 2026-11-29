@@ -707,11 +707,8 @@ export class PostFX {
 
   /**
    * 'high' : tout ; 'medium' : anticrénelage, halo et objectif ; 'low' : rendu direct.
-   * `gi` (réglage utilisateur) coupe la seule lumière indirecte : l'occlusion reste.
    */
-  setQuality(level, gi = this.giWanted ?? true) {
-    this.giWanted = gi;
-    this.uniforms.giIntensity.value = gi ? 2.4 : 0;
+  setQuality(level) {
     this.enabled = level !== 'low';
     const high = level === 'high';
     this.uniforms.ao.value = high ? 1 : 0;

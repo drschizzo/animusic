@@ -506,11 +506,6 @@ export class Stage {
     for (const view of this.views ?? []) if (view.trails) view.trails.visible = this.quality !== 'high';
   }
 
-  /** Active ou coupe la lumière indirecte (SSGI), effective en qualité haute. */
-  setIndirectLight(on) {
-    this.post.setQuality(this.quality, on);
-  }
-
   render() {
     this.controls.update();
     // La caméra reste dans le lieu : ni derrière la conque, ni au-dessus du gril.

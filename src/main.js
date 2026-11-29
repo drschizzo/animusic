@@ -65,7 +65,7 @@ let welcoming = false;
 // Morceau choisi depuis l'accueil : il démarre dès qu'il est construit (le clic a débloqué l'audio).
 let playWhenBuilt = false;
 /**
- * Construction d'un morceau, changement de qualité, lumière indirecte : l'un après
+ * Construction d'un morceau, changement de qualité : l'un après
  * l'autre. L'écran ne disparaît qu'une fois la file vide.
  */
 function enqueue(job) {
@@ -95,7 +95,7 @@ function rebuild() {
 }
 
 /**
- * Réglage qui recompile les matières (qualité, lumière indirecte) : appliqué derrière
+ * Réglage qui recompile les matières (qualité) : appliqué derrière
  * l'écran de chargement, puis rodé comme une construction, pour que la scène ne réapparaisse
  * qu'une fois prête. La lecture est suspendue le temps du chargement.
  */

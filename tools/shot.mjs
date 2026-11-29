@@ -1,6 +1,6 @@
 // Capture d'écran du build de production à un instant du morceau de démo.
 //
-//   npm run build && node tools/shot.mjs sortie.png [--t 12] [--cam x,y,z,tx,ty,tz] [--eval 'code(a)'] [autre.png --t 20 …] [--ui] [--size 1280x720] [--quality high] [--gi off|debug] [--probe off]
+//   npm run build && node tools/shot.mjs sortie.png [--t 12] [--cam x,y,z,tx,ty,tz] [--eval 'code(a)'] [autre.png --t 20 …] [--ui] [--size 1280x720] [--quality high] [--probe off]
 //
 // Sans --cam, c'est le plan du réalisateur à l'instant t. Sert à l'aperçu du README.
 
@@ -53,10 +53,8 @@ try {
   await page.waitForFunction(() => window.animusic?.ensemble, null, { timeout: 60000 });
   for (const { out, t, cam, js } of shots) {
     await page.evaluate(
-      ({ t, cam, quality, ui, gi, probe }) => {
+      ({ t, cam, quality, ui, probe }) => {
         const a = window.animusic;
-        a.stage.setIndirectLight(gi !== 'off');
-        a.stage.post.ssgi.debug = gi === 'debug';
         if (!ui) {
           const style = document.createElement('style');
           style.textContent = '.chrome,#toasts,#bigPlay,.sheet{display:none!important}';
@@ -77,7 +75,7 @@ try {
           a.stage.setCamera({ position: c.slice(0, 3), target: c.slice(3, 6) });
         }
       },
-      { t, cam, quality, ui: args.includes('--ui'), gi: opt('gi', 'on'), probe: opt('probe', 'on') },
+      { t, cam, quality, ui: args.includes('--ui'), probe: opt('probe', 'on') },
     );
     // Réglage de diagnostic (--eval) : code exécuté dans la page, `a` = window.animusic.
     if (js) await page.evaluate((code) => new Function('a', code)(window.animusic), js);
