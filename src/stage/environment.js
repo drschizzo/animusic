@@ -423,10 +423,12 @@ export class Environment {
     root.add(this.panels);
 
     // --- Lumières
-    // Éclairage de plateau : une lumière d'ensemble faible (les instruments au repos restent
-    // lisibles, dans la pénombre), et deux poursuites qui éclairent vraiment ceux qui jouent.
-    root.add(new THREE.HemisphereLight(0x8fa4ff, 0x1a120c, 0.22));
-    const key = (this.key = new THREE.DirectionalLight(0xdfe6ff, 0.4));
+    // Éclairage de plateau, comme au théâtre : une base (ambiance, lumière principale, rampes
+    // de face) qui fait lire tout l'orchestre au repos, des contre-jours qui détachent chaque
+    // estrade du fond, et deux poursuites qui désignent ceux qui jouent.
+    this.sky = new THREE.HemisphereLight(0x8fa4ff, 0x1a120c, 0.2);
+    root.add(this.sky);
+    const key = (this.key = new THREE.DirectionalLight(0xffe8d0, 0.6));
     key.castShadow = true;
     key.shadow.mapSize.set(4096, 4096);
     key.shadow.bias = -0.0003;
@@ -434,14 +436,24 @@ export class Environment {
     key.shadow.radius = 5;
     key.shadow.blurSamples = 16;
     root.add(key, key.target);
-    const rim = (color, intensity) => {
-      const l = new THREE.SpotLight(color, intensity, 0, 0.75, 0.9, 0);
+    // Projecteurs sans ombres (aucun appel de rendu en plus) et en nombre fixe : les shaders
+    // ne se recompilent jamais. Seules leur visée, leur couleur et leur intensité changent.
+    // Chacun se paie à chaque pixel éclairé (~1 ms par image pour trois) : peu nombreux et larges.
+    const spot = (color, intensity, angle, penumbra) => {
+      const l = new THREE.SpotLight(color, intensity, 0, angle, penumbra, 0);
       root.add(l, l.target);
       return l;
     };
-    this.rims = [rim(0xbcd4ff, 1.1), rim(0xff4fa3, 1.1)];
-    const fill = (this.fill = new THREE.DirectionalLight(0x9fb6ff, 0.2));
+    // Contre-jours : deux projecteurs en hauteur derrière l'ensemble, chacun sur sa moitié du
+    // plateau. Ils tracent un liseré sur les tubes, les lames et les billes, qui se découpent
+    // ainsi sur la conque sombre : acier froid à jardin, accent de la section à cour.
+    this.rims = [0, 1].map((i) => spot(i % 2 ? 0xff4fa3 : 0xbcd4ff, 0, 0.6, 0.85));
+    // Rampe de face : une découpe large et très fondue depuis la passerelle de la salle,
+    // blanc chaud, qui baigne tout le plateau (le remplissage doux d'un plan d'ensemble).
+    this.washes = [spot(0xffe2c4, 0, 0.55, 1)];
+    const fill = (this.fill = new THREE.DirectionalLight(0x9fb6ff, 0.25));
     root.add(fill);
+    this.wide = 0;
     // Poursuites : projecteurs à ombres portées, accrochés aux deux têtes de face du pont.
     // Leur nombre est fixe (pas de recompilation des shaders), seule leur visée change.
     this.follows = FOLLOW_HEADS.map((head) => {
@@ -540,14 +552,12 @@ export class Environment {
     this.probe.face = 0;
 
     // Lumière principale : cadre d'ombre ajusté au plateau pour garder des ombres nettes.
-    this.key.position.set(R * 0.55, R * 1.5 + 6, R * 0.75);
+    // Un peu plus rasante qu'à la verticale : ombres plus longues, volumes modelés.
+    this.key.position.set(R * 0.75, R * 1.2 + 5, R * 0.9);
     this.key.target.position.set(0, 0, -R * 0.25);
     const s = stageR * 1.02;
     Object.assign(this.key.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: R * 4 + 30 });
     this.key.shadow.camera.updateProjectionMatrix();
-    this.rims[0].position.set(-R * 1.5, R * 0.9 + 3, -R * 1.7);
-    this.rims[1].position.set(R * 1.5, R * 0.9 + 3, -R * 1.7);
-    for (const l of this.rims) l.target.position.set(0, 1, -R * 0.2);
     this.fill.position.set(-R, 4, R * 2);
 
     // Pont des projecteurs : une ellipse au-dessus de tout l'ensemble, têtes un peu en retrait
@@ -572,6 +582,27 @@ export class Environment {
       h.throw = rigY * 1.1;
     });
     this.reach = { ax, az };
+
+    // Contre-jours : accrochés au gril derrière l'ensemble, répartis sur sa largeur, chacun
+    // visant le devant de sa part du plateau (la lumière file vers la caméra, à contre-jour).
+    // Assez plongeants : plus rasants, leur reflet sur le plancher satiné filait droit vers
+    // la caméra et voilait tout le sol d'un gris laiteux.
+    this.rims.forEach((l, i) => {
+      const u = i ? 1 : -1; // jardin, cour
+      l.position.set(u * ax * 0.55, grilY - 0.5, cz - az * 0.75);
+      l.target.position.set(u * ax * 0.45, 0.5, cz + az * 0.25);
+    });
+    // Rampe de face : passerelle de la salle, haut et loin (une lumière de face rasante
+    // aplatirait tout), un peu décalée à cour pour modeler les volumes.
+    this.washes.forEach((l) => {
+      l.position.set(ax * 0.35, grilY, cz + az + stageR * 0.9 + 4);
+      l.target.position.set(0, 0, cz);
+      // Le cône couvre toute l'emprise de l'ensemble depuis sa distance.
+      const throwTo = l.position.distanceTo(l.target.position);
+      l.angle = Math.min(1.2, Math.atan((Math.max(ax, az) * 1.15) / throwTo));
+      // Portée bornée : la lumière s'éteint au fond du plateau, la conque reste dans l'ombre.
+      l.distance = throwTo + az * 1.1;
+    });
   }
 
   /**
@@ -593,7 +624,7 @@ export class Environment {
       this.shell.uniforms.uWashA.value.copy(u.uA.value);
       this.shell.uniforms.uWashB.value.copy(u.uB.value);
       this.edgeMat.emissive.setHex(a.accent).lerp(this._tmpColor.setHex(b.accent), mood.blend);
-      this.rims[1].color.copy(this.edgeMat.emissive);
+      for (let i = 1; i < this.rims.length; i += 2) this.rims[i].color.setHex(a.accent).lerp(this._tmpColor.setHex(b.accent), mood.blend);
       this.heads.forEach((h, i) => {
         // Têtes paires : ambiance (accent) ; têtes impaires : poursuites (blanc de la section).
         const tint = i % 2 ? 'key' : 'accent';
@@ -656,6 +687,13 @@ export class Environment {
       const x = Math.min(1, f.level * 1.4);
       f.light.intensity = this.followGain * (0.4 + 0.6 * x * x * (3 - 2 * x));
     }
+    // Base du plateau : plus généreuse en plan d'ensemble (tout l'orchestre doit se lire), plus
+    // retenue en plan serré, où les poursuites et les contre-jours font l'ambiance de concert.
+    const wide = this.wide;
+    for (const l of this.washes) l.intensity = this.frontGain * (0.45 + 0.55 * wide);
+    this.key.intensity = 0.6 * (0.85 + 0.3 * wide);
+    // Contre-jours : stables (un liseré qui clignote se lirait comme une panne), à peine animés.
+    for (const l of this.rims) l.intensity = this.rimGain * (0.85 + 0.25 * energy + 0.15 * pulse);
     this.dustMat.uniforms.uTime.value = wall;
     this.backdrop.material.uniforms.uPulse.value = pulse + 0.6 * energy;
     this.shell.uniforms.uWash.value = this.washGain * (0.55 + 0.6 * energy + 0.35 * pulse);
@@ -790,6 +828,8 @@ export class Environment {
       light.shadow.mapSize.setScalar(level === 'high' ? 2048 : 1024);
     }
     this.followGain = 7;
+    this.frontGain = 1;
+    this.rimGain = 1.4;
     this.washGain = 3.5;
     this.beamGain = level === 'low' ? 0 : 0.05;
     this.dust.visible = level !== 'low';

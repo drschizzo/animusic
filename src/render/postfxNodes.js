@@ -147,7 +147,12 @@ export class PostFX {
       time: uniform(0),
       vignette: uniform(0.3),
       grain: uniform(0.02),
+      // Étalonnage (voir lens) : contraste au-dessus et au-dessous du gris moyen, virage des
+      // noirs (ajouté) et des hautes lumières (multiplié), saturation.
       contrast: uniform(1.35),
+      toe: uniform(1.12),
+      shadowTint: uniform(new Vector3(-0.008, 0.003, 0.012)),
+      highlightTint: uniform(new Vector3(1.03, 1.0, 0.955)),
       saturation: uniform(1.15),
     });
     this._viewProjection = new Matrix4();
@@ -561,9 +566,20 @@ export class PostFX {
         const centre = uv().sub(0.5);
         const lit = max(image.rgb.mul(smoothstep(0.12, 0.75, dot(centre, centre).mul(1.7)).mul(u.vignette).oneMinus()), 0);
         const toned = vec3(lit.toneMapping(AgXToneMapping, toneMappingExposure).rgb);
-        // Étalonnage après la courbe : contraste autour du gris moyen, légère saturation.
-        const graded = max(toned, 0).div(0.18).pow(vec3(u.contrast)).mul(0.18);
-        const colour = clamp(mix(vec3(luminance(graded)), graded, u.saturation), 0, 1);
+        // Étalonnage après la courbe. Contraste autour du gris moyen, plus doux sous le gris
+        // (pied) qu'au-dessus : les hautes lumières gardent leur éclat, les ombres leur détail
+        // au lieu de s'effondrer. Puis, en valeurs perçues (gamma 2,2) comme un étalonneur, des
+        // noirs virés au bleu-vert et des hautes lumières à peine chaudes : la séparation vient
+        // de la couleur plutôt que d'un contraste qui écrase.
+        const x = max(toned, 0).div(0.18);
+        // Le pied (exposant plus faible) l'emporte sous le gris, le contraste au-dessus : le
+        // plus grand des deux suffit à choisir (les deux courbes se croisent en x = 1).
+        const graded = max(x.pow(vec3(u.toe)), x.pow(vec3(u.contrast))).mul(0.18);
+        const p = clamp(graded, 0, 1).pow(vec3(1 / 2.2));
+        const dark = p.oneMinus().mul(p.oneMinus());
+        const split = p.add(u.shadowTint.mul(dark)).mul(mix(vec3(1), u.highlightTint, p.mul(p)));
+        const tinted = clamp(split, 0, 1).pow(vec3(2.2));
+        const colour = clamp(mix(vec3(luminance(tinted)), tinted, u.saturation), 0, 1);
         const hash = fract(sin(dot(uv().mul(917).add(fract(u.time).mul(61)), vec2(12.9898, 78.233))).mul(43758.5453));
         return vec4(workingToColorSpace(colour, SRGBColorSpace).rgb.add(hash.sub(0.5).mul(u.grain)), 1);
       })();

@@ -175,7 +175,7 @@ export class Stage {
     // AgX : les hautes lumières saturées (lames, rayons, tubes) pâlissent vers le blanc au
     // lieu de virer au fluo comme avec ACES.
     renderer.toneMapping = THREE.AgXToneMapping;
-    renderer.toneMappingExposure = 1.5;
+    renderer.toneMappingExposure = this.exposure = 1.5;
     // Tout ce qui passe sous le sol est découpé : les instruments en sortent à leur entrée.
     const ground = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.001)];
     container.appendChild(renderer.domElement);
@@ -486,7 +486,7 @@ export class Stage {
     // Qualité basse : rendu direct, sans passe d'étalonnage. ACES porte son propre
     // contraste ; AgX, plus doux, compte sur l'étalonnage de la dernière passe.
     this.renderer.toneMapping = level === 'low' ? THREE.ACESFilmicToneMapping : THREE.AgXToneMapping;
-    this.renderer.toneMappingExposure = level === 'low' ? 2.6 : 1.5;
+    this.renderer.toneMappingExposure = this.exposure = level === 'low' ? 2.6 : 1.5;
     this.renderer.shadowMap.enabled = shadows;
     this.environment.setQuality(level);
     this.post.setQuality(level);
@@ -528,6 +528,14 @@ export class Stage {
     const free = this.camera.position.distanceTo(this.controls.target);
     this.post.setFocus(this.focus?.distance ?? free, this.focus?.aperture ?? 0.3, !steady);
     this.focus = null;
+    // Ouverture du plan (0 = serré, 1 = ensemble), tirée du recul de la caméra : la base
+    // d'éclairage et l'exposition suivent, en douceur ou d'emblée sur une coupe franche.
+    const S = this.environment.stageRadius ?? 14;
+    const x = THREE.MathUtils.clamp((free - S * 0.35) / (S * 0.85), 0, 1);
+    const open = x * x * (3 - 2 * x);
+    const env = this.environment;
+    env.wide += (open - env.wide) * (steady ? Math.min(1, frame * 2) : 1);
+    this.renderer.toneMappingExposure = this.exposure * (1 + 0.12 * env.wide);
     last.wall = wall;
     last.time = this.time;
     last.eye.copy(this.camera.position);
