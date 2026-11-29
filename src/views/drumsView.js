@@ -3,8 +3,9 @@ import { armAngles, hitPulse } from '../models/drums.js';
 import { BallPool } from './ballPool.js';
 import { mat, twoSided } from '../render/materials.js';
 import { nodes, shared as uniforms } from '../render/gpu.js';
-import { lathe, ringOf, rod, V } from './parts.js';
+import { lathe, ringOf, rod, roundedBox, V } from './parts.js';
 import { upperBound } from '../core/util.js';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { drumClipMic, clipMicMaterials } from './electronics.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -88,6 +89,164 @@ function stand(group, x, z, height, chrome, dark) {
     tip.position.copy(foot);
     group.add(tip);
   }
+}
+
+/**
+ * Wood-block de concert : pavé de bois dur aux arêtes adoucies, creusé de deux fentes
+ * longitudinales sous la languette de frappe (face avant et face arrière), tenu par un
+ * berceau de fonte à mâchoires sur patin de caoutchouc, monté sur le pied par une noix
+ * de serrage. Repère local : origine au centre du dessus (surface frappée), +z vers la caméra.
+ * @returns { group, wood, slot, standTop } standTop = profondeur du haut du pied sous le dessus
+ */
+function woodBlock(p, m) {
+  const group = new THREE.Group();
+  const W = p.radius * 2;
+  const H = p.depth;
+  const D = p.radius;
+  // Noyer huilé : brun profond, pas la laque rouge d'un bloc de rock.
+  const wood = mat.wood(0x4e3020);
+  wood.emissive = new THREE.Color(0x000000);
+
+  // Section (u = z, v = y) : dessus légèrement bombé, à hauteur 0 au point de frappe des
+  // billes (z = 0,35 × rayon, voir withStation dans drums.js) ; arêtes arrondies ; deux
+  // rainures creusées dans les grandes faces, sous la languette.
+  const hd = D / 2;
+  const crown = 0.008;
+  const strikeU = p.radius * 0.35;
+  const topY = (u) => crown * (strikeU * strikeU - u * u) / (hd * hd);
+  const r = 0.012; // arrondi des arêtes longues
+  const sy = -H * 0.36; // axe des rainures
+  const sh = 0.022; // hauteur des rainures
+  const sd = 0.058; // profondeur des rainures
+  const section = (slots) => {
+    const s = new THREE.Shape();
+    s.moveTo(-hd + r, -H);
+    s.lineTo(hd - r, -H);
+    s.quadraticCurveTo(hd, -H, hd, -H + r);
+    if (slots) {
+      s.lineTo(hd, sy - sh / 2);
+      s.lineTo(hd - sd + sh / 2, sy - sh / 2);
+      s.absarc(hd - sd + sh / 2, sy, sh / 2, -Math.PI / 2, Math.PI / 2, true);
+      s.lineTo(hd, sy + sh / 2);
+    }
+    s.lineTo(hd, topY(hd) - r);
+    s.quadraticCurveTo(hd, topY(hd), hd - r, topY(hd - r));
+    for (let i = 1; i < 24; i++) {
+      const u = hd - r - ((2 * (hd - r)) * i) / 24;
+      s.lineTo(u, topY(u));
+    }
+    s.lineTo(-hd + r, topY(-hd + r));
+    s.quadraticCurveTo(-hd, topY(-hd), -hd, topY(-hd) - r);
+    if (slots) {
+      s.lineTo(-hd, sy + sh / 2);
+      s.lineTo(-hd + sd - sh / 2, sy + sh / 2);
+      s.absarc(-hd + sd - sh / 2, sy, sh / 2, Math.PI / 2, -Math.PI / 2, true);
+      s.lineTo(-hd, sy - sh / 2);
+    }
+    s.lineTo(-hd, -H + r);
+    s.quadraticCurveTo(-hd, -H, -hd + r, -H);
+    return s;
+  };
+  // Extrusion le long de x, centrée.
+  const alongX = (geo, x0) => {
+    geo.rotateY(Math.PI / 2);
+    geo.translate(x0, 0, 0);
+    return geo;
+  };
+  // Normales lissées sauf aux arêtes vives (bords des rainures), et UV projetés dans le
+  // repère du bloc : le fil du bois court d'un bout à l'autre sans sauter aux raccords.
+  const solid = (raw) => {
+    const geo = toCreasedNormals(raw, Math.PI / 5);
+    const pos = geo.attributes.position;
+    const nor = geo.attributes.normal;
+    const uv = new Float32Array(pos.count * 2);
+    const k = 2.5;
+    for (let i = 0; i < pos.count; i++) {
+      const [px, py, pz] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+      const end = Math.abs(nor.getX(i)) > 0.7;
+      uv[2 * i] = (end ? pz : px) * k;
+      uv[2 * i + 1] = (Math.abs(nor.getY(i)) > 0.7 ? pz : py) * k + 0.3;
+    }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    const mesh = new THREE.Mesh(geo, wood);
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+    return mesh;
+  };
+  // Milieu creusé, deux bouts pleins qui ferment les rainures, puis deux bouchons arrondis.
+  // Les trois premières pièces ont la même section sans chanfrein : mêmes normales, raccords
+  // invisibles. Le bouchon n'a presque pas de flanc (ses normales lissées ne débordent pas).
+  const e = 0.045; // longueur des bouts pleins, bouchon compris
+  const bt = 0.009; // rayon du bouchon
+  const Lm = W - 2 * e;
+  const plain = section(false);
+  solid(alongX(new THREE.ExtrudeGeometry(section(true), { depth: Lm, bevelEnabled: false, curveSegments: 10 }), -Lm / 2));
+  const endGeo = new THREE.ExtrudeGeometry(plain, { depth: e - bt, bevelEnabled: false, curveSegments: 10 });
+  const capGeo = new THREE.ExtrudeGeometry(plain, { depth: 0.0005, bevelEnabled: true, bevelThickness: bt, bevelSize: bt, bevelOffset: -bt, bevelSegments: 6, curveSegments: 10 });
+  for (const sx of [1, -1]) {
+    // Extrusions : z ∈ [0, e - bt] et z ∈ [-bt, bt + 0,0005] → x après rotation.
+    solid(alongX(endGeo.clone(), Lm / 2).rotateY(sx > 0 ? 0 : Math.PI));
+    solid(alongX(capGeo.clone(), W / 2 - bt - 0.0005).rotateY(sx > 0 ? 0 : Math.PI));
+  }
+
+  // Fond des rainures : doublure sombre vue de l'intérieur, qui s'allume à l'impact (voir update).
+  const slot = mat.glow(0xffffff, 0);
+  slot.side = THREE.BackSide;
+  const lr = sh / 2 - 0.0006;
+  for (const s of [1, -1]) {
+    const shape = new THREE.Shape();
+    const cx = hd - sd + sh / 2;
+    shape.moveTo(hd + 0.004, sy - lr);
+    shape.lineTo(cx, sy - lr);
+    shape.absarc(cx, sy, lr, -Math.PI / 2, Math.PI / 2, true);
+    shape.lineTo(hd + 0.004, sy + lr);
+    shape.lineTo(hd + 0.004, sy - lr);
+    const Ll = Lm - 0.002;
+    const liner = new THREE.Mesh(alongX(new THREE.ExtrudeGeometry(shape, { depth: Ll, bevelEnabled: false, curveSegments: 10 }), -Ll / 2), slot);
+    // Section en u = z, puis rotation de π/2 autour de y : u se retrouve sur -z.
+    if (s > 0) liner.rotation.y = Math.PI;
+    group.add(liner);
+  }
+
+  // Berceau : patin de caoutchouc, semelle de fonte, deux mâchoires qui pincent le bas des faces.
+  const padH = 0.008;
+  const plateH = 0.014;
+  const pad = roundedBox(W * 0.42, padH, D * 0.62, 0.003, m.rubber);
+  pad.position.y = -H - padH / 2;
+  const plate = roundedBox(W * 0.48, plateH, D + 0.03, 0.004, m.joint);
+  plate.position.y = -H - padH - plateH / 2;
+  group.add(pad, plate);
+  const jawH = H * 0.42;
+  for (const s of [1, -1]) {
+    const jaw = roundedBox(0.06, jawH, 0.012, 0.003, m.joint);
+    jaw.position.set(0, -H - padH + jawH / 2, s * (D / 2 + 0.007));
+    group.add(jaw);
+    // Liner de caoutchouc entre mâchoire et bois.
+    const liner = roundedBox(0.05, jawH * 0.8, 0.002, 0.0008, m.rubber);
+    liner.position.set(0, -H - padH + jawH * 0.55, s * (D / 2 + 0.0005));
+    group.add(liner);
+  }
+  // Vis de serrage à oreilles sur la mâchoire arrière (côté opposé à la caméra et aux billes).
+  const screwZ = -(D / 2 + 0.013);
+  const screwY = -H - padH + jawH * 0.55;
+  group.add(rod(V(0, screwY, screwZ), V(0, screwY, screwZ - 0.03), 0.005, m.chrome, 10));
+  const wing = roundedBox(0.04, 0.012, 0.006, 0.003, m.chrome);
+  wing.position.set(0, screwY, screwZ - 0.033);
+  group.add(wing);
+
+  // Moyeu sous la semelle, puis noix de serrage qui coiffe le haut du pied.
+  const under = -H - padH - plateH;
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.028, 0.03, 20), m.joint);
+  hub.position.y = under - 0.015;
+  const clampTop = under - 0.03;
+  const clamp = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.055, 20), m.chrome);
+  clamp.position.y = clampTop - 0.0275;
+  const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.02, 14), m.joint);
+  knob.rotation.x = Math.PI / 2;
+  knob.position.set(0, clampTop - 0.0275, -0.045);
+  group.add(hub, clamp, knob, rod(V(0, clampTop - 0.0275, -0.03), V(0, clampTop - 0.0275, -0.036), 0.006, m.chrome, 10));
+  for (const o of [hub, clamp, knob]) o.castShadow = o.receiveShadow = true;
+  return { group, wood, slot, standTop: -(clampTop - 0.05) };
 }
 
 /** Rendu de la batterie robotisée ; posée à l'instant t par update(t). */
@@ -274,15 +433,13 @@ export class DrumKitView {
         v.pivot = pivot;
         v.glowMat = cymbalMat;
       } else {
-        const headMat = mat.wood(0x8a4a22);
-        headMat.emissive = new THREE.Color(0x000000);
-        const block = new THREE.Mesh(new THREE.BoxGeometry(p.radius * 2, p.depth, p.radius), headMat);
-        block.position.set(x, y - p.depth / 2, z);
-        block.castShadow = true;
-        stand(this.group, x, z, y - p.depth, m.chrome, m.joint);
-        this.group.add(block);
-        v.drum = block;
-        v.headMat = headMat;
+        const block = woodBlock(p, m);
+        block.group.position.set(x, y, z);
+        this.group.add(block.group);
+        stand(this.group, x, z, y - block.standTop, m.chrome, m.joint);
+        v.drum = block.group;
+        v.headMat = block.wood;
+        v.slotMat = block.slot;
       }
 
       if (p.station) Object.assign(v, this.buildStation(p));
@@ -521,6 +678,13 @@ export class DrumKitView {
             airMat.emissiveIntensity = pulse * 0.2;
           }
         }
+      }
+      if (v.slotMat) {
+        // Wood-block : le bois ne fait que rosir, c'est la fente qui s'allume, comme si le son
+        // sortait de la caisse creusée.
+        v.headMat.emissiveIntensity = pulse * 0.03;
+        if (color) v.slotMat.emissive.copy(color);
+        v.slotMat.emissiveIntensity = pulse * 1.6;
       }
       if (v.pivot) {
         // Une charleston fermée bouge à peine (ses deux cymbales sont à 2,5 cm l'une de
