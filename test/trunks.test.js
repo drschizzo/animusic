@@ -96,7 +96,8 @@ test('billes : une par tir, brutes au départ, peintes après la cabine, lâché
       // Tombée du distributeur, encore brute ; peinte une fois la cabine passée.
       const born = find(b.born + 0.01);
       assert.ok(born && born.belt && !born.painted);
-      assert.ok(near(born.p, l.maze.pointAt(0)) < 0.05);
+      // Posée sur la bande : son centre est à un rayon (de bille brute) au-dessus.
+      assert.ok(near(born.p, l.maze.pointAt(0)) < o.rawScale * l.ballRadius + 0.01);
       assert.ok(find(b.born + (l.paintAt + 0.05) / o.speed).painted);
       // Elle attend contre la porte, immobile, puis la porte s'ouvre et la lâche.
       const waiting = find(b.gate - 0.01);

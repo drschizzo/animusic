@@ -24,7 +24,7 @@ export const DRUM_DEFAULTS = {
   // (grosse caisse de 70 cm), à l'échelle des micros, retours et amplis grandeur nature qui
   // l'entourent ; à 1, elle faisait 1,7 fois le réel et semblait perdue sous ses tuyaux.
   ballKitScale: 0.76,
-  ballRadius: 0.04,
+  ballRadius: 0.043, // au-delà, l'écart minimal entre deux frappes dépasse 80 ms (doubles de grosse caisse perdus)
   ballDrop: 0.8, // hauteur de la bouche du tuyau au-dessus du point de frappe (les tuyaux ne dominent pas le kit)
   ballFlight: 0.265, // durée du vol de la bouche à la peau
   ballDrift: 1.5, // vitesse horizontale (m/s) : écarte la bille qui repart de celle qui arrive

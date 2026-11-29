@@ -19,7 +19,7 @@ export const ROW_DEFAULTS = {
   reach: 0.34, // longueur d'une buse ou d'un cornet, jusqu'à l'axe de son tuyau
   hide: 0.2, // la bille naît et disparaît à cette profondeur
   pipeRadius: 0.058,
-  maxBall: 0.04,
+  maxBall: 0.047,
   margin: 0.35, // débord de la rampe au-delà des cibles extrêmes
 };
 
@@ -39,7 +39,7 @@ const along = (p, d, s) => [p[0] + d[0] * s, p[1] + d[1] * s, p[2] + d[2] * s];
 export function buildBallRow(targets, face, spacing, options = {}) {
   const o = { ...ROW_DEFAULTS, ...options };
   // Bille et cornet à la mesure de l'écart entre cibles : deux cornets voisins ne se touchent pas.
-  const ballRadius = Math.min(o.maxBall, spacing * 0.3);
+  const ballRadius = Math.min(o.maxBall, spacing * 0.34);
   const tubeRadius = ballRadius + 0.016;
   const hornRadius = Math.max(tubeRadius, Math.min(0.12, spacing / 2 - 0.004));
   const flightOut = fallTime(o.vIn[1], o.drop);
@@ -96,7 +96,7 @@ export const CUP_DEFAULTS = {
 export function buildCupRow(targets, place, spacing, options = {}) {
   const o = { ...CUP_DEFAULTS, ...options };
   const sign = o.sign ?? 1;
-  const ballRadius = Math.min(o.maxBall, spacing * 0.3);
+  const ballRadius = Math.min(o.maxBall, spacing * 0.34);
   const tubeRadius = ballRadius + 0.016;
   const hornRadius = Math.max(tubeRadius, Math.min(0.12, spacing / 2 - 0.004));
   const vIn = [0, o.vIn[1], o.vIn[2] * sign];
@@ -199,7 +199,7 @@ function circuit(first, W0, W1, R, o, ballRadius) {
 // à la même profondeur : chaque groupe a sa rangée de cornets et son collecteur, mais
 // toutes les buses sortent de la même rampe (chaque buse est orientée pour cela).
 
-export const KEYROW_DEFAULTS = { ...ROW_DEFAULTS, flightIn: 0.26, drop: 0.33, maxBall: 0.03 };
+export const KEYROW_DEFAULTS = { ...ROW_DEFAULTS, flightIn: 0.26, drop: 0.33, maxBall: 0.035 };
 
 /**
  * @param groups [{ targets: [{ x, hits }], y, z, axis: { y, z } }] un groupe par profondeur de frappe
@@ -209,7 +209,7 @@ export const KEYROW_DEFAULTS = { ...ROW_DEFAULTS, flightIn: 0.26, drop: 0.33, ma
  */
 export function buildKeyRow(groups, spacing, options = {}) {
   const o = { ...KEYROW_DEFAULTS, ...options };
-  const ballRadius = Math.min(o.maxBall, spacing * 0.27);
+  const ballRadius = Math.min(o.maxBall, spacing * 0.3);
   const tubeRadius = ballRadius + 0.014;
   const hornRadius = Math.max(tubeRadius, Math.min(0.1, spacing / 2 - 0.004));
   const T = o.flightIn;

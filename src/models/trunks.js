@@ -23,7 +23,7 @@ export const TRUNK_DEFAULTS = {
   beltY: 0.13, // hauteur du dessus de la bande
   slack: 0.6, // avance (s) d'une bille sur sa porte : elle attend dans la file au bout du tapis
   gateSetback: 0.16, // la porte d'échappement est à cette distance du bout du tapis
-  spacing: 2.2, // écart d'axe en axe de deux billes dans la file, en rayons
+  spacing: 2.4, // écart d'axe en axe de deux billes dans la file, en rayons (de la marge pour les virages)
   paintAt: 0.9, // abscisse de la cabine de peinture le long d'un tapis d'alimentation
   paintLength: 0.26, // longueur de la cabine, avant agrandissement (voir boothScale)
   boothScale: 1.6, // cabines de peinture agrandies (même facteur que les calibreuses : un seul gabarit pour les carters du réseau)

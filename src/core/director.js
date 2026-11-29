@@ -50,6 +50,15 @@ export const DIRECTOR_DEFAULTS = {
   fairness: 0.22, // poids du temps d'écran dû (par seconde due) dans le choix du sujet
   maxRepeat: 2, // plans consécutifs au plus sur un même sujet, s'il y a quelqu'un d'autre à montrer
   wideEvery: 6, // un plan d'ensemble tous les n plans cadrés
+  // Ping-pong : revenir au sujet d'il y a deux plans (A, B, A) divise son score d'autant. Deux
+  // instruments qui alternaient en plans semblables donnaient un montage en boucle.
+  pingPong: 0.4,
+  // Un instrument retrouvé moins de `revisit` s après son dernier plan cadré : le nouveau plan
+  // change d'axe et de type par rapport à celui-là (pas seulement au plan précédent).
+  revisit: 60,
+  // Structure : un changement de section (sections.js) termine le plan en cours ; la section
+  // qui commence s'ouvre sur un plan d'ensemble s'il y en a eu au moins `sectionWide` plans cadrés avant.
+  sectionWide: 3,
   reframe: 0.8, // deux plans de suite sur un même sujet : changement d'axe minimal (rad, ≈ 45°)
   // Ce qu'on entend le plus fort à l'instant passe devant : le score d'un instrument est
   // multiplié par (son niveau / celui de la piste la plus forte)^loudness, en amplitude
@@ -382,7 +391,8 @@ export function planShots(ensemble, options = {}) {
   // `seed` : une autre prise du même morceau (mêmes règles, autres tirages).
   const random = rng(Math.round(ensemble.end * 1000) + inst.length * 7919 + (o.seed ?? 0) * 104729);
   // Conduite lumière (show.js) : la lecture commence par l'allumage et finit par l'extinction.
-  const show = planShow(ensemble, analyzeSong(ensemble));
+  const song = analyzeSong(ensemble);
+  const show = planShow(ensemble, song);
   const t0 = Math.min(ensemble.start, 0, show.start);
   const t1 = Math.max(ensemble.end, t0 + 1, show.end);
   const beats = strongBeats(ensemble);
@@ -432,9 +442,12 @@ export function planShots(ensemble, options = {}) {
       const across = spread.halfX * Math.cos(angle) + spread.halfZ * Math.abs(Math.sin(angle));
       // Le bord avant, plus proche, paraît plus large que le fond : on cadre un peu plus serré
       // que l'emprise (débords de coulisses au bord de l'image, la machine la remplit).
-      const dist = (0.6 * across) / tanH + 0.3 * spread.halfZ;
-      const elevation = 0.13 + random() * 0.06; // ≈ 7 à 11°
-      return { type: 'wide', subject: -1, center: [0, 2.4, spread.cz], dist, height: dist * Math.tan(elevation), angle, fov: LENS.wide };
+      // Cadre serré sur la machine (ses bords débordent un peu) et visée basse, un peu plus
+      // plongeante : les gradins se lisent en terrasses et la conque ne mange plus le haut de
+      // l'image.
+      const dist = (0.54 * across) / tanH + 0.3 * spread.halfZ;
+      const elevation = 0.16 + random() * 0.08; // ≈ 9 à 14°
+      return { type: 'wide', subject: -1, center: [0, 1.6, spread.cz], dist, height: dist * Math.tan(elevation), angle, fov: LENS.wide };
     }
     return {
       type: 'wide',
@@ -474,7 +487,7 @@ export function planShots(ensemble, options = {}) {
    * de type ; si l'axe ne peut pas changer assez (un instrument masque l'autre côté), il
    * change de grosseur.
    */
-  const framed = (k, duration, solo = false, prev = null) => {
+  const framed = (k, duration, solo = false, prev = null, revisit = false) => {
     const ins = inst[k];
     const { center, radius } = ins.focus;
     const cam = { distScale: 1.7, minHeight: 0, allowLow: true, ...ins.camera };
@@ -503,7 +516,9 @@ export function planShots(ensemble, options = {}) {
       const sides = [last + step, last - step].sort((a, b) => Math.abs(wrap(a - front)) - Math.abs(wrap(b - front)));
       const apart = (a) => Math.abs(wrap(a - last));
       // Pas de dos, sauf contrechamp bref et espacé (voir backMax) ; à défaut, on se resserre.
-      const options = sides.map((a) => clearAngle(k, center, a, dist, height, duration)).filter((a) => backOk || !behind(a));
+      // Un instrument retrouvé après d'autres plans (revisit) n'est jamais repris de dos : le
+      // contrechamp n'a de sens qu'enchaîné au plan de face.
+      const options = sides.map((a) => clearAngle(k, center, a, dist, height, duration)).filter((a) => (backOk && !revisit) || !behind(a));
       angle = options.sort((a, b) => apart(b) - apart(a))[0] ?? clearAngle(k, center, last + Math.sign(wrap(front - last)) * o.reframe * 0.5, dist, height, duration);
       if (apart(angle) < o.reframe * 0.75) tight = !prev.tight;
     } else angle = clearAngle(k, center, front + (random() - 0.5) * 1.1, dist, height, duration);
@@ -820,6 +835,10 @@ export function planShots(ensemble, options = {}) {
   let sinceWide = 0;
   let entry = 0;
   let cutPending = false; // le plan précédent s'est terminé sur un temps fort : coupe franche
+  const lastFramed = inst.map(() => null); // dernier plan cadré de chaque instrument (axe, type)
+  // Débuts de section (sauf le premier) : le montage suit la structure du morceau.
+  const sectionStarts = song.sections.slice(1).map((x) => x.start);
+  let sectionTurn = false; // le plan qui commence ouvre une section
   // Allumage : la caméra descend lentement sur la machine encore dans le noir, jusqu'au cadre
   // du plan d'ensemble, pendant que la salle s'allume (voir show.js).
   const reveal = (from, to) => {
@@ -933,6 +952,7 @@ export function planShots(ensemble, options = {}) {
         if (loudest > 0 && louds[k].length) score *= Math.max(0.08, Math.sqrt(powers[k] / loudest)) ** o.loudness;
         score *= Math.exp(-recent[k] / o.fatigue); // lassitude
         if (k === lastSubject) score *= repeat + 1 >= o.maxRepeat ? 0.05 : 0.8; // variété
+        else if (k === shots.at(-2)?.subject) score *= o.pingPong; // pas de A, B, A
         return score;
       });
       let best = -1;
@@ -960,7 +980,7 @@ export function planShots(ensemble, options = {}) {
       const ranked = scores.map((sc, k) => [sc, k]).filter(([sc]) => sc > 0).sort((a, b) => b[0] - a[0]).map(([, k]) => k);
       const insert = insertOk && random() < o.machineChance ? machineShot(ranked, o.machineMax) : null;
       // Pendant un solo, le plan d'ensemble attendra que la caméra quitte le soliste.
-      if (best < 0 || (sinceWide >= o.wideEvery && !onSoloist) || (shots.length === 0 && inst.length > 1)) {
+      if (best < 0 || (sinceWide >= o.wideEvery && !onSoloist) || (sectionTurn && sinceWide >= o.sectionWide && !onSoloist) || (shots.length === 0 && inst.length > 1)) {
         shot = wide();
         sinceWide = 0;
       } else if (insert) {
@@ -997,8 +1017,14 @@ export function planShots(ensemble, options = {}) {
         else {
           const prevShot = shots.at(-1);
           const again = prevShot?.subject === best;
-          // Pas deux plans à travers le matériel de suite sur le même sujet.
-          shot = (!(again && prevShot.type === 'through') && random() < o.throughChance && through(best, t, end - t)) || framed(best, end - t, onSoloist, again && prevShot.partner === undefined && prevShot.type !== 'through' ? prevShot : null);
+          // Dernier plan sur ce sujet, s'il est récent : le nouveau s'en démarque (axe, type),
+          // même si d'autres plans les séparent. Pas deux plans à travers le matériel de suite
+          // sur le même sujet.
+          const last = again ? prevShot : lastFramed[best];
+          const recentLast = last && t - last.end < o.revisit ? last : null;
+          const throughOk = !(recentLast?.type === 'through');
+          const reference = recentLast && recentLast.partner === undefined && recentLast.type !== 'through' && recentLast.angle !== undefined ? recentLast : null;
+          shot = (throughOk && random() < o.throughChance && through(best, t, end - t)) || framed(best, end - t, onSoloist, reference, Boolean(reference) && !again);
         }
         if (onSoloist) shot.solo = true;
         sinceWide++;
@@ -1009,6 +1035,17 @@ export function planShots(ensemble, options = {}) {
     if (!shot.drop && shot.type !== 'reveal' && hit !== undefined) {
       end = hit;
       cutPending = true;
+    }
+    // Changement de section pendant le plan : on coupe dessus (calé sur un temps fort tout
+    // proche), et la section suivante s'ouvre sur un autre plan.
+    sectionTurn = false;
+    const turn = sectionStarts.find((b) => b > t + o.minShot * 0.6 && b < end + 1);
+    if (turn !== undefined && hit === undefined && !shot.drop && shot.type !== 'reveal' && !shot.entry && !shot.solo && shot.type !== 'machine') {
+      const j = lowerBound(beats, turn);
+      const near = [beats[j - 1], beats[j]].filter((b) => b !== undefined && Math.abs(b - turn) <= 0.5 && b > t + o.minShot * 0.6);
+      end = Math.min(t1, near.length ? near.sort((a, b) => Math.abs(a - turn) - Math.abs(b - turn))[0] : turn);
+      cutPending = true;
+      sectionTurn = true;
     }
     if (shot.type !== 'reveal' && end > finaleAt - 1.2) end = Math.max(Math.min(end, t + 1.2), finaleAt);
     // Vu de dos : un contrechamp bref.
@@ -1031,6 +1068,7 @@ export function planShots(ensemble, options = {}) {
     compose(shot);
     shot.cut = cut || shot.type === 'machine';
     shots.push(shot);
+    if (shot.subject >= 0 && shot.partner === undefined && shot.type !== 'follow') lastFramed[shot.subject] = shot;
     lastSubject = shot.subject;
     t = end;
   }
@@ -1390,5 +1428,7 @@ export function cameraAt(plan, t, aspect = 16 / 9) {
     focus = lerp(from, focus, smoother((t - rack.t0) / (rack.t1 - rack.t0)));
     pose = { ...pose, aperture: Math.max(pose.aperture, 1) };
   }
-  return { ...pose, focus, aperture: pose.aperture * (options.depthOfField ?? 1) };
+  // Instruments mis en avant par le plan : la régie lumière leur garde une poursuite.
+  const featured = [shots[i].subject, shots[i].partner].filter((k) => k !== undefined && k >= 0);
+  return { ...pose, focus, aperture: pose.aperture * (options.depthOfField ?? 1), featured };
 }

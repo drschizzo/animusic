@@ -12,7 +12,7 @@ export const DEFAULTS = {
   gravity: 9.8,
   flightTime: 1.2, // secondes entre le tir et l'impact
   postImpact: 1.4, // durée de vie de la bille après l'impact
-  ballRadius: 0.12,
+  ballRadius: 0.14, // grossie pour se lire en plan d'ensemble
 
   radius: 6, // rayon minimal de l'arc de lames (plus grand, il repousse tout l'orchestre)
   arcDeg: 160, // ouverture maximale de l'arc

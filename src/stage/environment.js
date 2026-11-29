@@ -760,15 +760,15 @@ export class Environment {
       f.light.target.position.copy(h.target);
       // Courbe douce : les dernières marches de l'intensité se gagnent lentement, le plein feu reste rare.
       const x = Math.min(1, f.level * 1.4);
-      // En plan d'ensemble, la base éclaire déjà tout : la poursuite désigne (un diaphragme ou
-      // deux au-dessus) au lieu d'allumer, et son faisceau voile moins l'image.
-      f.light.intensity = this.followGain * (1 - 0.4 * this.wide) * (0.4 + 0.6 * x * x * (3 - 2 * x)) * Math.min(1.4, lit.beams);
+      // Hiérarchie : en plan d'ensemble aussi, la poursuite désigne nettement ceux qui jouent
+      // (la base y est retenue, voir plus bas) ; l'œil sait où regarder.
+      f.light.intensity = this.followGain * (0.4 + 0.6 * x * x * (3 - 2 * x)) * Math.min(1.4, lit.beams);
     }
-    // Base du plateau : plus généreuse en plan d'ensemble (tout l'orchestre doit se lire), plus
-    // retenue en plan serré, où les poursuites et les contre-jours font l'ambiance de concert.
+    // Base du plateau : un peu plus généreuse en plan d'ensemble (la machine doit se lire), mais
+    // sans tout aplatir : ce qui joue, sous les poursuites, reste plus clair que ce qui attend.
     const wide = this.wide;
-    for (const l of this.washes) l.intensity = this.frontGain * (0.45 + 0.55 * wide) * lit.base;
-    this.key.intensity = 0.6 * (0.85 + 0.3 * wide) * lit.base;
+    for (const l of this.washes) l.intensity = this.frontGain * (0.45 + 0.2 * wide) * lit.base;
+    this.key.intensity = 0.6 * (0.8 + 0.1 * wide) * lit.base;
     this.fill.intensity = 0.25 * lit.base;
     this.sky.intensity = 0.2 * (0.15 + 0.85 * lit.base);
     this.scene.environmentIntensity = 0.8 * (this.theme.light?.env ?? 1) * (0.12 + 0.88 * lit.base);

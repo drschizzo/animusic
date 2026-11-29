@@ -110,7 +110,8 @@ export function buildMachines(row, group, { metal, dark, chrome }) {
         group.add(rod(V(x, 0, z), V(x, part.top, z), part.radius, chrome, 14));
         const cap = new THREE.Mesh(new THREE.SphereGeometry(part.radius * 1.6, 16, 10), metal);
         cap.position.set(x, part.top, z);
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.04, 20), dark);
+        // Socle étroit : le tire-bouchon tourne à corkR (13 cm) de l'axe, ses billes le survolent.
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.08, 0.04, 20), dark);
         base.position.set(x, 0.02, z);
         group.add(cap, base);
         if (part.arms) {

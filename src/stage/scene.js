@@ -398,7 +398,7 @@ export class Stage {
   }
 
   /** Place la caméra (pose calculée par le réalisateur) ; `fov` = champ vertical de l'objectif. */
-  setCamera({ position, target, focus, aperture = 0.5, fov = BASE_FOV }) {
+  setCamera({ position, target, focus, aperture = 0.5, fov = BASE_FOV, featured = null }) {
     this.camera.position.set(...position);
     this.controls.target.set(...target);
     this.setLens(fov);
@@ -407,6 +407,7 @@ export class Stage {
     // net seulement en son centre prend un air de maquette).
     const tele = Math.tan(THREE.MathUtils.degToRad(BASE_FOV / 2)) / Math.tan(THREE.MathUtils.degToRad(fov / 2));
     this.focus = { distance: focus, aperture: aperture * Math.sqrt(tele) };
+    this.featured = featured;
   }
 
   setLens(fov) {
@@ -427,6 +428,9 @@ export class Stage {
   /** Pose tous les objets à l'instant musical t. */
   update(t) {
     this.time = t;
+    // Sujets du plan précédent (setCamera, une image plus tôt) ; hors réalisateur, aucun.
+    const featured = this.featured;
+    this.featured = null;
     const instruments = this.ensemble?.instruments ?? [];
     (this.views ?? []).forEach((v, k) => {
       const d = deployAt(this.song, k, t);
@@ -443,7 +447,9 @@ export class Stage {
       const on = instruments[k].onsets;
       const i = lowerBound(on, t + 1e-6) - 1;
       const activity = i >= 0 ? Math.exp(-(t - on[i]) * 1.5) : 0;
-      this.spots[k].level = d >= 1 ? activity : 0;
+      // Le sujet du plan garde sa poursuite entre deux phrases : l'œil va où la caméra regarde.
+      const lead = featured?.includes(k) ? 0.75 : 0;
+      this.spots[k].level = d >= 1 ? Math.max(activity, lead) : 0;
       if (halo) {
         const rising = d > 0 && d < 1 ? Math.sin(Math.PI * Math.min(1, d)) : 0;
         // Mise sous tension : le liseré s'embrase dans la seconde qui précède la première note

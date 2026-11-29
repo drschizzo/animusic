@@ -23,4 +23,5 @@ export const PROP_SIZES = {
 
 /** Ensembles des bouts de rangée, et objets des estrades (les plus fréquents répétés). */
 export const BIG_PROPS = ['rack', 'cases', 'desk', 'bench'];
-export const DECK_PROPS = ['chest', 'mic', 'stack', 'wedge', 'drum', 'amp', 'crate', 'mic', 'case', 'stagebox', 'coil', 'wedge'];
+// Fûts, caisses isolées et bobines de câble ne sont plus tirés : du décor sans fonction, qui brouillait la lecture.
+export const DECK_PROPS = ['chest', 'mic', 'stack', 'wedge', 'amp', 'mic', 'case', 'stagebox'];

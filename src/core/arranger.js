@@ -536,7 +536,7 @@ function overlaps(a, b, gap) {
 const DECK_APRON = 1.2;
 
 /**
- * Coulisses d'une estrade, sans régularité : de trois à six objets (tirage fixe d'après le
+ * Coulisses d'une estrade, sans régularité : d'un à trois objets (tirage fixe d'après le
  * numéro de l'instrument), surtout devant, chacun à sa place le long du bord, plus ou moins
  * près de l'instrument, tourné de travers — les petits objets franchement, les grands un peu.
  * @param halfW demi-largeur utile ; front distance du centre au bord de l'instrument ; apron profondeur des bandes
@@ -544,7 +544,8 @@ const DECK_APRON = 1.2;
  */
 function deckProps(index, halfW, front, apron, { backside = true } = {}) {
   const h = (salt) => hash(index * 31 + salt, 11);
-  const count = 3 + Math.floor(h(1) * 4);
+  // Peu d'objets : ils disent qu'on enregistre l'orchestre, sans encombrer le cadre.
+  const count = 1 + Math.floor(h(1) * 3);
   const placed = [];
   for (let attempt = 0; placed.length < count && attempt < count * 6; attempt++) {
     const r = (q) => h(100 + attempt * 7 + q);
@@ -574,7 +575,7 @@ function deckProps(index, halfW, front, apron, { backside = true } = {}) {
 
 /**
  * Places des grandes coulisses au sol (étagère de pièces détachées, flight cases, palette,
- * établi), six au plus : au bout des estrades, dans leur alignement, à une allée de distance.
+ * établi), trois au plus : au bout des estrades, dans leur alignement, à une allée de distance.
  * (Les petites sont sur les estrades elles-mêmes, à leurs coins avant : voir deckProps.)
  * Une place est retenue si elle reste dans l'emprise de l'orchestre, hors de l'arc de lames
  * (`keep`), et laisse une allée libre autour d'elle (les tapis du réseau y passent).
@@ -604,10 +605,10 @@ function placeProps(instruments, keep, free = () => true) {
   let turn = 0;
   for (const f of sorted)
     for (const side of turn++ % 2 ? [1, -1] : [-1, 1]) {
-      if (big >= 6) break;
+      if (big >= 3) break;
       // Pas à tous les bouts, et jamais au même endroit : plus ou moins loin, avancé ou reculé, de biais.
       const q = (salt) => hash(turn * 13 + side, salt);
-      if (q(20) < 0.25) continue;
+      if (q(20) < 0.45) continue;
       const kind = BIG_PROPS[(big + Math.floor(hash(seats.length, 7) * BIG_PROPS.length)) % BIG_PROPS.length];
       const k = PROP_SIZES[kind];
       const yaw = f.yaw + (q(21) - 0.5) * 0.8;
