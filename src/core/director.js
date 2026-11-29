@@ -82,10 +82,15 @@ export const DIRECTOR_DEFAULTS = {
 
   // Passage d'un plan à l'autre : la caméra ne glisse que vers un cadrage voisin ; sinon on coupe,
   // comme une régie qui passe d'une caméra à une autre (une caméra ne traverse pas la scène en volant).
-  moveMax: 7, // distance (m) au-delà de laquelle on coupe
+  // Un opérateur ne traverse pas 7 m en 2 s : au-delà de quelques mètres, on coupe.
+  moveMax: 3.5, // distance (m) au-delà de laquelle on coupe
   aimMax: 0.7, // écart de visée (rad) au-delà duquel on coupe
-  moveSpeed: 4, // vitesse (m/s) d'un glissement : sa durée s'allonge avec la distance
-  blendMax: 2.6,
+  moveSpeed: 1.6, // vitesse (m/s) d'un glissement : sa durée s'allonge avec la distance
+  blendMax: 3.2,
+  // Plancher anti-traversée : relevé à l'échelle du plan (la caméra ne saute pas par-dessus un
+  // instrument en cours de route). Une contre-plongée qu'il faudrait relever de plus de
+  // `lowLift` m n'en est plus une : elle devient un plan rapproché.
+  lowLift: 0.5,
   cutSnap: 0.7, // une coupe se cale sur le temps fort le plus proche à ± cutSnap s
 
   // Inserts sur les machines du réseau (style « billes ») : de courts plans, rares ; les
@@ -524,8 +529,12 @@ export function planShots(ensemble, options = {}) {
     } else angle = clearAngle(k, center, front + (random() - 0.5) * 1.1, dist, height, duration);
     if (tight) dist *= 0.7;
     const base = { subject: k, center, angle, type, dist, fov: LENS[type], ...(tight ? { tight } : {}), ...(behind(angle) ? { behind: true } : {}) };
-    if (type === 'low') return { ...base, height: 0.6 - center[1] * 0.5 };
-    if (type === 'dolly') return { ...base, height, travel: (random() < 0.5 ? -1 : 1) * Math.min(3.5, radius * 1.4) };
+    if (type === 'low') {
+      const closeDist = (framing * pullBack('close')) * (tight ? 0.7 : 1);
+      return { ...base, height: 0.6 - center[1] * 0.5, fallback: { type: 'close', dist: closeDist, height, fov: LENS.close } };
+    }
+    // Travelling : course à la mesure de la durée (≈ 0,45 m/s en moyenne), un plan court ne file pas.
+    if (type === 'dolly') return { ...base, height, travel: (random() < 0.5 ? -1 : 1) * Math.min(3.5, radius * 1.4, 0.45 * duration) };
     if (type === 'crane') {
       const up = random() < 0.5;
       return { ...base, height: up ? Math.max(cam.minHeight, 0.4) : height + 2.2, height2: up ? height + 2.2 : Math.max(cam.minHeight, height * 0.7) };
@@ -1088,6 +1097,38 @@ export function planShots(ensemble, options = {}) {
     shots.splice(i, 1);
   }
   const plan = { shots, solos, options: o, balls: ballsModel, obstacles };
+  // Plancher à l'échelle du plan : la hauteur qu'il faut gagner pour survoler les instruments
+  // sur tout le trajet du plan s'ajoute dès la première image, au lieu d'un saut en cours de
+  // route. Marge pour le bougé de la caméra.
+  const liftOf = (shot) => {
+    let lift = 0;
+    for (let k = 0; k <= 24; k++) {
+      const pose = shotPose(plan, { ...shot, lift: 0 }, lerp(shot.start, shot.end, k / 24));
+      const [x, y, z] = pose.position;
+      lift = Math.max(lift, minCameraHeight(obstacles, x, z, o.clearance) + 0.1 - y);
+    }
+    return lift;
+  };
+  for (const shot of shots) {
+    if (shot.type === 'reveal' || shot.type === 'wide') continue;
+    shot.lift = liftOf(shot);
+    if (shot.type === 'low' && shot.lift > o.lowLift && shot.fallback) {
+      // Même axe et même côté de l'image ; seuls la grosseur et la hauteur changent.
+      Object.assign(shot, shot.fallback);
+      if (shot.fill !== undefined) shot.fill = inst[shot.subject].focus.radius / shot.dist;
+      shot.lift = liftOf(shot);
+    }
+    if (shot.lift <= 0.01) delete shot.lift;
+    delete shot.fallback;
+  }
+  const bare = { ...plan, obstacles: null };
+  const overflies = (shot) => {
+    for (let k = 0; k <= 16; k++) {
+      const { position: [x, y, z] } = cameraAt(bare, shot.start + (shot.blend * k) / 16);
+      if (minCameraHeight(obstacles, x, z, o.clearance) - y > 0.15) return true;
+    }
+    return false;
+  };
   // Passages d'un plan à l'autre : glissement vers un cadrage voisin, coupe franche sinon.
   for (let i = 1; i < shots.length; i++) {
     const [prev, cur] = [shots[i - 1], shots[i]];
@@ -1111,6 +1152,12 @@ export function planShots(ensemble, options = {}) {
     // Si le plan est trop court pour loger le glissement, on coupe aussi.
     if (cur.cut || move > o.moveMax || turn > o.aimMax || glide > Math.min(o.blendMax, (cur.end - cur.start) * 0.45)) cur.cut = true;
     else cur.blend = glide;
+    // Un glissement qui devrait survoler un instrument en chemin : la caméra y ferait un bond.
+    // On coupe.
+    if (!cur.cut && overflies(cur)) {
+      delete cur.blend;
+      cur.cut = true;
+    }
     if (cur.cut) {
       // Une coupe tombe sur un temps fort s'il y en a un tout près, sinon sur une attaque.
       for (const [times, span] of [[beats, o.cutSnap], [attacks, o.cutSnap]]) {
@@ -1122,13 +1169,30 @@ export function planShots(ensemble, options = {}) {
       }
       // Coupe entre deux cadrages presque pareils (vérifiée à l'instant retenu) : elle ferait
       // sauter l'image. On glisse.
-      ({ a, b, glide } = gap());
+      ({ a, b, move, glide } = gap());
       if (jumpCut(a, b)) {
-        cur.cut = false;
-        cur.blend = Math.max(0.6, Math.min(glide, o.blendMax, (cur.end - cur.start) * 0.45));
+        // On glisse s'il y a le temps d'un glissement tranquille ; sinon (le comprimer ferait
+        // filer la caméra), on garde la coupe et le nouveau plan se resserre franchement.
+        const fits = move <= o.moveMax && glide <= Math.min(o.blendMax, (cur.end - cur.start) * 0.45);
+        if (fits) {
+          cur.cut = false;
+          cur.blend = Math.max(0.6, glide);
+          if (overflies(cur)) {
+            cur.cut = true;
+            delete cur.blend;
+          }
+        }
+        if (cur.cut && cur.dist !== undefined && !cur.tight && cur.type !== 'wide' && cur.type !== 'reveal') {
+          cur.dist *= 0.65;
+          cur.tight = true;
+          if (cur.fill !== undefined) cur.fill = inst[cur.subject].focus.radius / cur.dist;
+          cur.lift = liftOf(cur);
+        }
       }
     }
   }
+  // Les coupes recalées sur un temps fort ont allongé ou raccourci des plans : le relevé suit.
+  for (const shot of shots) if (shot.lift !== undefined) shot.lift = Math.max(shot.lift, liftOf(shot));
   // Caméras de la régie : une coupe passe à une autre caméra (autre opérateur, autre bougé),
   // un glissement garde la même. Après certaines coupes, l'opérateur rattrape son cadre.
   let camera = 0;
@@ -1310,7 +1374,7 @@ function shotPose(plan, shot, t, aspect = 16 / 9) {
     const [bx, , bz] = b.target;
     const l = Math.hypot(bx, bz) || 1;
     const back = ch.options.launcherRadius + 1.5;
-    const position = [(-bx / l) * back + (-bz / l) * shot.side * 1.3, 2.9, (-bz / l) * back + (bx / l) * shot.side * 1.3];
+    const position = [(-bx / l) * back + (-bz / l) * shot.side * 1.3, 2.9 + (shot.lift ?? 0), (-bz / l) * back + (bx / l) * shot.side * 1.3];
     return { position, target, aperture: 1, fov: LENS.follow };
   }
   if (shot.type === 'through') {
@@ -1319,7 +1383,7 @@ function shotPose(plan, shot, t, aspect = 16 / 9) {
     const dx = shot.target[0] - shot.position[0];
     const dz = shot.target[2] - shot.position[2];
     const l = Math.hypot(dx, dz) || 1;
-    const position = [shot.position[0] + (dz / l) * u2 * shot.travel, shot.position[1], shot.position[2] - (dx / l) * u2 * shot.travel];
+    const position = [shot.position[0] + (dz / l) * u2 * shot.travel, shot.position[1] + (shot.lift ?? 0), shot.position[2] - (dx / l) * u2 * shot.travel];
     return { position, target: shot.target, aperture: 0.9, fov: shot.fov };
   }
   const [cx, cy, cz] = shot.center;
@@ -1348,7 +1412,7 @@ function shotPose(plan, shot, t, aspect = 16 / 9) {
   }
   // Insert sur une machine : faible profondeur de champ, la machine se détache du décor.
   const aperture = shot.type === 'wide' || shot.type === 'reveal' ? 0.25 : shot.type === 'duo' ? 0.35 : shot.type === 'low' || shot.type === 'machine' ? 0.9 : 0.7;
-  const pose = { position: [px, cy + height, pz], target, aperture, fov: shot.fov ?? REFERENCE_FOV };
+  const pose = { position: [px, cy + height + (shot.lift ?? 0), pz], target, aperture, fov: shot.fov ?? REFERENCE_FOV };
   if (!shot.frame) return pose;
   // Le décalage est une part de la largeur de l'image : sur une image moins large (fenêtre
   // carrée, téléphone), il diminue, jusqu'à recentrer un sujet qui remplirait le cadre.
