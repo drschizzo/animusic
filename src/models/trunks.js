@@ -337,7 +337,25 @@ function trace(cells, grid, o) {
   // Seuls les coins comptent : les cases alignées forment un tronçon droit.
   const corners = cells.filter((c, q) => q === 0 || q === cells.length - 1 || (c[0] - cells[q - 1][0]) * (cells[q + 1][1] - c[1]) !== (c[1] - cells[q - 1][1]) * (cells[q + 1][0] - c[0]));
   const at = ([i, j]) => [i * grid.cell, o.beltY, j * grid.cell];
-  return { points: smoothJoints(corners.map((c) => at(c)), Math.min(0.07, o.cell * 0.42)), turns: corners.length - 2 };
+  const pts = corners.map((c) => at(c));
+  return { points: smoothJoints(pts, Math.min(0.07, o.cell * 0.42)), turns: corners.length - 2, corners: pts.slice(1, -1) };
+}
+
+/**
+ * Coudes d'un tapis : sommet du coin, abscisse du milieu de l'arrondi, directions d'entrée et
+ * de sortie (dans le sens de la bande). La vue les couvre d'une boîte de renvoi d'angle.
+ */
+function bendsOf(path, corners) {
+  return corners.map((at) => {
+    let best = 0;
+    let d = Infinity;
+    path.points.forEach((p, i) => {
+      const e = Math.hypot(p[0] - at[0], p[2] - at[2]);
+      if (e < d) [d, best] = [e, i];
+    });
+    const s = path.cum[best];
+    return { at, s, in: path.tangentAt(Math.max(0, s - 0.1)), out: path.tangentAt(Math.min(path.length, s + 0.1)) };
+  });
 }
 
 /** Arrondit les coudes d'une polyligne. */
@@ -624,6 +642,7 @@ export function* planTrunkSteps(ensemble, options = {}) {
     // avance toujours dans le sens de l'abscisse.
     l.maze = polyline(l.kind === 'feed' ? m.points : m.points.reverse());
     l.turns = m.turns;
+    l.bends = bendsOf(l.maze, l.kind === 'feed' ? m.corners : m.corners.reverse());
     l.balls = [];
     yield;
   }

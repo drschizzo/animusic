@@ -136,8 +136,10 @@ const Y = new THREE.Vector3(0, 1, 0);
 
 /** Repère posé à l'abscisse s d'une ligne : x = travers (à gauche du sens de marche), y = haut, z = sens de marche. */
 function frameAt(path, s, y = 0) {
-  const p = path.pointAt(s);
-  const d = path.tangentAt(s);
+  // Au-delà des bouts, le repère prolonge le tracé dans son axe (capots qui débordent de la bande).
+  const c = Math.min(path.length, Math.max(0, s));
+  const d = path.tangentAt(c);
+  const p = path.pointAt(c).map((v, i) => v + d[i] * (s - c));
   const m = new THREE.Matrix4();
   const z = new THREE.Vector3(d[0], 0, d[2]).normalize();
   const x = new THREE.Vector3(z.z, 0, -z.x);
@@ -240,6 +242,103 @@ export class TrunksView {
       return hoodSpring + W; // dessus de la voûte
     };
 
+    // Boîte de renvoi d'angle : un carter boulonné couvre chaque coude. Une bande ne se plie
+    // pas à plat ; sur une vraie machine, deux tapis droits s'y relaient. La bille y passe
+    // sous un couvercle, par deux portes en arc (celles des capots).
+    const BOX = 0.078; // demi-côté (cornières et couvercle : +2 mm) : deux boîtes voisines sur la grille (16 cm) ne se touchent pas
+    const door = W + 0.004;
+    // Porte au plus bas : la plus grosse bille du réseau y passe (centre de l'arc sous le sien),
+    // le longeron (lèvre comprise) passe sous la naissance de l'arc.
+    const rMax = Math.max(0.02, ...trunks.lines.map((l) => l.ballRadius));
+    const doorSpring = Math.max(top + 0.02, top + 2 * rMax - door + 0.008);
+    const boxH = doorSpring + door + 0.022;
+    const wallT = 0.006;
+    const doorWall = (() => {
+      const sh = new THREE.Shape();
+      sh.moveTo(-BOX, 0);
+      sh.lineTo(-door, 0);
+      sh.lineTo(-door, doorSpring);
+      sh.absarc(0, doorSpring, door, Math.PI, 0, true);
+      sh.lineTo(door, 0);
+      sh.lineTo(BOX, 0);
+      sh.lineTo(BOX, boxH);
+      sh.lineTo(-BOX, boxH);
+      sh.lineTo(-BOX, 0);
+      return new THREE.ExtrudeGeometry(sh, { depth: wallT - 0.002, bevelEnabled: true, bevelThickness: 0.001, bevelSize: 0.001, bevelSegments: 1, curveSegments: 16 }).translate(0, 0, -(wallT - 0.002) / 2);
+    })();
+    const doorRim = (() => {
+      const pts = [[-door - 0.002, 0.012, 0], [-door - 0.002, doorSpring, 0]];
+      for (let k = 1; k < 16; k++) pts.push([-(door + 0.002) * Math.cos((k / 16) * Math.PI), doorSpring + (door + 0.002) * Math.sin((k / 16) * Math.PI), 0]);
+      pts.push([door + 0.002, doorSpring, 0], [door + 0.002, 0.012, 0]);
+      return sweepGeometry(pts, 0.004, 8);
+    })();
+    const bendBox = (bend) => {
+      const z = new THREE.Vector3(bend.in[0], 0, bend.in[2]).normalize();
+      const x = new THREE.Vector3(z.z, 0, -z.x);
+      const side = Math.sign(bend.out[0] * x.x + bend.out[2] * x.z) || 1; // côté de la sortie
+      const m = new THREE.Matrix4().makeBasis(x, new THREE.Vector3(0, 1, 0), z).setPosition(bend.at[0], 0, bend.at[2]);
+      const inner = BOX - wallT / 2;
+      // Portes : entrée (face amont, −z) et sortie (face ±x).
+      kit.add(M.paint, doorWall.clone().translate(0, 0, -inner), m);
+      kit.add(M.paint, doorWall.clone().rotateY((-side * Math.PI) / 2).translate(side * inner, 0, 0), m);
+      kit.add(M.steel, doorRim.clone().translate(0, 0, -BOX - 0.002), m);
+      kit.add(M.steel, doorRim.clone().rotateY((-side * Math.PI) / 2).translate(side * (BOX + 0.002), 0, 0), m);
+      // Faces pleines, en retrait des portes aux angles.
+      kit.add(M.paint, rbox(2 * BOX - 2 * wallT, boxH, wallT, 0.002).translate(0, boxH / 2, inner), m);
+      kit.add(M.paint, rbox(wallT, boxH, 2 * BOX - 2 * wallT, 0.002).translate(-side * inner, boxH / 2, 0), m);
+      // Cornières verticales aux quatre angles, couvercle, trappe de visite et boulons.
+      for (const [cx, cz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        kit.add(M.iron, rbox(0.014, boxH, 0.014, 0.002).translate(cx * (BOX - 0.005), boxH / 2, cz * (BOX - 0.005)), m);
+        kit.add(M.steel, nut(0.0045).translate(cx * (BOX - 0.012), boxH + 0.012, cz * (BOX - 0.012)), m);
+      }
+      kit.add(M.iron, rbox(2 * BOX + 0.002, 0.012, 2 * BOX + 0.002, 0.004).translate(0, boxH + 0.006, 0), m);
+      kit.add(M.paint, rbox(0.07, 0.008, 0.07, 0.003).translate(0, boxH + 0.016, 0), m);
+      kit.add(M.brass, toX(cylinder(0.005, 0.03, 0.0015, 12)).translate(0, boxH + 0.024, 0.024), m); // poignée
+      // Semelle au sol (pas plus large que la boîte : deux boîtes voisines ne se touchent pas).
+      kit.add(M.iron, rbox(2 * BOX + 0.002, 0.01, 2 * BOX + 0.002, 0.003).translate(0, 0.005, 0), m);
+    };
+    /** Bouches de toutes les boîtes d'une ligne : la bande et les billes y passent. */
+    const bendClear = (line, L) => {
+      // Une boîte ne doit pas chevaucher une machine du tapis : distributeur, porte, capots des bouts.
+      const half = 0.07;
+      const busy = line.kind === 'feed' ? [[-1, 0.62], [line.gateAt - 0.12, L + 1]] : [[-1, 0.09], [L - 0.09, L + 1]];
+      // Ni toucher une autre ligne : bâti (et capots des bouts) contre le carré de la boîte.
+      const reach = BOX + 0.006;
+      const others = trunks.lines.filter((l) => l !== line);
+      const crowded = (b) =>
+        others.some((l) => {
+          const n = l.maze.length;
+          for (let u = -0.1; u <= n + 0.1; u += 0.01) {
+            const p = l.maze.pointAt(u);
+            const d = l.maze.tangentAt(Math.min(n, Math.max(0, u)));
+            const e = u < 0 ? u : u > n ? u - n : 0;
+            const [px, pz] = [p[0] + d[0] * e - b.at[0], p[2] + d[2] * e - b.at[2]];
+            if (Math.abs(px) > reach + W + 0.01 || Math.abs(pz) > reach + W + 0.01) continue;
+            for (let k = -1; k <= 1; k += 0.25) {
+              const w = k * (W + 0.004);
+              if (Math.abs(px + d[2] * w) < reach && Math.abs(pz - d[0] * w) < reach) return true;
+            }
+          }
+          return false;
+        });
+      return (b) => busy.every(([a, c]) => b.s + half < a || b.s - half > c) && !crowded(b);
+    };
+    /**
+     * Passe-sol sous un capot de bout : la bille y tombe (ou en remonte) par une goulotte de
+     * tôle plantée dans une platine boulonnée au plancher. `m` est posé au bout de la bande,
+     * `far` est l'abscisse (locale) du fond du capot, `dir` le côté du capot (+1 aval, −1 amont).
+     */
+    const floorChute = (m, far, dir) => {
+      const z0 = dir * 0.012;
+      const len = Math.abs(far - z0);
+      const mid = (far + z0) / 2;
+      for (const sx of [1, -1]) kit.add(M.paint, rbox(0.004, hoodBase, len, 0.0015).translate(sx * (W - 0.002), hoodBase / 2, mid), m);
+      kit.add(M.paint, rbox(2 * W, top - 0.05, 0.006, 0.002).translate(0, (top - 0.05) / 2, dir * 0.029), m);
+      kit.add(M.paint, rbox(2 * W, hoodBase, 0.004, 0.0015).translate(0, hoodBase / 2, far - dir * 0.002), m);
+      kit.add(M.iron, rbox(2 * W + 0.036, 0.008, len + 0.036, 0.003).translate(0, 0.004, mid), m);
+      for (const sx of [1, -1]) for (const z of [z0 - dir * 0.008, far + dir * 0.008]) kit.add(M.steel, nut(0.004).translate(sx * (W + 0.01), 0.011, z), m);
+    };
+
     const self = this;
     // Une ligne, par étapes : chaque machine du tapis est un morceau de travail.
     const buildLine = function* (line) {
@@ -312,8 +411,9 @@ export class TrunksView {
           kit.add(M.paint, turn([[0.026, roof], [0.026, roof + 0.3], [0.07, roof + 0.37], [0.074, roof + 0.375], [0.074, roof + 0.385], [0.066, roof + 0.385], [0.062, roof + 0.375], [0.02, roof + 0.31]], { segments: 28 }), m0);
           kit.add(M.brass, ring(0.034, 0.026, 0.012).translate(0, roof + 0.02, 0), m0);
         }
-        // Chute en bout de ligne.
+        // Chute en bout de ligne, dans le plancher.
         hood(frameAt(path, L + 0.02), 0.14, 1);
+        floorChute(frameAt(path, L), 0.09, 1);
         yield;
         self.buildGrinder(line, path);
         yield;
@@ -321,10 +421,18 @@ export class TrunksView {
         yield;
         Object.assign(view, self.buildGate(line, path));
       } else {
+        // La bille remonte du plancher sous le capot de tête.
         hood(frameAt(path, 0), 0.14, -1);
+        floorChute(frameAt(path, 0), -0.07, -1);
         if (line.recycle) self.buildRecycler(line);
-        else hood(frameAt(path, L + 0.02), 0.14, 1);
+        else {
+          hood(frameAt(path, L + 0.02), 0.14, 1);
+          floorChute(frameAt(path, L), 0.09, 1);
+        }
       }
+      yield;
+      const clear = bendClear(line, L);
+      for (const b of line.bends ?? []) if (clear(b)) bendBox(b);
       yield;
       // Réservoir : le plus grand nombre de billes en vie à la fois sur la ligne.
       const life = line.before + line.after;
