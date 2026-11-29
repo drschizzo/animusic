@@ -284,6 +284,10 @@ const canAutoplay = (req) => req === loadRequest && ensemble && !building;
 /** Charge le MIDI de démonstration ; à défaut (hors ligne…), la démo générée. */
 let demoBuffer = null;
 async function loadDemo() {
+  // La démo se présente toujours dans ses couleurs d'origine (le choix enregistré n'est pas
+  // modifié : au prochain lancement de l'application, les autres morceaux le retrouvent).
+  $('theme').value = 'kaleidoscope';
+  setTheme('kaleidoscope');
   try {
     if (!demoBuffer) {
       const res = await fetch(DEMO_URL);

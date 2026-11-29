@@ -20,7 +20,7 @@ const CURRENT_MOODS = [
 
 // Champs d'un thème : notes (couleurs des pistes), moods (ambiances de section : horizon a/b,
 // blanc des poursuites `key`, `accent`, étalonnage `grade`), haze, accents (lentilles des têtes),
-// rimCool/rimWarm (contre-jours), sky/fill, studio (boîtes à lumière vues dans les reflets),
+// rimCool/rimWarm (contre-jours), sky/fill, keyLight/wash (lumière principale et rampe de face, facultatifs), studio (boîtes à lumière vues dans les reflets),
 // shell (essence des lattes de la conque), recolor, wood, metals, et `light` : multiplicateurs
 // de l'éclairage d'environnement (`env`), des boîtes à lumière vues dans les reflets (`studio`)
 // et des contre-jours (`rim`). Pour faire briller les métaux, renforcer `studio` (des reflets
@@ -49,72 +49,82 @@ export const THEMES = {
   },
 
   /**
-   * Laiton et ambre : une salle de concert ancienne. Le laiton brillant est réservé aux pièces
-   * nobles, celles qui étaient déjà en laiton, or ou cuivre (pavillons, cadres, cymbales,
-   * plaques) ; les structures (chrome et acier de l'ancien thème : cadres, rails, tubes)
-   * passent en bronze sombre patiné, qui fait ressortir ce laiton au lieu de le noyer. Les
-   * néons sont des ampoules à filament, les noirs sont bruns. Les sections changent d'intensité, pas de couleur ; une seule
-   * ambiance plus froide, au clair de lune, sert de respiration. Les notes restent dans les
-   * ambres et se distinguent surtout par leur clarté ; deux contrepoints plus froids
-   * (argent froid, bronze pâle) gardent les huit pistes lisibles.
+   * Laiton et ambre : un salon de musique Art déco. Or clair et jaune miel, jamais d'orange
+   * ni de rouge (c'est le domaine de Fonte et braise) : le laiton poli brille sur des
+   * structures de bronze sombre, les laques deviennent ivoire, la conque est en bois de miel,
+   * plus claire. Le contrepoint est le vert bouteille des émaux, le compagnon classique du
+   * laiton. Les ambiances restent dorées et douces ; les notes vont du blanc crème au vieil
+   * or, avec deux verts (sauge, vert d'eau) pour garder les huit pistes lisibles.
    */
   laiton: {
     name: 'Laiton et ambre',
-    notes: ['#ffb040', '#ffe7b8', '#ff7a30', '#b4c4cc', '#d9583a', '#fff7ea', '#e8c060', '#c08a5a'],
+    notes: ['#ffd25a', '#fff4d6', '#e8a830', '#8fd0b4', '#ffe9a0', '#c8962e', '#b8e0a0', '#f5c878'],
     moods: [
-      // Ambre de nuit : noirs bruns, poursuites crème.
-      { a: 0x2c170b, b: 0x1d1010, key: 0xfff0d8, accent: 0xf0a550, grade: { shadow: [0.008, 0.003, -0.006], high: [1.05, 1, 0.9], sat: 1.22 } },
-      // Miel : plus clair, plus doré.
-      { a: 0x3c220c, b: 0x26160c, key: 0xfff4e0, accent: 0xffc46b, grade: { shadow: [0.009, 0.004, -0.007], high: [1.06, 1.01, 0.88], sat: 1.28 } },
-      // Clair de lune : la respiration froide, retenue (argent sur noirs bruns).
-      { a: 0x181c22, b: 0x1c1410, key: 0xfff2e2, accent: 0xb8c8d0, grade: { shadow: [0.001, 0, 0.004], high: [1.02, 1, 0.95], sat: 1.1 } },
-      // Bronze : sombre et sourd.
-      { a: 0x22140c, b: 0x170c0e, key: 0xffe6c8, accent: 0xd98a4a, grade: { shadow: [0.01, 0.002, -0.005], high: [1.04, 0.99, 0.9], sat: 1.18 } },
-      // Braise : le plus chaud, pour les sections intenses.
-      { a: 0x42190c, b: 0x2a1010, key: 0xffe2c4, accent: 0xff8a3d, grade: { shadow: [0.012, 0.001, -0.004], high: [1.07, 0.98, 0.86], sat: 1.3 } },
+      // Miel : doré, poursuites crème.
+      { a: 0x3a2a0e, b: 0x221a10, key: 0xfff6e4, accent: 0xffd27a, grade: { shadow: [0.006, 0.005, -0.006], high: [1.04, 1.03, 0.9], sat: 1.16 } },
+      // Champagne : le plus clair, nacré.
+      { a: 0x40341a, b: 0x262018, key: 0xfffaf0, accent: 0xfff0c8, grade: { shadow: [0.004, 0.004, -0.003], high: [1.03, 1.03, 0.95], sat: 1.08 } },
+      // Vert bouteille : la respiration, les émaux dans l'ombre, laiton en contre-jour.
+      { a: 0x0e2620, b: 0x1a1a10, key: 0xfff4e0, accent: 0x8fd0b4, grade: { shadow: [-0.002, 0.005, 0.001], high: [1.03, 1.02, 0.93], sat: 1.12 } },
+      // Vieil or : plus sombre, plus dense.
+      { a: 0x2c200a, b: 0x16120c, key: 0xfff0d8, accent: 0xe8a830, grade: { shadow: [0.007, 0.005, -0.007], high: [1.05, 1.02, 0.88], sat: 1.2 } },
+      // Or plein : le plus éclatant, pour les sections intenses.
+      { a: 0x4a3410, b: 0x2a2010, key: 0xfff8e8, accent: 0xffd25a, grade: { shadow: [0.008, 0.006, -0.008], high: [1.06, 1.04, 0.86], sat: 1.24 } },
     ],
-    light: { env: 1, studio: 1.3, rim: 1.15 },
-    haze: 0x0b0806,
-    accents: [0xf0a550, 0xffc46b, 0xff8a3d, 0xffd9a0],
-    rimCool: 0xd8dcd4, // contre-jour de jardin : blanc à peine froid, pour détacher les laitons
-    rimWarm: 0xff9a50,
-    sky: [0xd8b88a, 0x1a100a],
-    fill: 0xc8b49a,
-    studio: { top: 0xfff0d8, sides: 0xffd2a0, back: 0xff9a50 },
-    // Néons et LED de l'ancien thème → ampoules à filament.
+    shell: [0.22, 0.15, 0.07], // lattes de bois de miel, plus claires que le noyer
+    light: { env: 1.05, studio: 1.35, rim: 1.15 },
+    haze: 0x0c0a06,
+    accents: [0xffd27a, 0xfff0c8, 0xe8b850, 0x8fd0b4],
+    rimCool: 0xfff2dc, // contre-jour crème : détache les laitons sans refroidir l'image
+    rimWarm: 0xffd27a,
+    sky: [0xe8d4a0, 0x16120a],
+    fill: 0xd8c8a0,
+    keyLight: 0xfff0d4,
+    wash: 0xfff0d0,
+    studio: { top: 0xfff6e4, sides: 0xffe4b0, back: 0xffd27a },
+    // Néons et LED de l'ancien thème → ampoules dorées et crème.
     recolor: {
-      0x49d8ff: 0xffc46b, // cyan
-      0x3dc6ff: 0xffb04d,
-      0xff4fa3: 0xff8a3d, // magenta
-      0x8f7bff: 0xf0a550, // violet
-      0x5cff8f: 0xffd06b, // vert
-      0x3dff72: 0xffc46b, // LED verte
-      0x58d0a8: 0xb8c8d0,
+      0x49d8ff: 0xfff0c8, // cyan
+      0x3dc6ff: 0xffd890,
+      0xff4fa3: 0xffd27a, // magenta
+      0x8f7bff: 0xe8b850, // violet
+      0x5cff8f: 0x8fd0b4, // vert → vert d'eau
+      0x3dff72: 0x8fd0b4, // LED verte
+      0xff8a3d: 0xffc860,
+      0xffbf3a: 0xffd27a,
+      0x58d0a8: 0x8fd0b4,
       // Bois orangés → noyer et acajou sombres, qui font briller les laitons.
-      0xb5562a: 0x6a3418,
-      0x9a5a28: 0x6e3c1c,
-      0x7a3012: 0x5a2410,
-      0x7a4524: 0x5c3420,
-      // Laques et plastiques vifs → tons de la famille.
-      0x8a1d16: 0x5a2014, // émail rouge → sang-de-bœuf
-      0xb5332b: 0x8a3a1e,
-      0x2c5aa0: 0x4a5560, // bleu → ardoise
-      0x3a8448: 0x4a5a30,
-      // Émaux verts (salle des machines, cartes, bâtis) → brun-noir chaud.
-      0x24453a: 0x2a1d15,
-      0x1f3a32: 0x2c1f16,
-      // Bain de décapage et ses bulles → ambre.
-      0x3fae7c: 0xb07a30,
-      0x9fffd0: 0xffd9a0,
-      // Rubans de repérage au sol : vert et rose fluo → ambre et rouille.
-      0x8be05e: 0xd9a040,
-      0xff5c9e: 0xc0603a,
+      0xb5562a: 0x6a3a18,
+      0x9a5a28: 0x704020,
+      0x7a3012: 0x5a2e12,
+      0x7a4524: 0x5c3820,
+      // Laques et plastiques vifs → ivoire, vert bouteille, vieil or.
+      0x8a1d16: 0x1e3c30, // émail rouge → vert bouteille
+      0xb5332b: 0xd8c8a0, // boutons rouges → ivoire
+      0x2c5aa0: 0x2a4a3e, // bleu → vert bouteille
+      0x3a8448: 0x3a6a50,
+      0xd7a326: 0xe8b850,
+      0x0a0a0d: 0xe8dcc0, // laque noire des claviers → ivoire
+      0x1a0d10: 0x1e2a22, // laque bordeaux des cadres de cordes → vert très sombre
+      0x6b1420: 0x1e4a38, // feutre rouge des claviers → vert billard
+      // Émaux verts (salle des machines, cartes, bâtis) : vert bouteille, plus profond.
+      0x24453a: 0x163a2e,
+      0x1f3a32: 0x16342a,
+      // Bain de décapage et ses bulles → vert d'eau.
+      0x3fae7c: 0x4a9a7a,
+      0x9fffd0: 0xd8fff0,
+      // Rubans de repérage au sol : vert et rose fluo → or et crème.
+      0x8be05e: 0xe8c050,
+      0xff5c9e: 0xfff0c8,
     },
     metals: {
       chrome: 0x7a6650, // bronze sombre poli : structures, cadres, rails
       steel: 0x5e5346, // acier bruni
-      machined: 0xa89880, // maillechort : petites pièces tournées
-      glass: 0xffe2b8, // verre ambré
+      machined: 0xc8b890, // maillechort doré : petites pièces tournées
+      brass: 0xf0c060, // laiton poli, plus jaune
+      gold: 0xffe08a,
+      copper: 0xe0b070, // pas de cuivre rouge : du laiton rose
+      glass: 0xfff0c8, // verre doré
     },
   },
 
@@ -265,62 +275,72 @@ export const THEMES = {
   },
 
   /**
-   * Fonte et braise : l'atelier et la forge. La fonte et l'acier noirci portent la machine,
-   * le cuivre remplace le laiton, le bois est brûlé ; le vert d'émail des machines reste,
-   * sombre, comme contrepoint. Les néons sont des braises, du jaune de coulée au rouge sombre ;
-   * les notes vont du blanc chauffé au rouge, avec un seul vert d'émail pour la lisibilité.
+   * Fonte et braise : la forge. Fonte noire et acier noirci portent la machine, le cuivre
+   * remplace le laiton, le bois est brûlé, les émaux sont gris fonte. Tout ce qui brille est
+   * braise, du blanc de coulée au rouge sombre ; en face, une lumière d'acier froide
+   * (contre-jours, verrière, fumée bleutée) : c'est ce contraste chaud/froid qui le distingue
+   * de Laiton et ambre, doré et doux. Les notes vont du blanc chauffé au rouge, avec un
+   * contrepoint acier.
    */
   fonte: {
     name: 'Fonte et braise',
-    notes: ['#fff1c8', '#ffcc5a', '#ff9a3d', '#ff5a1f', '#c8321e', '#ffb07a', '#4ea88a', '#e07040'],
+    notes: ['#fff1c8', '#ffb03a', '#ff5a1f', '#9fbcd8', '#e02c14', '#ff8a50', '#d8e4f0', '#b83a1c'],
     moods: [
-      // Forge : rouge orangé, noirs bruns.
-      { a: 0x4a180a, b: 0x260e0a, key: 0xffeada, accent: 0xff6a2a, grade: { shadow: [0.012, 0.002, -0.006], high: [1.07, 0.99, 0.86], sat: 1.28 } },
-      // Fumée : la respiration, gris chaud presque neutre.
-      { a: 0x1c1816, b: 0x121012, key: 0xfff0e2, accent: 0xd8c0a8, grade: { shadow: [0.004, 0.002, 0], high: [1.02, 1, 0.96], sat: 1.08 } },
+      // Forge : rouge orangé sur noir, verrière froide.
+      { a: 0x141c28, b: 0x2c0c06, key: 0xf0f4ff, accent: 0xff5a1f, grade: { shadow: [-0.002, 0, 0.008], high: [1.08, 0.98, 0.9], sat: 1.3 } },
+      // Fumée : la respiration, gris acier bleuté.
+      { a: 0x161c26, b: 0x0e1016, key: 0xe8eeff, accent: 0x9fbcd8, grade: { shadow: [-0.004, 0, 0.01], high: [1.01, 1, 1.02], sat: 1.06 } },
       // Braise sombre : le plus noir, rouge sourd.
-      { a: 0x340c08, b: 0x1a0808, key: 0xffe4cc, accent: 0xff3a1a, grade: { shadow: [0.01, 0, -0.002], high: [1.06, 0.97, 0.88], sat: 1.22 } },
-      // Coulée : jaune de métal en fusion, le plus clair.
-      { a: 0x52280a, b: 0x2c160a, key: 0xfff4e0, accent: 0xffbf3a, grade: { shadow: [0.01, 0.004, -0.008], high: [1.08, 1.02, 0.84], sat: 1.3 } },
-      // Atelier : vert d'émail dans l'ombre, poursuites chaudes.
-      { a: 0x121c18, b: 0x1a100c, key: 0xffe8d0, accent: 0xff8a3d, grade: { shadow: [0.004, 0.002, 0], high: [1.05, 1, 0.9], sat: 1.14 } },
+      { a: 0x10141c, b: 0x280806, key: 0xffe8d8, accent: 0xe02c14, grade: { shadow: [0.006, -0.002, 0.004], high: [1.08, 0.96, 0.9], sat: 1.26 } },
+      // Coulée : métal en fusion, le plus clair.
+      { a: 0x1a2230, b: 0x3a1806, key: 0xfff4e4, accent: 0xffb03a, grade: { shadow: [0.006, 0.002, 0.002], high: [1.09, 1.01, 0.86], sat: 1.32 } },
+      // Trempe : acier froid et étincelles.
+      { a: 0x1a2230, b: 0x200c08, key: 0xeef4ff, accent: 0xff8a50, grade: { shadow: [-0.005, 0, 0.012], high: [1.04, 1, 0.98], sat: 1.18 } },
     ],
-    shell: [0.09, 0.055, 0.04], // lattes de bois brûlé
-    light: { env: 1, studio: 1.3, rim: 1.25 },
-    haze: 0x0a0706,
-    accents: [0xff6a2a, 0xffbf3a, 0xff3a1a, 0xffd9a0],
-    rimCool: 0xc8d0d0,
-    rimWarm: 0xff6a2a,
-    sky: [0xb89070, 0x140a06],
-    fill: 0xb0a090,
-    studio: { top: 0xffe0c0, sides: 0xff9a50, back: 0xff5a1f },
+    shell: [0.05, 0.04, 0.038], // lattes brûlées, presque noires
+    light: { env: 0.95, studio: 1.3, rim: 1.35 },
+    haze: 0x08080a,
+    accents: [0xff5a1f, 0x9fbcd8, 0xffb03a, 0xe02c14],
+    rimCool: 0x8fb0d8, // contre-jour d'acier : le froid qui fait ressortir les braises
+    rimWarm: 0xff5a1f,
+    sky: [0x8a9cb8, 0x140806],
+    fill: 0x9aaac4,
+    keyLight: 0xdce6ff, // jour de verrière, froid
+    wash: 0xc8d6f0,
+    studio: { top: 0xdce6f4, sides: 0x9fbcd8, back: 0xff4a1a },
     recolor: {
-      // Néons et LED → braises.
-      0x49d8ff: 0xffbf3a,
-      0x3dc6ff: 0xff9a3d,
-      0xff4fa3: 0xff5a1f,
-      0x8f7bff: 0xff7a30,
-      0x5cff8f: 0xffd06b,
-      0x3dff72: 0xffbf3a,
-      0xffc46b: 0xff9a3d,
+      // Néons et LED → braises (et quelques voyants d'acier).
+      0x49d8ff: 0xff8a3a,
+      0x3dc6ff: 0xff6a2a,
+      0xff4fa3: 0xff3a1a,
+      0x8f7bff: 0x9fbcd8,
+      0x5cff8f: 0xffb03a,
+      0x3dff72: 0xff8a3a,
+      0xffc46b: 0xff7a30,
+      0xffbf3a: 0xffb03a,
+      0x58d0a8: 0x9fbcd8,
+      // Émaux verts → gris fonte.
+      0x24453a: 0x26282c,
+      0x1f3a32: 0x2a2c30,
       // Laques et plastiques vifs → tons de forge.
-      0x2c5aa0: 0x3a4a48,
-      0xd7a326: 0xc87a2a,
-      0xd9d0bf: 0x2a2420, // laque crème des claviers → fonte
+      0x2c5aa0: 0x3a4658,
+      0x3a8448: 0x4a4e54,
+      0xd7a326: 0xc8601e,
+      0xd9d0bf: 0x2a2624, // laque crème des claviers → fonte
       // Bain et bulles, rubans au sol.
-      0x3fae7c: 0x8a5a2a,
-      0x9fffd0: 0xffc890,
-      0x8be05e: 0xd9a040,
-      0xff5c9e: 0xd84a2a,
+      0x3fae7c: 0x6a7a8a, // bain de trempe, gris acier
+      0x9fffd0: 0xd8e4f0,
+      0x8be05e: 0xff8a3a,
+      0xff5c9e: 0xe02c14,
     },
-    wood: { color: 0x2e1c14, mix: 0.6 }, // bois brûlé
+    wood: { color: 0x241a16, mix: 0.7 }, // bois brûlé
     metals: {
-      chrome: 0x4a4440, // fonte polie
-      steel: 0x3e3a36, // acier noirci
-      machined: 0x8a8078,
-      brass: 0xc9764e, // le cuivre remplace le laiton
-      gold: 0xe09060,
-      glass: 0xffd8b0,
+      chrome: 0x46484c, // fonte polie, gris froid
+      steel: 0x34363a, // acier noirci
+      machined: 0x8a8e94,
+      brass: 0xc9704a, // le cuivre remplace le laiton
+      gold: 0xd88a5a,
+      glass: 0xc8d4e0, // verre de verrière, froid
     },
   },
 };

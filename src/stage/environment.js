@@ -437,7 +437,7 @@ export class Environment {
     // estrade du fond, et deux poursuites qui désignent ceux qui jouent.
     this.sky = new THREE.HemisphereLight(this.theme.sky[0], this.theme.sky[1], 0.2);
     root.add(this.sky);
-    const key = (this.key = new THREE.DirectionalLight(0xffe8d0, 0.6));
+    const key = (this.key = new THREE.DirectionalLight(this.theme.keyLight ?? 0xffe8d0, 0.6));
     key.castShadow = true;
     key.shadow.mapSize.set(4096, 4096);
     key.shadow.bias = -0.0003;
@@ -459,7 +459,7 @@ export class Environment {
     this.rims = [0, 1].map((i) => spot(i % 2 ? this.theme.rimWarm : this.theme.rimCool, 0, 0.6, 0.85));
     // Rampe de face : une découpe large et très fondue depuis la passerelle de la salle,
     // blanc chaud, qui baigne tout le plateau (le remplissage doux d'un plan d'ensemble).
-    this.washes = [spot(0xffe2c4, 0, 0.55, 1)];
+    this.washes = [spot(this.theme.wash ?? 0xffe2c4, 0, 0.55, 1)];
     const fill = (this.fill = new THREE.DirectionalLight(this.theme.fill, 0.25));
     root.add(fill);
     this.wide = 0;
@@ -580,6 +580,9 @@ export class Environment {
     this.sky.color.setHex(t.sky[0]);
     this.sky.groundColor.setHex(t.sky[1]);
     this.fill.color.setHex(t.fill);
+    // Lumière principale et rampe de face : blanc chaud d'origine, sauf si le thème en décide.
+    this.key.color.setHex(t.keyLight ?? 0xffe8d0);
+    for (const l of this.washes) l.color.setHex(t.wash ?? 0xffe2c4);
     this.shell.paint(t.shell);
     this.rims[0].color.setHex(t.rimCool);
     this.rims[1].color.setHex(t.rimWarm);
