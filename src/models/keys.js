@@ -45,6 +45,14 @@ export const KEY_VARIANTS = [
   { mirror: true, rampAbove: 1.55, blackRampAbove: 1.28, flightIn: 0.3 },
 ];
 
+/**
+ * Formes d'un clavier joué par des billes : piano à queue (cornets sous chaque touche, en deux
+ * rangées), ou piano droit (une caisse haute derrière les lames, et une gouttière commune où
+ * les billes tombent, puis filent par un trou vers le collecteur). Elles se succèdent d'un
+ * clavier à l'autre (voir l'arrangeur).
+ */
+export const KEY_FORMS = ['grand', 'upright'];
+
 const BLACK = new Set([1, 3, 6, 8, 10]);
 export const isBlack = (midi) => BLACK.has(((midi % 12) + 12) % 12);
 
@@ -93,6 +101,7 @@ export function buildKeyboard(notes, options = {}) {
     origin: o.origin ?? [0, 0, 0],
     yaw: o.yaw ?? 0,
     variant,
+    form: o.player === 'balls' ? (o.form ?? 'grand') : 'grand',
     keyWidth,
     width: whites * keyWidth + 0.5,
     low: lo,
@@ -109,7 +118,7 @@ export function buildKeyboard(notes, options = {}) {
         { targets: model.played.filter((k) => k.black), y: o.keyTop + o.blackTop, z: o.blackHit, axis: { y: o.keyTop + o.blackRampAbove, z: o.rampZ } },
       ],
       keyWidth,
-      { span: [-half - 0.12, half + 0.12], mirror: o.mirror, recipe: recipeFor('keys', variant), ...(o.flightIn ? { flightIn: o.flightIn } : {}) },
+      { span: [-half - 0.12, half + 0.12], mirror: o.mirror, recipe: recipeFor('keys', variant), catchStyle: o.form === 'upright' ? 'trough' : 'horns', ...(o.flightIn ? { flightIn: o.flightIn } : {}) },
     );
   }
   return model;

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BallPool } from './ballPool.js';
 import { polyline, cupLift } from '../models/ballistics.js';
 import { mat, fx, twoSided } from '../render/materials.js';
-import { lathe, rod, V } from './parts.js';
+import { lathe, rod, roundedBox, V } from './parts.js';
 import { upperBound } from '../core/util.js';
 import { tone, themed } from '../core/theme.js';
 import { sweepGeometry } from './trunksView.js';
@@ -111,6 +111,8 @@ export class BallRowView {
     const one = new THREE.Vector3(1, 1, 1);
     // Rangée jouée de loin (voir remoteRow) : ni rampe ni buses, seulement les cornets.
     if (row.remote) this.nozzleRings.visible = false;
+    // Gouttière commune (claviers « piano droit ») au lieu des cornets.
+    if (row.catchStyle === 'trough') this.buildTrough(group, { brass, dark });
     row.stations.forEach((st, i) => {
       if (row.remote) {
         this.addHorn(st, i, group, { hornProfile, brass, bore, discGeo, m, q, one });
@@ -143,10 +145,57 @@ export class BallRowView {
     themed(() => this._idle.setHex(tone(0xffc46b)).multiplyScalar(0.12));
   }
 
+  /**
+   * Gouttière : un bac ouvert qui couvre toutes les arrivées (les deux rangées d'un clavier),
+   * à fond plat, où la bille tombe avant de filer par le trou de sa touche.
+   */
+  buildTrough(group, { brass, dark }) {
+    const row = this.row;
+    const r = row.ballRadius;
+    const xs = row.stations.map((st) => st.catch[0]);
+    const zs = row.stations.map((st) => st.catch[2]);
+    const y = row.stations[0].catch[1];
+    const x0 = Math.min(...xs) - 0.12;
+    const x1 = Math.max(...xs) + 0.12;
+    const z0 = Math.min(...zs) - row.hornRadius - 0.02;
+    const z1 = Math.max(...zs) + row.hornRadius + 0.02;
+    const bottom = y - row.troughDepth; // dessus du fond
+    const lip = y + 0.015;
+    const t = 0.012;
+    const floor = roundedBox(x1 - x0, t, z1 - z0, 0.004, dark);
+    floor.position.set((x0 + x1) / 2, bottom - t / 2, (z0 + z1) / 2);
+    group.add(floor);
+    for (const z of [z0, z1]) {
+      const wall = roundedBox(x1 - x0, lip - bottom + t, t, 0.004, brass);
+      wall.position.set((x0 + x1) / 2, (lip + bottom - t) / 2, z);
+      group.add(wall);
+    }
+    for (const x of [x0, x1]) {
+      const end = roundedBox(t, lip - bottom + t, z1 - z0, 0.004, brass);
+      end.position.set(x, (lip + bottom - t) / 2, (z0 + z1) / 2);
+      group.add(end);
+    }
+    // Lèvres roulées en haut des longs bords.
+    for (const z of [z0, z1]) group.add(rod(V(x0, lip, z), V(x1, lip, z), 0.012, brass, 8));
+    this.troughGeo = { bottom, r };
+  }
+
   /** Cornet d'une cible : il reçoit la bille après la frappe et la verse au collecteur. */
   addHorn(st, i, group, { hornProfile, brass, bore, discGeo, m, q, one }) {
     const caught = V(...st.catch);
     const into = V(...st.drain.tangentAt(0)); // sens d'entrée de la bille
+    if (this.row.catchStyle === 'trough') {
+      // Trou au fond du bac, et descente jusqu'au collecteur.
+      const { bottom } = this.troughGeo;
+      const end = V(...st.drain.points[st.drain.points.length - 1]);
+      const hole = new THREE.Mesh(discGeo, bore);
+      hole.position.set(caught.x, bottom + 0.002, caught.z);
+      hole.rotation.x = -Math.PI / 2;
+      hole.scale.setScalar(1.15);
+      group.add(hole, rod(V(caught.x, bottom - 0.012, caught.z), end, this.row.tubeRadius, brass, 12));
+      this.catchRings.setMatrixAt(i, m.compose(V(caught.x, bottom + 0.004, caught.z), q.setFromUnitVectors(Z, into), one));
+      return;
+    }
     const horn = lathe(hornProfile(st.drain.length), 28, brass);
     horn.position.copy(caught);
     horn.quaternion.setFromUnitVectors(UP, into.clone().negate());

@@ -100,6 +100,8 @@ export class KeysView extends InstrumentView {
       g.add(rod(V(-half * 0.72, 0.35, -0.11), V(half * 0.72, 0.35, -0.11), 0.02, chrome));
     }
 
+    if (model.form === 'upright') this.buildUpright(g, model, { body, dark, chrome });
+
     const whiteGeo = roundedBox(kw * 0.93, 0.05, WHITE_LEN, 0.008).geometry;
     whiteGeo.translate(0, -0.025, WHITE_LEN / 2);
     const blackGeo = roundedBox(kw * 0.56, 0.085, BLACK_LEN, 0.012).geometry;
@@ -182,6 +184,39 @@ export class KeysView extends InstrumentView {
     this._a = new THREE.Vector3();
     this._b = new THREE.Vector3();
     this.attachRow([{}, { pipe: 'brass', horn: 'brass' }, { pipe: 'gunmetal', horn: 'chrome' }][finish]);
+  }
+
+  /**
+   * Piano droit : une caisse haute derrière les lames (deux joues jusqu'au sol, un fond, un
+   * couvercle qui déborde), et contre le fond un cadre doré où les lames se détachent, comme
+   * les cordes d'un piano. Derrière la course des étouffoirs ; la rampe des buses, devant,
+   * reste dégagée.
+   */
+  buildUpright(g, model, { body, dark, chrome }) {
+    const half = model.width / 2;
+    const zFront = -0.6; // devant de la caisse (les étouffoirs reculent jusqu'à −0,55)
+    const zBack = -0.92;
+    const tineTop = KEY_TOP + 0.1 + Math.max(...model.played.map((k) => k.tine), 0.6);
+    const top = tineTop + 0.25;
+    const D = zFront - zBack;
+    for (const x of [-half + 0.04, half - 0.04]) {
+      const cheek = roundedBox(0.08, top, D + 0.04, 0.02, body);
+      cheek.position.set(x, top / 2, (zFront + zBack) / 2);
+      g.add(cheek);
+    }
+    const back = roundedBox(model.width, top - 0.1, 0.05, 0.015, body);
+    back.position.set(0, (top - 0.1) / 2 + 0.05, zBack + 0.025);
+    const lid = roundedBox(model.width + 0.1, 0.06, D + 0.12, 0.02, body);
+    lid.position.set(0, top + 0.03, (zFront + zBack) / 2 + 0.03);
+    const plinthBox = roundedBox(model.width - 0.1, 0.12, D, 0.02, dark);
+    plinthBox.position.set(0, 0.06, (zFront + zBack) / 2);
+    g.add(back, lid, plinthBox);
+    // Cadre doré ajouré : un panneau et ses barres de renfort en éventail.
+    const gold = mat.gold();
+    const frame = roundedBox(model.width - 0.24, top - KEY_TOP - 0.15, 0.02, 0.01, gold);
+    frame.position.set(0, (top + KEY_TOP) / 2 - 0.02, zBack + 0.06);
+    g.add(frame);
+    for (const f of [-0.6, -0.2, 0.2, 0.6]) g.add(rod(V(f * half, KEY_TOP + 0.05, zBack + 0.08), V(f * half * 0.7, top - 0.12, zBack + 0.08), 0.018, chrome, 8));
   }
 
   /**

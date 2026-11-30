@@ -15,7 +15,7 @@ import { buildBassStrings, STRING_FORMS } from '../models/strings.js';
 import { buildPipes } from '../models/pipes.js';
 import { buildBells } from '../models/bells.js';
 import { buildLaserHarp } from '../models/laser.js';
-import { buildKeyboard } from '../models/keys.js';
+import { buildKeyboard, KEY_FORMS } from '../models/keys.js';
 import { buildBowed } from '../models/bowed.js';
 import { buildWinds, windStyle } from '../models/winds.js';
 import { mergeEvents, clamp, drain, lowerBound } from './util.js';
@@ -395,7 +395,7 @@ const FACTORIES = {
   },
   keys: (notes, ctx) => {
     const sustain = mergeEvents(ctx.tracks.map((tr) => ctx.controls[tr]?.sustain));
-    const model = buildKeyboard(notes, ctx.style === 'balls' ? { sustain, variant: ctx.variant, player: 'balls', press: 0.04 } : { sustain, variant: ctx.variant });
+    const model = buildKeyboard(notes, ctx.style === 'balls' ? { sustain, variant: ctx.variant, form: KEY_FORMS[ctx.form % KEY_FORMS.length], player: 'balls', press: 0.04 } : { sustain, variant: ctx.variant });
     return {
       model,
       ...rowSeat(model, 'keys'),

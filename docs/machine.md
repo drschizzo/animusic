@@ -141,3 +141,18 @@ Aucune pièce ne doit finir dans le vide :
   chaque canon ;
 - les compresseurs soufflent par le flanc de leur culasse, et les conduites suspendues sont
   accrochées aux perches du gril, à leur croisement.
+
+### Gradins superposés
+
+Derrière un gradin occupé, l'estrade avance de 45 % de la profondeur de celui-ci : un massif
+à l'arrière, posé au sol (il cache les colonnes du réseau), et le devant du plateau en
+console au-dessus de l'arrière du gradin de devant, assez haut pour surplomber tous ses
+instruments. Deux niveaux en style billes. Les batteries qui jouent le gradin haut sont en
+quinconce : chaque tube reste dans l'axe de sa cible, mais peut avancer ou reculer d'un pas.
+
+### Variété des instruments
+
+- Cordes (basses et cordes pincées confondues) : harpe, éventail (cordes convergeant vers le
+  haut depuis un chevalet juste sous la frappe), lyre (la plus grave au milieu).
+- Claviers : piano à queue (cornets en deux rangées) ou piano droit (caisse haute, cadre doré,
+  et un bac commun où les billes tombent avant de filer par le trou de leur touche).

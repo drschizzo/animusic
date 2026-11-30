@@ -200,6 +200,8 @@ function circuit(first, W0, W1, R, o, ballRadius) {
 // toutes les buses sortent de la même rampe (chaque buse est orientée pour cela).
 
 export const KEYROW_DEFAULTS = { ...ROW_DEFAULTS, flightIn: 0.26, drop: 0.33, maxBall: 0.035 };
+/** Gouttière de réception (catchStyle 'trough') : profondeur du fond sous le centre des billes à l'arrivée. */
+export const TROUGH_DEPTH = 0.1;
 
 /**
  * @param groups [{ targets: [{ x, hits }], y, z, axis: { y, z } }] un groupe par profondeur de frappe
@@ -229,7 +231,10 @@ export function buildKeyRow(groups, spacing, options = {}) {
       const m = unit(strike.vCatch);
       // Tous les collecteurs à la même hauteur : ils se rejoignent au bout du clavier.
       collectorY ??= strike.catch[1] + m[1] * o.reach;
-      const station = buildStation(strike, { ballRadius, feed: [[target.x, axis.y, axis.z], strike.mouth], drain: [strike.catch, along(strike.catch, m, (collectorY - strike.catch[1]) / m[1])], hide: o.hide });
+      // Gouttière : la bille y tombe, puis file à la verticale par un trou du fond, où elle disparaît.
+      const trough = o.catchStyle === 'trough';
+      const drain = trough ? [strike.catch, [strike.catch[0], collectorY, strike.catch[2]]] : [strike.catch, along(strike.catch, m, (collectorY - strike.catch[1]) / m[1])];
+      const station = buildStation(strike, { ballRadius, feed: [[target.x, axis.y, axis.z], strike.mouth], drain, hide: o.hide, ...(trough ? { hideOut: TROUGH_DEPTH - ballRadius } : {}) });
       station.shots = assignShots(station, target.hits);
       station.target = target;
       return station;
@@ -256,6 +261,8 @@ export function buildKeyRow(groups, spacing, options = {}) {
   ]);
   return {
     kind: 'keys',
+    catchStyle: o.catchStyle ?? 'horns',
+    troughDepth: TROUGH_DEPTH,
     options: o,
     ballRadius,
     tubeRadius,

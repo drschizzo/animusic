@@ -150,3 +150,25 @@ test('cordes : trois formes (harpe, éventail, lyre), même frappe de face à la
     }
   }
 });
+
+test('claviers : piano à queue (cornets) ou piano droit (gouttière commune, un trou par touche)', async () => {
+  const { buildKeyboard, KEY_FORMS } = await import('../src/models/keys.js');
+  const { stationBall } = await import('../src/models/ballistics.js');
+  const notes = Array.from({ length: 80 }, (_, i) => ({ midi: 60 + (i % 13), time: i * 0.25, duration: 0.2, velocity: 0.8, track: 0 }));
+  assert.deepEqual(KEY_FORMS, ['grand', 'upright']);
+  const grand = buildKeyboard(notes, { player: 'balls', form: 'grand' });
+  const upright = buildKeyboard(notes, { player: 'balls', form: 'upright' });
+  assert.equal(grand.row.catchStyle, 'horns');
+  assert.equal(upright.row.catchStyle, 'trough');
+  const y = upright.row.stations[0].catch[1];
+  const p = [0, 0, 0];
+  for (const st of upright.row.stations) {
+    assert.ok(Math.abs(st.catch[1] - y) < 1e-9, 'toutes les arrivées à la même hauteur (un seul bac)');
+    // Puis droit vers le bas, par le trou, et disparue avant le fond du bac.
+    const [a, b] = st.drain.points;
+    assert.ok(Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[2] - b[2]) < 1e-9 && b[1] < a[1]);
+    const last = st.after - 1e-6;
+    assert.ok(stationBall(st, last, p));
+    assert.ok(p[1] - st.ballRadius >= y - upright.row.troughDepth - 1e-6, 'disparue au fond du bac');
+  }
+});
