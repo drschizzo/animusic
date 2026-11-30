@@ -347,13 +347,13 @@ const sustained = (model, notes) => {
 
 const FACTORIES = {
   bass: (notes, ctx) => {
-    const model = buildBassStrings(notes, { variant: ctx.variant, form: STRING_FORMS[ctx.form % STRING_FORMS.length], player: playedBy(ctx, 'picks') });
+    const model = buildBassStrings(notes, { variant: ctx.variant, form: STRING_FORMS[ctx.form % STRING_FORMS.length], hybrid: ctx.hybrid, player: playedBy(ctx, 'picks') });
     return { model, focusY: 1.6, ...rowSeat(model, 'bass'), ...timing(model, notes, { lead: 0.3, after: 1 }) };
   },
   plucked: (notes, ctx) => {
     // Guitare, shamisen, harpe : cordes plus courtes, autant de médiators que d'accords serrés.
     const carriers = clamp(Math.ceil(trackStats(notes).polyphony) + 1, 2, 4);
-    const model = buildBassStrings(notes, { lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, maxWidth: 4.2, bottom: 0.55, pickY: 0.9, carriers, kind: 'plucked', variant: ctx.variant, form: STRING_FORMS[ctx.form % STRING_FORMS.length], player: playedBy(ctx, 'picks') });
+    const model = buildBassStrings(notes, { lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, maxWidth: 4.2, bottom: 0.55, pickY: 0.9, carriers, kind: 'plucked', variant: ctx.variant, form: STRING_FORMS[ctx.form % STRING_FORMS.length], hybrid: ctx.hybrid, player: playedBy(ctx, 'picks') });
     model.style = 'plucked';
     return { model, focusY: 1.3, ...rowSeat(model, 'plucked'), ...timing(model, notes, { lead: 0.3, after: 1 }) };
   },
@@ -390,7 +390,7 @@ const FACTORIES = {
     return { model, ...rowSeat(model, 'laser'), focusY: 1.9, camera: { distScale: 1.5, minHeight: 0.6, allowLow: false }, ...sustained(model, notes) };
   },
   winds: (notes, ctx) => {
-    const model = buildWinds(notes, { variant: ctx.variant, style: windStyle(ctx.program), controls: ctx.controlsFor(['mod']), player: playedBy(ctx, 'valves') });
+    const model = buildWinds(notes, { variant: ctx.variant, style: windStyle(ctx.program), hybrid: ctx.hybrid, controls: ctx.controlsFor(['mod']), player: playedBy(ctx, 'valves') });
     return { model, ...rowSeat(model, 'winds'), focusY: 1.2, camera: { distScale: 1.4, minHeight: 0.7, allowLow: false }, ...sustained(model, notes) };
   },
   keys: (notes, ctx) => {
@@ -663,6 +663,10 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
         // Basses et cordes pincées sont un même instrument (cordes frappées) : leurs formes
         // (harpe, éventail, lyre) se succèdent d'un instrument à l'autre, tous types confondus.
         form: (variants[`form:${family(p.kind)}`] = (variants[`form:${family(p.kind)}`] ?? -1) + 1),
+        // Instrument mêlé (deux familles sur une même rangée, voir strings.js, winds.js) : tiré
+        // d'après les notes de la partie, une fois sur deux environ. Le même morceau donne
+        // toujours la même scène, deux morceaux des scènes différentes.
+        hybrid: style === 'balls' && hash(p.notes.length + p.notes.reduce((a, n, i) => (i < 32 ? a + n.midi * (i + 1) : a), 0), 5) < 0.5,
         tracks,
         controls,
         program: programs[main] ?? -1,

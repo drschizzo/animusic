@@ -84,6 +84,20 @@ export function buildBassStrings(notes, options = {}) {
       s.ends = [[s.x + (s.x - tx) * k, by], [tx, topY]];
     } else s.ends = [[s.x, o.bottom], [s.x, topY]];
   }
+  // Harpe-carillon (instrument mêlé) : dans l'aigu, les cordes cèdent la place à des cloches
+  // tubulaires, suspendues au joug, frappées par les mêmes billes au même endroit (leur face
+  // avant est dans le plan de celle des cordes). Pas pour l'éventail : ses cordes sont inclinées.
+  if (o.hybrid && form !== 'fan' && strings.length >= 4) {
+    const split = Math.ceil(strings.length * 0.6);
+    const r = Math.min(0.05, (pitchRow(pitches, o).spacing ?? o.spacing) * 0.28);
+    strings.slice(split).forEach((s, i, high) => {
+      const u = high.length > 1 ? i / (high.length - 1) : 0;
+      const len = Math.max(0.3, Math.min(lerp(0.9, 0.55, u), (strikeY - o.bottom - 0.12) / 0.7));
+      const top = strikeY + 0.3 * len;
+      s.type = 'bell';
+      s.bell = { radius: r, top, bottom: top - len, z: 0.022 - r, hang: o.bottom + s.length };
+    });
+  }
   const byMidi = new Map(strings.map((s) => [s.midi, s]));
 
   const carriers = Array.from({ length: Math.min(o.carriers, n) }, (_, i) => ({ index: i, shots: [], last: -Infinity }));

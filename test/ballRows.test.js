@@ -172,3 +172,24 @@ test('claviers : piano à queue (cornets) ou piano droit (gouttière commune, un
     assert.ok(p[1] - st.ballRadius >= y - upright.row.troughDepth - 1e-6, 'disparue au fond du bac');
   }
 });
+
+test('instruments mêlés : harpe-carillon (cloches dans l\'aigu, même frappe), vents mêlés', async () => {
+  const { buildBassStrings } = await import('../src/models/strings.js');
+  const { buildWinds } = await import('../src/models/winds.js');
+  const notes = Array.from({ length: 60 }, (_, i) => ({ midi: 40 + (i % 10), time: i * 0.3, duration: 0.2, velocity: 0.8, track: 0 }));
+  const m = buildBassStrings(notes, { player: 'balls', form: 'harp', hybrid: true });
+  const bells = m.strings.filter((s) => s.type === 'bell');
+  assert.ok(bells.length >= 2 && bells.length < m.strings.length, 'des cordes et des cloches');
+  assert.ok(m.strings.findIndex((s) => s.type === 'bell') > m.strings.findLastIndex((s) => s.type !== 'bell'), 'les cloches dans l\'aigu');
+  for (const s of bells) {
+    const st = m.row.stations[m.strings.indexOf(s)];
+    // Face avant de la cloche dans le plan de celle des cordes : la bille la touche à sa place.
+    assert.ok(Math.abs(s.bell.z + s.bell.radius - 0.022) < 1e-9);
+    assert.ok(st.hit[1] < s.bell.top && st.hit[1] > s.bell.bottom, 'frappée sur le tube');
+    assert.ok(s.bell.bottom > m.options.bottom, 'au-dessus du chevalet bas');
+    assert.ok(s.bell.hang > s.bell.top, 'suspendue au joug');
+  }
+  assert.ok(!buildBassStrings(notes, { player: 'balls', form: 'fan', hybrid: true }).strings.some((s) => s.type === 'bell'), 'pas pour l\'éventail');
+  const w = buildWinds(notes, { player: 'balls', style: 'brass', hybrid: true });
+  assert.deepEqual([...new Set(w.pipes.map((p) => p.style))], ['brass', 'reed']);
+});

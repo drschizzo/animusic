@@ -156,3 +156,17 @@ quinconce : chaque tube reste dans l'axe de sa cible, mais peut avancer ou recul
   haut depuis un chevalet juste sous la frappe), lyre (la plus grave au milieu).
 - Claviers : piano à queue (cornets en deux rangées) ou piano droit (caisse haute, cadre doré,
   et un bac commun où les billes tombent avant de filer par le trou de leur touche).
+
+### Gradins hauts ouverts
+
+Sous une estrade haute, plus de massif : une charpente sur pieds contreventés, et dessous les
+monte-billes du réseau (tubes de verre à vis d'Archimède) qui montent les billes du sol au
+pied des colonnes des rangées, ou les en descendent. La vis ne tourne qu'au passage d'une bille.
+
+### Instruments mêlés
+
+Une rangée peut porter des cibles de deux familles, frappées de la même façon (mêmes buses,
+même collecteur, mêmes machines) : harpe-carillon (cordes dans le grave, cloches tubulaires
+dans l'aigu, leur face avant dans le plan des cordes), vents mêlés (cuivres dans le grave,
+anches dans l'aigu). Le mélange est tiré d'après les notes de la partie : le même morceau
+donne toujours la même scène, deux morceaux des scènes différentes.

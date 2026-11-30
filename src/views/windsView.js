@@ -36,6 +36,10 @@ export class WindsView extends InstrumentView {
     const body = style === 'reed' ? (finish === 2 ? mat.wood(0x3a1a0c) : mat.ebony()) : style === 'flute' ? [mat.chrome, mat.brass, mat.copper][finish]() : metal;
     const bellMat = style === 'reed' ? (finish === 1 ? mat.brass() : chrome.clone()) : metal;
     bellMat.side = THREE.DoubleSide;
+    // Facture de l'autre famille, pour les vents mêlés (cuivres et anches sur une même rangée).
+    const reedBell = chrome.clone();
+    reedBell.side = THREE.DoubleSide;
+    const mixed = { reed: { body: finish === 2 ? mat.wood(0x3a1a0c) : mat.ebony(), bell: reedBell }, brass: { body: metal, bell: metal } };
 
     // Socle (jusqu'au sol s'il est sur estrade) et nourrice d'air commune à l'arrière.
     const base = plinth(model.width, 1.1, riser + 0.14, { bottom: -riser, color: [0xffc46b, 0x49d8ff, 0xff4fa3][finish] });
@@ -92,7 +96,9 @@ export class WindsView extends InstrumentView {
       const turn = (o.fan ?? 0) * (model.pipes.length > 1 ? 2 * p.u - 1 : 0);
       horn.quaternion.setFromUnitVectors(UP, new THREE.Vector3(Math.cos(tilt) * Math.sin(turn), Math.sin(tilt), Math.cos(tilt) * Math.cos(turn)));
       const tubeLen = L * 0.62;
-      const tube = new THREE.Mesh(new THREE.CylinderGeometry(r0, r0, tubeLen, 16), body);
+      // Vents mêlés : chaque tuyau a sa facture (cuivre ou anche).
+      const own = p.style && p.style !== style ? mixed[p.style] : null;
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(r0, r0, tubeLen, 16), own?.body ?? body);
       tube.position.y = tubeLen / 2;
       tube.castShadow = true;
       const flare = [];
@@ -100,8 +106,8 @@ export class WindsView extends InstrumentView {
         const u = k / 12;
         flare.push([r0 + (rb - r0) * u ** 3, tubeLen + (L - tubeLen) * u]);
       }
-      const bell = lathe(flare, 36, bellMat);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(rb, 0.012, 8, 36), bellMat);
+      const bell = lathe(flare, 36, own?.bell ?? bellMat);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(rb, 0.012, 8, 36), own?.bell ?? bellMat);
       rim.rotation.x = Math.PI / 2;
       rim.position.y = L;
       const mouth = new THREE.Mesh(new THREE.CylinderGeometry(r0 * 1.4, r0 * 0.8, 0.07, 14), chrome);

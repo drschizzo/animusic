@@ -50,6 +50,8 @@ export function windStyle(program) {
 export function buildWinds(notes, options = {}) {
   const variant = options.variant ?? 0;
   const o = { ...WIND_DEFAULTS, ...WIND_VARIANTS[variant % WIND_VARIANTS.length], ...options };
+  // Vents mêlés (instrument hybride) : cuivres dans le grave, anches dans l'aigu, sur la même
+  // rangée (ils prennent tous deux la bille par l'arrière, voir cupBack).
   const { sorted, pitches } = byPitch(notes);
   const { spacing, slots } = pitchRow(pitches, o);
   const n = slots.length;
@@ -61,12 +63,17 @@ export function buildWinds(notes, options = {}) {
     p.notes.push({ start: note.time, end: note.time + duration, velocity: note.velocity, track: note.track });
     p.maxDur = Math.max(p.maxDur, duration);
   }
+  const style = o.style ?? 'brass';
+  if (o.hybrid && style !== 'flute' && pipes.length >= 4) {
+    const split = Math.ceil(pipes.length * 0.5);
+    pipes.forEach((p, i) => (p.style = i < split ? 'brass' : 'reed'));
+  }
   const model = {
     options: o,
     variant,
     origin: o.origin ?? [0, 0, 0],
     yaw: o.yaw ?? 0,
-    style: o.style ?? 'brass',
+    style,
     spacing,
     width: n * spacing + 0.7,
     pipes,

@@ -96,6 +96,7 @@ export class StringsView extends InstrumentView {
       const r = 0.022 - 0.01 * s.u;
       const coreMat = stringMat();
       coreMat.emissive = new THREE.Color(0x000000);
+      if (s.type === 'bell') return this.addBell(g, s, gold);
       // La corde va d'un bout à l'autre (verticale, ou inclinée dans l'éventail).
       const [a, b] = (s.ends ?? [[s.x, o.bottom], [s.x, o.bottom + s.length]]).map(([x, y]) => V(x, y));
       const len = a.distanceTo(b);
@@ -154,6 +155,26 @@ export class StringsView extends InstrumentView {
     this._c = new THREE.Color();
   }
 
+  /** Cloche de la harpe-carillon : tube doré suspendu au joug par un cordon, frappé de face. */
+  addBell(g, s, gold) {
+    const b = s.bell;
+    const tubeMat = mat.gold();
+    tubeMat.side = THREE.DoubleSide;
+    tubeMat.emissive = new THREE.Color(0x000000);
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(b.radius, b.radius, b.top - b.bottom, 24, 1, true), tubeMat);
+    tube.position.set(s.x, (b.top + b.bottom) / 2, b.z);
+    tube.castShadow = true;
+    g.add(tube);
+    for (const y of [b.top, b.bottom]) {
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(b.radius, 0.008, 6, 24), gold);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(s.x, y, b.z);
+      g.add(rim);
+    }
+    g.add(rod(V(s.x, b.top, b.z), V(s.x, b.hang, 0), 0.006, mat.gunmetal(), 6));
+    return { s, coreMat: tubeMat, bell: true };
+  }
+
   /**
    * Éventail : un chevalet juste sous le point de frappe, porté par trois colonnes, et une
    * couronne cintrée qui tient les têtes des cordes, resserrées au-dessus du milieu.
@@ -188,6 +209,13 @@ export class StringsView extends InstrumentView {
     for (const v of this.stringViews) {
       const { amp, since, track } = stringVibration(m, v.s, t);
       const color = track >= 0 ? this.trackColors[track] : null;
+      if (v.bell) {
+        // Cloche : elle s'illumine au coup et s'éteint lentement.
+        if (color) v.coreMat.emissive.copy(color);
+        v.coreMat.emissiveIntensity = amp * 2.2;
+        glow = Math.max(glow, amp);
+        continue;
+      }
       // Vibration visible : l'enveloppe « flou de mouvement » oscille légèrement en largeur.
       const width = amp > 0.002 ? amp * (0.07 + 0.015 * Math.sin(since * 90)) : 0.001;
       v.blur.scale.x = v.blur.scale.z = width;
