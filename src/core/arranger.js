@@ -474,7 +474,7 @@ let SEAT_GAP = SPACING.arms.gap;
  * Les salles des machines du réseau sont posées devant les ailes du premier gradin.
  */
 export const TIERS = [
-  { riser: 0.45, steep: 0.5, maxA: (95 * Math.PI) / 180, wingTo: 0.6 },
+  { riser: 0.45, steep: 0.85, maxA: (95 * Math.PI) / 180, wingTo: 0.6 },
   { riser: 1.35, steep: 2.0, maxA: (80 * Math.PI) / 180, wingTo: 2.5 },
   { riser: 2.25, steep: 3.4, maxA: (70 * Math.PI) / 180, wingTo: 3.5 },
   { riser: 3.1, steep: 4.6, maxA: (62 * Math.PI) / 180, wingTo: 4.5 },

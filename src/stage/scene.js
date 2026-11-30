@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VIEWS } from '../views/instrumentViews.js';
 import { PassesView } from '../views/passesView.js';
 import { PipeWallView } from '../views/pipeWallView.js';
+import { RiserMachines } from '../views/riserMachines.js';
 import { planPipeWall, WALL_DEFAULTS } from '../models/pipeWall.js';
 import { TrunksView } from '../views/trunksView.js';
 import { Environment } from './environment.js';
@@ -92,12 +93,19 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true } = 
     const color = trackColors[inst.mainTrack] ?? new THREE.Color(0x49d8ff);
     // Estrade : l'instrument est posé dessus, elle monte avec lui à son entrée.
     const riser = inst.riser ?? 0;
+    let machines = null;
     if (riser > 0) {
       root.position.y += riser + 0.003;
       const block = riserBlock(halfX + 0.2, halfZ + 0.2, riser, inst.estrade ?? 0);
       block.position.copy(center);
       block.quaternion.copy(root.quaternion);
       lifts[k].add(block);
+      // Style « billes » : les faces de l'estrade portent des mécanismes entraînés par l'instrument.
+      if (ensemble.trunks) {
+        machines = new RiserMachines(inst, k, { halfX: halfX + 0.2, halfZ: halfZ + 0.2, h: riser }, color, lifts[k]);
+        machines.group.position.copy(center);
+        machines.group.quaternion.copy(root.quaternion);
+      }
     }
     root.updateMatrixWorld(true);
     const box = solidBox(lifts[k]);
@@ -109,7 +117,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true } = 
     halo.position.copy(center).setY(0.006);
     halo.quaternion.copy(root.quaternion);
     content.add(halo);
-    return { height, halo };
+    return { height, halo, machines };
   });
   // Pièces fixes fusionnées par matériau (voir freeze.js) : beaucoup moins d'appels de rendu.
   let frozen = 0;
@@ -452,11 +460,12 @@ export class Stage {
     (this.views ?? []).forEach((v, k) => {
       const d = deployAt(this.song, k, t);
       const lift = this.lifts[k];
-      const { height, halo } = this.hatches[k];
+      const { height, halo, machines } = this.hatches[k];
       lift.visible = d > 0;
       lift.position.y = d < 1 ? -height * (1 - d) : Math.min(0.08, (d - 1) * 0.6);
       if (d > 0) {
         v.update(t);
+        machines?.update(t);
         // Lueurs des pièces fusionnées (freeze.js) : recopiées de leurs matériaux animés.
         for (const sync of lift.afterPose ?? []) sync();
       }

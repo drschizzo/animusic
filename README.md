@@ -8,7 +8,11 @@ instrument par un réseau de tapis roulants, depuis deux salles des machines (ma
 calibreuses, cabines de peinture) de part et d'autre du marimba. Les instruments forment un fer à
 cheval en gradins autour du marimba. Par moments, des canons se passent des billes d'un instrument
 à son voisin ; dans les sections les plus intenses, un champ de lanceurs planté dans le plancher
-prend le relais et couvre la scène de longs lobs. Chaque mouvement est calculé à partir de la partition, si
+prend le relais et couvre la scène de longs lobs : ses batteries de tubes sortent du sol pour
+l'occasion, reliées par un rail lumineux à l'instrument qu'elles jouent. Les faces des estrades
+portent des mécanismes entraînés par leur instrument (engrenages à cliquet, manomètres, pompes,
+volants), et le mur du fond se couvre de tuyauterie, avec au milieu une colonne de verre par
+instrument où monte une lueur à chaque note. Chaque mouvement est calculé à partir de la partition, si
 bien que chaque impact tombe exactement sur sa note. Une caméra automatique filme l'ensemble.
 
 Le projet s'inspire des films d'*Animusic* (*Pipe Dream*). C'est un prototype personnel.
