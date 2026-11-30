@@ -149,7 +149,7 @@ test('file d\'attente : sur un tapis, deux billes ne se chevauchent jamais', () 
 });
 
 test('passes au large des colonnes ; tous les instruments en place dès le début', () => {
-  assert.ok(e.passes.cannons.length >= 1);
+  // (Les batteries elles-mêmes sont vérifiées dans passes.test.js ; ici, s'il y en a, leurs lobs.)
   const p = [0, 0, 0];
   for (const c of e.passes.cannons)
     for (const st of new Set(c.shots.map((s) => s.station)))

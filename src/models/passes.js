@@ -14,6 +14,10 @@ import { drain, clamp, smoothstep, easeBack } from '../core/util.js';
 import { trunkDistance, floorGrid, TRUNK_DEFAULTS } from './trunks.js';
 import { remoteRow } from './ballRow.js';
 
+/** Rampe d'air d'une batterie : à cette distance des tubes côté marimba, et à cette hauteur. */
+export const TUBE_MANIFOLD_Z = 0.16;
+export const TUBE_MANIFOLD_Y = 0.11;
+
 export const PASS_DEFAULTS = {
   minRange: 2, // portée (distance horizontale tube → cible), dans le repère de la cible
   maxRange: 14,
@@ -24,6 +28,7 @@ export const PASS_DEFAULTS = {
   tubeHeights: Array.from({ length: 13 }, (_, i) => 1.1 + i * 0.15), // hauteurs possibles de la rotule au-dessus du plancher
   tubeBarrel: 0.4, // (m) fût d'un tube
   tubeStep: 0.2, // (m) pas de la recherche de la ligne des tubes
+  tubeStagger: [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9], // (m) écarts permis d'un tube à sa ligne (quinconce)
   tubeClear: 0.14, // (m) rayon du pied d'un tube, à garder libre
   tubeAway: 0.22, // (m) écart minimal entre deux tubes de batteries voisines
   clearance: 1.12, // distance minimale entre deux billes, en diamètres
@@ -156,6 +161,15 @@ function overRow(q, row, x) {
   return q[2] >= 0.4 && q[2] < Math.max(e.maxZ, e.machineZ ?? 0) + 0.15 && q[1] < ramp[1] + 0.3;
 }
 
+/** Vrai si p (scène) passe sous le plateau de l'estrade de la rangée visée (ou le frôle). */
+function underDeck(p, inst) {
+  const g = inst.footprint;
+  if (!g || !inst.riser) return false;
+  const [dx, dz] = [p[0] - g.center[0], p[2] - g.center[1]];
+  const [c, s] = [Math.cos(g.yaw), Math.sin(g.yaw)];
+  return p[1] < inst.riser + 0.15 && Math.abs(c * dx - s * dz) < g.halfW + 0.1 && Math.abs(s * dx + c * dz) < g.halfD + 0.1;
+}
+
 /**
  * Station de passe vers une coupelle (rangées de notes tenues) : le lob y tombe à 45°
  * environ, la bille y reste le temps de la note, puis elle est éjectée vers son cornet
@@ -187,7 +201,7 @@ function cupPassStation(pivot, receiver, target, o, obstacles) {
       p[1] = hit[1] - vIn[1] * s - 0.5 * GRAVITY * s * s;
       p[2] = hit[2] - vIn[2] * s;
       const q = f.toLocal(p);
-      if (tooLow(p, obstacles) || (obstacles.dome && overRow(q, row, target.hit[0])) || Math.hypot(q[1] - ramp[1], q[2] - ramp[2]) < 0.26 || Math.hypot(q[1] - nozzle[1], q[2] - nozzle[2]) < 0.19) ok = false;
+      if (tooLow(p, obstacles) || underDeck(p, receiver.inst) || (obstacles.dome && overRow(q, row, target.hit[0])) || Math.hypot(q[1] - ramp[1], q[2] - ramp[2]) < 0.26 || Math.hypot(q[1] - nozzle[1], q[2] - nozzle[2]) < 0.19) ok = false;
     }
     if (ok && (!best || Math.abs(slope - 0.78) < Math.abs(best.slope - 0.78))) best = { T, v0, mouth, vIn, dir, slope };
   }
@@ -239,7 +253,7 @@ function passStation(pivot, receiver, target, o, obstacles = []) {
     p[2] = strike.hit[2] - strike.vIn[2] * s;
     const q = f.toLocal(p);
     // Le lob survole franchement les instruments qu'il croise.
-    if (tooLow(p, obstacles)) return o.debug?.('survol') ?? null;
+    if (tooLow(p, obstacles) || underDeck(p, receiver.inst)) return o.debug?.('survol') ?? null;
     if (q[2] < 0) return o.debug?.('derrière') ?? null;
     if (obstacles.dome && overRow(q, row, local[0])) return o.debug?.('au-dessus de la rangée') ?? null;
     if (q[2] < ramp[2] + 0.7 && (Math.hypot(q[1] - ramp[1], q[2] - ramp[2]) < 0.26 || Math.hypot(q[1] - nozzle[1], q[2] - nozzle[2]) < 0.19)) return o.debug?.('rampe') ?? null;
@@ -291,6 +305,30 @@ export function* planPassSteps(ensemble, options = {}) {
     }
   }
   const dome = ensemble.radius + o.domePad;
+  // Billes des batteries déjà posées, par seconde de frappe.
+  const flying = new Map();
+  let dropped = 0;
+  const p = [0, 0, 0];
+  const q = [0, 0, 0];
+  const clearOfOthers = (shot) => {
+    const st = shot.station;
+    const others = [];
+    for (let b = Math.floor(shot.time - 4); b <= Math.floor(shot.time + 4); b++) for (const x of flying.get(b) ?? []) others.push(x);
+    if (!others.length) return true;
+    for (let dt = -st.before; dt < st.after + shot.hold; dt += 1 / 120) {
+      if (!stationBall(st, dt, p, shot.hold)) continue;
+      const t = shot.time + dt;
+      for (const x of others) {
+        if (!stationBall(x.station, t - x.time, q, x.hold)) continue;
+        if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < (st.ballRadius + x.station.ballRadius) * o.clearance) return false;
+      }
+    }
+    return true;
+  };
+  const freeFloor = (x, z) => {
+    const [ci, cj] = grid.toCell(x, z);
+    return grid.inside(ci, cj) && !grid.blocked[grid.index(ci, cj)];
+  };
   const freeAt = (x, z) => {
     if (Math.hypot(x, z) < dome - 0.4) return false;
     const [ci, cj] = grid.toCell(x, z);
@@ -309,15 +347,33 @@ export function* planPassSteps(ensemble, options = {}) {
     obstacles.trunks = columns;
     obstacles.dome = dome;
     const oo = { ...o, barrel: o.tubeBarrel, hide: o.tubeBarrel / 2 };
-    // Ligne des tubes : à la distance zL devant la rangée, chaque tube dans l'axe de sa cible.
-    // Du plus loin (au plus près du marimba : les plus longs lobs) au plus près.
+    // Tubes : chacun dans l'axe de sa cible (les lobs restent en plans parallèles), vers la
+    // distance zL devant la rangée, à un pas près en avant ou en arrière s'il bute sur un
+    // obstacle : une forêt en quinconce. Du plus loin (au plus près du marimba : les plus
+    // longs lobs) au plus près.
     let found = null;
     for (let zL = o.maxRange; zL >= o.minRange && !found; zL -= o.tubeStep) {
-      const spots = row.stations.map((st) => {
-        const [x, , z] = frame.toWorld([st.hit[0], 0, zL]);
-        return [x, z];
+      const zs = [];
+      const spots = [];
+      for (const st of row.stations) {
+        const dz = o.tubeStagger.find((d) => {
+          const [x, , z] = frame.toWorld([st.hit[0], 0, zL + d]);
+          return zL + d >= o.minRange && freeAt(x, z);
+        });
+        if (dz === undefined) break;
+        const [x, , z] = frame.toWorld([st.hit[0], 0, zL + dz]);
+        zs.push(zL + dz);
+        spots.push([x, z]);
+      }
+      if (spots.length < row.stations.length) continue;
+      // La rampe d'air qui relie leurs pieds passe aussi sur du sol libre.
+      const feet = row.stations.map((st, i) => frame.toWorld([st.hit[0], 0, zs[i] + TUBE_MANIFOLD_Z]));
+      const floorOk = feet.every((p, i) => {
+        const q = feet[i - 1] ?? p;
+        for (let f = 0; f <= 1; f += 0.1) if (!freeFloor(q[0] + (p[0] - q[0]) * f, q[2] + (p[2] - q[2]) * f)) return false;
+        return true;
       });
-      if (!spots.every(([x, z]) => freeAt(x, z))) continue;
+      if (!floorOk) continue;
       const stations = [];
       for (const [i, target] of row.stations.entries()) {
         let st = null;
@@ -335,7 +391,7 @@ export function* planPassSteps(ensemble, options = {}) {
         if (!st) break;
         stations.push(st);
       }
-      if (stations.length === row.stations.length) found = { zL, spots, stations };
+      if (stations.length === row.stations.length) found = { zL, zs, spots, stations };
     }
     yield;
     if (!found) continue;
@@ -356,12 +412,21 @@ export function* planPassSteps(ensemble, options = {}) {
           while (!apart(st, prev, shot, o) && prev.hold > o.minHold) prev.hold = Math.max(o.minHold, prev.hold - 0.04);
           if (!apart(st, prev, shot, o)) continue;
         }
+        // Les lobs de deux batteries voisines peuvent se croiser : une bille ne frôle jamais celle d'une autre.
+        if (!clearOfOthers(shot)) {
+          dropped++;
+          continue;
+        }
         shots.push(shot);
       }
       // La coupelle s'enfonce aussi longtemps que la bille y reste.
       for (const shot of shots) {
         const h = target.shots.find((x) => x.time === shot.time);
         if (h && h.hold !== undefined) h.hold = shot.hold;
+      }
+      for (const shot of shots) {
+        const b = Math.floor(shot.time);
+        (flying.get(b) ?? flying.set(b, []).get(b)).push(shot);
       }
       const stations = [];
       stations[i] = st;
@@ -392,27 +457,45 @@ export function* planPassSteps(ensemble, options = {}) {
     }
     row.shots.length = 0;
     remoteRow(row);
-    // Emprise de la batterie : la ligne des tubes, dans le repère de l'instrument.
+    // Emprise de la batterie : les tubes, dans le repère de l'instrument ; une platine au pied
+    // de chacun, et la rampe d'air qui serpente de l'un à l'autre, côté marimba.
     const xs = row.stations.map((st) => st.hit[0]);
-    const [cx, , cz] = frame.toWorld([(Math.min(...xs) + Math.max(...xs)) / 2, 0, found.zL]);
+    const zMin = Math.min(...found.zs);
+    const zMax = Math.max(...found.zs);
+    const [cx, , cz] = frame.toWorld([(Math.min(...xs) + Math.max(...xs)) / 2, 0, (zMin + zMax) / 2]);
+    const manifold = xs.map((x, i) => {
+      const [mx, , mz] = frame.toWorld([x, 0, found.zs[i] + TUBE_MANIFOLD_Z]);
+      return [mx, mz];
+    });
+    const yaw = recv.model.yaw ?? 0;
+    const blocks = [
+      ...found.spots.map(([x, z]) => ({ center: [x, z], yaw, halfW: o.tubeClear + 0.08, halfD: o.tubeClear + 0.08 })),
+      ...manifold.slice(1).map((b, i) => {
+        const a = manifold[i];
+        return { center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], yaw: Math.atan2(-(b[1] - a[1]), b[0] - a[0]), halfW: Math.hypot(b[0] - a[0], b[1] - a[1]) / 2 + 0.05, halfD: 0.08 };
+      }),
+    ];
     batteries.push({
       receiver: k,
       track: recv.mainTrack ?? recv.tracks?.[0] ?? 0,
       launchers,
       center: [cx, cz],
-      yaw: recv.model.yaw ?? 0,
+      yaw,
       halfW: (Math.max(...xs) - Math.min(...xs)) / 2 + o.tubeClear + 0.1,
-      halfD: o.tubeClear + 0.1,
+      halfD: (zMax - zMin) / 2 + o.tubeClear + 0.1,
       zL: found.zL,
+      manifold,
+      blocks,
       launchTimes: launchers.flatMap((i) => cannons[i].launches.map((l) => l.time)).sort((a, b) => a - b),
-      // Elle sort du sol avec son instrument (voir sections.js : deployAt).
-      spans: song.deploy[k] ?? [],
+      // En place dès le début, comme tout l'ensemble en style « billes » (voir sections.js) :
+      // un instrument encore sous le sol laisserait ses tuyaux aboutir dans le vide.
+      spans: [],
       rise: song.options.rise,
       fall: song.options.fall,
     });
     recv.battery = batteries.length - 1;
   }
-  return { options: o, cannons, batteries };
+  return { options: o, cannons, batteries, dropped };
 }
 
 /**

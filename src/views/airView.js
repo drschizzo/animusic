@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mat, fx } from '../render/materials.js';
 import { fillet } from '../models/ballistics.js';
 import { tankPressure, airWaves, compressorRate, along } from '../models/air.js';
+import { TUBE_MANIFOLD_Y } from '../models/passes.js';
 import { sweepGeometry } from './trunksView.js';
 import { lathe, rod, V } from './parts.js';
 import { lowerBound } from '../core/util.js';
@@ -9,17 +10,6 @@ import { lowerBound } from '../core/util.js';
 const UP = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
 const TOWER_DECK = 0.2; // dessus du plateau de la tourelle, au centre (voir ballsView.js)
-export const BATTERY_MANIFOLD_Y = 0.11; // rampe d'air d'une batterie, au pied des tubes (voir passesView.js)
-export const BATTERY_MANIFOLD_Z = 0.16; // … côté marimba de la ligne des tubes (repère de la batterie)
-
-/** Bouts de la rampe d'air d'une batterie, en coordonnées de la scène. */
-export function manifoldEnds(b) {
-  const c = Math.cos(b.yaw);
-  const s = Math.sin(b.yaw);
-  const at = (lx, lz) => [b.center[0] + c * lx + s * lz, b.center[1] - s * lx + c * lz];
-  return [at(-(b.halfW - 0.06), BATTERY_MANIFOLD_Z), at(b.halfW - 0.06, BATTERY_MANIFOLD_Z)];
-}
-
 /** Point du segment [a, b] le plus proche de p (au sol). */
 function nearestOnSegment(a, b, p) {
   const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
@@ -219,15 +209,20 @@ export class AirView {
         // Hauteur de la conduite : au ras du sol (rampe d'une batterie), ou à hauteur de soupapes ;
         // elle entre dans l'estrade à hauteur de son plateau si l'estrade est sur pieds.
         const blk = blocks?.[c.instrument];
-        const feedY = c.kind === 'battery' ? BATTERY_MANIFOLD_Y : Math.min(o.feedY, Math.max(0.16, (blk?.top ?? 0.6) - 0.1));
+        const feedY = c.kind === 'battery' ? TUBE_MANIFOLD_Y : Math.min(o.feedY, Math.max(0.16, (blk?.top ?? 0.6) - 0.1));
         const entryY = c.kind !== 'battery' && blk?.legs ? blk.top - 0.08 : feedY;
         // Arrivée : le point le plus proche de la pièce raccordée.
         let entry;
         let normal;
         if (c.kind === 'battery') {
-          const b = batteries?.[c.battery];
-          const [ax, az] = b ? manifoldEnds(b) : [[fb[0], fb[2]], [fb[0], fb[2]]];
-          const [px, pz] = nearestOnSegment(ax, az, [tx, tz]);
+          // Le point de la rampe d'air de la batterie le plus proche de la cuve.
+          const M = batteries?.[c.battery]?.manifold ?? [[fb[0], fb[2]]];
+          let best = M[0];
+          for (let i = 1; i < M.length; i++) {
+            const q = nearestOnSegment(M[i - 1], M[i], [tx, tz]);
+            if (Math.hypot(q[0] - tx, q[1] - tz) < Math.hypot(best[0] - tx, best[1] - tz)) best = q;
+          }
+          const [px, pz] = best;
           entry = V(px, feedY, pz);
           normal = V(tx - px, 0, tz - pz).normalize();
         } else {

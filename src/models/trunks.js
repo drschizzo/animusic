@@ -144,7 +144,8 @@ export function floorGrid(ensemble, o) {
   // Pas plus loin que l'estrade la plus éloignée (et jamais hors de la scène).
   // Estrades et coulisses posées sur le plateau (voir placeProps dans arranger.js).
   // Batteries de tubes (voir passes.js) : posées avant le réseau, il les contourne.
-  const batteries = (ensemble.passes?.batteries ?? []).map((b) => ({ footprint: { center: b.center, yaw: b.yaw, halfW: b.halfW, halfD: b.halfD } }));
+  // Une platine par tube et la rampe d'air qui les relie (voir passes.js).
+  const batteries = (ensemble.passes?.batteries ?? []).flatMap((b) => (b.blocks ?? [b]).map((g) => ({ footprint: { center: g.center, yaw: g.yaw, halfW: g.halfW, halfD: g.halfD } })));
   // Cuves d'air et leurs conduites (voir air.js) : posées avant le réseau, il les contourne aussi.
   const tanks = (ensemble.air?.consumers ?? []).filter((c) => c.block).map((c) => ({ footprint: c.block }));
   const seated = [...ensemble.instruments, ...(ensemble.props ?? []).map((footprint) => ({ footprint })), ...batteries, ...tanks];

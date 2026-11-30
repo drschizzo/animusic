@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { launcherPose } from '../models/choreography.js';
-import { batteryDeploy } from '../models/passes.js';
 import { BallPool } from './ballPool.js';
 import { mat } from '../render/materials.js';
 import { lathe, roundedBox, rod, V } from './parts.js';
-import { BATTERY_MANIFOLD_Y, BATTERY_MANIFOLD_Z } from './airView.js';
+import { batteryDeploy, TUBE_MANIFOLD_Y } from '../models/passes.js';
+import { fillet } from '../models/ballistics.js';
+import { sweepGeometry } from './trunksView.js';
 import { upperBound } from '../core/util.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -31,37 +32,43 @@ export class PassesView {
     this.pools = passes.cannons.map((c) => ({ c, pool: new BallPool(content, c.ballRadius, c.maxBalls, { comet: true }) }));
     this.batteries = passes.batteries.map((b) => {
       const tubes = b.launchers.map((i) => passes.cannons[i]);
-      // Trappe : longue plaque d'acier sombre au ras du plancher, liseré lumineux devant.
+      // Au pied de chaque tube, une platine ronde boulonnée au plancher, cerclée d'un liseré à la
+      // couleur de l'instrument joué ; la rampe d'air serpente de l'une à l'autre, côté marimba,
+      // avec un piquage vers chaque tube (la conduite de la cuve d'air s'y raccorde, voir airView.js).
       const hatch = new THREE.Group();
-      const plate = roundedBox(2 * b.halfW, 0.05, 2 * b.halfD, 0.02, dark);
-      plate.position.y = 0.025;
-      plate.receiveShadow = true;
       const stripMat = mat.glow(0xffffff, 0);
-      const strip = roundedBox(2 * b.halfW - 0.08, 0.012, 0.025, 0.005, stripMat);
-      strip.position.set(0, 0.052, b.halfD - 0.04);
-      hatch.add(plate, strip);
-      // Rampe d'air au pied des tubes (côté marimba), un piquage vers chacun ; la conduite de la
-      // cuve d'air de la batterie s'y raccorde (voir airView.js).
-      const mw = b.halfW - 0.06;
-      const manifold = rod(V(-mw, BATTERY_MANIFOLD_Y, BATTERY_MANIFOLD_Z), V(mw, BATTERY_MANIFOLD_Y, BATTERY_MANIFOLD_Z), 0.035, brass, 12);
-      hatch.add(manifold);
-      const c0 = Math.cos(b.yaw);
-      const s0 = Math.sin(b.yaw);
+      const plateGeo = new THREE.CylinderGeometry(1, 1.06, 1, 28);
+      const rimGeo = new THREE.TorusGeometry(1, 0.06, 6, 28);
+      const yawQ = new THREE.Quaternion().setFromAxisAngle(UP, b.yaw);
+      const local = (x, z) => new THREE.Vector3(x, 0, z).applyQuaternion(yawQ);
       for (const tube of tubes) {
-        // Position du tube dans le repère de la trappe.
-        const dx = tube.pivot[0] - b.center[0];
-        const dz = tube.pivot[2] - b.center[1];
-        const lx = c0 * dx - s0 * dz;
-        const lz = s0 * dx + c0 * dz;
-        hatch.add(rod(V(lx, BATTERY_MANIFOLD_Y, BATTERY_MANIFOLD_Z), V(lx, BATTERY_MANIFOLD_Y, lz + tube.ballRadius + 0.035), 0.016, brass, 8));
+        const r = tube.ballRadius + 0.13;
+        const plate = new THREE.Mesh(plateGeo, dark);
+        plate.scale.set(r, 0.05, r);
+        plate.position.set(tube.pivot[0], 0.025, tube.pivot[2]);
+        plate.receiveShadow = true;
+        const rim = new THREE.Mesh(rimGeo, stripMat);
+        rim.scale.set(r - 0.01, r - 0.01, r - 0.01);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.set(tube.pivot[0], 0.052, tube.pivot[2]);
+        hatch.add(plate, rim);
       }
-      for (const x of [-mw, mw]) {
-        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 8), dark);
-        cap.position.set(x, BATTERY_MANIFOLD_Y, BATTERY_MANIFOLD_Z);
+      const M = (b.manifold ?? []).map(([x, z]) => new THREE.Vector3(x, TUBE_MANIFOLD_Y, z));
+      if (M.length >= 2) {
+        const pts = fillet(M.map((p) => p.toArray()), 0.08);
+        hatch.add(new THREE.Mesh(sweepGeometry(pts, 0.035, 12), brass));
+      }
+      M.forEach((p, i) => {
+        const tube = tubes[i];
+        // Piquage : de la rampe au pied du tube.
+        const foot = new THREE.Vector3(tube.pivot[0], TUBE_MANIFOLD_Y, tube.pivot[2]).addScaledVector(local(0, 1), tube.ballRadius + 0.035);
+        hatch.add(rod(p, foot, 0.016, brass, 8));
+      });
+      for (const p of [M[0], M[M.length - 1]].filter(Boolean)) {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 8), dark);
+        cap.position.copy(p);
         hatch.add(cap);
       }
-      hatch.position.set(b.center[0], 0, b.center[1]);
-      hatch.rotation.y = b.yaw;
       content.add(hatch);
       hatch.traverse((x) => (x.userData.pass = true));
       // Les tubes : leur groupe s'enfonce sous le plancher quand l'instrument n'est pas en scène.

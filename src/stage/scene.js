@@ -10,7 +10,8 @@ import { theme, noteColor, onRetheme, clearRetheme } from '../core/theme.js';
 import { hitPulse } from '../models/drums.js';
 import { analyzeSong, deployAt, sectionAt } from '../core/sections.js';
 import { planShow, showAt } from '../core/show.js';
-import { floorHalo, riserBlock } from '../views/parts.js';
+import { floorHalo, riserBlock, roundedBox, rod } from '../views/parts.js';
+import { mat } from '../render/materials.js';
 import { buildProps, buildTape } from '../views/backstage.js';
 import { lowerBound, drain, sliced, spreadOf } from '../core/util.js';
 import { freezeStatic, batchStage } from './freeze.js';
@@ -92,7 +93,40 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     const color = trackColors[inst.mainTrack] ?? new THREE.Color(0x49d8ff);
     // Estrade : l'instrument est posé dessus, elle monte avec lui à son entrée.
     const riser = inst.riser ?? 0;
-    if (riser > 0) {
+    // Estrade en porte-à-faux (gradins superposés, voir arranger.js) : un massif à l'arrière,
+    // posé au sol, et le devant du plateau en console au-dessus du gradin de devant.
+    const g = inst.footprint;
+    const over = inst.overhang && g ? Math.min(inst.overhang, 2 * g.halfD - 0.6) : 0;
+    let rear = null;
+    if (riser > 0 && over) {
+      root.position.y += riser + 0.003;
+      const yaw = g.yaw;
+      const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+      const across = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+      const c0 = new THREE.Vector3(g.center[0], 0, g.center[1]);
+      const rearHalf = g.halfD - over / 2;
+      const rc = c0.clone().addScaledVector(fwd, -over / 2);
+      const block = riserBlock(g.halfW, rearHalf, riser, 0);
+      block.position.copy(rc);
+      block.quaternion.copy(root.quaternion);
+      lifts[k].add(block);
+      // Plateau en console : même dessus que le massif, 25 cm d'épaisseur.
+      const deck = roundedBox(2 * g.halfW, 0.25, over + 0.02, 0.03, mat.gunmetal());
+      deck.position.copy(c0).addScaledVector(fwd, g.halfD - over / 2).setY(riser - 0.125);
+      deck.quaternion.copy(root.quaternion);
+      deck.castShadow = deck.receiveShadow = true;
+      lifts[k].add(deck);
+      // Consoles d'acier ancrées dans la face du massif, au-dessus de l'allée (jamais au-dessus du gradin de devant).
+      const face = c0.clone().addScaledVector(fwd, g.halfD - over);
+      const steel = mat.steel();
+      const n = Math.max(2, Math.round((2 * g.halfW) / 1.4));
+      for (let i = 0; i <= n; i++) {
+        const along = -g.halfW + 0.15 + ((2 * g.halfW - 0.3) * i) / n;
+        const base = face.clone().addScaledVector(across, along);
+        lifts[k].add(rod(base.clone().setY(riser - 0.85), base.clone().addScaledVector(fwd, 0.55).setY(riser - 0.25), 0.035, steel, 10));
+      }
+      rear = { center: [rc.x, rc.z], yaw, halfW: g.halfW, halfD: rearHalf };
+    } else if (riser > 0) {
       root.position.y += riser + 0.003;
       const block = riserBlock(halfX + 0.2, halfZ + 0.2, riser, inst.estrade ?? 0);
       block.position.copy(center);
@@ -105,12 +139,18 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     // Liseré au sol (autour de l'estrade s'il y en a une) : il identifie l'instrument,
     // s'avive quand il joue et éclate pendant qu'il sort du sol.
     const pad = riser > 0 ? 0.35 : 0;
-    const halo = floorHalo(halfX + pad, halfZ + pad, color);
-    halo.position.copy(center).setY(0.006);
+    // Porte-à-faux : le liseré au sol entoure le massif seulement.
+    const halo = rear ? floorHalo(rear.halfW, rear.halfD, color) : floorHalo(halfX + pad, halfZ + pad, color);
+    if (rear) halo.position.set(rear.center[0], 0.006, rear.center[1]);
+    else halo.position.copy(center).setY(0.006);
     halo.quaternion.copy(root.quaternion);
     content.add(halo);
     // Emprise réelle de l'estrade (le réseau d'air s'y raccorde, voir airView.js).
-    const block = riser > 0 ? { center: [center.x, center.z], yaw: new THREE.Euler().setFromQuaternion(root.quaternion, 'YXZ').y, halfW: halfX + 0.2, halfD: halfZ + 0.2, top: riser, legs: (inst.estrade ?? 0) === 1 && riser >= 0.3 } : null;
+    const block = rear
+      ? { ...rear, top: riser, legs: false }
+      : riser > 0
+        ? { center: [center.x, center.z], yaw: new THREE.Euler().setFromQuaternion(root.quaternion, 'YXZ').y, halfW: halfX + 0.2, halfD: halfZ + 0.2, top: riser, legs: (inst.estrade ?? 0) === 1 && riser >= 0.3 }
+        : null;
     return { height, halo, block };
   });
   // Pièces fixes fusionnées par matériau (voir freeze.js) : beaucoup moins d'appels de rendu.

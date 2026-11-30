@@ -197,6 +197,12 @@ export function planAir(ensemble, options = {}) {
       const D = g.halfD + d;
       spots = [[0, -D], [-W * 0.6, -D], [W * 0.6, -D], [-W, -D * 0.5], [W, -D * 0.5], [-W, 0], [W, 0], [-W, D * 0.5], [W, D * 0.5], [-W * 0.6, D], [W * 0.6, D], [0, D]];
     }
+    // En dernier recours, de plus en plus loin tout autour.
+    for (let ring = 0.6; ring <= 2.4; ring += 0.3)
+      for (let a = 0; a < 16; a++) {
+        const t = (a / 16) * Math.PI * 2;
+        spots.push([Math.cos(t) * (g.halfW + d + ring), Math.sin(t) * (g.halfD + d + ring)]);
+      }
     c.tank = null;
     for (const [lx, lz] of spots) {
       const [x, z] = atRect(g, lx, lz);

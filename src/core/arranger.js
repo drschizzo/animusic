@@ -460,9 +460,13 @@ const reachOfYaw = (it) => {
 // voisines. Style « billes » : à peine plus que ce qu'il faut au réseau de tuyaux qui y court ;
 // la machine se lit d'un seul bloc, pas comme des îlots séparés par du plancher.
 const SPACING = { arms: { aisle: 0.7, gap: 0.8 }, balls: { aisle: 0.7, gap: 0.5 } };
+// Gradins superposés (style « billes ») : part de la profondeur du gradin de devant que
+// surplombe un gradin du fond, et garde entre le haut de ses instruments et le plateau.
+const OVERLAP = 0.45;
+const DECK_CLEAR = 0.35;
 // Couronne entre l'arc de lames et le premier gradin : un passage pour les tapis du réseau, et
 // la place des batteries de tubes et des cuves d'air (voir passes.js, air.js).
-const FIELD_RING = 1.3;
+const FIELD_RING = 1.6;
 let AISLE = SPACING.arms.aisle;
 let SEAT_GAP = SPACING.arms.gap;
 
@@ -692,8 +696,13 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   let pending = [];
   let lastTier = null;
   let behind = false; // un gradin occupé est déjà posé devant
+  let ahead = null; // ce gradin : sa profondeur et le haut de ses instruments (gradins superposés)
   TIERS.forEach((tier, k) => {
-    const items = [...pending, ...others.filter((it) => seatOf(it).tier === k)].sort(
+    // Style « billes » : deux niveaux seulement, le premier rang et le gradin haut qui le
+    // surplombe (un troisième, perché sur celui-ci, ferait une tour) ; on n'en ouvre un autre
+    // que si le gradin haut déborde.
+    const tierOf = (it) => (style === 'balls' ? Math.min(1, seatOf(it).tier) : seatOf(it).tier);
+    const items = [...pending, ...others.filter((it) => tierOf(it) === k)].sort(
       // La batterie d'abord : elle prend le milieu de son gradin, même si un instrument du
       // gradin de devant, faute de place, a été reporté dans le sien.
       (a, b) => (b.kind === 'drums') - (a.kind === 'drums') || seatOf(a).tier - seatOf(b).tier || seatOf(a).order - seatOf(b).order || b.n - a.n,
@@ -709,21 +718,33 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       // gradin plus haut que le précédent. Chaque estrade est posée « à la main » : un peu
       // avancée ou reculée, tournée de quelques degrés, un peu plus haute ou plus basse que ses
       // voisines (voir handPlaced). La batterie reste face au public.
-      const inner = outer + aisle;
+      // Gradins superposés : derrière un gradin occupé, l'estrade avance de OVERLAP fois la
+      // profondeur de celui-ci, son plateau passe en porte-à-faux au-dessus de l'arrière des
+      // instruments de devant (assez haut pour les surplomber tous) ; seule sa partie arrière,
+      // massive, repose au sol, une allée derrière le gradin de devant.
+      const overhang = ahead ? OVERLAP * ahead.depth : 0;
+      const inner = outer + aisle - overhang;
       const depth = Math.max(...items.map((it) => it.seatD));
+      const deck = ahead ? ahead.top + DECK_CLEAR : 0;
       pending = fillHorseshoe(items, inner, tier.wingTo, (it, { origin, yaw }) => {
         const j = handPlaced(it.index);
-        // Le décalage « à la main » se fait dans l'axe de l'estrade (vers le fond ou vers l'extérieur).
-        it.origin = [origin[0] - Math.sin(yaw) * j.dz, 0, origin[2] - Math.cos(yaw) * j.dz];
-        it.yaw = it.kind === 'drums' ? 0 : yaw + j.yaw;
-        it.riser = tier.steep + j.dh;
+        // Le décalage « à la main » se fait dans l'axe de l'estrade (vers le fond ou vers l'extérieur) ;
+        // pas vers l'avant pour une estrade en porte-à-faux (elle surplombe déjà le gradin de devant).
+        const dz = overhang ? Math.abs(j.dz) : j.dz;
+        it.origin = [origin[0] - Math.sin(yaw) * dz, 0, origin[2] - Math.cos(yaw) * dz];
+        it.yaw = it.kind === 'drums' ? 0 : yaw + (overhang ? 0 : j.yaw);
+        it.riser = overhang ? deck + Math.abs(j.dh) : tier.steep + j.dh;
+        if (overhang) it.overhang = overhang;
         // Derrière un gradin occupé, le réseau arrive par l'arrière de l'estrade (voir trunks.js),
         // et l'instrument est joué de loin, par-dessus ce gradin (voir passes.js).
         if (behind) it.footSide = -1;
         placed.push(it);
       });
       outer = inner + depth + Math.max(0, ...items.map(reachOfYaw));
-      if (placed.length) behind = true;
+      if (placed.length) {
+        behind = true;
+        ahead = { depth, top: Math.max(...placed.map((it) => it.riser + seatOf(it).height)) };
+      }
       lastTier = tier;
       return;
     }
@@ -807,6 +828,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       focus: { center: [o[0], it.riser + it.focusY, o[2]], radius: Math.max(2, it.width * 0.6) },
       footprint: { center: [o[0], o[2]], yaw: it.yaw, halfW: it.seatW / 2, halfD: it.seatD / 2, top: it.riser + seat.height },
       footSide: it.footSide,
+      overhang: it.overhang,
       front: it.yaw,
       camera: it.camera,
       start: it.start,
@@ -819,7 +841,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   // Rayon de la scène : jusqu'au bord de l'instrument (ou de l'objet) le plus éloigné.
   // Style « billes » : le réseau fait le tour du dernier gradin pour servir par l'arrière ce
   // qui n'est pas joué par une batterie ; juste la place de quelques tapis derrière lui.
-  const margin = style === 'balls' ? 1.0 : 0.8;
+  const margin = style === 'balls' ? 1.8 : 0.8;
   const radiusOf = (seats) => Math.max(R + 6.2, ...seats.filter(Boolean).map((f) => Math.hypot(...f.center) + Math.max(f.halfW, f.halfD) + margin));
   const ensemble = { instruments, start, end, radius: R, stageRadius: radiusOf(instruments.map((i) => i.footprint)), props: [] };
   // Batteries de tubes qui jouent les rangs du fond (voir passes.js), puis le réseau de tapis
