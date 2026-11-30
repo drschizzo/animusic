@@ -78,7 +78,7 @@ export class BallRowView {
       foot.position.set(x, 0.025, z);
       group.add(foot);
     }
-    group.add(rod(V(...row.strut[0]), V(...row.strut[1]), 0.03, dark, 10));
+    if (row.strut) group.add(rod(V(...row.strut[0]), V(...row.strut[1]), 0.03, dark, 10));
 
     // Buses et cornets : mêmes pièces pour toutes les cibles.
     const reach = o.reach;
@@ -108,7 +108,13 @@ export class BallRowView {
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const one = new THREE.Vector3(1, 1, 1);
+    // Rangée jouée de loin (voir remoteRow) : ni rampe ni buses, seulement les cornets.
+    if (row.remote) this.nozzleRings.visible = false;
     row.stations.forEach((st, i) => {
+      if (row.remote) {
+        this.addHorn(st, i, group, { hornProfile, brass, bore, discGeo, m, q, one });
+        return;
+      }
       const mouth = V(...st.mouth);
       const out = V(...st.feed.tangentAt(st.feed.length)); // sens de sortie de la bille
       const nozzle = new THREE.Mesh(nozzleGeo, steel);
@@ -123,16 +129,8 @@ export class BallRowView {
       back.quaternion.setFromUnitVectors(Z, out);
       this.nozzleRings.setMatrixAt(i, m.compose(mouth, q.setFromUnitVectors(Z, out), one));
 
-      const caught = V(...st.catch);
-      const into = V(...st.drain.tangentAt(0)); // sens d'entrée de la bille
-      const horn = lathe(hornProfile(st.drain.length), 28, brass);
-      horn.position.copy(caught);
-      horn.quaternion.setFromUnitVectors(UP, into.clone().negate());
-      const bottom = new THREE.Mesh(discGeo, bore);
-      bottom.position.copy(caught).addScaledVector(into, st.hideOut + 0.06);
-      bottom.quaternion.setFromUnitVectors(Z, into);
-      this.catchRings.setMatrixAt(i, m.compose(caught.clone().addScaledVector(into, -0.008), q.setFromUnitVectors(Z, into), one));
-      group.add(nozzle, collar, back, horn, bottom);
+      group.add(nozzle, collar, back);
+      this.addHorn(st, i, group, { hornProfile, brass, bore, discGeo, m, q, one });
     });
 
     if (row.kind === 'cups') this.buildCups(group, { brass, chrome, dark });
@@ -142,6 +140,20 @@ export class BallRowView {
     this._c = new THREE.Color();
     this._idle = new THREE.Color();
     themed(() => this._idle.setHex(tone(0xffc46b)).multiplyScalar(0.12));
+  }
+
+  /** Cornet d'une cible : il reçoit la bille après la frappe et la verse au collecteur. */
+  addHorn(st, i, group, { hornProfile, brass, bore, discGeo, m, q, one }) {
+    const caught = V(...st.catch);
+    const into = V(...st.drain.tangentAt(0)); // sens d'entrée de la bille
+    const horn = lathe(hornProfile(st.drain.length), 28, brass);
+    horn.position.copy(caught);
+    horn.quaternion.setFromUnitVectors(UP, into.clone().negate());
+    const bottom = new THREE.Mesh(discGeo, bore);
+    bottom.position.copy(caught).addScaledVector(into, st.hideOut + 0.06);
+    bottom.quaternion.setFromUnitVectors(Z, into);
+    this.catchRings.setMatrixAt(i, m.compose(caught.clone().addScaledVector(into, -0.008), q.setFromUnitVectors(Z, into), one));
+    group.add(horn, bottom);
   }
 
   /**

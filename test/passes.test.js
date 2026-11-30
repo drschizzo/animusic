@@ -26,121 +26,89 @@ test('repère d\'un instrument : aller-retour local ↔ scène', () => {
   assert.ok(Math.abs(f.toWorld([0, 0, 0])[1] - 1.353) < 1e-9);
 });
 
-// Une guitare au premier gradin, une basse derrière elle : la guitare peut passer des billes à la basse.
+// Une guitare au premier gradin, une basse derrière elle : la basse, au fond, est jouée de loin.
 const line = (midi0, track, n = 120) => Array.from({ length: n }, (_, i) => ({ midi: midi0 + (i % 7), time: 1 + i * 0.5, duration: 0.3, velocity: 0.8, track }));
 const build = (passes = {}) => buildEnsemble({ balls: line(60, 0), plucked: line(55, 1), bass: line(36, 2) }, [], [], { style: 'balls', passes });
 
-test('échanges : des notes de la basse sont servies par le canon, chacune par une seule bille', () => {
+test('batterie : la basse du fond est jouée de loin, une note = une bille d\'un seul tube, jamais d\'une buse', () => {
   const e = build();
   const bass = e.instruments.find((i) => i.kind === 'bass');
-  const cannon = e.passes.cannons.find((c) => e.instruments[c.receiver] === bass && !c.field);
-  assert.ok(cannon, 'un canon vise la basse');
-  assert.ok(cannon.shots.length >= 5, `${cannon.shots.length} passes`);
-  // Une note = une bille : passe (d'un canon voisin ou du champ) ou buse habituelle, jamais deux.
+  assert.equal(bass.footSide, -1, 'la basse est au fond');
+  assert.ok(bass.battery !== undefined, 'une batterie joue la basse');
+  const battery = e.passes.batteries[bass.battery];
   const row = bass.model.row;
-  const all = e.passes.cannons.filter((c) => e.instruments[c.receiver] === bass).flatMap((c) => c.shots);
-  const times = [...row.shots, ...all].map((s) => s.time);
-  assert.equal(new Set(times).size, times.length, 'une seule bille par note');
-  assert.equal(row.shots.length + all.length, 120);
-  assert.equal(row.stations.reduce((a, st) => a + st.shots.length, 0), row.shots.length);
-  // Le canon a le temps de viser, et ne tire que pendant les fenêtres d'échange.
-  for (let i = 1; i < cannon.launches.length; i++) assert.ok(cannon.launches[i].time - cannon.launches[i - 1].time >= e.passes.options.cannonGap - 1e-9);
-  for (const s of cannon.shots) assert.ok(e.passes.windows.some(([a, b]) => s.time >= a && s.time < b));
+  assert.ok(row.remote, 'plus de rampe ni de buses');
+  assert.equal(row.shots.length, 0, 'aucune buse ne tire');
+  // Un tube par cible, chacun ne tire que sur la sienne.
+  assert.equal(battery.launchers.length, row.stations.length);
+  battery.launchers.forEach((ci, i) => {
+    const tube = e.passes.cannons[ci];
+    assert.ok(tube.shots.every((s) => s.index === i), 'chaque tube vise sa cible');
+  });
+  const all = battery.launchers.flatMap((ci) => e.passes.cannons[ci].shots);
+  assert.equal(new Set(all.map((s) => s.time)).size, all.length, 'une seule bille par note');
+  assert.ok(all.length >= 110, `${all.length} notes jouées sur 120`);
+  // La guitare du premier rang garde ses buses, sans batterie.
+  const guitar = e.instruments.find((i) => i.kind === 'plucked');
+  assert.equal(guitar.battery, undefined);
+  assert.ok(guitar.model.row.shots.length > 0 && !guitar.model.row.remote);
 });
 
-test('échanges : la bille de passe frappe la corde à l\'instant de la note et finit dans son cornet', () => {
+test('batterie : la bille frappe la corde à l\'instant de la note et finit dans son cornet', () => {
   const e = build();
-  const cannon = e.passes.cannons.find((c) => !c.field);
-  const recv = e.instruments[cannon.receiver];
-  const f = frameOf(recv);
+  const bass = e.instruments.find((i) => i.kind === 'bass');
+  const f = frameOf(bass);
   const p = [0, 0, 0];
-  for (const shot of cannon.shots.slice(0, 20)) {
-    const target = recv.model.row.stations[shot.index];
-    stationBall(shot.station, 0, p);
-    const q = f.toLocal(p);
-    // Sur le pourtour de la corde, à la hauteur de frappe habituelle.
-    assert.ok(Math.abs(Math.hypot(q[0] - target.hit[0], q[2]) - target.hit[2]) < 1e-6);
-    assert.ok(Math.abs(q[1] - target.hit[1]) < 1e-6);
-    stationBall(shot.station, shot.station.flightOut - 1e-6, p);
-    close(f.toLocal(p), target.catch, 1e-4);
-    // Elle naît dans le fût du canon.
-    stationBall(shot.station, -shot.station.before + 1e-6, p);
-    assert.ok(Math.hypot(p[0] - cannon.pivot[0], p[1] - cannon.pivot[1], p[2] - cannon.pivot[2]) < cannon.barrel);
-  }
-});
-
-test('échanges : aucune bille de passe ne touche une bille de la rangée', () => {
-  const e = build();
-  const p = [0, 0, 0];
-  const q = [0, 0, 0];
-  for (const cannon of e.passes.cannons) {
-    const recv = e.instruments[cannon.receiver];
-    const f = frameOf(recv);
-    const row = recv.model.row;
-    for (const shot of cannon.shots)
-      for (let dt = -shot.station.before; dt < shot.station.after; dt += 1 / 240) {
-        stationBall(shot.station, dt, p);
-        for (const other of row.shots) {
-          if (Math.abs(other.time - shot.time) > 3 || !stationBall(other.station, shot.time + dt - other.time, q)) continue;
-          const w = f.toWorld(q);
-          assert.ok(Math.hypot(p[0] - w[0], p[1] - w[1], p[2] - w[2]) >= 2 * row.ballRadius, `contact à t=${(shot.time + dt).toFixed(2)}`);
-        }
-      }
-  }
-});
-
-test('pas de canon central : seuls les instruments voisins se passent des billes', () => {
-  assert.equal(buildEnsemble({ balls: line(60, 0), bass: line(36, 2) }).passes, undefined, 'pas de passes hors du style « billes »');
-  // Sans voisin bien placé, la basse garde ses propres buses : la tourelle du marimba ne tire pas pour elle.
-  const alone = buildEnsemble({ balls: line(60, 0), bass: line(36, 2) }, [], [], { style: 'balls' });
-  assert.equal(alone.passes.cannons.filter((c) => !c.field).length, 0);
-  const e = build();
-  const marimba = e.instruments.findIndex((i) => i.kind === 'balls');
-  assert.ok(e.passes.cannons.every((c) => c.sender !== marimba));
-  assert.equal(typeof planPasses, 'function');
-});
-
-test('champ de lanceurs : plantés au sol hors des estrades, de longs lobs seulement dans ses sections', () => {
-  const e = build();
-  const field = e.passes.cannons.filter((c) => c.field);
-  assert.ok(field.length >= 1, 'au moins un lanceur au sol');
-  for (const c of field) {
-    assert.equal(c.sender, null);
-    assert.equal(c.baseY, 0);
-    // Pas sur une estrade, ni sur un tuyau du réseau.
-    for (const ins of e.instruments) {
-      const g = ins.footprint;
-      if (!g) continue;
-      const [dx, dz] = [c.pivot[0] - g.center[0], c.pivot[2] - g.center[1]];
-      const [co, si] = [Math.cos(g.yaw), Math.sin(g.yaw)];
-      assert.ok(Math.abs(co * dx - si * dz) > g.halfW || Math.abs(si * dx + co * dz) > g.halfD, `lanceur sur l'estrade de ${ins.kind}`);
+  for (const ci of e.passes.batteries[bass.battery].launchers) {
+    const tube = e.passes.cannons[ci];
+    for (const shot of tube.shots.slice(0, 3)) {
+      const target = bass.model.row.stations[shot.index];
+      stationBall(shot.station, 0, p);
+      const q = f.toLocal(p);
+      assert.ok(Math.abs(Math.hypot(q[0] - target.hit[0], q[2]) - target.hit[2]) < 1e-6);
+      assert.ok(Math.abs(q[1] - target.hit[1]) < 1e-6);
+      stationBall(shot.station, shot.station.flightOut - 1e-6, p);
+      close(f.toLocal(p), target.catch, 1e-4);
+      // Elle naît dans le fût du tube.
+      stationBall(shot.station, -shot.station.before + 1e-6, p);
+      assert.ok(Math.hypot(p[0] - tube.pivot[0], p[1] - tube.pivot[1], p[2] - tube.pivot[2]) < tube.barrel);
     }
-    assert.ok(!e.trunks.occupied(c.pivot[0], c.pivot[2], 0.2), 'lanceur sur un tuyau');
-    for (const s of c.shots) {
-      assert.ok(e.passes.fieldWindows.some(([a, b]) => s.time >= a && s.time < b), 'tir hors des sections du champ');
-      assert.ok(s.station.flightIn >= 0.45, `lob de ${s.station.flightIn.toFixed(2)} s`);
-    }
-    for (let i = 1; i < c.launches.length; i++) assert.ok(c.launches[i].time - c.launches[i - 1].time >= e.passes.options.cannonGap - 1e-9);
   }
-  // Deux lanceurs ne se marchent pas dessus.
-  for (let i = 0; i < field.length; i++)
-    for (let j = i + 1; j < field.length; j++) assert.ok(Math.hypot(field[i].pivot[0] - field[j].pivot[0], field[i].pivot[2] - field[j].pivot[2]) >= e.passes.options.fieldSpacing - 1e-9);
-  // Sans champ, les mêmes notes restent aux buses et aux canons voisins.
-  const off = build({ field: false });
-  assert.equal(off.passes.cannons.filter((c) => c.field).length, 0);
 });
 
-test('batteries du champ : une forêt serrée, dressée à chaque tir, rentrée sous le plancher sinon', () => {
+test('batterie : tubes alignés sur leurs cibles, au sol hors des estrades, lobs qui passent au-dessus du premier rang', () => {
   const e = build();
-  const { batteries, cannons, options: o } = e.passes;
-  assert.ok(batteries.length >= 1, 'au moins une batterie');
+  const { batteries, cannons } = e.passes;
   for (const b of batteries) {
+    const recv = e.instruments[b.receiver];
+    const f = frameOf(recv);
     const tubes = b.launchers.map((i) => cannons[i]);
-    assert.ok(tubes.every((c) => c && c.field && c.receiver === b.receiver), 'des tubes du champ, tous vers la même rangée');
-    for (const c of tubes) assert.ok(Math.hypot(c.pivot[0] - b.center[0], c.pivot[2] - b.center[1]) <= b.radius);
-    for (const c of tubes) for (const l of c.launches) assert.equal(batteryDeploy(b, l.time - o.aimWindow, o), 1, 'batterie dressée avant de viser');
-    // Avant sa première sortie, elle est sous le plancher.
-    assert.equal(batteryDeploy(b, b.spans[0][0] - o.fieldRise - 0.1, o), 0);
-    assert.ok(b.link && b.link.length === 2, 'un rail vers l\'estrade de l\'instrument joué');
+    tubes.forEach((tube, i) => {
+      // Dans l'axe de sa cible, devant l'instrument.
+      const q = f.toLocal([tube.pivot[0], 0, tube.pivot[2]]);
+      assert.ok(Math.abs(q[0] - recv.model.row.stations[i].hit[0]) < 1e-6, 'dans l\'axe de sa cible');
+      assert.ok(q[2] > 0, 'devant l\'instrument');
+      for (const ins of e.instruments) {
+        const g = ins.footprint;
+        if (!g) continue;
+        const [dx, dz] = [tube.pivot[0] - g.center[0], tube.pivot[2] - g.center[1]];
+        const [co, si] = [Math.cos(g.yaw), Math.sin(g.yaw)];
+        assert.ok(Math.abs(co * dx - si * dz) > g.halfW || Math.abs(si * dx + co * dz) > g.halfD, `tube sur l\'estrade de ${ins.kind}`);
+      }
+      for (const s of tube.shots) assert.ok(s.station.flightIn >= 0.45);
+    });
+    // Le réseau ne passe pas sous la batterie ; la ligne d'alimentation de l'instrument y aboutit.
+    for (const tube of tubes) assert.ok(!e.trunks.occupied(tube.pivot[0], tube.pivot[2], 0.05), 'tapis sous un tube');
+    const feed = e.trunks.lines.find((l) => l.instrument === b.receiver && l.kind === 'feed');
+    assert.ok(feed && feed.zone, 'alimentation vers la batterie');
+    // Elle sort du sol avec son instrument.
+    for (const tube of tubes) for (const l of tube.launches) assert.equal(batteryDeploy(b, l.time - 0.3), 1);
   }
+});
+
+test('pas de batterie hors du style « billes », ni pour un instrument du premier rang seul', () => {
+  assert.equal(buildEnsemble({ balls: line(60, 0), bass: line(36, 2) }).passes, undefined, 'pas de passes hors du style « billes »');
+  const alone = buildEnsemble({ balls: line(60, 0), bass: line(36, 2) }, [], [], { style: 'balls' });
+  assert.equal(alone.passes.batteries.length, 0);
+  assert.equal(typeof planPasses, 'function');
 });

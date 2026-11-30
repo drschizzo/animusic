@@ -296,3 +296,27 @@ function pruneConflicts(stations, need) {
     else kept.push(cand);
   }
 }
+
+/**
+ * Rangée jouée de loin (voir planPasses) : ses billes arrivent en lob depuis une batterie au
+ * sol. Elle perd sa rampe de buses, sa montée et sa machine d'alimentation ; restent les
+ * cibles, les cornets, le collecteur et la machine de retour. Modifie la rangée en place.
+ */
+export function remoteRow(row) {
+  const R = row.options.pipeRadius;
+  const [In, yc, zc] = row.loop[0];
+  const Out = row.backAt;
+  row.remote = true;
+  row.loop = [
+    [In, yc, zc],
+    [Out, yc, zc],
+  ];
+  row.posts = [
+    [In, yc - R, zc],
+    [Out, yc - R, zc],
+  ];
+  row.strut = null;
+  row.risers = { ...row.risers, feed: null };
+  row.machines = { ...row.machines, feed: { points: [], pieces: [], parts: [], reservoir: null } };
+  return row;
+}

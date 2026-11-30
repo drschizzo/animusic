@@ -690,6 +690,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   let outer = R + balls.options.troughGap + 0.9; // bord extérieur des entonnoirs et de leurs pieds
   let pending = [];
   let lastTier = null;
+  let behind = false; // un gradin occupé est déjà posé devant
   TIERS.forEach((tier, k) => {
     const items = [...pending, ...others.filter((it) => seatOf(it).tier === k)].sort(
       // La batterie d'abord : elle prend le milieu de son gradin, même si un instrument du
@@ -715,11 +716,13 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
         it.origin = [origin[0] - Math.sin(yaw) * j.dz, 0, origin[2] - Math.cos(yaw) * j.dz];
         it.yaw = it.kind === 'drums' ? 0 : yaw + j.yaw;
         it.riser = tier.steep + j.dh;
-        // Derrière le premier gradin, le réseau arrive par l'arrière de l'estrade (voir trunks.js).
-        if (k > 0) it.footSide = -1;
+        // Derrière un gradin occupé, le réseau arrive par l'arrière de l'estrade (voir trunks.js),
+        // et l'instrument est joué de loin, par-dessus ce gradin (voir passes.js).
+        if (behind) it.footSide = -1;
         placed.push(it);
       });
       outer = inner + depth + Math.max(0, ...items.map(reachOfYaw));
+      if (placed.length) behind = true;
       lastTier = tier;
       return;
     }
@@ -817,13 +820,13 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   const margin = style === 'balls' ? 2.2 : 0.8;
   const radiusOf = (seats) => Math.max(R + 6.2, ...seats.filter(Boolean).map((f) => Math.hypot(...f.center) + Math.max(f.halfW, f.halfD) + margin));
   const ensemble = { instruments, start, end, radius: R, stageRadius: radiusOf(instruments.map((i) => i.footprint)), props: [] };
-  // Échanges de billes entre instruments voisins (voir passes.js).
-  // Réseau de tuyaux qui relie les instruments à la tour (voir trunks.js) ; les passes l'évitent.
+  // Batteries de tubes qui jouent les rangs du fond (voir passes.js), puis le réseau de tapis
+  // qui relie les salles des machines aux instruments et aux batteries (voir trunks.js).
   if (style === 'balls') {
     yield;
-    ensemble.trunks = yield* planTrunkSteps(ensemble, passOptions.trunkOptions);
+    ensemble.passes = yield* planPassSteps(ensemble, passOptions);
     yield;
-    ensemble.passes = yield* planPassSteps(ensemble, { ...passOptions, trunks: ensemble.trunks });
+    ensemble.trunks = yield* planTrunkSteps(ensemble, passOptions.trunkOptions);
     yield;
     // Tirs de la tourelle : ils puisent dans le réservoir d'air de la salle des machines.
     const tower = instruments.find((i) => i.kind === 'balls');

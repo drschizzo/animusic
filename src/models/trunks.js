@@ -108,6 +108,17 @@ function ports(ensemble, o) {
       // voisins dans la salle des machines, où le retour recycle ses billes dans la réserve de
       // l'alimentation.
       const d = row.dir ?? 1;
+      // Rangée jouée de loin (voir passes.js) : l'alimentation aboutit sous sa batterie, et le
+      // retour emporte les billes que la batterie lui a lancées.
+      const battery = ins.battery !== undefined ? ensemble.passes?.batteries[ins.battery] : null;
+      if (battery) {
+        const tubes = battery.launchers.map((i) => ensemble.passes.cannons[i]);
+        const shots = () => tubes.flatMap((c) => c.shots);
+        const rect = { center: battery.center, yaw: battery.yaw, halfW: battery.halfW, halfD: battery.halfD };
+        out.push({ ...base, kind: 'feed', foot: battery.center, zone: rect, reservoir: null, riser: null, shots: () => shots().map((s) => ({ time: s.time - s.station.before - o.drumHidden, track: s.track })) });
+        out.push({ ...base, kind: 'back', foot: footOf(W0 - d * 0.25, row.loop[0][2]), riser: polyline(row.risers.back.map(f.toWorld)), shots: () => shots().map((s) => ({ time: s.time + (s.hold ?? 0) + s.station.after + alongBack(s) + 0.03, track: s.track })) });
+        return;
+      }
       const zf = row.risers.feed[0][2];
       const [feedFoot, backFoot] = [[W0 - d * 0.5, 0, zf], [W0 - d * 0.25, 0, row.loop[0][2]]];
       // Arrivée : à temps pour parcourir la rampe jusqu'à la buse ; départ : une fois le collecteur parcouru.
@@ -132,7 +143,9 @@ export function floorGrid(ensemble, o) {
   const cell = o.cell;
   // Pas plus loin que l'estrade la plus éloignée (et jamais hors de la scène).
   // Estrades et coulisses posées sur le plateau (voir placeProps dans arranger.js).
-  const seated = [...ensemble.instruments, ...(ensemble.props ?? []).map((footprint) => ({ footprint }))];
+  // Batteries de tubes (voir passes.js) : posées avant le réseau, il les contourne.
+  const batteries = (ensemble.passes?.batteries ?? []).map((b) => ({ footprint: { center: b.center, yaw: b.yaw, halfW: b.halfW, halfD: b.halfD } }));
+  const seated = [...ensemble.instruments, ...(ensemble.props ?? []).map((footprint) => ({ footprint })), ...batteries];
   const reach = Math.max(8, ...seated.filter((i) => i.footprint).map((i) => Math.hypot(...i.footprint.center) + Math.hypot(i.footprint.halfW, i.footprint.halfD) + 1.5));
   const half = Math.ceil(Math.min(ensemble.stageRadius - 0.6, reach) / cell);
   const size = 2 * half + 1;
@@ -462,7 +475,7 @@ function* layoutSteps(ensemble, banks, sequence, o) {
   }
   // Arrivées acceptées de chaque ligne : tout le tour de son estrade (voir zoneOf).
   const zones = new Map();
-  for (const l of todo) zones.set(l, zoneOf(grid, ensemble.instruments[l.instrument].footprint, o));
+  for (const l of todo) zones.set(l, zoneOf(grid, l.zone ?? ensemble.instruments[l.instrument].footprint, o));
   const tipOf = (l) => {
     const stub = stubs.get(l);
     return { i: stub[stub.length - 1][0], j: stub[stub.length - 1][1] };
