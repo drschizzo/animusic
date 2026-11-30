@@ -633,7 +633,7 @@ export class Environment {
     this.rig.position.set(0, rigY, cz);
     // Conque à 5 m du bord du plateau ; gril au-dessus du pont et des plus hautes grues
     // de la caméra (voir director.js : plan d'ensemble à 0,42 × rayon du plateau + 4,5).
-    const wallR = (this.wallRadius = stageR + 5);
+    const wallR = (this.wallRadius = stageR + (this.wallGap ?? 5));
     const grilY = (this.grilY = Math.max(rigY + 4, stageR * 0.42 + 6));
     for (const d of this.dusts) d.material.uniforms.uCeiling.value = grilY - 1;
     this.shell.layout(wallR, grilY + 2.5);

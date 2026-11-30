@@ -10,6 +10,7 @@ import { buildChoreography } from '../models/choreography.js';
 import { buildDrumKit } from '../models/drums.js';
 import { planPassSteps } from '../models/passes.js';
 import { planTrunkSteps, scheduleTrunks } from '../models/trunks.js';
+import { planAir, addCompressors } from '../models/air.js';
 import { buildBassStrings } from '../models/strings.js';
 import { buildPipes } from '../models/pipes.js';
 import { buildBells } from '../models/bells.js';
@@ -826,7 +827,11 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     yield;
     ensemble.passes = yield* planPassSteps(ensemble, passOptions);
     yield;
+    // Réseau d'air (voir air.js) : les cuves d'abord, au sol ; le réseau de tapis les contourne.
+    ensemble.air = planAir(ensemble);
+    yield;
     ensemble.trunks = yield* planTrunkSteps(ensemble, passOptions.trunkOptions);
+    addCompressors(ensemble.air, ensemble.trunks);
     yield;
     // Tirs de la tourelle : ils puisent dans le réservoir d'air de la salle des machines.
     const tower = instruments.find((i) => i.kind === 'balls');

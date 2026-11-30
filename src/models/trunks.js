@@ -145,7 +145,9 @@ export function floorGrid(ensemble, o) {
   // Estrades et coulisses posées sur le plateau (voir placeProps dans arranger.js).
   // Batteries de tubes (voir passes.js) : posées avant le réseau, il les contourne.
   const batteries = (ensemble.passes?.batteries ?? []).map((b) => ({ footprint: { center: b.center, yaw: b.yaw, halfW: b.halfW, halfD: b.halfD } }));
-  const seated = [...ensemble.instruments, ...(ensemble.props ?? []).map((footprint) => ({ footprint })), ...batteries];
+  // Cuves d'air et leurs conduites (voir air.js) : posées avant le réseau, il les contourne aussi.
+  const tanks = (ensemble.air?.consumers ?? []).filter((c) => c.block).map((c) => ({ footprint: c.block }));
+  const seated = [...ensemble.instruments, ...(ensemble.props ?? []).map((footprint) => ({ footprint })), ...batteries, ...tanks];
   const reach = Math.max(8, ...seated.filter((i) => i.footprint).map((i) => Math.hypot(...i.footprint.center) + Math.hypot(i.footprint.halfW, i.footprint.halfD) + 1.5));
   const half = Math.ceil(Math.min(ensemble.stageRadius - 0.6, reach) / cell);
   const size = 2 * half + 1;

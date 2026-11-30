@@ -2,9 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VIEWS } from '../views/instrumentViews.js';
 import { PassesView } from '../views/passesView.js';
-import { PipeWallView } from '../views/pipeWallView.js';
-import { RiserMachines } from '../views/riserMachines.js';
-import { planPipeWall, WALL_DEFAULTS } from '../models/pipeWall.js';
+import { AirView } from '../views/airView.js';
 import { TrunksView } from '../views/trunksView.js';
 import { Environment } from './environment.js';
 import { theme, noteColor, onRetheme, clearRetheme } from '../core/theme.js';
@@ -60,7 +58,7 @@ export function mountInstruments(ensemble, trackColors, content, options) {
 }
 
 /** Le même montage, par étapes (voir `sliced` dans util.js) : un instrument à la fois. */
-export function* mountSteps(ensemble, trackColors, content, { freeze = true } = {}) {
+export function* mountSteps(ensemble, trackColors, content, { freeze = true, ceiling = null } = {}) {
   const lifts = ensemble.instruments.map(() => {
     const lift = new THREE.Group();
     content.add(lift);
@@ -93,19 +91,12 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true } = 
     const color = trackColors[inst.mainTrack] ?? new THREE.Color(0x49d8ff);
     // Estrade : l'instrument est posé dessus, elle monte avec lui à son entrée.
     const riser = inst.riser ?? 0;
-    let machines = null;
     if (riser > 0) {
       root.position.y += riser + 0.003;
       const block = riserBlock(halfX + 0.2, halfZ + 0.2, riser, inst.estrade ?? 0);
       block.position.copy(center);
       block.quaternion.copy(root.quaternion);
       lifts[k].add(block);
-      // Style « billes » : les faces de l'estrade portent des mécanismes entraînés par l'instrument.
-      if (ensemble.trunks) {
-        machines = new RiserMachines(inst, k, { halfX: halfX + 0.2, halfZ: halfZ + 0.2, h: riser }, color, lifts[k]);
-        machines.group.position.copy(center);
-        machines.group.quaternion.copy(root.quaternion);
-      }
     }
     root.updateMatrixWorld(true);
     const box = solidBox(lifts[k]);
@@ -117,7 +108,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true } = 
     halo.position.copy(center).setY(0.006);
     halo.quaternion.copy(root.quaternion);
     content.add(halo);
-    return { height, halo, machines };
+    return { height, halo };
   });
   // Pièces fixes fusionnées par matériau (voir freeze.js) : beaucoup moins d'appels de rendu.
   let frozen = 0;
@@ -134,12 +125,22 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true } = 
   yield;
   // Réseau de tuyaux de verre qui relie les instruments à la tour : fixe, dans le repère de la scène.
   const trunkView = ensemble.trunks?.lines.length ? yield* TrunksView.steps(ensemble.trunks, trackColors, content) : null;
+  // Réseau d'air comprimé (voir air.js) : fixe, dans le repère de la scène.
+  const airView = ensemble.air ? new AirView(ensemble.air, trackColors, content, { ceiling }) : null;
+  yield;
   // Coulisses sur le plateau : étagères, flight cases, palettes, établis (fixes, déjà fusionnés).
   const stageProps = ensemble.props?.length ? buildProps(ensemble.props) : null;
   if (stageProps) content.add(stageProps);
   // Repères de scotch au sol, aux coins des estrades et des grands objets (style billes).
   if (ensemble.trunks) content.add(buildTape([...ensemble.instruments.map((i) => i.footprint).filter(Boolean), ...(ensemble.props ?? [])]));
   yield;
+  if (freeze && airView) {
+    // Réseau d'air : conduites, brides, suspentes et cuves fusionnées par matière.
+    const t0 = Math.min(...ensemble.instruments.map((i) => i.start));
+    const t1 = Math.max(...ensemble.instruments.map((i) => i.end));
+    frozen += freezeStatic(airView.group, airView, airView.group, (t) => airView.update(t), Array.from({ length: 6 }, (_, i) => t0 + ((i + 0.5) / 6) * (t1 - t0)));
+    yield;
+  }
   if (freeze && trunkView) {
     // Le réseau compte des centaines de pièces fixes (bâtis, capots, tuyaux) : fusionnées aussi.
     const t0 = Math.min(...ensemble.instruments.map((i) => i.start));
@@ -160,7 +161,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true } = 
     batch = batchStage(content, entries);
     yield;
   }
-  return { lifts, views, hatches, frozen, passView, trunkView, batch };
+  return { lifts, views, hatches, frozen, passView, trunkView, airView, batch };
 }
 
 /** Scène brute (?raw, voir gpu.js) : même interface que la chaîne d'effets, mais rendu direct de la scène. */
@@ -257,18 +258,6 @@ export class Stage {
     this.content.clear();
   }
 
-  /** Tuyauterie murale : une colonne de verre par instrument (les plus fournis), de gauche à droite comme sur scène. */
-  makePipeWall(ensemble, trackColors) {
-    const columns = ensemble.instruments
-      .map((inst, k) => ({ instrument: k, track: inst.mainTrack ?? inst.tracks?.[0] ?? 0, onsets: inst.onsets ?? [], x: inst.focus?.center[0] ?? 0 }))
-      .filter((c) => c.onsets.length)
-      .sort((a, b) => b.onsets.length - a.onsets.length)
-      .slice(0, WALL_DEFAULTS.columns)
-      .sort((a, b) => a.x - b.x);
-    const wallR = this.environment.wallRadius;
-    return new PipeWallView(planPipeWall(wallR, columns), wallR, this.environment.shell.uniforms, trackColors, this.content);
-  }
-
   /**
    * Construit la vue de chaque instrument de l'ensemble (voir arranger.js), par tranches :
    * le fil principal n'est jamais retenu longtemps (l'écran de chargement reste fluide).
@@ -285,6 +274,8 @@ export class Stage {
     onRetheme(() => this.environment.setTheme(theme()));
     this.ensemble = ensemble;
     this.environment.setTheme(theme());
+    // Style « billes » : le mur du fond porte le réseau d'air, juste derrière le dernier gradin.
+    this.environment.wallGap = ensemble.air ? ensemble.air.options.wallGap : 5;
     this.environment.setRadius(ensemble.radius, ensemble.stageRadius, spreadOf(ensemble));
     this.kick = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
     this.kickPiece = this.kick?.pieces.find((p) => p.name === 'kick');
@@ -293,10 +284,7 @@ export class Stage {
     this.showPlan = planShow(ensemble, this.song);
     this.lights = showAt(this.showPlan, ensemble.start, {});
     onProgress(0, 'machines');
-    Object.assign(this, await sliced(mountSteps(ensemble, trackColors, this.content)));
-    // Style « billes » : la conque se couvre de tuyauterie, et le buffet de verre du milieu
-    // fait monter une lueur à chaque note de chaque instrument (voir pipeWall.js).
-    this.pipeWall = ensemble.trunks ? this.makePipeWall(ensemble, trackColors) : null;
+    Object.assign(this, await sliced(mountSteps(ensemble, trackColors, this.content, { ceiling: this.environment.grilY })));
     // En dernier, une fois toutes les pièces recolorées : la sonde de reflets refaite d'un coup
     // (fondue face par face, elle aurait gardé quelques secondes les reflets de l'ancien thème).
     onRetheme(() => {
@@ -460,12 +448,11 @@ export class Stage {
     (this.views ?? []).forEach((v, k) => {
       const d = deployAt(this.song, k, t);
       const lift = this.lifts[k];
-      const { height, halo, machines } = this.hatches[k];
+      const { height, halo } = this.hatches[k];
       lift.visible = d > 0;
       lift.position.y = d < 1 ? -height * (1 - d) : Math.min(0.08, (d - 1) * 0.6);
       if (d > 0) {
         v.update(t);
-        machines?.update(t);
         // Lueurs des pièces fusionnées (freeze.js) : recopiées de leurs matériaux animés.
         for (const sync of lift.afterPose ?? []) sync();
       }
@@ -487,7 +474,7 @@ export class Stage {
       }
     });
     this.passView?.update(t);
-    this.pipeWall?.update(t);
+    this.airView?.update(t);
     this.trunkView?.update(t);
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();
     this.assignLamps();
