@@ -347,7 +347,7 @@ const sustained = (model, notes) => {
 
 /** Machine fusionnée (voir buildStringMix) : plusieurs parties frappées sur une même rangée. */
 const fused = (kind) => (notes, ctx) => {
-  const model = buildStringMix(ctx.segments, { variant: ctx.variant, kind });
+  const model = buildStringMix(ctx.segments, { variant: ctx.variant, kind, layout: ctx.layout });
   model.style = ctx.segments.some((s) => s.family === 'plucked') ? 'plucked' : undefined;
   const bells = ctx.segments.some((s) => s.family === 'bells');
   return { model, focusY: 1.5, ...rowSeat(model, kind), ...timing(model, notes, { lead: 0.3, after: bells ? 3 : 1 }) };
@@ -452,6 +452,7 @@ function fuseParts(list) {
       { family: low.kind, notes: low.notes },
       { family: high.kind, notes: high.notes },
     ],
+    layout: hash(seed, 11), // disposition des sections (voir buildStringMix)
   };
   list.splice(list.indexOf(a), 1);
   list.splice(list.indexOf(b), 1);
@@ -720,6 +721,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
         // d'après les notes de la partie, une fois sur deux environ. Le même morceau donne
         // toujours la même scène, deux morceaux des scènes différentes.
         segments: p.segments,
+        layout: p.layout,
         hybrid: style === 'balls' && hash(p.notes.length + p.notes.reduce((a, n, i) => (i < 32 ? a + n.midi * (i + 1) : a), 0), 5) < 0.5,
         tracks,
         controls,

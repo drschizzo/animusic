@@ -8,7 +8,7 @@
 // Les trajectoires sont dans des plans x = constante, donc parallèles : deux billes de
 // cibles voisines ne peuvent pas se croiser.
 
-import { planStrike, buildStation, assignShots, maxConcurrent, fallTime, fillet, stationBall } from './ballistics.js';
+import { planStrike, buildStation, assignShots, maxConcurrent, fallTime, fillet, stationBall, GRAVITY } from './ballistics.js';
 import { planCircuit, CIRCUIT_RECIPES } from './circuits.js';
 
 export const ROW_DEFAULTS = {
@@ -43,18 +43,24 @@ export function buildBallRow(targets, face, spacing, options = {}) {
   const tubeRadius = ballRadius + 0.016;
   const hornRadius = Math.max(tubeRadius, Math.min(0.12, spacing / 2 - 0.004));
   const flightOut = fallTime(o.vIn[1], o.drop);
-  const stations = targets.map((target) => {
-    const strike = planStrike({ hit: [target.x, face.y, face.z + ballRadius], normal: [0, 0, 1], vIn: o.vIn, flightIn: o.flightIn, restitution: o.restitution, flightOut });
+  // Station de référence : frappe à la hauteur commune `face.y`. Toutes les buses sortent de
+  // la même rampe, tous les cornets versent dans le même collecteur (voir circuit).
+  const reference = (x) => {
+    const strike = planStrike({ hit: [x, face.y, face.z + ballRadius], normal: [0, 0, 1], vIn: o.vIn, flightIn: o.flightIn, restitution: o.restitution, flightOut });
     const n = unit(strike.v0);
     const m = unit(strike.vCatch);
-    const station = buildStation(strike, { ballRadius, feed: [along(strike.mouth, n, -o.reach), strike.mouth], drain: [strike.catch, along(strike.catch, m, o.reach)], hide: o.hide });
+    return buildStation(strike, { ballRadius, feed: [along(strike.mouth, n, -o.reach), strike.mouth], drain: [strike.catch, along(strike.catch, m, o.reach)], hide: o.hide });
+  };
+  const stations = targets.map((target) => {
+    const ref = reference(target.x);
+    const station = target.hitY === undefined || Math.abs(target.hitY - face.y) < 1e-9 ? ref : (offHeight(ref, target.hitY, o, ballRadius) ?? ref);
     station.shots = assignShots(station, target.hits);
     station.target = target;
     return station;
   });
   const shots = stations.flatMap((station, index) => station.shots.map((h) => ({ time: h.time, track: h.track, velocity: h.velocity, station, index }))).sort((a, b) => a.time - b.time);
 
-  const first = stations[0];
+  const first = reference(targets[0].x);
   return {
     options: o,
     ballRadius,
@@ -63,11 +69,70 @@ export function buildBallRow(targets, face, spacing, options = {}) {
     stations,
     shots,
     maxBalls: maxConcurrent(shots),
-    before: first.before,
-    after: first.after,
+    before: Math.max(...stations.map((st) => st.before)),
+    after: Math.max(...stations.map((st) => st.after)),
     ...circuit(first, targets[0].x - o.margin, targets[targets.length - 1].x + o.margin, o.pipeRadius, o, ballRadius),
   };
 }
+
+/**
+ * Station frappée plus haut ou plus bas que la hauteur commune (cordes couchées d'une machine
+ * fusionnée, voir strings.js) : la buse reste plantée dans la rampe commune mais s'oriente et
+ * s'allonge à sa façon ; la bille frappe la face avant à la hauteur `y`, rebondit et entre dans
+ * un cornet qui verse au même point du collecteur. On cherche l'arrivée (vitesse, angle) dont
+ * la parabole, remontée, passe dans l'axe d'une buse plantée dans la rampe, et dont le rebond
+ * entre le plus droit dans son cornet. Null si rien ne convient.
+ */
+function offHeight(ref, y, o, ballRadius) {
+  const R0 = ref.feed.points[0];
+  const dRef = unit(sub3(ref.mouth, R0));
+  const C = ref.drain.points[ref.drain.points.length - 1];
+  const H = [ref.hit[0], y, ref.hit[2]];
+  let best = null;
+  for (let speed = 2; speed <= 5.5; speed += 0.1)
+    for (let a = -0.95; a <= 0.95; a += 0.025) {
+      // Arrivée : vers −z, inclinée de `a` (a > 0 : en descendant).
+      const vIn = [0, -speed * Math.sin(a), -speed * Math.cos(a)];
+      // Remonter la parabole : à quel instant sa tangente passe-t-elle par la base de la buse ?
+      let prev = null;
+      for (let t = 0.12; t <= 0.6; t += 0.01) {
+        const P = [H[1] - vIn[1] * t - 0.5 * GRAVITY * t * t, H[2] - vIn[2] * t];
+        const v = [vIn[1] + GRAVITY * t, vIn[2]];
+        const w = [R0[1] - P[0], R0[2] - P[1]];
+        const cross = w[0] * v[1] - w[1] * v[0];
+        if (prev !== null && Math.sign(cross) !== Math.sign(prev)) {
+          const L = Math.hypot(w[0], w[1]);
+          const vl = Math.hypot(v[0], v[1]);
+          // La base est derrière la bouche (−v), à bonne distance.
+          if (L > 0.26 && L < 0.6 && (w[0] * v[0] + w[1] * v[1]) / (L * vl) < -0.98) {
+            const dir = [0, v[0] / vl, v[1] / vl];
+            const vOut = [0, vIn[1], -o.restitution * vIn[2]];
+            for (let tau = 0.03; tau < 0.7; tau += 0.005) {
+              const p = [H[0], H[1] + vOut[1] * tau - 0.5 * GRAVITY * tau * tau, H[2] + vOut[2] * tau];
+              const toC = sub3(C, p);
+              const dist = Math.hypot(toC[1], toC[2]);
+              if (dist > o.reach) continue;
+              const vC = [0, vOut[1] - GRAVITY * tau, vOut[2]];
+              const cos = (vC[1] * toC[1] + vC[2] * toC[2]) / (Math.hypot(vC[1], vC[2]) * dist);
+              const score = cos + 0.3 * (dir[1] * dRef[1] + dir[2] * dRef[2]);
+              if (cos > Math.cos(0.35) && (!best || score > best.score))
+                best = { score, T: t, mouth: [H[0], P[0], P[1]], v0: [0, v[0], v[1]], vIn, vOut, tau, p, vC };
+              break;
+            }
+          }
+          break;
+        }
+        prev = cross;
+      }
+    }
+  if (!best) return null;
+  const strike = { hit: H, normal: [0, 0, 1], vIn: best.vIn, v0: best.v0, mouth: best.mouth, vOut: best.vOut, catch: best.p, vCatch: best.vC, flightIn: best.T, flightOut: best.tau, restitution: o.restitution };
+  // La bille n'apparaît qu'une fois sortie de la rampe.
+  const L = Math.hypot(best.mouth[1] - R0[1], best.mouth[2] - R0[2]);
+  return buildStation(strike, { ballRadius, feed: [R0, best.mouth], drain: [best.p, C], hide: Math.min(o.hide, L - o.pipeRadius - ballRadius - 0.01) });
+}
+
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 
 // --- Coupelles : notes tenues ---------------------------------------------------------
 //

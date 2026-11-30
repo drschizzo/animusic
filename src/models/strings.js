@@ -210,6 +210,9 @@ const SEGMENTS = {
   bells: { lenLow: 1.1, lenHigh: 0.5, spacing: 0.3, maxWidth: 3.6, bell: true },
 };
 const SEGMENT_GAP = 0.55; // (m) entre deux sections : la place d'un montant
+// Section couchée : cordes horizontales empilées, frappées chacune à sa hauteur (voir offHeight
+// dans ballRow.js) ; la plus haute un peu au-dessus de la frappe commune, la plus basse en dessous.
+const FLAT = { above: 0.42, span: 0.78, maxStep: 0.11, minStep: 0.072 };
 
 /**
  * Machine fusionnée (instruments mêlés) : deux parties (ou plus) de familles frappées —
@@ -224,7 +227,21 @@ export function buildStringMix(segments, options = {}) {
   const o = { ...STRING_DEFAULTS, ...STRING_VARIANTS[variant % STRING_VARIANTS.length], ...options, player: 'balls', form: 'harp' };
   const bottom = o.bottom;
   const shortest = Math.min(...segments.filter((s) => !SEGMENTS[s.family].bell).map((s) => SEGMENTS[s.family].lenHigh), 1.6);
-  const strikeY = bottom + shortest * 0.62;
+  // Orientation des sections : une section de cordes est couchée (cordes horizontales
+  // empilées), les autres debout ; les cloches pendent toujours. Seule une section de peu de
+  // cordes peut se coucher (elles s'empilent sur moins d'un mètre) ; s'il y en a plusieurs, le
+  // morceau tire laquelle (`layout`), et parfois aucune quand il y a des cloches (elles suffisent
+  // à rompre la rangée).
+  const layout = o.layout ?? 0;
+  const lieDown = segments
+    .map((seg, i) => ({ i, n: new Set(seg.notes.map((x) => x.midi)).size, bell: SEGMENTS[seg.family].bell }))
+    .filter((c) => !c.bell && c.n >= 3 && FLAT.span / (c.n - 1) >= FLAT.minStep);
+  const withBells = segments.some((seg) => SEGMENTS[seg.family].bell);
+  const pick = lieDown.length && !(withBells && layout < 0.3) ? lieDown[Math.floor(layout * lieDown.length) % lieDown.length].i : -1;
+  const orient = options.orient ?? segments.map((seg, i) => (SEGMENTS[seg.family].bell ? 'hang' : i === pick ? 'flat' : 'upright'));
+  // Une section couchée descend sous la frappe commune : on la remonte pour que sa corde la plus
+  // basse reste au-dessus du chevalet.
+  const strikeY = Math.max(bottom + shortest * 0.62, orient.includes('flat') ? bottom + FLAT.span - FLAT.above + 0.2 : 0);
   const strings = [];
   const sections = [];
   let x = 0;
@@ -236,9 +253,21 @@ export function buildStringMix(segments, options = {}) {
     minSpacing = Math.min(minSpacing, spacing);
     const offset = x - slots[0].x;
     const first = strings.length;
-    for (const slot of slots) {
+    const flat = orient[si] === 'flat';
+    const step = flat ? Math.min(FLAT.maxStep, FLAT.span / (slots.length - 1)) : 0;
+    const flatTop = strikeY + FLAT.above;
+    // Bout droit des cordes couchées : le montant qui suit (entre deux sections) ou le bout du châssis.
+    const xEnd = slots[slots.length - 1].x + offset + (si < segments.length - 1 ? SEGMENT_GAP / 2 : 0.3);
+    for (const [k, slot] of slots.entries()) {
       const s = { ...slot, x: slot.x + offset, segment: si, family: seg.family, hits: [] };
-      if (P.bell) {
+      if (flat) {
+        // La plus grave en bas et la plus longue ; la bille la frappe près de son bout gauche.
+        const y = flatTop - (slots.length - 1 - k) * step;
+        s.hitY = y;
+        s.flat = true;
+        s.ends = [[s.x - 0.1, y], [xEnd, y]];
+        s.length = flatTop + 0.12 - bottom; // le joug passe au-dessus de la pile
+      } else if (P.bell) {
         const len = Math.max(0.3, Math.min(lerp(P.lenLow, P.lenHigh, slot.u), (strikeY - bottom - 0.12) / 0.7));
         const r = Math.min(0.05, spacing * 0.28);
         const top = strikeY + 0.3 * len;
@@ -253,7 +282,7 @@ export function buildStringMix(segments, options = {}) {
     }
     const byMidi = new Map(strings.slice(first).map((s) => [s.midi, s]));
     for (const note of sorted) byMidi.get(note.midi).hits.push({ time: note.time, duration: note.duration, velocity: note.velocity, track: note.track });
-    sections.push({ family: seg.family, x0: strings[first].x, x1: strings[strings.length - 1].x });
+    sections.push({ family: seg.family, orient: orient[si], x0: strings[first].x, x1: strings[strings.length - 1].x, ...(flat ? { xEnd, top: flatTop } : {}) });
     x = strings[strings.length - 1].x + SEGMENT_GAP;
   }
   // Centrée sur l'origine.
@@ -265,6 +294,7 @@ export function buildStringMix(segments, options = {}) {
   for (const sec of sections) {
     sec.x0 -= mid;
     sec.x1 -= mid;
+    if (sec.xEnd !== undefined) sec.xEnd -= mid;
   }
   const notes = segments.flatMap((s) => s.notes).sort((a, b) => a.time - b.time);
   const model = {
@@ -282,5 +312,8 @@ export function buildStringMix(segments, options = {}) {
     onsets: notes.map((n) => n.time),
   };
   model.row = buildBallRow(strings, { y: strikeY, z: 0.022 }, minSpacing, { drop: 0.5, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'plucked', variant), ...(o.vIn ? { vIn: o.vIn } : {}) });
+  // Une corde couchée hors de portée des buses (voir offHeight) : sa section se redresse.
+  const missed = new Set(model.row.stations.filter((st) => st.target.flat && Math.abs(st.hit[1] - st.target.hitY) > 1e-6).map((st) => st.target.segment));
+  if (missed.size) return buildStringMix(segments, { ...options, orient: orient.map((v, i) => (missed.has(i) ? 'upright' : v)) });
   return model;
 }

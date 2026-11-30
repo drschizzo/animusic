@@ -222,3 +222,26 @@ test('cordes : une ou deux cordes seulement → forme harpe (pas d éventail ni 
   const one = [{ midi: 40, time: 1, duration: 0.3, velocity: 0.8, track: 0 }];
   for (const form of ['fan', 'lyre']) assert.equal(buildBassStrings(one, { player: 'balls', form }).form, 'harp');
 });
+
+test('machine fusionnée : une section couchée, frappée chacune à sa hauteur depuis la rampe commune', async () => {
+  const { buildStringMix } = await import('../src/models/strings.js');
+  const notes = (lo, n, track) => Array.from({ length: n * 3 }, (_, i) => ({ midi: lo + (i % n), time: 1 + i * 0.5, duration: 0.3, velocity: 0.8, track }));
+  const m = buildStringMix([{ family: 'bass', notes: notes(36, 6, 0) }, { family: 'plucked', notes: notes(60, 10, 1) }], { kind: 'bass', layout: 0.8 });
+  assert.deepEqual(m.sections.map((s) => s.orient), ['upright', 'flat']);
+  const flat = m.row.stations.filter((st) => st.target.flat);
+  assert.equal(flat.length, 10);
+  // Cordes horizontales empilées, la plus grave en bas ; chaque bille frappe la sienne.
+  for (const st of flat) {
+    const [[, ya], [, yb]] = st.target.ends;
+    assert.equal(ya, yb);
+    assert.ok(Math.abs(st.hit[1] - st.target.hitY) < 1e-9);
+  }
+  for (let i = 1; i < flat.length; i++) assert.ok(flat[i].hit[1] - flat[i - 1].hit[1] > 0.07);
+  // Toutes les buses partent de la rampe, tous les cornets versent au collecteur.
+  const ref = m.row.stations[0];
+  for (const st of m.row.stations) {
+    assert.ok(Math.hypot(st.feed.points[0][1] - ref.feed.points[0][1], st.feed.points[0][2] - ref.feed.points[0][2]) < 1e-9);
+    const end = (s) => s.drain.points[s.drain.points.length - 1];
+    assert.ok(Math.hypot(end(st)[1] - end(ref)[1], end(st)[2] - end(ref)[2]) < 1e-9);
+  }
+});

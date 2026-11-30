@@ -92,7 +92,7 @@ export class WindsView extends InstrumentView {
       const height = deck + 0.5 + 0.25 * (1 - p.u);
       horn.position.set(p.x, height, -0.3);
       // Pointé vers le public, levé de `tilt`, et ouvert en éventail (`fan`) selon sa place dans la rangée.
-      const tilt = o.tilt ?? 0.25;
+      const tilt = p.tilt ?? o.tilt ?? 0.25; // vents mêlés : les anches se dressent
       const turn = (o.fan ?? 0) * (model.pipes.length > 1 ? 2 * p.u - 1 : 0);
       horn.quaternion.setFromUnitVectors(UP, new THREE.Vector3(Math.cos(tilt) * Math.sin(turn), Math.sin(tilt), Math.cos(tilt) * Math.cos(turn)));
       const tubeLen = L * 0.62;

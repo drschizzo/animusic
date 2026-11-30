@@ -183,3 +183,14 @@ suspendues au joug. Toutes sont frappées à la même hauteur relative, par la m
 buses, et les billes tombent dans le même collecteur. Le choix est tiré d'après le morceau
 (environ deux fois sur trois quand c'est possible) : une machine de moins sur scène, mais une
 machine plus longue et plus riche.
+
+Les sections ne se ressemblent pas : l'une est **couchée**, cordes horizontales empilées en
+triangle (la plus grave en bas, la plus longue), tenues à gauche par un chevalet en biais et à
+droite par le montant ; les autres sont debout, les cloches pendent. Les billes d'une section
+couchée frappent chacune sa corde à sa hauteur, sur une diagonale : leurs buses partent de la
+même rampe mais s'orientent et s'allongent chacune à sa façon, et leurs cornets versent au
+même collecteur (`offHeight` dans `ballRow.js`). Seule une section d'au plus onze cordes peut
+se coucher (elles tiennent sur 80 cm de haut) ; laquelle est tirée d'après le morceau.
+
+Même idée pour les vents mêlés : les cuivres pointent leur pavillon vers le public, les anches
+se dressent presque à la verticale.

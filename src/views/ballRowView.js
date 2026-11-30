@@ -123,6 +123,7 @@ export class BallRowView {
       const nozzle = new THREE.Mesh(nozzleGeo, steel);
       nozzle.position.copy(mouth);
       nozzle.quaternion.setFromUnitVectors(UP, out);
+      nozzle.scale.y = st.feed.length / reach; // buse plus longue ou plus courte (frappe hors de la hauteur commune)
       nozzle.castShadow = true;
       const collar = new THREE.Mesh(collarGeo, chrome);
       collar.position.copy(mouth).addScaledVector(out, -0.06);

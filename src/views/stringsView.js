@@ -60,6 +60,17 @@ export class StringsView extends InstrumentView {
         cap.position.set(xb, yb, 0);
         g.add(cap);
       }
+      // Section couchée : un chevalet en biais tient le bout gauche des cordes empilées, et
+      // s'appuie sur le chevalet bas ; à droite, elles sont tendues sur un montant.
+      for (const sec of model.sections ?? []) {
+        if (sec.orient !== 'flat') continue;
+        const own = strings.filter((s) => s.x >= sec.x0 - 1e-6 && s.x <= sec.x1 + 1e-6);
+        const lo = V(...own[0].ends[0], -0.06);
+        const hi = V(...own[own.length - 1].ends[0], -0.06);
+        g.add(rod(lo.clone().setY(o.bottom - 0.05), lo, 0.045, frame, 12));
+        g.add(rod(lo, hi.clone().setY(hi.y + 0.12), 0.04, frame, 14));
+        // (à droite : le montant entre deux sections, ou celui du bout du châssis)
+      }
       const beam = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tops), 8 * tops.length, 0.07, 20), frame);
       beam.castShadow = beam.receiveShadow = true;
       const caps = [x0, x1].map((x, i) => {

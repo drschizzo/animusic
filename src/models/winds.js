@@ -66,7 +66,12 @@ export function buildWinds(notes, options = {}) {
   const style = o.style ?? 'brass';
   if (o.hybrid && style !== 'flute' && pipes.length >= 4) {
     const split = Math.ceil(pipes.length * 0.5);
-    pipes.forEach((p, i) => (p.style = i < split ? 'brass' : 'reed'));
+    // Les cuivres pointent vers le public, les anches se dressent (presque à la verticale) :
+    // deux familles, deux silhouettes sur la même rangée.
+    pipes.forEach((p, i) => {
+      p.style = i < split ? 'brass' : 'reed';
+      if (p.style === 'reed') p.tilt = 1.3;
+    });
   }
   const model = {
     options: o,
