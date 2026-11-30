@@ -274,6 +274,8 @@ function check(name, song, style) {
       const found = new Map();
       // Les bouts sont exclus : la bille sort du sol (ou du raccord du collecteur) et entre dans la rampe (ou dans le sol).
       for (let s = 0.15; s <= l.riser.length - 0.15; s += 0.01) {
+        // Traversée à couvert du plateau (monte-billes des estrades hautes, voir trunks.js).
+        if (l.riserHide && s > l.riserHide[0] && s < l.riserHide[1]) continue;
         l.riser.pointAt(s, tmpP);
         p.set(...tmpP);
         const hit = sphereHit(solids[k].grid, p, r, (e) => e.name.includes('/vis@'));

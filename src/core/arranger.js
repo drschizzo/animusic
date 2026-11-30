@@ -463,7 +463,7 @@ const SPACING = { arms: { aisle: 0.7, gap: 0.8 }, balls: { aisle: 0.7, gap: 0.5 
 // Gradins superposés (style « billes ») : part de la profondeur du gradin de devant que
 // surplombe un gradin du fond, et garde entre le haut de ses instruments et le plateau.
 const OVERLAP = 0.45;
-const DECK_CLEAR = 0.35;
+const DECK_CLEAR = 0.6; // de quoi faire passer sous le plateau les tubes des monte-billes (voir trunks.js)
 // Couronne entre l'arc de lames et le premier gradin : un passage pour les tapis du réseau, et
 // la place des batteries de tubes et des cuves d'air (voir passes.js, air.js).
 const FIELD_RING = 1.6;

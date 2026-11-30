@@ -98,7 +98,11 @@ export function lamp(color = 0xffffff, intensity = 0, distance = 8, decay = 1.6)
  *   2 estrade de bois : joues en planches, plinthe en retrait.
  * Le plateau est vissé aux quatre coins, hors de l'emprise de l'instrument.
  */
-export function riserBlock(halfX, halfZ, h, style = 0) {
+/**
+ * @param options (style 1) avoid : points [x, z] (repère de l'estrade) où ne poser ni pied ni
+ *   croix (passage d'un tube) ; openFront : pas de croix sur la face avant (+z)
+ */
+export function riserBlock(halfX, halfZ, h, style = 0, { avoid = [], openFront = false } = {}) {
   const group = new THREE.Group();
   const W = 2 * halfX;
   const D = 2 * halfZ;
@@ -114,14 +118,16 @@ export function riserBlock(halfX, halfZ, h, style = 0) {
     for (let i = 0; i <= nx; i++) for (const z of [-halfZ + 0.06, halfZ - 0.06]) legs.push([-halfX + 0.06 + ((W - 0.12) * i) / nx, z]);
     for (let j = 1; j < nz; j++) for (const x of [-halfX + 0.06, halfX - 0.06]) legs.push([x, -halfZ + 0.06 + ((D - 0.12) * j) / nz]);
     const top = h - 0.16;
-    for (const [x, z] of legs) {
-      group.add(rod(V(x, 0, z), V(x, top, z), 0.028, steel, 10));
+    const legR = Math.max(0.028, 0.011 * h); // pieds plus forts sous une estrade haute
+    const clear = ([x, z]) => avoid.every(([ax, az]) => Math.hypot(ax - x, az - z) > 0.35);
+    for (const [x, z] of legs.filter(clear)) {
+      group.add(rod(V(x, 0, z), V(x, top, z), legR, steel, 10));
       const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.02, 14), mat.rubber());
       foot.position.set(x, 0.01, z);
       group.add(foot);
     }
     // Contreventement : une croix dans chaque travée des grandes faces, une lisse basse sur les petites.
-    for (const z of [-halfZ + 0.06, halfZ - 0.06])
+    for (const z of openFront ? [-halfZ + 0.06] : [-halfZ + 0.06, halfZ - 0.06])
       for (let i = 0; i < nx; i++) {
         const x0 = -halfX + 0.06 + ((W - 0.12) * i) / nx;
         const x1 = -halfX + 0.06 + ((W - 0.12) * (i + 1)) / nx;

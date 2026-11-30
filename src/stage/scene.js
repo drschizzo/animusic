@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VIEWS } from '../views/instrumentViews.js';
 import { PassesView } from '../views/passesView.js';
 import { AirView } from '../views/airView.js';
+import { LiftView } from '../views/liftView.js';
 import { riserDuty } from '../models/trunks.js';
 import { TrunksView } from '../views/trunksView.js';
 import { Environment } from './environment.js';
@@ -106,7 +107,14 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
       const c0 = new THREE.Vector3(g.center[0], 0, g.center[1]);
       const rearHalf = g.halfD - over / 2;
       const rc = c0.clone().addScaledVector(fwd, -over / 2);
-      const block = riserBlock(g.halfW, rearHalf, riser, 0);
+      // Charpente ouverte (pieds contreventés) : on voit dessous les monte-billes du réseau. Pas de
+      // croix sur la face avant ni de pied sur le passage de leurs tubes, qui filent sous le plateau.
+      const liftPts = (ensemble.trunks?.lines ?? []).filter((l) => l.instrument === k && l.lift).flatMap((l) => l.lift.path);
+      const avoid = liftPts.map(([x, , z]) => {
+        const rel = new THREE.Vector3(x - rc.x, 0, z - rc.z);
+        return [rel.dot(across), rel.dot(fwd)];
+      });
+      const block = riserBlock(g.halfW, rearHalf, riser, 1, { avoid, openFront: true });
       block.position.copy(rc);
       block.quaternion.copy(root.quaternion);
       lifts[k].add(block);
@@ -120,9 +128,12 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
       const face = c0.clone().addScaledVector(fwd, g.halfD - over);
       const steel = mat.steel();
       const n = Math.max(2, Math.round((2 * g.halfW) / 1.4));
+      // Pas de console dans l'aplomb d'un monte-billes (son tube file sous le plateau).
+      const liftFeet = (ensemble.trunks?.lines ?? []).filter((l) => l.instrument === k && l.lift).map((l) => l.lift.path[0]);
       for (let i = 0; i <= n; i++) {
         const along = -g.halfW + 0.15 + ((2 * g.halfW - 0.3) * i) / n;
         const base = face.clone().addScaledVector(across, along);
+        if (liftFeet.some(([x, , z]) => Math.abs((x - base.x) * across.x + (z - base.z) * across.z) < 0.3)) continue;
         lifts[k].add(rod(base.clone().setY(riser - 0.85), base.clone().addScaledVector(fwd, 0.55).setY(riser - 0.25), 0.035, steel, 10));
       }
       rear = { center: [rc.x, rc.z], yaw, halfW: g.halfW, halfD: rearHalf };
@@ -176,6 +187,8 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
       const lines = ensemble.trunks.lines.filter((l) => l.instrument === k);
       machines.drive = { feed: riserDuty(lines.find((l) => l.kind === 'feed')), back: riserDuty(lines.find((l) => l.kind === 'back')) };
     });
+  // Monte-billes des estrades hautes (voir trunks.js) : tubes de verre et vis d'Archimède.
+  const liftView = ensemble.trunks?.lines.some((l) => l.lift) ? new LiftView(ensemble.trunks, content) : null;
   // Réseau d'air comprimé (voir air.js) : fixe, dans le repère de la scène.
   const airView = ensemble.air ? new AirView(ensemble.air, trackColors, content, { ceiling, battens, blocks: hatches.map((h) => h.block), batteries: ensemble.passes?.batteries }) : null;
   yield;
@@ -212,7 +225,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     batch = batchStage(content, entries);
     yield;
   }
-  return { lifts, views, hatches, frozen, passView, trunkView, airView, batch };
+  return { lifts, views, hatches, frozen, passView, trunkView, airView, liftView, batch };
 }
 
 /** Scène brute (?raw, voir gpu.js) : même interface que la chaîne d'effets, mais rendu direct de la scène. */
@@ -527,6 +540,7 @@ export class Stage {
     });
     this.passView?.update(t);
     this.airView?.update(t);
+    this.liftView?.update(t);
     this.trunkView?.update(t);
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();
     this.assignLamps();

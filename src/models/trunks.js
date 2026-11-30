@@ -15,6 +15,11 @@ import { polyline, fillet } from './ballistics.js';
 import { lowerBound, upperBound, drain } from '../core/util.js';
 import { frameOf } from './passes.js';
 
+/** Hauteur d'estrade au-delà de laquelle les lignes montent au plateau par un monte-billes visible. */
+const LIFT_MIN = 1.5;
+/** Profondeur, sous le dessus du plateau, du tube qui file sous un porte-à-faux. */
+const LIFT_UNDER = 0.36;
+
 export const TRUNK_DEFAULTS = {
   speed: 2, // vitesse des tapis (m/s)
   riserSpeed: 1.2, // vitesse de montée dans les colonnes de verre des estrades (vis d'Archimède)
@@ -95,6 +100,49 @@ function ports(ensemble, o) {
       const lz = (ins.footSide ?? (z >= 0 ? 1 : -1)) * (g.halfD + o.reach);
       return [g.center[0] + c * lx + s * lz, g.center[1] - s * lx + c * lz];
     };
+    // Estrade haute (gradin superposé) : la colonne d'une ligne se prolonge jusqu'au sol par un
+    // monte-billes de verre, dans l'aplomb de son pied, sous le plateau (sur la partie qui
+    // repose au sol, pas sous le porte-à-faux). La bille y monte (ou en descend) à vue, au
+    // lieu de passer à couvert dans un massif.
+    const lifted = (points, atStart) => {
+      const w = points.map(f.toWorld);
+      if ((ins.riser ?? 0) < LIFT_MIN || !g) return { riser: polyline(w), lift: null };
+      const p = atStart ? w[0] : w[w.length - 1];
+      const c = Math.cos(g.yaw);
+      const sn = Math.sin(g.yaw);
+      const at = (lx, lz) => [g.center[0] + c * lx + sn * lz, g.center[1] - sn * lx + c * lz];
+      const lx = c * (p[0] - g.center[0]) - sn * (p[2] - g.center[1]);
+      const lz = sn * (p[0] - g.center[0]) + c * (p[2] - g.center[1]);
+      const front = g.halfD - (ins.overhang ?? 0) - 0.35; // en retrait de la face avant de la partie posée au sol
+      let path;
+      if (lz <= front) path = [[p[0], 0.06, p[2]]];
+      else {
+        // Pied de colonne au-dessus du porte-à-faux : on monte contre la face avant du massif,
+        // puis on file sous le plateau jusqu'à l'aplomb de la colonne.
+        const [fx, fz] = at(lx, front);
+        const y = ins.riser - LIFT_UNDER;
+        path = [[fx, 0.06, fz], [fx, y, fz], [p[0], y, p[2]]];
+      }
+      // Points serrés (tous les 3 cm, comme les colonnes des rangées) : les distances au tracé s'y calculent.
+      const dense = [];
+      [...path, p].forEach((q, i, all) => {
+        if (!i) return dense.push(q);
+        const a = all[i - 1];
+        const n = Math.max(1, Math.ceil(Math.hypot(q[0] - a[0], q[1] - a[1], q[2] - a[2]) / 0.03));
+        for (let k = 1; k <= n; k++) dense.push([a[0] + ((q[0] - a[0]) * k) / n, a[1] + ((q[1] - a[1]) * k) / n, a[2] + ((q[2] - a[2]) * k) / n]);
+      });
+      dense.pop(); // le dernier est le pied de la colonne, déjà en tête de w
+      const pts = atStart ? [...dense, ...w] : [...w, ...[...dense].reverse()];
+      const riser = polyline(pts);
+      // La bille traverse à couvert le plateau (sa dalle, le socle de la colonne) : du dessous du
+      // plateau au pied de la colonne, elle n'est pas dessinée.
+      const last = path[path.length - 1];
+      let liftLen = 0;
+      [...path, p].forEach((q, i, all) => i && (liftLen += Math.hypot(q[0] - all[i - 1][0], q[1] - all[i - 1][1], q[2] - all[i - 1][2])));
+      const through = Math.max(0, p[1] - Math.max(last[1], ins.riser - LIFT_UNDER + 0.06));
+      const riserHide = atStart ? [liftLen - through, liftLen + 0.12] : [riser.length - liftLen - 0.12, riser.length - liftLen + through];
+      return { riser, riserHide, lift: { path: [...path, p] } };
+    };
     if (row && g) {
       // Bouts de la rangée : l'alimentation entre par la rampe côté loop[0], le retour sort du collecteur côté backAt.
       const W0 = row.loop[0][0];
@@ -116,7 +164,7 @@ function ports(ensemble, o) {
         const shots = () => tubes.flatMap((c) => c.shots);
         const rect = { center: battery.center, yaw: battery.yaw, halfW: battery.halfW, halfD: battery.halfD };
         out.push({ ...base, kind: 'feed', foot: battery.center, zone: rect, reservoir: null, riser: null, shots: () => shots().map((s) => ({ time: s.time - s.station.before - o.drumHidden, track: s.track })) });
-        out.push({ ...base, kind: 'back', foot: footOf(W0 - d * 0.25, row.loop[0][2]), riser: polyline(row.risers.back.map(f.toWorld)), shots: () => shots().map((s) => ({ time: s.time + (s.hold ?? 0) + s.station.after + alongBack(s) + 0.03, track: s.track })) });
+        out.push({ ...base, kind: 'back', foot: footOf(W0 - d * 0.25, row.loop[0][2]), ...lifted(row.risers.back, false), shots: () => shots().map((s) => ({ time: s.time + (s.hold ?? 0) + s.station.after + alongBack(s) + 0.03, track: s.track })) });
         return;
       }
       const zf = row.risers.feed[0][2];
@@ -126,8 +174,8 @@ function ports(ensemble, o) {
       // Réservoir de l'alimentation (voir circuits.js) : colonne où les billes attendent leur montée.
       const res = row.machines?.feed.reservoir;
       const reservoir = res && { at: f.toWorld(res.at), height: res.height, pitch: 2.04 * row.ballRadius, capacity: Math.max(1, Math.floor((res.height - 0.08) / (2.04 * row.ballRadius))) };
-      out.push({ ...base, kind: 'feed', foot: ff, reservoir, riser: polyline(row.risers.feed.map(f.toWorld)), shots: () => row.shots.map((s) => ({ time: s.time - s.station.before - along(s) - 0.03, track: s.track })) });
-      out.push({ ...base, kind: 'back', foot: bf, riser: polyline(row.risers.back.map(f.toWorld)), shots: () => row.shots.map((s) => ({ time: s.time + (s.hold ?? 0) + s.station.after + alongBack(s) + 0.03, track: s.track })) });
+      out.push({ ...base, kind: 'feed', foot: ff, reservoir, ...lifted(row.risers.feed, true), shots: () => row.shots.map((s) => ({ time: s.time - s.station.before - along(s) - 0.03, track: s.track })) });
+      out.push({ ...base, kind: 'back', foot: bf, ...lifted(row.risers.back, false), shots: () => row.shots.map((s) => ({ time: s.time + (s.hold ?? 0) + s.station.after + alongBack(s) + 0.03, track: s.track })) });
     } else if (ins.kind === 'drums' && ins.model.player === 'balls' && g) {
       // Batterie : une seule ligne pour tout le kit (les tuyaux des fûts reposent déjà sur l'estrade),
       // où passent les billes de tous les fûts.
@@ -1052,8 +1100,10 @@ export function lineBalls(trunks, line, t, emit) {
       // Passée la porte : sous le sol, puis dans le réservoir et la colonne de son instrument.
       const left = b.time - t;
       if (line.riser && left <= line.riserSpan) {
-        inRiser(line.riser.length - o.riserSpeed * left, 1);
-        emit(b, p, vel, 1, false, 1);
+        const at = line.riser.length - o.riserSpeed * left;
+        inRiser(at, 1);
+        // À couvert : traversée du plateau entre le monte-billes et la colonne.
+        if (!(line.riserHide && at > line.riserHide[0] && at < line.riserHide[1])) emit(b, p, vel, 1, false, 1);
       } else if (line.reservoir && t >= b.enter) {
         inReservoir(i, b);
         emit(b, p, vel, 1, false, 1);
@@ -1067,8 +1117,9 @@ export function lineBalls(trunks, line, t, emit) {
     const since = t - b.time;
     if (since < 0) break;
     if (line.riser && since <= line.riserSpan) {
-      inRiser(o.riserSpeed * since, 1);
-      emit(b, p, vel, 1, false, 1);
+      const at = o.riserSpeed * since;
+      inRiser(at, 1);
+      if (!(line.riserHide && at > line.riserHide[0] && at < line.riserHide[1])) emit(b, p, vel, 1, false, 1);
       continue;
     }
     const x = v * (since - line.riserSpan - line.hidden);

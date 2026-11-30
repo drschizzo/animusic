@@ -69,7 +69,9 @@ test('machines : plantées dans l\'estrade, raccordées aux bouts de la rampe et
     const loop = ins.model.row.loop;
     const pts = l.riser.points;
     const [foot, joint] = l.kind === 'feed' ? [pts[0], pts[pts.length - 1]] : [pts[pts.length - 1], pts[0]];
-    assert.ok(Math.abs(foot[1] - f.toWorld([0, 0, 0])[1]) < 1e-9, 'pied au niveau de l\'estrade');
+    // Pied au niveau de l'estrade ; sous une estrade haute, au sol (monte-billes, voir trunks.js).
+    if (l.lift) assert.ok(Math.abs(foot[1] - 0.06) < 1e-9, 'monte-billes : pied au sol');
+    else assert.ok(Math.abs(foot[1] - f.toWorld([0, 0, 0])[1]) < 1e-9, 'pied au niveau de l\'estrade');
     // Alimentation : contre le bout de la rampe, sans y entrer ; retour : il sort du bout du collecteur, à travers le coude.
     const row = ins.model.row;
     const end = f.toWorld(l.kind === 'feed' ? loop[loop.length - 1] : [row.backAt, loop[0][1], loop[0][2]]);
