@@ -1,0 +1,124 @@
+# La machine : conception d'ensemble (style « billes »)
+
+Ce document fixe ce que la machine *fait*, avant ce à quoi elle ressemble. Règle de base :
+**chaque pièce visible a une fonction, et chaque fonction n'est assurée que par une seule
+pièce.** Une pièce sans fonction lisible (un engrenage qui tourne « en rythme », un tuyau qui
+commence au milieu d'un mur) affaiblit la machine au lieu de l'enrichir. Inversement, deux
+mécanismes qui font la même chose (une buse *et* un tube qui tirent sur la même corde) font
+douter de l'utilité de l'un des deux.
+
+## 1. Trois circuits, et un seul
+
+La machine fait circuler trois choses. Tout ce qu'on voit appartient à l'un de ces circuits.
+
+```
+                 ┌──────────────── MUR MACHINE (derrière le fer à cheval) ─────────────────┐
+                 │   collecteur d'AIR (grosse conduite)  ◄── compresseurs ◄── vapeur       │
+                 └────┬──────────┬──────────┬──────────┬─────────────────────────────────┘
+                      │ descente │          │          │   (une par instrument, en l'air)
+                      ▼          ▼          ▼          ▼
+   SALLE DES     cuve + manomètre de chaque instrument ──► soupapes ──► TIRS
+   MACHINES                                                              │
+   (vapeur)  ──► arbres ──► tapis (BILLES) ──► élévateur ou batterie ────┘
+      ▲                                                                  │ frappe
+      └──── bac de décapage ◄── tapis de retour ◄── collecteur ◄── cornets
+```
+
+1. **Les billes (la matière).** Elles naissent brutes au dépôt (salle des machines), passent
+   à la calibreuse et à la cabine de peinture (couleur de la piste), voyagent sur les tapis,
+   sont tirées, frappent, tombent dans un cornet, rentrent par le tapis de retour, sont
+   décapées et reviennent dans la réserve. *Ce circuit existe déjà et il est juste.*
+2. **L'air comprimé (l'énergie du tir).** Toute bille est tirée par une bouffée d'air. L'air
+   vient des compresseurs entraînés par les machines à vapeur, remplit un gros collecteur le
+   long du mur du fond, descend vers chaque instrument par **sa** conduite, remplit **sa**
+   cuve, et chaque tir en consomme un peu. *Aujourd'hui, seule la tourelle du marimba « puise
+   dans le réservoir d'air » ; le reste n'a pas de source d'énergie visible.*
+3. **Le mouvement (la mécanique).** Les machines à vapeur font tourner des arbres ; les arbres,
+   par courroies et engrenages, entraînent ce qui bouge en continu : tapis, vis d'Archimède des
+   élévateurs, compresseurs. *Un engrenage n'existe que là où un arbre entraîne quelque chose.*
+
+Ce que le spectateur doit pouvoir suivre, d'un plan à l'autre, c'est **une bille** (d'où elle
+vient, où elle va) et **une note** (quelle bouffée d'air l'a lancée).
+
+## 2. Ce que ça change pour chaque idée déjà en place
+
+### Les tubes qui tirent de loin : un seul mode de jeu par instrument
+
+Le reproche : l'instrument a déjà ses buses, les tubes du champ font la même chose. Réponse :
+**un instrument est joué soit de près (buses), soit de loin (batterie), jamais les deux.**
+
+- **Premier rang** (près du marimba) : joué de près, par sa rampe de buses, comme aujourd'hui.
+- **Rangs du fond** : *trop loin et trop haut pour leurs propres buses* — ils n'en ont plus. Pas
+  de rampe, pas d'élévateur d'alimentation : seulement les cibles, les cornets et le collecteur.
+  Ils sont joués **par-dessus le premier rang** par une **batterie de tubes posée au sol devant
+  le premier rang**, dans la couronne autour du marimba.
+- **Une batterie = un tube par note**, alignés comme les cibles qu'ils visent : le tube n° 5
+  tire toujours sur la corde n° 5 (comme chaque tuyau d'orgue a sa note). On voit donc la
+  correspondance : la batterie est une image « au sol » de l'instrument, et les lobs partent
+  en plans parallèles, sans se croiser. Chaque tube a les mêmes contraintes de cadence que la
+  buse qu'il remplace, si bien que toutes les notes doivent rester jouables. Point à vérifier
+  à la réalisation : que chaque cible soit atteignable par-dessus le premier rang ; sinon,
+  l'instrument garde ses buses (et n'a pas de batterie).
+- **La batterie est alimentée par le tapis** de l'instrument : la ligne du réseau aboutit
+  sous la batterie (et non plus sous l'estrade). Le circuit des billes reste fermé : dépôt →
+  tapis → batterie → lob → cible → cornet → collecteur → tapis de retour.
+- Elle sort du sol **avec son instrument** (même entrée en scène), pas section par section.
+- Toute la couronne autour du marimba devient une **forêt de tubes** — 40 à 80 tubes selon le
+  morceau — dont les lobs passent au-dessus du premier rang : c'est l'image de *Pipe Dream*.
+- **Les canons « voisins » disparaissent** : ils font aussi double emploi avec les buses.
+
+### Les engrenages et cadrans : peu, et branchés sur quelque chose
+
+On retire la bande de mécanismes posée sur les faces des estrades. À la place, sur chaque
+instrument, **trois organes et pas plus**, chacun relié à ce qu'il sert :
+
+- **La cuve d'air et son manomètre**, au bout de la descente d'air de l'instrument : l'aiguille
+  baisse d'un cran à chaque tir (l'air consommé) et remonte quand la descente refoule de l'air.
+  Les notes rapides la font chuter ; un silence la laisse remonter.
+- **Le bloc de soupapes** entre la cuve et la rampe (ou la batterie) : une petite soupape par
+  note, qui claque à chaque tir. C'est le lien visible entre l'air et la bille.
+- **Le moteur de l'élévateur** au pied de la vis d'Archimède : un engrenage conique entraîné
+  par un petit arbre, qui tourne seulement quand l'élévateur monte des billes.
+
+### Les tuyaux du mur : un réseau qui a deux bouts
+
+On retire les conduites tracées au hasard. Le mur porte **le réseau d'air**, et rien d'autre :
+
+- deux **colonnes montantes**, depuis les compresseurs des salles des machines, de chaque côté ;
+- un **collecteur** horizontal (grosse conduite, avec brides et purges) qui court le long du
+  mur et rejoint les deux colonnes ;
+- une **descente par instrument** : elle part du collecteur, avec sa vanne et son manomètre,
+  puis **traverse en l'air** jusqu'à la cuve de son instrument, portée par des potences. À
+  chaque tir, une onde lumineuse court dans sa descente, du collecteur vers l'instrument :
+  c'est l'air qui part remplir la cuve.
+- Les colonnes de verre du milieu deviennent inutiles (l'onde dans chaque descente joue leur
+  rôle, et au bon endroit) : on les retire.
+
+Les conduites aériennes remplissent aussi l'espace au-dessus des allées, ce qui contribue à la
+densité.
+
+## 3. La densité
+
+Ce qui fait encore « vide », et la réponse :
+
+| Vide | Réponse |
+|---|---|
+| Le mur du fond est à 5 m du bord de la scène, lui-même à 2 m du dernier gradin | **Mur machine** juste derrière le dernier gradin (1 m), qui porte le réseau d'air ; la conque recule derrière lui ou disparaît |
+| Allées entre gradins (1 m) et entre estrades (0,8 m) vides au-dessus du sol | Les descentes d'air et leurs potences passent au-dessus ; les tapis restent au sol |
+| Marge de 2,2 m autour du dernier gradin (pour les tapis qui servaient les estrades du fond par l'arrière) | Les rangs du fond étant servis par leur batterie, plus besoin de tourner autour : marge réduite à ~0,8 m |
+| Couronne autour du marimba presque vide | Forêt de batteries |
+| Salles des machines isolées devant les ailes | Rapprochées, adossées aux ailes ; leurs compresseurs et colonnes montantes les relient au mur |
+
+## 4. Ordre de réalisation proposé
+
+1. **Batteries « un tube par note »** pour les rangs du fond, alimentées par leur tapis ;
+   suppression des buses de ces instruments, des canons voisins et des tirs « par section ».
+2. **Réseau d'air** : compresseurs dans les salles des machines, collecteur sur le mur,
+   descentes aériennes, cuves, manomètres, soupapes, ondes à chaque tir ; suppression des
+   mécanismes d'estrade et de la tuyauterie aléatoire.
+3. **Resserrage** : mur machine derrière le dernier gradin, marges réduites, salles des
+   machines rapprochées.
+4. **Élévateurs entraînés** : engrenages au pied des vis d'Archimède, en mouvement seulement
+   quand ils montent des billes.
+
+Chaque étape laisse la scène cohérente à elle seule ; les étapes 1 et 2 portent l'essentiel.
