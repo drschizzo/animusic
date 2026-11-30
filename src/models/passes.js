@@ -8,7 +8,7 @@
 // point d'impact, durée du lob, durée du rebond), trois équations (la parabole remontée
 // depuis l'impact passe par la bouche du canon) : résolues par Newton.
 
-import { GRAVITY, buildStation, maxConcurrent, stationBall } from './ballistics.js';
+import { GRAVITY, ballistic, buildStation, maxConcurrent, stationBall } from './ballistics.js';
 import { analyzeSong } from '../core/sections.js';
 import { drain, clamp, smoothstep, easeBack } from '../core/util.js';
 import { trunkDistance, floorGrid, TRUNK_DEFAULTS } from './trunks.js';
@@ -291,6 +291,7 @@ export function* planPassSteps(ensemble, options = {}) {
   const cannons = [];
   const batteries = [];
   const tubes = []; // tubes déjà plantés : [x, z, haut du fût]
+  const lobs = []; // points des lobs des batteries déjà plantées
   const grid = floorGrid(ensemble, TRUNK_DEFAULTS);
   // Colonnes de verre des machines des rangées (repère de la scène) : un lob ne les frôle pas.
   const columns = { segments: [] };
@@ -341,7 +342,10 @@ export function* planPassSteps(ensemble, options = {}) {
     const [ci, cj] = grid.toCell(x, z);
     const n = Math.ceil(o.tubeClear / grid.cell);
     for (let i = ci - n; i <= ci + n; i++) for (let j = cj - n; j <= cj + n; j++) if (!grid.inside(i, j) || grid.blocked[grid.index(i, j)]) return false;
-    return !tubes.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < o.tubeAway);
+    if (tubes.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < o.tubeAway)) return false;
+    // Ni sous les lobs des batteries déjà plantées (le tube, rotule et fût compris, monte à ~3,5 m).
+    const top = o.tubeHeights[o.tubeHeights.length - 1] + o.tubeBarrel + 0.12;
+    return !lobs.some(([lx, ly, lz]) => ly < top && Math.hypot(lx - x, lz - z) < 0.2);
   };
 
   for (const [k, recv] of inst.entries()) {
@@ -464,6 +468,7 @@ export function* planPassSteps(ensemble, options = {}) {
       launchers.push(cannons.length);
       cannons.push(cannon);
       tubes.push([...found.spots[i], st.pivot[1] + oo.barrel]);
+      for (let u = 0; u < st.flightIn; u += 0.02) lobs.push(ballistic(st.mouth, st.v0, u));
     }
     row.shots.length = 0;
     remoteRow(row);
