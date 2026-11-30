@@ -64,7 +64,9 @@ export function buildBassStrings(notes, options = {}) {
   const { sorted, pitches } = byPitch(notes);
   const { spacing, slots } = pitchRow(pitches, o);
   const n = slots.length;
-  const form = o.player === 'balls' ? (o.form ?? 'harp') : 'harp';
+  // Éventail et lyre n'ont de sens qu'avec assez de cordes (une couronne demande trois têtes).
+  let form = o.player === 'balls' ? (o.form ?? 'harp') : 'harp';
+  if (form !== 'harp' && slots.length < 3) form = 'harp';
   // Lyre : la plus grave au milieu, puis alternativement à gauche et à droite.
   if (form === 'lyre') {
     const xs = slots.map((sl) => sl.x).sort((a, b) => a - b);

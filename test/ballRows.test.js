@@ -216,3 +216,9 @@ test('machine fusionnée : sections de familles différentes sur une seule rang�
   assert.equal(m.row.stations.length, 19);
   assert.equal(m.row.stations.reduce((a, s) => a + s.shots.length, 0), 57);
 });
+
+test('cordes : une ou deux cordes seulement → forme harpe (pas d éventail ni de lyre)', async () => {
+  const { buildBassStrings } = await import('../src/models/strings.js');
+  const one = [{ midi: 40, time: 1, duration: 0.3, velocity: 0.8, track: 0 }];
+  for (const form of ['fan', 'lyre']) assert.equal(buildBassStrings(one, { player: 'balls', form }).form, 'harp');
+});
