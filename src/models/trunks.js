@@ -1108,10 +1108,30 @@ export function lastPainted(trunks, line, t) {
   return { ball: b, since: t - tPaint(b) };
 }
 
+/**
+ * Tronçons des colonnes qui passent à moins de 1 m (sur chaque axe) de p : index au sol par
+ * cases de 1 m, construit à la première demande (les passes en font des centaines de milliers).
+ */
+const NO_SEGMENTS = [];
+function segmentsNear(trunks, p) {
+  let index = trunks.segmentIndex;
+  if (!index) {
+    index = new Map();
+    for (const seg of trunks.segments)
+      for (let i = Math.floor(seg.min[0] - 1); i <= Math.floor(seg.max[0] + 1); i++)
+        for (let k = Math.floor(seg.min[2] - 1); k <= Math.floor(seg.max[2] + 1); k++) {
+          const key = i * 4096 + k;
+          (index.get(key) ?? index.set(key, []).get(key)).push(seg);
+        }
+    Object.defineProperty(trunks, 'segmentIndex', { value: index, enumerable: false });
+  }
+  return index.get(Math.floor(p[0]) * 4096 + Math.floor(p[2])) ?? NO_SEGMENTS;
+}
+
 /** Distance d'un point aux colonnes de verre des instruments (au-delà de 1 m : simplement « loin »). */
 export function trunkDistance(trunks, p) {
   let min = Infinity;
-  for (const { a, b, min: lo, max: hi } of trunks.segments) {
+  for (const { a, b, min: lo, max: hi } of segmentsNear(trunks, p)) {
     if (p[0] < lo[0] - 1 || p[0] > hi[0] + 1 || p[1] < lo[1] - 1 || p[1] > hi[1] + 1 || p[2] < lo[2] - 1 || p[2] > hi[2] + 1) continue;
     const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     const u = Math.min(1, Math.max(0, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] || 1)));

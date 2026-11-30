@@ -159,6 +159,8 @@ export function obstaclesOf(ensemble) {
   const out = [];
   // Coulisses posées sur le plateau : des boîtes, comme les estrades.
   for (const f of ensemble.props ?? []) out.push({ type: 'box', cx: f.center[0], cz: f.center[1], c: Math.cos(f.yaw), s: Math.sin(f.yaw), hw: f.halfW, hd: f.halfD, top: f.top });
+  // Lanceurs du champ, plantés dans le plancher : mât, rotule et fût.
+  for (const c of ensemble.passes?.cannons ?? []) if (c.field) out.push({ type: 'box', cx: c.pivot[0], cz: c.pivot[2], c: 1, s: 0, hw: 0.3, hd: 0.3, top: c.pivot[1] + c.barrel });
   // Machines à vapeur des salles des machines (agrandies : la caméra les contourne).
   for (const e of ensemble.trunks?.engines ?? []) {
     const b = e.box;

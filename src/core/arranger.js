@@ -8,7 +8,7 @@
 
 import { buildChoreography } from '../models/choreography.js';
 import { buildDrumKit } from '../models/drums.js';
-import { planPasses } from '../models/passes.js';
+import { planPassSteps } from '../models/passes.js';
 import { planTrunkSteps, scheduleTrunks } from '../models/trunks.js';
 import { buildBassStrings } from '../models/strings.js';
 import { buildPipes } from '../models/pipes.js';
@@ -823,7 +823,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     yield;
     ensemble.trunks = yield* planTrunkSteps(ensemble, passOptions.trunkOptions);
     yield;
-    ensemble.passes = planPasses(ensemble, { ...passOptions, trunks: ensemble.trunks });
+    ensemble.passes = yield* planPassSteps(ensemble, { ...passOptions, trunks: ensemble.trunks });
     yield;
     // Tirs de la tourelle : ils puisent dans le réservoir d'air de la salle des machines.
     const tower = instruments.find((i) => i.kind === 'balls');

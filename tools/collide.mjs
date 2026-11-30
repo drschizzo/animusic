@@ -158,13 +158,14 @@ function check(name, song, style) {
   // Passes : billes tirées d'un instrument vers un autre, en coordonnées de la scène.
   for (const c of ens.passes?.cannons ?? []) {
     const used = [...new Set(c.shots.map((s) => s.station))];
+    const from = c.sender === null ? 'champ' : ens.instruments[c.sender].kind;
     sources.push({
-      name: `passe ${ens.instruments[c.sender].kind} → ${ens.instruments[c.receiver].kind}`,
+      name: `passe ${from} → ${ens.instruments[c.receiver].kind}`,
       matrix: new THREE.Matrix4(),
       shots: c.shots,
       before: c.before,
       after: c.after,
-      stations: used.map((st) => [`passe ${ens.instruments[c.sender].kind} → ${ens.instruments[c.receiver].kind} n° ${c.stations.indexOf(st) + 1}`, st]),
+      stations: used.map((st) => [`passe ${from} → ${ens.instruments[c.receiver].kind} n° ${c.stations.indexOf(st) + 1}`, st]),
       skip: (e) => mounted.passView.barrels.has(e.mesh),
     });
   }

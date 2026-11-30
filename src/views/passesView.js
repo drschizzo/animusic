@@ -28,7 +28,8 @@ export class PassesView {
     const mounts = [...new Map(passes.cannons.map((c) => [c.mount, c])).values()];
     this.pools = passes.cannons.map((c) => ({ c, pool: new BallPool(content, c.ballRadius, c.maxBalls, { comet: true }) }));
     this.cannons = mounts.map((c) => {
-      const lift = lifts[c.sender];
+      // Lanceur du champ (c.field) : planté dans le plancher, il ne sort pas du sol avec un instrument.
+      const lift = c.sender === null ? content : lifts[c.sender];
       const [px, py, pz] = c.pivot;
       // Mât : embase boulonnée, colonne effilée, collier lumineux dans la couleur de l'instrument qui tire.
       const mast = lathe(
@@ -67,7 +68,7 @@ export class PassesView {
     this._q = new THREE.Quaternion();
   }
 
-  /** Fût du canon (il vise, recule, tremble) : sur la rotule `c.pivot`, monté sur l'élévateur `lift`. */
+  /** Fût du canon (il vise, recule, tremble) : sur la rotule `c.pivot`, monté sur l'élévateur `lift` (ou la scène). */
   makeBarrel(c, lift, { steel, gold, bore }) {
     const [px, py, pz] = c.pivot;
     const L = c.barrel;

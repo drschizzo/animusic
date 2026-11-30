@@ -11,7 +11,9 @@
 
 import { GRAVITY, buildStation, stationBall, maxConcurrent } from './ballistics.js';
 import { analyzeSong, deployAt } from '../core/sections.js';
-import { trunkDistance } from './trunks.js';
+import { lowerBound, drain } from '../core/util.js';
+import { ballPosition, activeBallRange } from './choreography.js';
+import { trunkDistance, floorGrid, TRUNK_DEFAULTS } from './trunks.js';
 
 export const PASS_DEFAULTS = {
   barrel: 0.6, // longueur du fût, de la rotule à la bouche
@@ -32,6 +34,20 @@ export const PASS_DEFAULTS = {
   peakEnergy: 0.5, // … et d'au moins cette intensité
   windowOn: 8, // sans sections : durée (s) d'un échange…
   windowOff: 16, // … et de la pause qui le suit
+  // Champ de lanceurs (voir planField) : des tubes plantés dans le plancher qui, dans les
+  // sections les plus intenses, tirent de longs lobs vers les rangées.
+  field: true,
+  fieldHeights: [1.1, 1.6, 2.2, 2.9], // hauteurs possibles de la rotule au-dessus du plancher
+  fieldPerReceiver: 3, // lanceurs au plus par rangée visée
+  fieldSpacing: 0.85, // (m) écart minimal entre deux lanceurs
+  fieldStep: 0.6, // (m) pas du semis des emplacements possibles
+  fieldClear: 0.3, // (m) rayon du socle d'un lanceur, à garder libre
+  fieldSolvable: 0.4, // part minimale de cibles atteignables
+  fieldFlight: 2.0, // (s) au-delà, un lob plus long ne compte pas plus au repérage
+  fieldShare: 0.5, // part des sections (les plus intenses) où tire le champ…
+  fieldEnergy: 0.35, // … d'au moins cette intensité
+  domePad: 1.6, // (m) au-delà de l'arc de lames : le marimba, que les lobs du champ survolent de haut
+  domeY: 3.4, // (m) hauteur minimale d'un lob au-dessus du marimba
 };
 
 const add = (a, b, s = 1) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
@@ -130,6 +146,8 @@ export function solvePass({ pivot, axis, y, rho, caught, restitution, barrel }) 
 /** Vrai si le point p (scène) survole de trop près l'un des encombrements, ou frôle un tuyau du réseau. */
 function tooLow(p, obstacles) {
   if (obstacles.trunks && trunkDistance(obstacles.trunks, p) < 0.3) return true;
+  // Le marimba : ses billes volent de la tourelle aux lames, sa gouttière et ses entonnoirs l'entourent.
+  if (obstacles.dome && Math.hypot(p[0], p[2]) < obstacles.dome && p[1] < PASS_DEFAULTS.domeY) return true;
   for (const g of obstacles) {
     const ox = p[0] - g.center[0];
     const oz = p[2] - g.center[1];
@@ -138,6 +156,22 @@ function tooLow(p, obstacles) {
     if (p[1] < g.top + 0.4 && Math.abs(gc * ox - gs * oz) < g.halfW + 0.3 && Math.abs(gs * ox + gc * oz) < g.halfD + 0.3) return true;
   }
   return false;
+}
+
+/**
+ * Vrai si le point q (repère de la rangée visée) passe au-dessus de la rangée, à l'écart de la
+ * colonne de sa cible (abscisse x) : il y frôlerait les tuyaux, cordes ou cloches voisins. Un
+ * lob doit arriver sur sa cible dans l'axe de sa colonne, pas en survolant les autres.
+ */
+function overRow(q, row, x) {
+  const e = row.extent;
+  // Le corps de l'instrument : la bande des tuyaux, cordes ou cloches, autour de son axe (z = 0) ;
+  // la rampe des buses et les cornets, devant, ont leurs propres contrôles.
+  if (q[0] < e.minX - 0.1 || q[0] > e.maxX + 0.1 || Math.abs(q[0] - x) < 0.22) return false;
+  if (q[2] > -1.1 && q[2] < 0.4) return q[1] < e.top + 0.15;
+  // Devant : la rampe des buses, les coupelles et les cornets des voisines.
+  const ramp = row.loop[row.loop.length - 1];
+  return q[2] >= 0.4 && q[2] < Math.max(e.maxZ, e.machineZ ?? 0) + 0.15 && q[1] < ramp[1] + 0.3;
 }
 
 /**
@@ -171,7 +205,7 @@ function cupPassStation(pivot, receiver, target, o, obstacles) {
       p[1] = hit[1] - vIn[1] * s - 0.5 * GRAVITY * s * s;
       p[2] = hit[2] - vIn[2] * s;
       const q = f.toLocal(p);
-      if (tooLow(p, obstacles) || Math.hypot(q[1] - ramp[1], q[2] - ramp[2]) < 0.26 || Math.hypot(q[1] - nozzle[1], q[2] - nozzle[2]) < 0.19) ok = false;
+      if (tooLow(p, obstacles) || (obstacles.dome && overRow(q, row, target.hit[0])) || Math.hypot(q[1] - ramp[1], q[2] - ramp[2]) < 0.26 || Math.hypot(q[1] - nozzle[1], q[2] - nozzle[2]) < 0.19) ok = false;
     }
     if (ok && (!best || Math.abs(slope - 0.78) < Math.abs(best.slope - 0.78))) best = { T, v0, mouth, vIn, dir, slope };
   }
@@ -225,6 +259,7 @@ function passStation(pivot, receiver, target, o, obstacles = []) {
     // Le lob survole franchement les instruments qu'il croise.
     if (tooLow(p, obstacles)) return o.debug?.('survol') ?? null;
     if (q[2] < 0) return o.debug?.('derrière') ?? null;
+    if (obstacles.dome && overRow(q, row, local[0])) return o.debug?.('au-dessus de la rangée') ?? null;
     if (q[2] < ramp[2] + 0.7 && (Math.hypot(q[1] - ramp[1], q[2] - ramp[2]) < 0.26 || Math.hypot(q[1] - nozzle[1], q[2] - nozzle[2]) < 0.19)) return o.debug?.('rampe') ?? null;
     if (q[2] < row.extent.maxZ + 0.9 && q[1] < 0.5) return o.debug?.(`bord ${q[2].toFixed(2)} ${q[1].toFixed(2)}`) ?? null;
   }
@@ -258,6 +293,11 @@ export function exchangeWindows(song, ensemble, o = PASS_DEFAULTS) {
  * @returns { cannons: [{ sender, receiver, pivot, base, restDir, launches, shots, ballRadius, before, after, maxBalls }] }
  */
 export function planPasses(ensemble, options = {}) {
+  return drain(planPassSteps(ensemble, options));
+}
+
+/** La même chose, par étapes (voir `sliced` dans util.js) : une rangée à la fois. */
+export function* planPassSteps(ensemble, options = {}) {
   const o = { ...PASS_DEFAULTS, ...options };
   const inst = ensemble.instruments;
   const song = analyzeSong(ensemble);
@@ -266,11 +306,15 @@ export function planPasses(ensemble, options = {}) {
   const cannons = [];
   const taken = []; // emplacements de canon déjà pris
   const mounts = new Map(); // un canon (mât, fût) peut servir plusieurs instruments : ses tirs sont communs
+  let mountId = 0;
+  const flying = new Map(); // billes des canons, par seconde de frappe (voir clear)
+  const tower = inst.find((i) => i.kind === 'balls')?.model ?? null; // le marimba
+  const pending = []; // canons en cours d'attribution (leurs billes comptent déjà pour les croisements)
 
-  inst.forEach((recv, k) => {
+  for (const [k, recv] of inst.entries()) {
     const row = recv.model.row;
     // Les touches d'un clavier, plates, renverraient la bille de travers : il ne reçoit pas de passes.
-    if (!row || row.kind === 'keys') return;
+    if (!row || row.kind === 'keys') continue;
     const frame = frameOf(recv);
     const receiver = { inst: recv, frame };
     const mid = (row.stations[0].hit[0] + row.stations[row.stations.length - 1].hit[0]) / 2;
@@ -310,12 +354,21 @@ export function planPasses(ensemble, options = {}) {
       if (!best || range < best.range) best = { j, k, x, z, range };
     });
     if (best) install(best, (shot) => inWindow(shot.time));
-  });
+    yield;
+  }
+  // Champ de lanceurs : dans les sections les plus intenses, des tubes plantés dans le plancher
+  // tirent de longs lobs vers les rangées (voir planField).
+  const field = o.field ? yield* planField() : { windows: [] };
   for (const mount of mounts.values()) mount.launches.sort((a, b) => a.time - b.time);
-  return { options: o, cannons, windows };
+  return { options: o, cannons, windows, fieldWindows: field.windows };
 
-  /** Installe le canon `best` vers la rangée de `recv` et lui confie les frappes que `accept` retient. */
-  function install(best, accept) {
+  /**
+   * Prépare un canon : rotule à la plus petite hauteur d'où la plupart des cibles de la rangée
+   * de `recv` sont atteignables. `best` : { j (instrument qui le porte, ou null : au sol), k
+   * (instrument visé), x, z, heights (hauteurs de rotule essayées, au-dessus de l'estrade de j
+   * ou du plancher) }. Renvoie le canon, sans frappes, ou null.
+   */
+  function prepare(best) {
     const recv = inst[best.k];
     const k = best.k;
     const row = recv.model.row;
@@ -323,83 +376,254 @@ export function planPasses(ensemble, options = {}) {
     const receiver = { inst: recv, frame };
     const mid = (row.stations[0].hit[0] + row.stations[row.stations.length - 1].hit[0]) / 2;
     const aim = [mid, row.stations[0].hit[1], 0];
-    // Rotule à la plus petite hauteur d'où la plupart des cibles sont atteignables.
     let stations = null;
     const obstacles = [...inst.filter((other, i) => other.footprint && i !== k && i !== best.j).map((other) => other.footprint), ...(ensemble.props ?? [])];
     obstacles.trunks = o.trunks;
-    for (const above of o.pivotAbove) {
-      best.pivot = [best.x, (inst[best.j].riser ?? 0) + above, best.z];
-      const tried = row.stations.map((target) => passStation(best.pivot, receiver, target, o, obstacles));
-      if (tried.filter(Boolean).length >= o.solvable * tried.length) {
+    obstacles.dome = best.j === null ? ensemble.radius + (o.domePad ?? 1.6) : 0;
+    const base = best.j === null ? 0 : (inst[best.j].riser ?? 0);
+    for (const above of best.heights ?? o.pivotAbove) {
+      const pivot = [best.x, base + above, best.z];
+      const tried = row.stations.map((target) => passStation(pivot, receiver, target, o, obstacles));
+      if (tried.filter(Boolean).length >= (best.solvable ?? o.solvable) * tried.length) {
         stations = tried;
+        best.pivot = pivot;
         break;
       }
     }
-    if (!stations) return;
-    taken.push([best.pivot[0], best.pivot[2]]);
-    const key = cannons.length;
-    if (!mounts.has(key)) mounts.set(key, { launches: [] });
+    if (!stations) return null;
+    const key = mountId++;
+    mounts.set(key, { launches: [] });
     const mount = mounts.get(key);
     const toRow = unit(sub(frame.toWorld(aim), best.pivot));
-    const cannon = {
+    return {
       sender: best.j,
       receiver: k,
+      field: best.j === null,
       pivot: best.pivot,
       mount: key,
       baseY: 0,
       restDir: unit([toRow[0], 1.1, toRow[2]]),
       barrel: o.barrel,
       ballRadius: row.ballRadius,
-      track: inst[best.j].mainTrack ?? inst[best.j].tracks?.[0] ?? 0,
+      track: best.j === null ? (recv.mainTrack ?? recv.tracks?.[0] ?? 0) : (inst[best.j].mainTrack ?? inst[best.j].tracks?.[0] ?? 0),
       stations,
       launches: mount.launches,
       shots: [],
+      frame,
     };
+  }
 
-    // Billes de la rangée à l'instant t, en coordonnées de la scène (pour les croisements).
+  /**
+   * Confie au canon la frappe `shot` de la rangée qu'il vise, si elle est faisable : cible
+   * atteignable, canon prêt (délai entre deux tirs), instruments en place, et lob qui ne frôle
+   * aucune autre bille (de la rangée, ou d'un autre canon). La frappe est alors retirée des
+   * billes habituelles de la rangée.
+   */
+  function serve(cannon, shot) {
+    const k = cannon.receiver;
+    const row = inst[k].model.row;
+    const station = cannon.stations[shot.index];
+    if (!station) return false;
+    const launch = shot.time - station.flightIn;
+    if (cannon.launches.some((l) => Math.abs(l.time - launch) < o.cannonGap)) return false;
+    // Les deux instruments sont en place du tir à la capture.
+    const live = (i, t) => i === null || deployAt(song, i, t) >= 1;
+    if (!live(cannon.sender, launch - o.aimWindow) || !live(k, launch - 0.2) || !live(k, shot.time + 0.5)) return false;
+    if (!clear(cannon, station, shot.time, shot.hold ?? 0)) return false;
+    cannon.launches.push({ time: launch, dir: station.dir, velocity: shot.velocity });
+    cannon.shots.push({ time: shot.time, track: shot.track, velocity: shot.velocity, station, index: shot.index, hold: shot.hold ?? 0 });
+    const b = Math.floor(shot.time);
+    (flying.get(b) ?? flying.set(b, []).get(b)).push({ time: shot.time, station, hold: shot.hold ?? 0, cannon });
+    // La buse habituelle ne tire pas cette note. Une coupelle garde la frappe en mémoire
+    // (elle s'enfonce aussi sous une bille de passe), marquée pour que sa buse ne s'allume pas.
+    row.shots.splice(row.shots.indexOf(shot), 1);
+    const own = row.stations[shot.index].shots;
+    const i = own.findIndex((h) => h.time === shot.time);
+    if (i >= 0 && row.kind === 'cups') own[i].pass = true;
+    else if (i >= 0) own.splice(i, 1);
+    return true;
+  }
+
+  /** Vrai si la bille de `station` (frappe à `time`) ne frôle aucune autre bille, en coordonnées de la scène. */
+  function clear(cannon, station, time, hold) {
+    const row = inst[cannon.receiver].model.row;
+    const need = 2 * row.ballRadius * o.clearance;
     const p = [0, 0, 0];
     const q = [0, 0, 0];
-    const clear = (station, time, hold) => {
-      const need = 2 * row.ballRadius * o.clearance;
-      const others = [
-        ...row.shots.filter((s) => Math.abs(s.time - time) < 3 && s.time !== time).map((s) => ({ ...s, local: true })),
-        ...cannon.shots.filter((s) => Math.abs(s.time - time) < 3),
-      ];
-      for (let dt = -station.before; dt < station.after + hold; dt += 1 / 120) {
-        stationBall(station, dt, p, hold);
-        for (const other of others) {
-          if (!stationBall(other.station, time + dt - other.time, q, other.hold ?? 0)) continue;
-          const w = other.local ? frame.toWorld(q) : q;
-          if (Math.hypot(p[0] - w[0], p[1] - w[1], p[2] - w[2]) < need) return false;
+    const others = [];
+    // Billes de la rangée (triées par instant de frappe), dans son repère.
+    for (let i = lowerBound(row.shots, time - 3, (s) => s.time); i < row.shots.length && row.shots[i].time < time + 3; i++)
+      if (row.shots[i].time !== time) others.push({ ...row.shots[i], frame: cannon.frame });
+    // Billes des autres canons (champ compris) : leurs lobs se croisent au-dessus de la scène.
+    for (let b = Math.floor(time - 3); b <= Math.floor(time + 3); b++)
+      for (const s of flying.get(b) ?? []) if (Math.abs(s.time - time) < 3 && !(s.cannon === cannon && s.time === time)) others.push(s);
+    // Lanceurs du champ : leurs lobs peuvent aussi croiser les billes du marimba.
+    const marimba = cannon.field ? tower : null;
+    const needM = marimba && (row.ballRadius + marimba.options.ballRadius) * o.clearance;
+    if (!others.length && !marimba) return true;
+    for (let dt = -station.before; dt < station.after + hold; dt += 1 / 120) {
+      stationBall(station, dt, p, hold);
+      for (const other of others) {
+        if (!stationBall(other.station, time + dt - other.time, q, other.hold ?? 0)) continue;
+        const w = other.frame ? other.frame.toWorld(q) : q;
+        if (Math.hypot(p[0] - w[0], p[1] - w[1], p[2] - w[2]) < need) return false;
+      }
+      if (marimba) {
+        const t = time + dt;
+        const [a, b] = activeBallRange(marimba, t);
+        for (let i = a; i < b; i++) {
+          const ball = marimba.balls[i];
+          if (t < ball.launch || t >= ball.end) continue;
+          ballPosition(marimba, ball, t, q);
+          if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < needM) return false;
         }
       }
-      return true;
-    };
-
-    for (const shot of [...row.shots]) {
-      const station = stations[shot.index];
-      if (!station || !accept(shot)) continue;
-      const launch = shot.time - station.flightIn;
-      if (mount.launches.some((l) => Math.abs(l.time - launch) < o.cannonGap)) continue;
-      // Les deux instruments sont en place du tir à la capture.
-      const live = (i, t) => deployAt(song, i, t) >= 1;
-      if (!live(best.j, launch - o.aimWindow) || !live(k, launch - 0.2) || !live(k, shot.time + 0.5)) continue;
-      if (!clear(station, shot.time, shot.hold ?? 0)) continue;
-      mount.launches.push({ time: launch, dir: station.dir, velocity: shot.velocity });
-      cannon.shots.push({ time: shot.time, track: shot.track, velocity: shot.velocity, station, index: shot.index, hold: shot.hold ?? 0 });
-      // La buse habituelle ne tire pas cette note. Une coupelle garde la frappe en mémoire
-      // (elle s'enfonce aussi sous une bille de passe), marquée pour que sa buse ne s'allume pas.
-      row.shots.splice(row.shots.indexOf(shot), 1);
-      const own = row.stations[shot.index].shots;
-      const i = own.findIndex((h) => h.time === shot.time);
-      if (i >= 0 && row.kind === 'cups') own[i].pass = true;
-      else if (i >= 0) own.splice(i, 1);
     }
-    if (!cannon.shots.length) return;
+    return true;
+  }
+
+  /** Clôt un canon : durées de vie de ses billes, ou abandon s'il n'a rien à tirer. */
+  function finish(cannon) {
+    pending.splice(pending.indexOf(cannon), 1);
+    if (!cannon.shots.length) {
+      mounts.delete(cannon.mount);
+      return;
+    }
     const used = cannon.shots.map((s) => s.station);
     cannon.before = Math.max(...used.map((s) => s.before));
     cannon.after = Math.max(...cannon.shots.map((s) => s.station.after + s.hold));
     cannon.maxBalls = maxConcurrent(cannon.shots);
+    delete cannon.frame;
     cannons.push(cannon);
   }
+
+  /** Installe le canon `best` vers la rangée de `recv` et lui confie les frappes que `accept` retient. */
+  function install(best, accept) {
+    const cannon = prepare(best);
+    if (!cannon) return;
+    pending.push(cannon);
+    taken.push([cannon.pivot[0], cannon.pivot[2]]);
+    const row = inst[best.k].model.row;
+    for (const shot of [...row.shots]) if (accept(shot)) serve(cannon, shot);
+    finish(cannon);
+  }
+
+  /**
+   * Champ de lanceurs : des tubes plantés dans le plancher, partout où il est libre (surtout
+   * dans la couronne réservée entre l'arc de lames et le premier gradin), chacun voué à une
+   * rangée. Pendant les sections les plus intenses du morceau, ils prennent à leur compte les
+   * notes de leur rangée : la scène se couvre de longs lobs qui se croisent. Les lanceurs d'une
+   * même rangée se partagent ses notes de gauche à droite (chacun sa part du clavier), sans que
+   * leurs lobs se croisent.
+   */
+  function* planField() {
+    const fieldWins = fieldWindows(song, ensemble, o);
+    const inField = (t) => fieldWins.some(([a, b]) => t >= a && t < b);
+    const sites = fieldSites(ensemble, o, taken);
+    yield;
+    for (const [k, recv] of inst.entries()) {
+      const row = recv.model.row;
+      if (!row || row.kind === 'keys') continue;
+      const frame = frameOf(recv);
+      const receiver = { inst: recv, frame };
+      const n = row.stations.length;
+      // Repérage : chaque site est essayé sur trois cibles (les deux bouts et le milieu de la rangée).
+      const probe = [0, Math.floor(n / 2), n - 1].map((i) => row.stations[i]);
+      const scored = [];
+      for (const site of sites) {
+        if (site.used) continue;
+        const q = frame.toLocal([site.x, 0, site.z]);
+        const lateral = q[0] - (row.stations[0].hit[0] + row.stations[n - 1].hit[0]) / 2;
+        if (q[2] < o.minRange || q[2] > o.maxRange || Math.abs(Math.atan2(lateral, q[2])) > o.maxAzimuth) continue;
+        let score = 0;
+        const obstacles = inst.filter((other, i) => other.footprint && i !== k).map((other) => other.footprint);
+        obstacles.trunks = o.trunks;
+        obstacles.dome = ensemble.radius + o.domePad;
+        for (const h of [o.fieldHeights[1]]) {
+          const flights = probe.map((target) => passStation([site.x, h, site.z], receiver, target, o, obstacles)).filter(Boolean).map((st) => st.flightIn);
+          // Les lobs longs d'abord : c'est eux qu'on voit de loin.
+          score = Math.max(score, flights.length * 2 + flights.reduce((x, f) => x + Math.min(f, o.fieldFlight), 0));
+        }
+        if (score > 0) scored.push({ site, q, score });
+      }
+      scored.sort((a, b) => b.score - a.score);
+      // Les meilleurs sites, assez écartés les uns des autres.
+      const chosen = [];
+      for (const c of scored) {
+        if (chosen.length >= o.fieldPerReceiver) break;
+        if (c.site.used || chosen.some((d) => Math.hypot(d.site.x - c.site.x, d.site.z - c.site.z) < o.fieldSpacing)) continue;
+        chosen.push(c);
+      }
+      // De gauche à droite, vu de la rangée : chacun sa part des cibles.
+      chosen.sort((a, b) => a.q[0] - b.q[0]);
+      const launchers = [];
+      for (const c of chosen) {
+        const cannon = prepare({ j: null, k, x: c.site.x, z: c.site.z, heights: o.fieldHeights, solvable: o.fieldSolvable });
+        if (!cannon) continue;
+        c.site.used = true;
+        for (const other of sites) if (Math.hypot(other.x - c.site.x, other.z - c.site.z) < o.fieldSpacing) other.used = true;
+        pending.push(cannon);
+        launchers.push(cannon);
+      }
+      yield;
+      if (!launchers.length) continue;
+      const M = launchers.length;
+      for (const shot of [...row.shots]) {
+        if (!inField(shot.time)) continue;
+        // Le lanceur de sa part du clavier, sinon ses voisins.
+        const own = Math.min(M - 1, Math.floor((shot.index * M) / n));
+        const order = launchers.map((c, m) => [Math.abs(m - own), m]).sort((a, b) => a[0] - b[0]).map(([, m]) => launchers[m]);
+        for (const cannon of order) if (serve(cannon, shot)) break;
+      }
+      for (const cannon of launchers) finish(cannon);
+      yield;
+    }
+    return { windows: fieldWins };
+  }
+}
+
+/**
+ * Sections où tire le champ de lanceurs : les plus intenses du morceau (la part `fieldShare`
+ * des sections, et au moins `fieldEnergy`), ou une alternance régulière sans sections.
+ */
+export function fieldWindows(song, ensemble, o = PASS_DEFAULTS) {
+  const secs = song.sections;
+  if (secs.length >= 3) {
+    const ranked = secs.map((s) => s.energy).sort((a, b) => a - b);
+    const floor = Math.max(o.fieldEnergy, ranked[Math.floor((1 - o.fieldShare) * (ranked.length - 1))]);
+    return secs.filter((s) => s.energy >= floor).map((s) => [s.start, s.end]);
+  }
+  const out = [];
+  const period = o.windowOn + o.windowOff;
+  for (let t = ensemble.start + period / 2; t < ensemble.end; t += period) out.push([t, t + o.windowOn]);
+  return out;
+}
+
+/**
+ * Emplacements possibles d'un lanceur au sol : un semis régulier sur le plancher, hors des
+ * estrades, des pièces du marimba (pieds, gouttière, entonnoirs, tubes), du réseau et des
+ * salles des machines, loin des canons déjà posés.
+ */
+function fieldSites(ensemble, o, taken) {
+  const grid = floorGrid(ensemble, TRUNK_DEFAULTS);
+  const step = o.fieldStep;
+  const reach = ensemble.stageRadius - 1;
+  const banks = o.trunks?.banks ?? [];
+  const sites = [];
+  for (let x = -reach; x <= reach; x += step)
+    for (let z = -reach; z <= reach; z += step) {
+      if (Math.hypot(x, z) > reach || Math.hypot(x, z) < ensemble.radius + o.domePad - 0.6) continue;
+      // Tout le disque du socle sur des cases libres.
+      const [ci, cj] = grid.toCell(x, z);
+      const n = Math.ceil(o.fieldClear / grid.cell);
+      let free = true;
+      for (let i = ci - n; i <= ci + n && free; i++) for (let j = cj - n; j <= cj + n && free; j++) if (!grid.inside(i, j) || grid.blocked[grid.index(i, j)]) free = false;
+      if (!free) continue;
+      if (o.trunks?.occupied(x, z, o.fieldClear)) continue;
+      // Salles des machines : la rangée des départs, l'arbre, la machine et sa courroie.
+      if (banks.some((b) => Math.abs(x - (b.x + b.side * 1.2)) < 4.2 && z > b.z - 2.2 && z < b.z + 4.6)) continue;
+      if (taken.some((t) => Math.hypot(t[0] - x, t[1] - z) < o.fieldSpacing)) continue;
+      sites.push({ x, z });
+    }
+  return sites;
 }

@@ -151,7 +151,15 @@ export function buildStation(strike, { ballRadius, feed, drain, hide = 0.3, hide
     before: strike.flightIn + hideIn / speedIn,
     after: strike.flightOut + hideOut / speedOut,
   };
-  station.minGap = minShotGap(station);
+  // Écart minimal entre deux frappes : coûteux, calculé à la première lecture (les passes
+  // essaient bien des stations qu'elles n'utilisent pas).
+  let minGap;
+  Object.defineProperty(station, 'minGap', {
+    get: () => (minGap ??= minShotGap(station)),
+    set: (v) => (minGap = v),
+    enumerable: true,
+    configurable: true,
+  });
   return station;
 }
 
