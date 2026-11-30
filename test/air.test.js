@@ -19,7 +19,7 @@ test('air : chaque consommateur a sa cuve, hors des estrades et des tapis, sa br
   const tops = Math.max(...e.instruments.map((i) => i.footprint?.top ?? 0));
   for (const c of air.consumers) {
     assert.ok(c.tank, `${c.kind} sans cuve`);
-    assert.ok(c.y > tops + 0.5, 'branche au-dessus des instruments');
+    assert.ok(c.y > tops + 0.4, 'branche au-dessus des instruments');
     if (c.kind === 'tower') continue;
     for (const ins of e.instruments) if (ins.footprint) assert.ok(!inside(ins.footprint, c.tank[0], c.tank[1]), `cuve sur l'estrade de ${ins.kind}`);
     assert.ok(!e.trunks.occupied(c.tank[0], c.tank[1], AIR_DEFAULTS.tankR), 'tapis sous une cuve');

@@ -482,7 +482,7 @@ export const SEATS = {
   keys: { tier: -1, order: 0, height: 2.4, depth: 2.1, extraW: 0.5 },
 };
 
-const RISER_PAD = 0.35; // débord de l'estrade autour de l'instrument
+let RISER_PAD = 0.35; // débord de l'estrade autour de l'instrument (voir SPACING)
 
 /** Pseudo-aléatoire déterministe (0..1) : la même scène pour le même morceau. */
 const hash = (k, salt) => {
@@ -507,14 +507,14 @@ const reachOfYaw = (it) => {
 // Allée entre deux gradins (et entre l'arc de lames et le premier) et espace entre deux estrades
 // voisines. Style « billes » : à peine plus que ce qu'il faut au réseau de tuyaux qui y court ;
 // la machine se lit d'un seul bloc, pas comme des îlots séparés par du plancher.
-const SPACING = { arms: { aisle: 0.7, gap: 0.8 }, balls: { aisle: 0.7, gap: 0.5 } };
+const SPACING = { arms: { aisle: 0.7, gap: 0.8, pad: 0.35 }, balls: { aisle: 0.45, gap: 0.3, pad: 0.3 } };
 // Gradins superposés (style « billes ») : part de la profondeur du gradin de devant que
 // surplombe un gradin du fond, et garde entre le haut de ses instruments et le plateau.
 const OVERLAP = 0.45;
 const DECK_CLEAR = 0.6; // de quoi faire passer sous le plateau les tubes des monte-billes (voir trunks.js)
 // Couronne entre l'arc de lames et le premier gradin : un passage pour les tapis du réseau, et
 // la place des batteries de tubes et des cuves d'air (voir passes.js, air.js).
-const FIELD_RING = 1.6;
+const FIELD_RING = 1.2;
 let AISLE = SPACING.arms.aisle;
 let SEAT_GAP = SPACING.arms.gap;
 
@@ -527,10 +527,10 @@ let SEAT_GAP = SPACING.arms.gap;
  * Les salles des machines du réseau sont posées devant les ailes du premier gradin.
  */
 export const TIERS = [
-  { riser: 0.45, steep: 0.85, maxA: (95 * Math.PI) / 180, wingTo: 0.6 },
-  { riser: 1.35, steep: 2.0, maxA: (80 * Math.PI) / 180, wingTo: 2.5 },
-  { riser: 2.25, steep: 3.4, maxA: (70 * Math.PI) / 180, wingTo: 3.5 },
-  { riser: 3.1, steep: 4.6, maxA: (62 * Math.PI) / 180, wingTo: 4.5 },
+  { riser: 0.45, steep: 0.45, maxA: (95 * Math.PI) / 180, wingTo: 0.6 },
+  { riser: 1.35, steep: 1.4, maxA: (80 * Math.PI) / 180, wingTo: 2.5 },
+  { riser: 2.25, steep: 2.3, maxA: (70 * Math.PI) / 180, wingTo: 3.5 },
+  { riser: 3.1, steep: 3.2, maxA: (62 * Math.PI) / 180, wingTo: 4.5 },
 ];
 
 /**
@@ -665,7 +665,7 @@ export function buildEnsemble(parts, controls, programs, options) {
 
 /** La même construction, par étapes (voir `sliced` dans util.js) : un instrument, une ligne du réseau à la fois. */
 export function* ensembleSteps(parts, controls = [], programs = [], { style = 'arms', passes: passOptions = {} } = {}) {
-  ({ aisle: AISLE, gap: SEAT_GAP } = SPACING[style === 'balls' ? 'balls' : 'arms']);
+  ({ aisle: AISLE, gap: SEAT_GAP, pad: RISER_PAD } = SPACING[style === 'balls' ? 'balls' : 'arms']);
   // Une copie : la fusion des instruments mêlés ne touche pas aux parties de l'appelant (le son).
   const list = Array.isArray(parts)
     ? [...parts]
@@ -787,7 +787,39 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       const overhang = ahead ? OVERLAP * ahead.depth : 0;
       const inner = outer + aisle - overhang;
       const depth = Math.max(...items.map((it) => it.seatD));
-      const deck = ahead ? ahead.top + DECK_CLEAR : 0;
+      // Le plateau ne passe qu'au-dessus de l'arrière des instruments de devant, là où il n'y a
+      // que le plancher de leur estrade (`bodyBack` : profondeur occupée derrière leur axe) :
+      // l'estrade recule s'il le faut. Il peut alors descendre aux deux tiers de ces instruments
+      // (assez haut pour que les lobs des batteries passent encore par-dessus le premier rang),
+      // au lieu de passer par-dessus le plus haut du gradin.
+      const rect = (it) => ({ center: [it.origin[0], it.origin[2]], yaw: it.yaw, halfW: it.seatW / 2, halfD: it.seatD / 2 });
+      const reach = (it, f) => {
+        // Avancée maximale de l'estrade `it` dans celle de `f`, comptée dans l'axe de `f` (z local).
+        const c = Math.cos(it.yaw), s = Math.sin(it.yaw), cf = Math.cos(f.yaw), sf = Math.sin(f.yaw);
+        let best = -Infinity;
+        for (let a = -1; a <= 1; a += 0.1)
+          for (let b = -1; b <= 1; b += 0.1) {
+            const lx = a * it.seatW / 2, lz = b * it.seatD / 2;
+            const x = it.origin[0] + c * lx + s * lz - f.origin[0];
+            const z = it.origin[2] - s * lx + c * lz - f.origin[2];
+            const fx = cf * x - sf * z, fz = sf * x + cf * z;
+            if (Math.abs(fx) <= f.seatW / 2 && Math.abs(fz) <= f.seatD / 2) best = Math.max(best, fz);
+          }
+        return best;
+      };
+      const deckOver = (it) => {
+        let under = [];
+        for (let tries = 0; tries < 4; tries++) {
+          under = ahead ? ahead.items.filter((f) => overlaps(rect(it), rect(f), -0.05)) : [];
+          const push = Math.max(0, ...under.map((f) => reach(it, f) + f.bodyBack + 0.1));
+          if (push <= 0.01 || push > 1.2) break;
+          it.origin = [it.origin[0] - Math.sin(it.yaw) * push, 0, it.origin[2] - Math.cos(it.yaw) * push];
+          it.pushed = (it.pushed ?? 0) + push;
+        }
+        if (!under.length) return tier.steep;
+        const clear = under.every((f) => reach(it, f) <= -f.bodyBack + 0.02);
+        return Math.max(...under.map((f) => f.riser + (clear ? 0.7 : 1) * seatOf(f).height)) + (clear ? 0 : DECK_CLEAR);
+      };
       pending = fillHorseshoe(items, inner, tier.wingTo, (it, { origin, yaw }) => {
         const j = handPlaced(it.index);
         // Le décalage « à la main » se fait dans l'axe de l'estrade (vers le fond ou vers l'extérieur) ;
@@ -795,17 +827,18 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
         const dz = overhang ? Math.abs(j.dz) : j.dz;
         it.origin = [origin[0] - Math.sin(yaw) * dz, 0, origin[2] - Math.cos(yaw) * dz];
         it.yaw = it.kind === 'drums' ? 0 : yaw + (overhang ? 0 : j.yaw);
-        it.riser = overhang ? deck + Math.abs(j.dh) : tier.steep + j.dh;
+        it.riser = overhang ? Math.max(tier.steep, deckOver(it)) + Math.abs(j.dh) : tier.steep + j.dh;
         if (overhang) it.overhang = overhang;
         // Derrière un gradin occupé, le réseau arrive par l'arrière de l'estrade (voir trunks.js),
         // et l'instrument est joué de loin, par-dessus ce gradin (voir passes.js).
         if (behind) it.footSide = -1;
+        it.bodyBack = it.model ? Math.max(1.1, 0.05 - (it.model.row?.extent.backZ ?? -1.1)) : it.seatD / 2; // batterie : pleine
         placed.push(it);
       });
-      outer = inner + depth + Math.max(0, ...items.map(reachOfYaw));
+      outer = inner + depth + Math.max(0, ...items.map((it) => reachOfYaw(it) + (it.pushed ?? 0)));
       if (placed.length) {
         behind = true;
-        ahead = { depth, top: Math.max(...placed.map((it) => it.riser + seatOf(it).height)) };
+        ahead = { depth, items: placed };
       }
       lastTier = tier;
       return;
@@ -833,9 +866,11 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   // Débords à gauche et à droite du centre : le meuble, ou les colonnes du réseau s'il y en a.
   const reachOf = (it) => {
     const e = it.model.row?.extent;
-    return [Math.max(it.width / 2, e ? -e.minX : 0), Math.max(it.width / 2, e ? e.maxX : 0)];
+    const w = Math.max(it.width / 2, style === 'balls' ? it.seatW / 2 : 0); // style billes : le socle
+    return [Math.max(w, e ? -e.minX : 0), Math.max(w, e ? e.maxX : 0)];
   };
-  const totalFront = front.reduce((a, it) => a + reachOf(it)[0] + reachOf(it)[1] + 0.8, -0.8);
+  const frontGap = style === 'balls' ? 0.6 : 0.8;
+  const totalFront = front.reduce((a, it) => a + reachOf(it)[0] + reachOf(it)[1] + frontGap, -frontGap);
   let x = -totalFront / 2;
   for (const it of front) {
     const [left, right] = reachOf(it);
@@ -849,7 +884,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     it.yaw = style === 'balls' ? handPlaced(it.index).yaw * 0.7 : 0;
     // Style « billes » : un socle bas, où entre la conduite d'air de la rampe (voir air.js).
     it.riser = style === 'balls' ? 0.3 : 0;
-    x += left + right + 0.8;
+    x += left + right + frontGap;
   }
 
   for (const it of others) {
@@ -903,7 +938,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   // Rayon de la scène : jusqu'au bord de l'instrument (ou de l'objet) le plus éloigné.
   // Style « billes » : le réseau fait le tour du dernier gradin pour servir par l'arrière ce
   // qui n'est pas joué par une batterie ; juste la place de quelques tapis derrière lui.
-  const margin = style === 'balls' ? 1.8 : 0.8;
+  const margin = style === 'balls' ? 1.2 : 0.8;
   const radiusOf = (seats) => Math.max(R + 6.2, ...seats.filter(Boolean).map((f) => Math.hypot(...f.center) + Math.max(f.halfW, f.halfD) + margin));
   const ensemble = { instruments, start, end, radius: R, stageRadius: radiusOf(instruments.map((i) => i.footprint)), props: [] };
   // Batteries de tubes qui jouent les rangs du fond (voir passes.js), puis le réseau de tapis

@@ -187,6 +187,8 @@ function circuit(first, W0, W1, R, o, ballRadius) {
       maxX: Math.max(W1 + R, e.maxX),
       maxZ: Math.max(Math.abs(zm), Math.abs(zc)) + R,
       machineZ: e.maxZ,
+      // Ce qui dépasse le plus à l'arrière de la rangée (z < 0) : collecteur, rampe ou machines.
+      backZ: Math.min(zm - R, zc - R, e.minZ),
       top: Math.max(ym, first.mouth[1], e.top) + R + 0.05,
     },
   };

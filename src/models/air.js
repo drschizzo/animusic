@@ -24,15 +24,15 @@ import { ballPosition } from './choreography.js';
 import { lowerBound } from '../core/util.js';
 
 export const AIR_DEFAULTS = {
-  wallGap: 1.5, // (m) du bord de la scène au mur du fond (la conque)
+  wallGap: 1.0, // (m) du bord de la scène au mur du fond (la conque)
   wallInset: 0.45, // (m) le collecteur et les montées courent à cette distance devant le mur
   headerR: 0.15, // rayon du collecteur
   branchR: 0.075, // rayon d'une branche et de sa descente
   tankR: 0.24, // cuve : rayon…
   tankH: 0.95, // … et hauteur
   feedY: 0.32, // hauteur de la conduite cuve → consommateur
-  above: 0.9, // (m) les branches passent à cette hauteur au-dessus du plus haut obstacle
-  levelStep: 0.36, // (m) écart de hauteur entre deux niveaux de branches
+  above: 0.5, // (m) les branches passent à cette hauteur au-dessus du plus haut obstacle
+  levelStep: 0.3, // (m) écart de hauteur entre deux niveaux de branches
   apart: 0.5, // (m) deux branches plus proches (en plan) ne sont pas au même niveau
   clear: 0.22, // (m) marge entre une descente et une trajectoire de bille
   speed: 9, // (m/s) vitesse de l'onde dans les conduites

@@ -123,10 +123,10 @@ Les quatre étapes sont en place :
    parallèle à l'axe de la scène, suspendu au gril, plus haut que tout instrument et toute
    trajectoire ; deux branches voisines passent à des hauteurs différentes. La cuve du
    marimba est suspendue au-dessus de la tourelle.
-3. **Resserrage** (`src/core/arranger.js`, `src/models/choreography.js`) : mur à 1,5 m du bord
+3. **Resserrage** (`src/core/arranger.js`, `src/models/choreography.js`) : mur à 1 m du bord
    de la scène, arc de lames de 5 m de rayon au moins (au lieu de 6 : tout le fer à cheval se
-   rapproche), allées de 0,7 m, écarts de 0,5 m, couronne de 1,3 m, marge de 1 m derrière le
-   dernier gradin. Le tracé du réseau a droit à 8 s pour que toutes les lignes arrivent.
+   rapproche), allées de 0,45 m, écarts de 0,3 m, débord d'estrade de 0,3 m, couronne de
+   1,2 m ; les branches d'air passent 0,5 m au-dessus du plus haut instrument. Le tracé du réseau a droit à 8 s pour que toutes les lignes arrivent.
 4. **Élévateurs** (`src/views/circuitView.js`, `riserDuty` dans `src/models/trunks.js`) : vis,
    roues et couronne du moteur ne tournent que pendant qu'une bille passe dans la machine.
 
@@ -146,8 +146,10 @@ Aucune pièce ne doit finir dans le vide :
 
 Derrière un gradin occupé, l'estrade avance de 45 % de la profondeur de celui-ci : un massif
 à l'arrière, posé au sol (il cache les colonnes du réseau), et le devant du plateau en
-console au-dessus de l'arrière du gradin de devant, assez haut pour surplomber tous ses
-instruments. Deux niveaux en style billes. Les batteries qui jouent le gradin haut sont en
+console au-dessus de l'arrière du gradin de devant. La console ne passe qu'au-dessus du
+plancher vide derrière les instruments qu'elle surplombe (l'estrade recule d'autant s'il le
+faut) : le plateau descend alors aux deux tiers de leur hauteur, juste assez pour que les
+lobs des batteries passent encore par-dessus le premier rang (environ 2,5 m au lieu de 5). Deux niveaux en style billes. Les batteries qui jouent le gradin haut sont en
 quinconce : chaque tube reste dans l'axe de sa cible, mais peut avancer ou reculer d'un pas.
 
 ### Variété des instruments

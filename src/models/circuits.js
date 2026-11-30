@@ -387,11 +387,12 @@ export function planCircuit({ feedEnd, feedSide, backStart, backSide, ballRadius
   const back = bay(backStart[0], backSide, (track, parts, S) => BACKS[bd](track, parts, bl, S, o), [0, backStart[1], backStart[2]]);
 
   // Encombrement : tracés, rayon des tubes compris, et pièces (panneaux, roues, mâts).
-  const e = { minX: Infinity, maxX: -Infinity, maxZ: 0, top: 0 };
+  const e = { minX: Infinity, maxX: -Infinity, maxZ: 0, minZ: 0, top: 0 };
   const grow = (x, y, z, pad) => {
     e.minX = Math.min(e.minX, x - pad);
     e.maxX = Math.max(e.maxX, x + pad);
     e.maxZ = Math.max(e.maxZ, Math.abs(z) + pad);
+    e.minZ = Math.min(e.minZ, z - pad); // côté arrière (z < 0), signé
     e.top = Math.max(e.top, y + pad);
   };
   for (const b of [feed, back]) {
