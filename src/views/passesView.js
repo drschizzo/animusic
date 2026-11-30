@@ -3,7 +3,8 @@ import { launcherPose } from '../models/choreography.js';
 import { batteryDeploy } from '../models/passes.js';
 import { BallPool } from './ballPool.js';
 import { mat } from '../render/materials.js';
-import { lathe, roundedBox } from './parts.js';
+import { lathe, roundedBox, rod, V } from './parts.js';
+import { BATTERY_MANIFOLD_Y, BATTERY_MANIFOLD_Z } from './airView.js';
 import { upperBound } from '../core/util.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -39,6 +40,26 @@ export class PassesView {
       const strip = roundedBox(2 * b.halfW - 0.08, 0.012, 0.025, 0.005, stripMat);
       strip.position.set(0, 0.052, b.halfD - 0.04);
       hatch.add(plate, strip);
+      // Rampe d'air au pied des tubes (côté marimba), un piquage vers chacun ; la conduite de la
+      // cuve d'air de la batterie s'y raccorde (voir airView.js).
+      const mw = b.halfW - 0.06;
+      const manifold = rod(V(-mw, BATTERY_MANIFOLD_Y, BATTERY_MANIFOLD_Z), V(mw, BATTERY_MANIFOLD_Y, BATTERY_MANIFOLD_Z), 0.035, brass, 12);
+      hatch.add(manifold);
+      const c0 = Math.cos(b.yaw);
+      const s0 = Math.sin(b.yaw);
+      for (const tube of tubes) {
+        // Position du tube dans le repère de la trappe.
+        const dx = tube.pivot[0] - b.center[0];
+        const dz = tube.pivot[2] - b.center[1];
+        const lx = c0 * dx - s0 * dz;
+        const lz = s0 * dx + c0 * dz;
+        hatch.add(rod(V(lx, BATTERY_MANIFOLD_Y, BATTERY_MANIFOLD_Z), V(lx, BATTERY_MANIFOLD_Y, lz + tube.ballRadius + 0.035), 0.016, brass, 8));
+      }
+      for (const x of [-mw, mw]) {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 8), dark);
+        cap.position.set(x, BATTERY_MANIFOLD_Y, BATTERY_MANIFOLD_Z);
+        hatch.add(cap);
+      }
       hatch.position.set(b.center[0], 0, b.center[1]);
       hatch.rotation.y = b.yaw;
       content.add(hatch);

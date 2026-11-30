@@ -52,7 +52,9 @@ function consumersOf(ensemble) {
     const track = ins.mainTrack ?? ins.tracks?.[0] ?? 0;
     const sorted = (list) => list.filter(Number.isFinite).sort((a, b) => a - b);
     if (ins.kind === 'balls') {
-      if (ins.model.balls?.length) out.push({ kind: 'tower', instrument: k, track, shots: sorted(ins.model.balls.map((b) => b.launch)) });
+      // Les canons de la tourelle : la conduite d'air se partage entre eux, au centre du plateau.
+      const spokes = (ins.model.launchers ?? []).map((l) => [l.pivot[0], l.pivot[2]]);
+      if (ins.model.balls?.length) out.push({ kind: 'tower', instrument: k, track, spokes, shots: sorted(ins.model.balls.map((b) => b.launch)) });
       return;
     }
     const g = ins.footprint;
@@ -249,19 +251,40 @@ export function planAir(ensemble, options = {}) {
  * Compresseurs : un par salle des machines (après le tracé du réseau, qui les place), posé
  * à côté de la machine à vapeur, sa montée jusqu'au collecteur le long du mur.
  */
-export function addCompressors(air, trunks) {
-  const o = air.options;
+export function addCompressors(air, trunks, ensemble = null) {
+  // Emplacement libre : ni tapis, ni estrade, ni batterie, ni cuve, sur le plateau.
+  const rects = [
+    ...(ensemble?.instruments ?? []).map((i) => i.footprint).filter(Boolean),
+    ...(ensemble?.passes?.batteries ?? []).map((b) => ({ center: b.center, yaw: b.yaw, halfW: b.halfW, halfD: b.halfD })),
+    ...air.consumers.filter((c) => c.block).map((c) => c.block),
+  ];
+  const clearOf = (x, z, r) =>
+    !trunks.occupied(x, z, r) &&
+    Math.hypot(x, z) < (ensemble?.stageRadius ?? Infinity) - r &&
+    rects.every((g) => {
+      const [dx, dz] = [x - g.center[0], z - g.center[1]];
+      const [c, s] = [Math.cos(g.yaw), Math.sin(g.yaw)];
+      return Math.abs(c * dx - s * dz) > g.halfW + r || Math.abs(s * dx + c * dz) > g.halfD + r;
+    });
   for (const e of trunks?.engines ?? []) {
     const b = e.box;
     if (!b) continue;
-    // Contre la machine, du côté de la coulisse (vers l'extérieur de la scène).
+    // Contre la machine, du côté de la coulisse (vers l'extérieur de la scène) de préférence.
     const side = Math.sign((b.x0 + b.x1) / 2) || 1;
-    const x = side > 0 ? b.x1 + 0.7 : b.x0 - 0.7;
-    const z = (b.z0 + b.z1) / 2;
-    const wallZ = -Math.sqrt(Math.max(1, air.inner * air.inner - x * x));
-    const top = 1.6;
-    air.compressors.push({ at: [x, z], side, top, path: [[x, top, z], [x, air.headerY, z], [x, air.headerY, wallZ]] });
-    air.span = [Math.min(air.span[0], x), Math.max(air.span[1], x)];
+    const xc = (b.x0 + b.x1) / 2;
+    const zc = (b.z0 + b.z1) / 2;
+    const out = side > 0 ? b.x1 : b.x0;
+    const back = side > 0 ? b.x0 : b.x1;
+    const spots = [];
+    for (let d = 0.7; d <= 2.5; d += 0.3) spots.push([out + side * d, zc], [xc, b.z1 + d], [xc, b.z0 - d], [out + side * d, b.z1 + d * 0.5], [back - side * d, zc]);
+    const spot = spots.find(([x, z]) => clearOf(x, z, 0.6));
+    if (!spot) continue;
+    const [x, z] = spot;
+    // Sortie d'air sur le flanc de la culasse (le piston occupe l'axe), du côté opposé au volant.
+    const ox = x + side * 0.36;
+    const wallZ = -Math.sqrt(Math.max(1, air.inner * air.inner - ox * ox));
+    air.compressors.push({ at: [x, z], side, path: [[ox, 1.12, z], [ox, air.headerY, z], [ox, air.headerY, wallZ]] });
+    air.span = [Math.min(air.span[0], ox), Math.max(air.span[1], ox)];
   }
   return air;
 }

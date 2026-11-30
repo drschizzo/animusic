@@ -7,6 +7,49 @@ import { lathe, rod, V } from './parts.js';
 import { lowerBound } from '../core/util.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
+const Z = new THREE.Vector3(0, 0, 1);
+const TOWER_DECK = 0.2; // dessus du plateau de la tourelle, au centre (voir ballsView.js)
+export const BATTERY_MANIFOLD_Y = 0.11; // rampe d'air d'une batterie, au pied des tubes (voir passesView.js)
+export const BATTERY_MANIFOLD_Z = 0.16; // … côté marimba de la ligne des tubes (repère de la batterie)
+
+/** Bouts de la rampe d'air d'une batterie, en coordonnées de la scène. */
+export function manifoldEnds(b) {
+  const c = Math.cos(b.yaw);
+  const s = Math.sin(b.yaw);
+  const at = (lx, lz) => [b.center[0] + c * lx + s * lz, b.center[1] - s * lx + c * lz];
+  return [at(-(b.halfW - 0.06), BATTERY_MANIFOLD_Z), at(b.halfW - 0.06, BATTERY_MANIFOLD_Z)];
+}
+
+/** Point du segment [a, b] le plus proche de p (au sol). */
+function nearestOnSegment(a, b, p) {
+  const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
+  const L2 = dx * dx + dz * dz || 1;
+  const f = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / L2));
+  return [a[0] + dx * f, a[1] + dz * f];
+}
+
+/** Point du bord d'un rectangle orienté le plus proche de (x, z), et la normale sortante de ce bord. */
+function nearestOnRect(g, x, z) {
+  const c = Math.cos(g.yaw);
+  const s = Math.sin(g.yaw);
+  const dx = x - g.center[0];
+  const dz = z - g.center[1];
+  let lx = Math.max(-g.halfW, Math.min(g.halfW, c * dx - s * dz));
+  let lz = Math.max(-g.halfD, Math.min(g.halfD, s * dx + c * dz));
+  let nx = 0;
+  let nz = 0;
+  // Sur le bord le plus proche du point (le point est dehors).
+  const ox = Math.abs(c * dx - s * dz) - g.halfW;
+  const oz = Math.abs(s * dx + c * dz) - g.halfD;
+  if (ox > oz) {
+    lx = Math.sign(c * dx - s * dz) * g.halfW;
+    nx = Math.sign(lx);
+  } else {
+    lz = Math.sign(s * dx + c * dz) * g.halfD;
+    nz = Math.sign(lz);
+  }
+  return [g.center[0] + c * lx + s * lz, g.center[1] - s * lx + c * lz, c * nx + s * nz, -s * nx + c * nz];
+}
 
 /**
  * Réseau d'air comprimé (voir air.js) : compresseurs des salles des machines, montées et
@@ -16,7 +59,11 @@ const UP = new THREE.Vector3(0, 1, 0);
  * une onde lumineuse descend la branche depuis le collecteur et remplit la cuve.
  */
 export class AirView {
-  constructor(air, trackColors, parent, { ceiling = null } = {}) {
+  /**
+   * @param options ceiling hauteur du gril (suspentes) ; blocks emprise réelle de l'estrade de
+   *   chaque instrument ({ center, yaw, halfW, halfD, top }) ; batteries (passes.batteries)
+   */
+  constructor(air, trackColors, parent, { ceiling = null, battens = null, blocks = null, batteries = null } = {}) {
     this.air = air;
     this.trackColors = trackColors;
     const o = air.options;
@@ -46,10 +93,14 @@ export class AirView {
       m.scale.set(r * 1.4, 0.05, r * 1.4);
     };
     const top = ceiling ?? air.headerY + 3;
-    // Suspentes : du tuyau au gril, tous les 3 m le long d'un tronçon horizontal.
+    // Suspentes : du tuyau à la perche du gril qui passe au-dessus (les branches courent selon z,
+    // les perches selon x) ; sans gril connu, tous les 3 m.
     const hangers = (a, b, r) => {
       const L = Math.hypot(b[0] - a[0], b[2] - a[2]);
-      for (let f = 1.2; f < L - 0.6; f += 3) {
+      const along = battens?.length
+        ? battens.filter((z) => z > Math.min(a[2], b[2]) + 0.3 && z < Math.max(a[2], b[2]) - 0.3).map((z) => (L * (z - a[2])) / (b[2] - a[2] || 1))
+        : Array.from({ length: Math.max(0, Math.floor((L - 1.8) / 3) + 1) }, (_, i) => 1.2 + 3 * i);
+      for (const f of along) {
         const p = V(a[0] + ((b[0] - a[0]) * f) / L, a[1], a[2] + ((b[2] - a[2]) * f) / L);
         group.add(rod(p.clone().setY(p.y + r), p.clone().setY(top), 0.012, dark, 6));
         const clamp = add(new THREE.Mesh(new THREE.TorusGeometry(r + 0.012, 0.012, 6, 16), dark), false);
@@ -147,31 +198,70 @@ export class AirView {
       needle.scale.set(1, 0.075, 1);
       const needleBase = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), look.clone().negate(), UP));
 
-      // Conduite de la cuve au consommateur, et bloc de soupapes à son arrivée.
-      const [fa, fb] = c.feed;
+      // Conduite de la cuve au consommateur, raccordée à une vraie pièce : la face de son
+      // estrade (bloc de soupapes plaqué contre elle), la rampe d'air de sa batterie, ou le
+      // moyeu au centre du plateau de la tourelle.
       let pins = [];
       let ledMat = null;
-      if (c.kind === 'tower') pipe([[tx, y0, tz], fb], o.branchR, copper);
-      else {
-        pipe([[tx, H + 0.12 - 0.2, tz], [tx + (fb[0] - tx) * 0.001, fa[1], tz + (fb[2] - tz) * 0.001], fb], o.branchR * 0.8, copper, 0.15);
-        const dir = V(fb[0] - fa[0], 0, fb[2] - fa[2]);
-        const L = dir.length();
-        dir.normalize();
-        const at = V(fa[0], fa[1], fa[2]).addScaledVector(dir, Math.max(R + 0.25, L - 0.55));
-        const block = add(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.22), dark));
-        block.position.copy(at);
-        block.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir);
-        // Poussoirs des soupapes, sur le dessus du bloc.
-        for (let k = -1; k <= 1; k++) {
-          const pin = add(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.1, 8), chrome), false);
-          pin.name = 'soupape';
-          pin.position.copy(at).addScaledVector(dir, k * 0.09).setY(at.y + 0.12);
-          pins.push({ mesh: pin, y: at.y + 0.12 });
+      const fb = c.feed?.[1] ?? [tx, 0, tz];
+      if (c.kind === 'tower') {
+        pipe([[tx, y0, tz], [0, TOWER_DECK, 0]], o.branchR, copper);
+        // Moyeu au centre du plateau, et un rayon vers le pied de chaque canon.
+        const hub = add(new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, 0.14, 24), dark));
+        hub.position.set(0, TOWER_DECK + 0.07, 0);
+        for (const [sx, sz] of c.spokes ?? []) {
+          const r = Math.hypot(sx, sz);
+          const u = [sx / r, sz / r];
+          pipe([[u[0] * 0.14, TOWER_DECK + 0.08, u[1] * 0.14], [u[0] * (r - 0.19), TOWER_DECK + 0.08, u[1] * (r - 0.19)]], 0.032, copper);
+          flange(V(u[0] * (r - 0.2), TOWER_DECK + 0.08, u[1] * (r - 0.2)), V(u[0], 0, u[1]), 0.032);
         }
-        ledMat = mat.glow(0xffffff, 0);
-        const led = add(new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), ledMat), false);
-        led.name = 'voyant';
-        led.position.copy(at).setY(at.y + 0.04).addScaledVector(V(-dir.z, 0, dir.x), 0.115);
+      } else {
+        // Hauteur de la conduite : au ras du sol (rampe d'une batterie), ou à hauteur de soupapes ;
+        // elle entre dans l'estrade à hauteur de son plateau si l'estrade est sur pieds.
+        const blk = blocks?.[c.instrument];
+        const feedY = c.kind === 'battery' ? BATTERY_MANIFOLD_Y : Math.min(o.feedY, Math.max(0.16, (blk?.top ?? 0.6) - 0.1));
+        const entryY = c.kind !== 'battery' && blk?.legs ? blk.top - 0.08 : feedY;
+        // Arrivée : le point le plus proche de la pièce raccordée.
+        let entry;
+        let normal;
+        if (c.kind === 'battery') {
+          const b = batteries?.[c.battery];
+          const [ax, az] = b ? manifoldEnds(b) : [[fb[0], fb[2]], [fb[0], fb[2]]];
+          const [px, pz] = nearestOnSegment(ax, az, [tx, tz]);
+          entry = V(px, feedY, pz);
+          normal = V(tx - px, 0, tz - pz).normalize();
+        } else {
+          const g = blocks?.[c.instrument] ?? c.rect;
+          const [px, pz, nx, nz] = nearestOnRect(g, tx, tz);
+          entry = V(px, entryY, pz);
+          normal = V(nx, 0, nz);
+        }
+        const start = V(tx, feedY, tz).addScaledVector(V(entry.x - tx, 0, entry.z - tz).normalize(), R - 0.01);
+        const end = entry.clone().addScaledVector(normal, c.kind === 'battery' ? 0 : -0.04);
+        // Au pied de la face, puis le long d'elle jusqu'au plateau s'il le faut.
+        const foot = entry.clone().addScaledVector(normal, 0.14).setY(feedY);
+        const route = entryY > feedY + 0.05 ? [start.toArray(), foot.toArray(), foot.clone().setY(entryY).toArray(), end.toArray()] : [start.toArray(), end.toArray()];
+        pipe(route, o.branchR * 0.75, copper, 0.1);
+        flange(entry.clone().addScaledVector(normal, 0.02), normal.clone().negate(), o.branchR * 0.75);
+        if (c.kind !== 'battery') {
+          // Bloc de soupapes plaqué contre la face de l'estrade, la conduite y entre.
+          const dir = normal.clone().negate();
+          const at = entry.clone().addScaledVector(normal, 0.13);
+          const block = add(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.32), dark));
+          block.position.copy(at);
+          block.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+          const side = V(-dir.z, 0, dir.x);
+          for (let k = -1; k <= 1; k++) {
+            const pin = add(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.1, 8), chrome), false);
+            pin.name = 'soupape';
+            pin.position.copy(at).addScaledVector(side, k * 0.09).setY(at.y + 0.12);
+            pins.push({ mesh: pin, y: at.y + 0.12 });
+          }
+          ledMat = mat.glow(0xffffff, 0);
+          const led = add(new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), ledMat), false);
+          led.name = 'voyant';
+          led.position.copy(at).addScaledVector(normal, 0.12).setY(at.y + 0.04);
+        }
       }
       this.items.push({ c, needle, needleBase, pins, bandMat, ledMat });
     }
@@ -180,7 +270,8 @@ export class AirView {
     this.compressors = [];
     for (const k of air.compressors) {
       const [x, z] = k.at;
-      pipe(k.path, o.branchR * 1.3, steel);
+      // Raccord sur le flanc de la culasse, puis la montée jusqu'au collecteur.
+      pipe([[x + k.side * 0.27, 1.12, z], ...k.path], o.branchR * 1.3, steel);
       hangers(k.path[1], k.path[2], o.branchR * 1.3);
       const body = add(
         lathe(
@@ -214,13 +305,18 @@ export class AirView {
     }
 
     // Ondes : une lueur par tir en route dans sa branche.
-    this.waves = fx(new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 8), mat.light(0xffffff), 400));
+    // Onde : un anneau de lumière qui glisse sur la conduite (il la serre, sans la cacher).
+    this.waves = fx(new THREE.InstancedMesh(new THREE.TorusGeometry(1, 0.16, 6, 18), mat.light(0xffffff), 400));
     this.waves.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(400 * 3), 3);
     this.waves.frustumCulled = false;
     this.waves.count = 0;
     group.add(this.waves);
     this._m = new THREE.Matrix4();
     this._p = [0, 0, 0];
+    this._t = [0, 0, 0];
+    this._a = new THREE.Vector3();
+    this._v = new THREE.Vector3();
+    this._s = new THREE.Vector3();
     this._col = new THREE.Color();
     this._q = new THREE.Quaternion();
     this.update(-1);
@@ -249,9 +345,14 @@ export class AirView {
       airWaves(c, t, o, (f) => {
         if (n >= max) return;
         along(c.path, f, this._p);
-        const s = o.branchR * 1.45;
-        this.waves.setMatrixAt(n, this._m.makeScale(s, s, s).setPosition(this._p[0], this._p[1], this._p[2]));
-        this.waves.setColorAt(n, this._col.copy(color).multiplyScalar(2.2));
+        along(c.path, Math.min(1, f + 0.002), this._t);
+        this._a.set(this._t[0] - this._p[0], this._t[1] - this._p[1], this._t[2] - this._p[2]);
+        if (this._a.lengthSq() < 1e-12) this._a.set(0, 1, 0);
+        this._q.setFromUnitVectors(Z, this._a.normalize());
+        const s = o.branchR * 1.12;
+        this.waves.setMatrixAt(n, this._m.compose(this._v.set(...this._p), this._q, this._s.set(s, s, s)));
+        // Discrète : une lueur de la couleur de l'instrument, qui s'éteint en arrivant.
+        this.waves.setColorAt(n, this._col.copy(color).multiplyScalar(0.9 * (1 - 0.6 * f)));
         n++;
       });
     }

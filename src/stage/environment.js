@@ -362,8 +362,10 @@ class Rigging {
     const zBack = -(wallR - 3);
     const zFront = c.z + az + 2;
     const count = Math.min(BATTEN_MAX, Math.max(2, Math.round((zFront - zBack) / 3) + 1));
+    this.battens = []; // z des perches (les conduites suspendues s'y accrochent)
     for (let i = 0; i < count; i++) {
       const z = zBack + ((zFront - zBack) * i) / (count - 1);
+      this.battens.push(z);
       const half = Math.sqrt(Math.max(1, wallR * wallR - z * z)) - 1;
       setPipe(this.pipes, i, new THREE.Vector3(-half, grilY, z), new THREE.Vector3(half, grilY, z));
     }
@@ -629,7 +631,8 @@ export class Environment {
     const ax = spread ? Math.max(base * 0.7, spread.halfX * 0.8) : base;
     const az = spread ? Math.max(base * 0.7, spread.halfZ * 0.8) : base;
     // Plus le pont est grand, plus il monte : les têtes du bord atteignent le milieu sans raser.
-    const rigY = (this.rigY = Math.max(R * 0.55 + 6.5, Math.max(ax, az) * 0.45 + 5));
+    // Au-dessus des conduites d'air suspendues (style « billes », voir air.js).
+    const rigY = (this.rigY = Math.max(R * 0.55 + 6.5, Math.max(ax, az) * 0.45 + 5, (this.airTop ?? 0) + 1.3));
     this.rig.position.set(0, rigY, cz);
     // Conque à 5 m du bord du plateau ; gril au-dessus du pont et des plus hautes grues
     // de la caméra (voir director.js : plan d'ensemble à 0,42 × rayon du plateau + 4,5).

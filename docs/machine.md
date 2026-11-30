@@ -123,7 +123,21 @@ Les quatre étapes sont en place :
    parallèle à l'axe de la scène, suspendu au gril, plus haut que tout instrument et toute
    trajectoire ; deux branches voisines passent à des hauteurs différentes. La cuve du
    marimba est suspendue au-dessus de la tourelle.
-3. **Resserrage** (`src/core/arranger.js`) : mur à 1,5 m du bord de la scène, allées de 0,7 m,
-   écarts de 0,5 m, couronne de 0,9 m, marge de 1 m derrière le dernier gradin.
+3. **Resserrage** (`src/core/arranger.js`, `src/models/choreography.js`) : mur à 1,5 m du bord
+   de la scène, arc de lames de 5 m de rayon au moins (au lieu de 6 : tout le fer à cheval se
+   rapproche), allées de 0,7 m, écarts de 0,5 m, couronne de 1,3 m, marge de 1 m derrière le
+   dernier gradin. Le tracé du réseau a droit à 8 s pour que toutes les lignes arrivent.
 4. **Élévateurs** (`src/views/circuitView.js`, `riserDuty` dans `src/models/trunks.js`) : vis,
    roues et couronne du moteur ne tournent que pendant qu'une bille passe dans la machine.
+
+### Raccords
+
+Aucune pièce ne doit finir dans le vide :
+- la conduite d'une cuve entre dans la face réelle de l'estrade (bloc de soupapes plaqué contre
+  elle) ; si l'estrade est sur pieds, elle monte le long de la face jusqu'à la tranche du
+  plateau ; les claviers ont un socle bas pour la recevoir ;
+- celle d'une batterie rejoint la rampe d'air qui court au pied de ses tubes (un piquage par tube) ;
+- celle du marimba descend au centre du plateau de la tourelle, d'où un rayon va au pied de
+  chaque canon ;
+- les compresseurs soufflent par le flanc de leur culasse, et les conduites suspendues sont
+  accrochées aux perches du gril, à leur croisement.

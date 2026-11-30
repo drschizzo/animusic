@@ -59,7 +59,7 @@ export function mountInstruments(ensemble, trackColors, content, options) {
 }
 
 /** Le même montage, par étapes (voir `sliced` dans util.js) : un instrument à la fois. */
-export function* mountSteps(ensemble, trackColors, content, { freeze = true, ceiling = null } = {}) {
+export function* mountSteps(ensemble, trackColors, content, { freeze = true, ceiling = null, battens = null } = {}) {
   const lifts = ensemble.instruments.map(() => {
     const lift = new THREE.Group();
     content.add(lift);
@@ -109,7 +109,9 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     halo.position.copy(center).setY(0.006);
     halo.quaternion.copy(root.quaternion);
     content.add(halo);
-    return { height, halo };
+    // Emprise réelle de l'estrade (le réseau d'air s'y raccorde, voir airView.js).
+    const block = riser > 0 ? { center: [center.x, center.z], yaw: new THREE.Euler().setFromQuaternion(root.quaternion, 'YXZ').y, halfW: halfX + 0.2, halfD: halfZ + 0.2, top: riser, legs: (inst.estrade ?? 0) === 1 && riser >= 0.3 } : null;
+    return { height, halo, block };
   });
   // Pièces fixes fusionnées par matériau (voir freeze.js) : beaucoup moins d'appels de rendu.
   let frozen = 0;
@@ -135,7 +137,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
       machines.drive = { feed: riserDuty(lines.find((l) => l.kind === 'feed')), back: riserDuty(lines.find((l) => l.kind === 'back')) };
     });
   // Réseau d'air comprimé (voir air.js) : fixe, dans le repère de la scène.
-  const airView = ensemble.air ? new AirView(ensemble.air, trackColors, content, { ceiling }) : null;
+  const airView = ensemble.air ? new AirView(ensemble.air, trackColors, content, { ceiling, battens, blocks: hatches.map((h) => h.block), batteries: ensemble.passes?.batteries }) : null;
   yield;
   // Coulisses sur le plateau : étagères, flight cases, palettes, établis (fixes, déjà fusionnés).
   const stageProps = ensemble.props?.length ? buildProps(ensemble.props) : null;
@@ -285,6 +287,7 @@ export class Stage {
     this.environment.setTheme(theme());
     // Style « billes » : le mur du fond porte le réseau d'air, juste derrière le dernier gradin.
     this.environment.wallGap = ensemble.air ? ensemble.air.options.wallGap : 5;
+    this.environment.airTop = ensemble.air ? ensemble.air.headerY + ensemble.air.options.headerR : 0;
     this.environment.setRadius(ensemble.radius, ensemble.stageRadius, spreadOf(ensemble));
     this.kick = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
     this.kickPiece = this.kick?.pieces.find((p) => p.name === 'kick');
@@ -293,7 +296,7 @@ export class Stage {
     this.showPlan = planShow(ensemble, this.song);
     this.lights = showAt(this.showPlan, ensemble.start, {});
     onProgress(0, 'machines');
-    Object.assign(this, await sliced(mountSteps(ensemble, trackColors, this.content, { ceiling: this.environment.grilY })));
+    Object.assign(this, await sliced(mountSteps(ensemble, trackColors, this.content, { ceiling: this.environment.grilY, battens: this.environment.rigging.battens })));
     // En dernier, une fois toutes les pièces recolorées : la sonde de reflets refaite d'un coup
     // (fondue face par face, elle aurait gardé quelques secondes les reflets de l'ancien thème).
     onRetheme(() => {

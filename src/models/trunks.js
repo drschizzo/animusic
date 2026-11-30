@@ -62,7 +62,7 @@ export const TRUNK_DEFAULTS = {
   stepCost: 0.7, // poids de la distance restante (inférieur au coût minimal d'une case)
   reach: 0.25, // la ligne plonge à cette distance du bord de l'estrade
   wait: 3, // (s) avance des billes dans le réservoir d'une alimentation sur leur montée
-  budget: 2000, // (ms) temps de calcul au-delà duquel le tracé garde le meilleur essai
+  budget: 8000, // (ms) temps de calcul au-delà duquel le tracé garde le meilleur essai
   hidden: 1.2, // durée (s) du trajet sous le sol, entre le labyrinthe et l'estrade
   drumHidden: 0.5,
 };

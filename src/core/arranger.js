@@ -462,7 +462,7 @@ const reachOfYaw = (it) => {
 const SPACING = { arms: { aisle: 0.7, gap: 0.8 }, balls: { aisle: 0.7, gap: 0.5 } };
 // Couronne entre l'arc de lames et le premier gradin : un passage pour les tapis du réseau, et
 // la place des batteries de tubes et des cuves d'air (voir passes.js, air.js).
-const FIELD_RING = 0.9;
+const FIELD_RING = 1.3;
 let AISLE = SPACING.arms.aisle;
 let SEAT_GAP = SPACING.arms.gap;
 
@@ -764,7 +764,8 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     it.origin = [x + left, 0, Math.max(3.36, R * 0.42) + Math.max(0, it.seatD / 2 - 2.1) + (style === 'balls' ? 1.2 : 0)];
     // Au sol, sans estrade : seulement tourné de quelques degrés (style billes).
     it.yaw = style === 'balls' ? handPlaced(it.index).yaw * 0.7 : 0;
-    it.riser = 0;
+    // Style « billes » : un socle bas, où entre la conduite d'air de la rampe (voir air.js).
+    it.riser = style === 'balls' ? 0.3 : 0;
     x += left + right + 0.8;
   }
 
@@ -831,7 +832,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     ensemble.air = planAir(ensemble);
     yield;
     ensemble.trunks = yield* planTrunkSteps(ensemble, passOptions.trunkOptions);
-    addCompressors(ensemble.air, ensemble.trunks);
+    addCompressors(ensemble.air, ensemble.trunks, ensemble);
     yield;
     // Tirs de la tourelle : ils puisent dans le réservoir d'air de la salle des machines.
     const tower = instruments.find((i) => i.kind === 'balls');
