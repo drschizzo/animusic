@@ -34,8 +34,13 @@ test('réseau : au sol, de la tourelle vers les estrades, en tronçons droits su
     assert.ok(skew <= 0.16 * (l.turns + 1), `${skew.toFixed(2)} m de biais pour ${l.turns} coudes`);
     assert.ok(l.turns <= 20, `${l.turns} coudes`);
     if (l.arrived) {
+      // La ligne plonge au bord de l'estrade de son instrument (n'importe où sur son pourtour).
       const end = l.kind === 'feed' ? pts[pts.length - 1] : pts[0];
-      assert.ok(Math.hypot(end[0] - l.foot[0], end[2] - l.foot[1]) < 1, 'plongée au pied de l\'estrade');
+      const g = e.instruments[l.instrument].footprint;
+      const [dx, dz] = [end[0] - g.center[0], end[2] - g.center[1]];
+      const [c, s] = [Math.cos(g.yaw), Math.sin(g.yaw)];
+      const out = Math.hypot(Math.max(0, Math.abs(c * dx - s * dz) - g.halfW), Math.max(0, Math.abs(s * dx + c * dz) - g.halfD));
+      assert.ok(out < 0.8, `plongée à ${out.toFixed(2)} m du bord de l'estrade`);
     }
   }
 });

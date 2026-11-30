@@ -51,7 +51,8 @@ export const TRUNK_DEFAULTS = {
   lead: 9, // longueur (en cases) du tronçon droit de départ (distributeur, calibreuse, cabine de peinture)
   turnCost: 14, // coût d'un coude, en cases : de longs tronçons droits, peu de coudes
   bundle: 0.3, // rabais d'une case le long d'un tuyau déjà posé : les lignes se rangent en faisceaux
-  rounds: 1, // essais de tracé par ordre de départ (la négociation rend l'ordre de tracé presque indifférent)
+  rounds: 2, // essais de tracé par ordre de départ : le second trace d'abord les lignes restées en route
+  missing: 0, // lignes qu'on accepte de laisser en route avant d'épuiser les essais
   negotiate: 25, // tours de négociation au plus (voir layoutSteps)
   pressure: 2, // surcoût d'une case partagée, au premier tour…
   pressureGrowth: 1.5, // … multiplié à chaque tour
@@ -89,7 +90,9 @@ function ports(ensemble, o) {
       const s = Math.sin(g.yaw);
       const [wx, , wz] = f.toWorld([x, 0, z]);
       const lx = c * (wx - g.center[0]) - s * (wz - g.center[1]);
-      const lz = (z >= 0 ? 1 : -1) * (g.halfD + o.reach);
+      // Un instrument d'un gradin du fond (ins.footSide = −1) est servi par l'arrière : son bord
+      // avant donne sur l'allée qui le sépare du gradin de devant, trop étroite pour un faisceau.
+      const lz = (ins.footSide ?? (z >= 0 ? 1 : -1)) * (g.halfD + o.reach);
       return [g.center[0] + c * lx + s * lz, g.center[1] - s * lx + c * lz];
     };
     if (row && g) {
@@ -205,6 +208,33 @@ function freeCell(grid, x, z) {
 }
 
 /**
+ * Tour de l'estrade d'un instrument : les cases libres juste au-delà de son encombrement (une
+ * bande de `band` cases). La ligne peut y plonger n'importe où : sous l'estrade, la bille
+ * rejoint à couvert le pied de sa colonne (voir `hidden`), d'où qu'elle vienne.
+ */
+function zoneOf(grid, g, o, band = 2) {
+  const zone = new Set();
+  if (!g) return zone;
+  const { cell } = grid;
+  const c = Math.cos(g.yaw);
+  const s = Math.sin(g.yaw);
+  const w = g.halfW + o.margin;
+  const d = g.halfD + o.margin;
+  const reach = Math.ceil((Math.hypot(w, d) + (band + 1) * cell) / cell);
+  const [ci, cj] = grid.toCell(g.center[0], g.center[1]);
+  for (let i = ci - reach; i <= ci + reach; i++)
+    for (let j = cj - reach; j <= cj + reach; j++) {
+      if (!grid.inside(i, j) || grid.blocked[grid.index(i, j)]) continue;
+      const dx = i * cell - g.center[0];
+      const dz = j * cell - g.center[1];
+      const lx = Math.abs(c * dx - s * dz);
+      const lz = Math.abs(s * dx + c * dz);
+      if (lx <= w + band * cell && lz <= d + band * cell) zone.add(grid.index(i, j));
+    }
+  return zone;
+}
+
+/**
  * Chemin d'une case à une autre sur la grille, par pas d'une case le long de x ou de z
  * (A* sur les états case × direction). Un coude coûte cher : le chemin est fait de longs
  * tronçons droits. Longer un tuyau déjà posé coûte un peu moins : les lignes qui vont au
@@ -225,8 +255,10 @@ function workspace(states) {
 /**
  * @param jam congestion (négociation, voir layoutSteps) : { usage, history, pressure } ; une
  *   case déjà prise par d'autres lignes coûte (1 + history) × (1 + pressure × usage) au lieu de 1
+ * @param zone autres arrivées acceptées (indices de cases) : le tour de l'estrade, où la ligne
+ *   peut aussi plonger si le pied visé est hors d'atteinte (`to` guide seulement la recherche)
  */
-function route(grid, from, to, heading, pipes, o, jam = null) {
+function route(grid, from, to, heading, pipes, o, jam = null, zone = null) {
   const { size, half, blocked, index } = grid;
   const goal = index(to.i, to.j);
   const W = workspace(size * size * 4);
@@ -302,7 +334,7 @@ function route(grid, from, to, heading, pipes, o, jam = null) {
     const j = Math.floor(at / size) - half;
     const here = costAt(state);
     if (f > here + ahead(i, j) + 1e-4) continue; // entrée périmée
-    if (at === goal) {
+    if (at === goal || (zone && zone.has(at))) {
       end = state;
       break;
     }
@@ -428,6 +460,9 @@ function* layoutSteps(ensemble, banks, sequence, o) {
     if (to) taken.add(grid.index(to.i, to.j));
     goals.set(l, to);
   }
+  // Arrivées acceptées de chaque ligne : tout le tour de son estrade (voir zoneOf).
+  const zones = new Map();
+  for (const l of todo) zones.set(l, zoneOf(grid, ensemble.instruments[l.instrument].footprint, o));
   const tipOf = (l) => {
     const stub = stubs.get(l);
     return { i: stub[stub.length - 1][0], j: stub[stub.length - 1][1] };
@@ -440,7 +475,7 @@ function* layoutSteps(ensemble, banks, sequence, o) {
     const old = paths.get(l);
     if (old) touch(old.slice(1), -1);
     const to = goals.get(l);
-    const r = to && route(grid, tipOf(l), to, 3, usage, o, jam);
+    const r = to && route(grid, tipOf(l), to, 3, usage, o, jam, zones.get(l));
     paths.set(l, r);
     if (r) touch(r.slice(1), 1);
   };
@@ -474,11 +509,11 @@ function* layoutSteps(ensemble, banks, sequence, o) {
     const stub = stubs.get(l);
     const to = goals.get(l);
     let rest = paths.get(l);
-    if (!rest || rest.slice(1).some((c) => grid.blocked[at(c)] && !(c[0] === to.i && c[1] === to.j))) rest = to && route(grid, tipOf(l), to, 3, pipes, o);
+    if (!rest || rest.slice(1).some((c) => grid.blocked[at(c)] && !(c[0] === to.i && c[1] === to.j))) rest = to && route(grid, tipOf(l), to, 3, pipes, o, null, zones.get(l));
     if (!rest || rest.length < 2) continue;
     mark(rest);
     const end = rest[rest.length - 1];
-    const ok = end[0] === to.i && end[1] === to.j;
+    const ok = (end[0] === to.i && end[1] === to.j) || zones.get(l).has(at(end));
     if (ok) arrived++;
     length += rest.length;
     lines.push({ ...l, port: l, cells: [...stub.slice(0, -1), ...rest], arrived: ok });
@@ -601,8 +636,11 @@ function placeBanks(ensemble, all, o, shift = 0) {
     const engine = Math.ceil((0.2 + 0.7 * S) / cell); // machine, au bout extérieur
     const ahead = Math.ceil((o.engineAhead + 1.2 * S) / cell);
     let found = null;
-    for (const z of [-0.55, -0.4, -0.7, -0.25, -0.85, -0.1, -1.0].map((k) => k * R))
-      for (let d = 0; d < 40 && !found; d++) {
+    // Au plus près du bout de l'arc d'abord (d), à la hauteur la plus favorable ensuite (z) : un
+    // banc en avant du bout de l'arc, dans le fer à cheval, vaut mieux qu'un banc rejeté au-dehors.
+    for (let d = 0; d < 40 && !found; d++)
+      for (const z of [-0.55, -0.4, -0.7, -0.25, -0.85, -0.1, -1.0, 0.05, 0.2, 0.35, 0.5, 0.65, 0.8].map((k) => k * R)) {
+        if (found) break;
         const inner = Math.round((R + o.bankGap) / cell) + d * 2; // bord intérieur de la rangée
         const i0 = side * (inner + Math.ceil(span / 2) + 1);
         const j0 = Math.round(z / cell);
@@ -703,10 +741,10 @@ export function* planTrunkSteps(ensemble, options = {}) {
   }
   let best = null;
   // Réglages de négociation essayés tour à tour : le résultat en dépend beaucoup, et aucun ne
-  // l'emporte sur tous les morceaux. On s'arrête dès qu'il manque au plus une ligne sur huit
-  // (une au moins), ou passé le budget de temps : chaque essai coûte jusqu'à une seconde.
+  // l'emporte sur tous les morceaux. On s'arrête dès que toutes les lignes arrivent (ou qu'il en
+  // manque au plus `missing`), ou passé le budget de temps.
   const started = performance.now();
-  const missing = Math.max(1, Math.floor(all.length / 8));
+  const missing = o.missing ?? 0;
   const enough = () => best && (best.lines.filter((l) => l.arrived).length >= all.length - missing || performance.now() - started > o.budget);
   for (const tuning of [{}, { greed: 1.2 }, { pressureGrowth: 1.3, negotiate: 40, patience: 8 }]) {
     if (enough()) break;
