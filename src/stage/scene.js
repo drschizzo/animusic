@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VIEWS } from '../views/instrumentViews.js';
 import { PassesView } from '../views/passesView.js';
+import { PipeWallView } from '../views/pipeWallView.js';
+import { planPipeWall, WALL_DEFAULTS } from '../models/pipeWall.js';
 import { TrunksView } from '../views/trunksView.js';
 import { Environment } from './environment.js';
 import { theme, noteColor, onRetheme, clearRetheme } from '../core/theme.js';
@@ -247,6 +249,18 @@ export class Stage {
     this.content.clear();
   }
 
+  /** Tuyauterie murale : une colonne de verre par instrument (les plus fournis), de gauche à droite comme sur scène. */
+  makePipeWall(ensemble, trackColors) {
+    const columns = ensemble.instruments
+      .map((inst, k) => ({ instrument: k, track: inst.mainTrack ?? inst.tracks?.[0] ?? 0, onsets: inst.onsets ?? [], x: inst.focus?.center[0] ?? 0 }))
+      .filter((c) => c.onsets.length)
+      .sort((a, b) => b.onsets.length - a.onsets.length)
+      .slice(0, WALL_DEFAULTS.columns)
+      .sort((a, b) => a.x - b.x);
+    const wallR = this.environment.wallRadius;
+    return new PipeWallView(planPipeWall(wallR, columns), wallR, this.environment.shell.uniforms, trackColors, this.content);
+  }
+
   /**
    * Construit la vue de chaque instrument de l'ensemble (voir arranger.js), par tranches :
    * le fil principal n'est jamais retenu longtemps (l'écran de chargement reste fluide).
@@ -272,6 +286,9 @@ export class Stage {
     this.lights = showAt(this.showPlan, ensemble.start, {});
     onProgress(0, 'machines');
     Object.assign(this, await sliced(mountSteps(ensemble, trackColors, this.content)));
+    // Style « billes » : la conque se couvre de tuyauterie, et le buffet de verre du milieu
+    // fait monter une lueur à chaque note de chaque instrument (voir pipeWall.js).
+    this.pipeWall = ensemble.trunks ? this.makePipeWall(ensemble, trackColors) : null;
     // En dernier, une fois toutes les pièces recolorées : la sonde de reflets refaite d'un coup
     // (fondue face par face, elle aurait gardé quelques secondes les reflets de l'ancien thème).
     onRetheme(() => {
@@ -461,6 +478,7 @@ export class Stage {
       }
     });
     this.passView?.update(t);
+    this.pipeWall?.update(t);
     this.trunkView?.update(t);
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();
     this.assignLamps();
