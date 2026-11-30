@@ -36,10 +36,23 @@ export const STRING_DEFAULTS = {
  * `mirror` : colonnes du réseau à droite.
  */
 export const STRING_VARIANTS = [
-  {},
-  { arch: 0.55, ballHeight: 0.5, mirror: true, vIn: [0, -2.3, -2.7] },
-  { arch: 1.6, ballHeight: 0.62, mirror: true, vIn: [0, -1.1, -3.4] },
+  { form: 'harp' },
+  { form: 'fan', arch: 0.55, ballHeight: 0.5, mirror: true, vIn: [0, -2.3, -2.7] },
+  { form: 'lyre', arch: 1.6, ballHeight: 0.62, mirror: true, vIn: [0, -1.1, -3.4] },
 ];
+
+/**
+ * Formes de l'instrument joué par des billes (la frappe, de face et à la même hauteur pour
+ * toutes les cordes, ne change pas) :
+ *   harp : cordes verticales, de la plus longue (grave) à la plus courte, sous une poutre ;
+ *   fan  : éventail : les cordes partent d'un chevalet juste sous le point de frappe et
+ *          convergent vers le haut, où une couronne les tient ;
+ *   lyre : la corde la plus grave au milieu, les aiguës de part et d'autre : un arc, entre
+ *          deux bras recourbés.
+ */
+export const STRING_FORMS = ['harp', 'fan', 'lyre'];
+const FAN_TOP = 0.5; // éventail : resserrement des têtes de cordes vers le milieu
+const FAN_BRIDGE = 0.18; // … et hauteur du chevalet sous le point de frappe
 
 /**
  * @param {Array<{midi,time,duration,velocity,track}>} notes
@@ -51,7 +64,26 @@ export function buildBassStrings(notes, options = {}) {
   const { sorted, pitches } = byPitch(notes);
   const { spacing, slots } = pitchRow(pitches, o);
   const n = slots.length;
+  const form = o.player === 'balls' ? (o.form ?? 'harp') : 'harp';
+  // Lyre : la plus grave au milieu, puis alternativement à gauche et à droite.
+  if (form === 'lyre') {
+    const xs = slots.map((sl) => sl.x).sort((a, b) => a - b);
+    const mid = Math.floor((xs.length - 1) / 2);
+    slots.forEach((sl, r) => (sl.x = xs[mid + (r % 2 ? -(r + 1) / 2 : r / 2)] ?? sl.x));
+    slots.sort((a, b) => a.x - b.x);
+  }
   const strings = slots.map((slot) => ({ ...slot, length: lerp(o.lenLow, o.lenHigh, slot.u ** (o.arch ?? 1)), hits: [] }));
+  // Les deux bouts de chaque corde (repère local, z = 0) : verticale, ou inclinée pour l'éventail.
+  const strikeY = o.bottom + o.lenHigh * o.ballHeight;
+  for (const s of strings) {
+    const topY = o.bottom + s.length;
+    if (form === 'fan') {
+      const tx = s.x * FAN_TOP;
+      const by = strikeY - FAN_BRIDGE;
+      const k = (strikeY - by) / Math.max(0.3, topY - strikeY);
+      s.ends = [[s.x + (s.x - tx) * k, by], [tx, topY]];
+    } else s.ends = [[s.x, o.bottom], [s.x, topY]];
+  }
   const byMidi = new Map(strings.map((s) => [s.midi, s]));
 
   const carriers = Array.from({ length: Math.min(o.carriers, n) }, (_, i) => ({ index: i, shots: [], last: -Infinity }));
@@ -94,6 +126,7 @@ export function buildBassStrings(notes, options = {}) {
   const model = {
     options: o,
     variant,
+    form,
     origin: o.origin ?? [0, 0, 0],
     yaw: o.yaw ?? 0,
     spacing,

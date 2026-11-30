@@ -11,7 +11,7 @@ import { buildDrumKit } from '../models/drums.js';
 import { planPassSteps } from '../models/passes.js';
 import { planTrunkSteps, scheduleTrunks } from '../models/trunks.js';
 import { planAir, addCompressors } from '../models/air.js';
-import { buildBassStrings } from '../models/strings.js';
+import { buildBassStrings, STRING_FORMS } from '../models/strings.js';
 import { buildPipes } from '../models/pipes.js';
 import { buildBells } from '../models/bells.js';
 import { buildLaserHarp } from '../models/laser.js';
@@ -347,13 +347,13 @@ const sustained = (model, notes) => {
 
 const FACTORIES = {
   bass: (notes, ctx) => {
-    const model = buildBassStrings(notes, { variant: ctx.variant, player: playedBy(ctx, 'picks') });
+    const model = buildBassStrings(notes, { variant: ctx.variant, form: STRING_FORMS[ctx.form % STRING_FORMS.length], player: playedBy(ctx, 'picks') });
     return { model, focusY: 1.6, ...rowSeat(model, 'bass'), ...timing(model, notes, { lead: 0.3, after: 1 }) };
   },
   plucked: (notes, ctx) => {
     // Guitare, shamisen, harpe : cordes plus courtes, autant de médiators que d'accords serrés.
     const carriers = clamp(Math.ceil(trackStats(notes).polyphony) + 1, 2, 4);
-    const model = buildBassStrings(notes, { lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, maxWidth: 4.2, bottom: 0.55, pickY: 0.9, carriers, kind: 'plucked', variant: ctx.variant, player: playedBy(ctx, 'picks') });
+    const model = buildBassStrings(notes, { lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, maxWidth: 4.2, bottom: 0.55, pickY: 0.9, carriers, kind: 'plucked', variant: ctx.variant, form: STRING_FORMS[ctx.form % STRING_FORMS.length], player: playedBy(ctx, 'picks') });
     model.style = 'plucked';
     return { model, focusY: 1.3, ...rowSeat(model, 'plucked'), ...timing(model, notes, { lead: 0.3, after: 1 }) };
   },
@@ -652,6 +652,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   // Variante de chaque instance d'un même type : la plus fournie garde le modèle de base, les
   // suivantes ont leur facture et leur circuit de billes (voir les tables *_VARIANTS).
   const variants = {};
+  const family = (kind) => (kind === 'bass' || kind === 'plucked' ? 'strings' : kind);
   for (const p of list.filter((p) => FACTORIES[p.kind] && p.notes.length).sort((a, b) => b.notes.length - a.notes.length)) {
     {
       const tracks = p.tracks ?? tracksOf(p.notes);
@@ -659,6 +660,9 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       const ctx = {
         style,
         variant: (variants[p.kind] = (variants[p.kind] ?? -1) + 1),
+        // Basses et cordes pincées sont un même instrument (cordes frappées) : leurs formes
+        // (harpe, éventail, lyre) se succèdent d'un instrument à l'autre, tous types confondus.
+        form: (variants[`form:${family(p.kind)}`] = (variants[`form:${family(p.kind)}`] ?? -1) + 1),
         tracks,
         controls,
         program: programs[main] ?? -1,

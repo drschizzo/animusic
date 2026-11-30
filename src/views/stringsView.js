@@ -30,11 +30,17 @@ export class StringsView extends InstrumentView {
     // Avec les billes, le socle s'avance jusque sous la rampe des buses.
     const row = model.row;
     const front = row ? row.extent.maxZ + 0.25 : 0.95;
-    const base = plinth(model.width + 0.5, front + 0.55, 0.12, { color: [0x3dc6ff, 0x8f7bff, 0x49d8ff][finish] });
+    // Avec les billes, le socle s'arrête aux montants : les machines de bout de rangée sont à côté.
+    const baseW = row ? x1 - x0 + 0.1 : model.width + 0.5;
+    const base = plinth(baseW, front + 0.55, 0.12, { color: [0x3dc6ff, 0x8f7bff, 0x49d8ff][finish] });
+    base.group.position.x = row ? (x0 + x1) / 2 : 0;
     base.group.position.z = (front - 0.55) / 2;
     this.led = base.led;
     g.add(base.group);
 
+    const form = model.form ?? 'harp';
+    if (form === 'fan') this.buildFan(g, strings, { frame, gold, x0, x1 });
+    else {
     // Châssis en forme de harpe : chevalet bas, poutre haute inclinée, deux montants.
     g.add(rod(V(x0, o.bottom - 0.05), V(x1, o.bottom - 0.05), 0.07, frame, 20));
     // Poutre haute : droite, ou cintrée en suivant le haut des cordes (profil `arch`).
@@ -50,8 +56,21 @@ export class StringsView extends InstrumentView {
       });
       g.add(beam, ...caps);
     }
-    g.add(rod(V(x0, 0.1), V(x0, topL + 0.12), 0.085, frame, 20));
-    g.add(rod(V(x1, 0.1), V(x1, topR + 0.12), 0.085, frame, 20));
+    if (form === 'lyre') {
+      // Lyre : deux bras qui montent du socle et se recourbent vers le joug.
+      for (const [x, top, sx] of [
+        [x0, topL, 1],
+        [x1, topR, -1],
+      ]) {
+        const curve = new THREE.CatmullRomCurve3([V(x, 0.1), V(x - sx * 0.05, (top + 0.1) * 0.35), V(x + sx * 0.02, (top + 0.1) * 0.75), V(x + sx * 0.14, top + 0.12)]);
+        const arm = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.075, 16), frame);
+        arm.castShadow = arm.receiveShadow = true;
+        g.add(arm);
+      }
+    } else {
+      g.add(rod(V(x0, 0.1), V(x0, topL + 0.12), 0.085, frame, 20));
+      g.add(rod(V(x1, 0.1), V(x1, topR + 0.12), 0.085, frame, 20));
+    }
     for (const [x, y] of [
       [x0, topL + 0.13],
       [x1, topR + 0.13],
@@ -62,7 +81,9 @@ export class StringsView extends InstrumentView {
       const collar = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.022, 8, 24), gold);
       collar.rotation.x = Math.PI / 2;
       collar.position.set(x, o.bottom + 0.12, 0);
+      if (form === 'lyre') finial.position.x += x === x0 ? 0.14 : -0.14;
       g.add(finial, collar);
+    }
     }
 
     // Cordes : âme métallique + enveloppe floue qui s'élargit quand la corde vibre.
@@ -75,17 +96,23 @@ export class StringsView extends InstrumentView {
       const r = 0.022 - 0.01 * s.u;
       const coreMat = stringMat();
       coreMat.emissive = new THREE.Color(0x000000);
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(r, r, s.length, 10), coreMat);
-      core.position.set(s.x, o.bottom + s.length / 2, 0);
+      // La corde va d'un bout à l'autre (verticale, ou inclinée dans l'éventail).
+      const [a, b] = (s.ends ?? [[s.x, o.bottom], [s.x, o.bottom + s.length]]).map(([x, y]) => V(x, y));
+      const len = a.distanceTo(b);
+      const tilt = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 10), coreMat);
+      core.position.copy(a).add(b).multiplyScalar(0.5);
+      core.quaternion.copy(tilt);
       const blurMat = mat.light(0x000000);
       const blur = fx(new THREE.Mesh(blurGeo, blurMat));
       blur.position.copy(core.position);
-      blur.scale.set(0.001, s.length, 0.001);
+      blur.quaternion.copy(tilt);
+      blur.scale.set(0.001, len, 0.001);
       core.castShadow = true;
       g.add(core, blur);
-      for (const y of [o.bottom, o.bottom + s.length]) {
+      for (const p of [a, b]) {
         const peg = new THREE.Mesh(pegGeo, gold);
-        peg.position.set(s.x, y, 0);
+        peg.position.copy(p);
         g.add(peg);
       }
       return { s, coreMat, blur, blurMat };
@@ -125,6 +152,34 @@ export class StringsView extends InstrumentView {
       return { c, pickMat, eyeMat };
     });
     this._c = new THREE.Color();
+  }
+
+  /**
+   * Éventail : un chevalet juste sous le point de frappe, porté par trois colonnes, et une
+   * couronne cintrée qui tient les têtes des cordes, resserrées au-dessus du milieu.
+   */
+  buildFan(g, strings, { frame, gold }) {
+    const bottoms = strings.map((s) => V(...s.ends[0]));
+    const tops = strings.map((s) => V(...s.ends[1]));
+    const by = bottoms[0].y;
+    // Le chevalet ne déborde pas des cordes, ses colonnes sont en retrait des bouts : les
+    // machines de la rangée sont juste au-delà.
+    const bx0 = Math.min(...bottoms.map((p) => p.x));
+    const bx1 = Math.max(...bottoms.map((p) => p.x));
+    g.add(rod(V(bx0, by - 0.05), V(bx1, by - 0.05), 0.06, frame, 20));
+    for (const x of [bx0 + 0.3, (bx0 + bx1) / 2, bx1 - 0.3]) g.add(rod(V(x, 0.1, -0.06), V(x, by - 0.05, -0.06), 0.06, frame, 16));
+    const crown = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tops.map((p) => p.clone().setY(p.y + 0.06))), 12 * tops.length, 0.06, 16), frame);
+    crown.castShadow = crown.receiveShadow = true;
+    g.add(crown);
+    for (const p of [tops[0], tops[tops.length - 1]]) {
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.1, 20, 12), gold);
+      finial.position.copy(p).setY(p.y + 0.06);
+      g.add(finial);
+    }
+    // Tige du chevalet à la couronne, derrière le plan des cordes (les billes frappent devant) : elle tient l'éventail.
+    const apex = tops.reduce((m, p) => (p.y > m.y ? p : m), tops[0]);
+    g.add(rod(V((bx0 + bx1) / 2, by, -0.12), V(apex.x, apex.y + 0.06, -0.12), 0.045, gold, 12));
+    g.add(rod(V(apex.x, apex.y + 0.06, -0.12), V(apex.x, apex.y + 0.06, 0), 0.04, gold, 10));
   }
 
   update(t) {

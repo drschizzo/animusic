@@ -311,9 +311,11 @@ export function remoteRow(row) {
     [In, yc, zc],
     [Out, yc, zc],
   ];
+  // Poteaux en retrait des bouts : la machine de retour part du bout du collecteur, côté Out.
+  const d = row.dir ?? 1;
   row.posts = [
-    [In, yc - R, zc],
-    [Out, yc - R, zc],
+    [In + d * 0.3, yc - R, zc],
+    [Out - d * 0.4, yc - R, zc],
   ];
   row.strut = null;
   row.risers = { ...row.risers, feed: null };

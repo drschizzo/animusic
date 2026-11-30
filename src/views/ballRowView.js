@@ -58,7 +58,8 @@ export class BallRowView {
     const pipe = new THREE.Mesh(new THREE.TubeGeometry(new PathCurve(path), Math.ceil(path.length / 0.04), R, 14), steel);
     pipe.castShadow = pipe.receiveShadow = true;
     group.add(pipe);
-    for (const p of [row.loop[0], row.loop[row.loop.length - 1]]) {
+    // Bouchons aux deux bouts ; rangée jouée de loin : le collecteur s'ouvre côté retour, un seul bouchon.
+    for (const p of row.remote ? [row.loop[0]] : [row.loop[0], row.loop[row.loop.length - 1]]) {
       const cap = new THREE.Mesh(new THREE.SphereGeometry(R * 1.02, 16, 10), chrome);
       cap.position.set(...p);
       group.add(cap);

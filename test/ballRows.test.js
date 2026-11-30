@@ -120,3 +120,33 @@ test('style « billes » : estrades à la mesure des rangées, passes vers les c
     }
   }
 });
+
+test('cordes : trois formes (harpe, éventail, lyre), même frappe de face à la même hauteur', async () => {
+  const { buildBassStrings, STRING_FORMS } = await import('../src/models/strings.js');
+  const notes = Array.from({ length: 60 }, (_, i) => ({ midi: 40 + (i % 9), time: i * 0.3, duration: 0.2, velocity: 0.8, track: 0 }));
+  for (const form of STRING_FORMS) {
+    const m = buildBassStrings(notes, { player: 'balls', form });
+    assert.equal(m.form, form);
+    const y = m.row.stations[0].hit[1];
+    m.row.stations.forEach((st, i) => {
+      const s = m.strings[i];
+      assert.ok(Math.abs(st.hit[0] - s.x) < 1e-9, 'la buse vise sa corde');
+      assert.ok(Math.abs(st.hit[1] - y) < 1e-9, 'même hauteur de frappe');
+      // La corde passe par le point de frappe.
+      const [[bx, by], [tx, ty]] = s.ends;
+      assert.ok(by < y && ty > y);
+      const xAt = bx + ((tx - bx) * (y - by)) / (ty - by);
+      assert.ok(Math.abs(xAt - s.x) < 1e-6, `${form} : corde hors de son point de frappe`);
+    });
+    const xs = m.strings.map((s) => s.x);
+    for (let i = 1; i < xs.length; i++) assert.ok(xs[i] > xs[i - 1], 'de gauche à droite');
+    if (form === 'fan') {
+      const tops = m.strings.map((s) => s.ends[1][0]);
+      assert.ok(Math.max(...tops) - Math.min(...tops) < 0.6 * (Math.max(...xs) - Math.min(...xs)), 'têtes resserrées');
+    }
+    if (form === 'lyre') {
+      const mid = m.strings.reduce((a, s) => (s.length > a.length ? s : a));
+      assert.ok(Math.abs(mid.x) <= m.spacing + 1e-9, 'la plus longue au milieu');
+    }
+  }
+});
