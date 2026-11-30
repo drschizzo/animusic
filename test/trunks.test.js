@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lineBalls, gateOpening, trunkDistance, engineLoad, stockAt, stackBalls, airPressure } from '../src/models/trunks.js';
+import { lineBalls, gateOpening, trunkDistance, engineLoad, stockAt, stackBalls, airPressure, riserDuty, dutyAt } from '../src/models/trunks.js';
 import { frameOf } from '../src/models/passes.js';
 import { stationBall } from '../src/models/ballistics.js';
 import { buildEnsemble } from '../src/core/arranger.js';
@@ -250,6 +250,25 @@ test('réservoir : jamais plus de billes que la colonne n\'en tient, montées da
     for (let t = balls[0].enter; t < balls[balls.length - 1].leave; t += 0.05) {
       const inside = balls.filter((b) => b.enter <= t && t < b.leave).length;
       assert.ok(inside <= l.reservoir.capacity, `${inside} billes pour ${l.reservoir.capacity} places`);
+    }
+  }
+});
+
+test('machines des rangées : elles tournent pendant qu\'une bille y passe, et seulement alors', () => {
+  const lines = tr.lines.filter((l) => l.riser && l.balls.length);
+  assert.ok(lines.length >= 2);
+  for (const l of lines) {
+    const duty = riserDuty(l);
+    for (const b of l.balls) {
+      const [a, z] = l.kind === 'feed' ? [b.time - l.riserSpan, b.time] : [b.time, b.time + l.riserSpan];
+      const mid = (a + z) / 2;
+      assert.ok(dutyAt(duty, mid + 0.01) > dutyAt(duty, mid - 0.01), 'en marche pendant le passage');
+    }
+    // Entre deux intervalles de marche, à l'arrêt.
+    for (let i = 1; i < duty.spans.length; i++) {
+      const [, end] = duty.spans[i - 1];
+      const [start] = duty.spans[i];
+      if (start - end > 0.02) assert.ok(Math.abs(dutyAt(duty, start - 0.005) - dutyAt(duty, end + 0.005)) < 1e-9, 'arrêtée entre deux billes');
     }
   }
 });

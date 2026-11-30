@@ -1154,3 +1154,37 @@ export function trunkDistance(trunks, p) {
   }
   return min;
 }
+
+/**
+ * Marche d'une machine de rangée (élévateur et descente) : les intervalles où une bille de
+ * la ligne y circule, fusionnés, avec le temps de marche cumulé au début de chacun. La vis
+ * d'Archimède et la roue ne tournent que pendant ces intervalles : elles ne tournent pas à
+ * vide, et l'arrêt d'une machine dit que son instrument se tait.
+ * @returns { spans: [[a, b]…], before: [cumul au début de chaque intervalle] }
+ */
+export function riserDuty(line) {
+  if (!line?.riser || !line.balls?.length) return { spans: [], before: [] };
+  const L = line.riserSpan;
+  const raw = line.balls.map((b) => (line.kind === 'feed' ? [b.time - L, b.time] : [b.time, b.time + L])).sort((a, b) => a[0] - b[0]);
+  const spans = [];
+  for (const [a, b] of raw) {
+    const last = spans[spans.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else spans.push([a, b]);
+  }
+  const before = [];
+  let total = 0;
+  for (const [a, b] of spans) {
+    before.push(total);
+    total += b - a;
+  }
+  return { spans, before };
+}
+
+/** Temps de marche cumulé d'une machine jusqu'à l'instant t (voir riserDuty). */
+export function dutyAt(duty, t) {
+  const i = upperBound(duty.spans, t, (s) => s[0]) - 1;
+  if (i < 0) return 0;
+  const [a, b] = duty.spans[i];
+  return duty.before[i] + Math.min(t, b) - a;
+}

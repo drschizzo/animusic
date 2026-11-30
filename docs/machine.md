@@ -109,16 +109,21 @@ Ce qui fait encore « vide », et la réponse :
 | Couronne autour du marimba presque vide | Forêt de batteries |
 | Salles des machines isolées devant les ailes | Rapprochées, adossées aux ailes ; leurs compresseurs et colonnes montantes les relient au mur |
 
-## 4. Ordre de réalisation proposé
+## 4. Réalisation
 
-1. **Batteries « un tube par note »** pour les rangs du fond, alimentées par leur tapis ;
-   suppression des buses de ces instruments, des canons voisins et des tirs « par section ».
-2. **Réseau d'air** : compresseurs dans les salles des machines, collecteur sur le mur,
-   descentes aériennes, cuves, manomètres, soupapes, ondes à chaque tir ; suppression des
-   mécanismes d'estrade et de la tuyauterie aléatoire.
-3. **Resserrage** : mur machine derrière le dernier gradin, marges réduites, salles des
-   machines rapprochées.
-4. **Élévateurs entraînés** : engrenages au pied des vis d'Archimède, en mouvement seulement
-   quand ils montent des billes.
+Les quatre étapes sont en place :
 
-Chaque étape laisse la scène cohérente à elle seule ; les étapes 1 et 2 portent l'essentiel.
+1. **Batteries** (`src/models/passes.js`, `src/views/passesView.js`) : un instrument est « au
+   fond » s'il a un gradin occupé devant lui. Sa batterie est cherchée sur une ligne parallèle à
+   sa rangée, du plus loin (lobs les plus longs) au plus près ; s'il n'y en a pas où toutes les
+   cibles sont atteignables, il garde ses buses. Les tubes montent du grave à l'aigu.
+2. **Réseau d'air** (`src/models/air.js`, `src/views/airView.js`) : écart avec le plan, les
+   cuves sont **au sol**, à côté de leur consommateur (et non sur l'estrade) : c'est le seul
+   endroit où une descente verticale ne croise aucun lob. Les branches forment un peigne
+   parallèle à l'axe de la scène, suspendu au gril, plus haut que tout instrument et toute
+   trajectoire ; deux branches voisines passent à des hauteurs différentes. La cuve du
+   marimba est suspendue au-dessus de la tourelle.
+3. **Resserrage** (`src/core/arranger.js`) : mur à 1,5 m du bord de la scène, allées de 0,7 m,
+   écarts de 0,5 m, couronne de 0,9 m, marge de 1 m derrière le dernier gradin.
+4. **Élévateurs** (`src/views/circuitView.js`, `riserDuty` dans `src/models/trunks.js`) : vis,
+   roues et couronne du moteur ne tournent que pendant qu'une bille passe dans la machine.

@@ -7,10 +7,32 @@ import { mat, twoSided } from '../render/materials.js';
 import { rod, roundedBox, V } from './parts.js';
 import { sweepGeometry } from './trunksView.js';
 import { fillet } from '../models/ballistics.js';
-import { TRUNK_DEFAULTS } from '../models/trunks.js';
+import { TRUNK_DEFAULTS, dutyAt } from '../models/trunks.js';
 
 const SCREW_PITCH = 0.1; // pas de la vis d'Archimède des colonnes
-const RAIL_SPACE = Math.SQRT1_2; // les deux rails tiennent la bille à 45° de part et d'autre du dessous
+const RAIL_SPACE = Math.SQRT1_2;
+const gearCache = new Map();
+
+/** Roue dentée plate (axe y), `teeth` dents, moyeu percé de rayon `hole`. */
+function gearGeometry(R, teeth, hole, depth = 0.02) {
+  const key = `${R}|${teeth}|${hole}|${depth}`;
+  if (gearCache.has(key)) return gearCache.get(key);
+  const shape = new THREE.Shape();
+  const root = R * 0.84;
+  for (let i = 0; i < teeth; i++) {
+    const a = (i / teeth) * Math.PI * 2;
+    const w = (Math.PI * 2) / teeth;
+    [[root, a], [R, a + w * 0.2], [R, a + w * 0.48], [root, a + w * 0.68]].forEach(([r, b], k) => (i === 0 && k === 0 ? shape.moveTo(r * Math.cos(b), r * Math.sin(b)) : shape.lineTo(r * Math.cos(b), r * Math.sin(b))));
+  }
+  shape.closePath();
+  const h = new THREE.Path();
+  h.absarc(0, 0, hole, 0, Math.PI * 2, true);
+  shape.holes.push(h);
+  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 4 });
+  g.rotateX(-Math.PI / 2);
+  gearCache.set(key, g);
+  return g;
+} // les deux rails tiennent la bille à 45° de part et d'autre du dessous
 
 /** Les deux rails sous un tracé : décalés vers le bas et de part et d'autre du cap. */
 function railPair(points, ball, rail) {
@@ -59,7 +81,8 @@ export function buildMachines(row, group, { metal, dark, chrome }) {
   // Tubes de verre : tous ceux des deux machines en un seul maillage (transparent, il ne
   // fusionne pas avec les pièces fixes : un appel de rendu par tube, sinon).
   const glassGeos = [];
-  for (const bay of [row.machines.feed, row.machines.back]) {
+  const gears = [];
+  for (const [bayName, bay] of [['feed', row.machines.feed], ['back', row.machines.back]]) {
     for (const piece of bay.pieces) {
       if (piece.look === 'glass') glassGeos.push(sweepGeometry(piece.points, R, 10));
       else if (piece.look === 'rails') {
@@ -100,11 +123,19 @@ export function buildMachines(row, group, { metal, dark, chrome }) {
         screw.position.set(...part.at);
         screw.castShadow = true;
         group.add(screw);
-        screws.push(screw);
-        // Moteur au pied de la colonne.
-        const motor = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.03, R + 0.03, 0.06, 20), dark);
-        motor.position.set(...(part.motorAt ?? [part.at[0], part.at[1] + 0.01, part.at[2]]));
-        group.add(motor);
+        screws.push({ mesh: screw, bay: bayName });
+        // Moteur au pied de la colonne : sa couronne dentée entraîne la vis ; elle ne tourne
+        // qu'avec elle, quand une bille monte.
+        const [mx, my, mz] = part.motorAt ?? [part.at[0], part.at[1] + 0.01, part.at[2]];
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.03, R + 0.03, 0.04, 20), dark);
+        base.position.set(mx, my, mz);
+        group.add(base);
+        const Rc = R + 0.03; // même empreinte que le socle
+        const crown = new THREE.Mesh(gearGeometry(Rc, 22, R + 0.004, 0.016), metal);
+        crown.name = 'couronne';
+        crown.position.set(mx, my + 0.02, mz);
+        group.add(crown);
+        gears.push({ crown, bay: bayName });
       } else if (part.type === 'mast') {
         const [x, , z] = part.at;
         group.add(rod(V(x, 0, z), V(x, part.top, z), part.radius, chrome, 14));
@@ -138,7 +169,7 @@ export function buildMachines(row, group, { metal, dark, chrome }) {
         grille.position.set(x, 0.14, z);
         group.add(housing, grille);
       } else if (part.type === 'wheel') {
-        wheels.push(buildWheel(group, part, { metal, dark, chrome, speed }));
+        wheels.push({ ...buildWheel(group, part, { metal, dark, chrome, speed }), bay: bayName });
       } else if (part.type === 'reservoir') {
         buildReservoir(group, part, glassGeos, b, { metal, dark, chrome });
       }
@@ -154,10 +185,15 @@ export function buildMachines(row, group, { metal, dark, chrome }) {
   return {
     screws,
     wheels,
+    // Marche de chaque baie (voir riserDuty dans trunks.js) : sans elle, elles tournent sans arrêt.
+    drive: null,
     update(t) {
-      const spin = ((2 * Math.PI * speed * t) / SCREW_PITCH) % (2 * Math.PI);
-      for (const screw of screws) screw.rotation.y = spin;
-      for (const w of wheels) w.mesh.rotation.z = (w.omega * t) % (2 * Math.PI);
+      const run = (bay) => (this.drive?.[bay] ? dutyAt(this.drive[bay], t) : t);
+      const turn = { feed: run('feed'), back: run('back') };
+      const spinOf = (bay) => ((2 * Math.PI * speed * turn[bay]) / SCREW_PITCH) % (2 * Math.PI);
+      for (const s of screws) s.mesh.rotation.y = spinOf(s.bay);
+      for (const g of gears) g.crown.rotation.y = spinOf(g.bay);
+      for (const w of wheels) w.mesh.rotation.z = (w.omega * turn[w.bay]) % (2 * Math.PI);
     },
   };
 }

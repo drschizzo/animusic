@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VIEWS } from '../views/instrumentViews.js';
 import { PassesView } from '../views/passesView.js';
 import { AirView } from '../views/airView.js';
+import { riserDuty } from '../models/trunks.js';
 import { TrunksView } from '../views/trunksView.js';
 import { Environment } from './environment.js';
 import { theme, noteColor, onRetheme, clearRetheme } from '../core/theme.js';
@@ -125,6 +126,14 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
   yield;
   // Réseau de tuyaux de verre qui relie les instruments à la tour : fixe, dans le repère de la scène.
   const trunkView = ensemble.trunks?.lines.length ? yield* TrunksView.steps(ensemble.trunks, trackColors, content) : null;
+  // Machines des rangées : leurs vis et leurs roues ne tournent que quand une bille y passe.
+  if (ensemble.trunks)
+    views.forEach((v, k) => {
+      const machines = v.rowView?.machines;
+      if (!machines) return;
+      const lines = ensemble.trunks.lines.filter((l) => l.instrument === k);
+      machines.drive = { feed: riserDuty(lines.find((l) => l.kind === 'feed')), back: riserDuty(lines.find((l) => l.kind === 'back')) };
+    });
   // Réseau d'air comprimé (voir air.js) : fixe, dans le repère de la scène.
   const airView = ensemble.air ? new AirView(ensemble.air, trackColors, content, { ceiling }) : null;
   yield;
