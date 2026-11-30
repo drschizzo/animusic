@@ -118,7 +118,8 @@ export class BallRowView {
         this.addHorn(st, i, group, { hornProfile, brass, bore, discGeo, m, q, one });
         return;
       }
-      const mouth = V(...st.mouth);
+      // Bouche de la buse : celle du tir, ou, avec renvoi, celle qui tire à la verticale vers la palette.
+      const mouth = V(...(st.kick ? st.kick.from : st.mouth));
       const out = V(...st.feed.tangentAt(st.feed.length)); // sens de sortie de la bille
       const nozzle = new THREE.Mesh(nozzleGeo, steel);
       nozzle.position.copy(mouth);
@@ -137,6 +138,7 @@ export class BallRowView {
       this.addHorn(st, i, group, { hornProfile, brass, bore, discGeo, m, q, one });
     });
 
+    if (!row.remote && row.stations.some((st) => st.kick)) this.buildPaddles(group, { brass, dark, chrome });
     if (row.kind === 'cups') this.buildCups(group, { brass, chrome, dark });
     this.pool = new BallPool(group, row.ballRadius, row.maxBalls);
     this.balls = this.pool.balls;
@@ -144,6 +146,104 @@ export class BallRowView {
     this._c = new THREE.Color();
     this._idle = new THREE.Color();
     themed(() => this._idle.setHex(tone(0xffc46b)).multiplyScalar(0.12));
+    if (this.paddle) this.updatePaddles(-100);
+  }
+
+  /**
+   * Palettes de renvoi (voir withKick, ballistics.js) : au-dessus de chaque buse, une palette de
+   * laiton portée par une fourche plantée sur la buse (deux tiges de part et d'autre du passage
+   * de la bille) et articulée sur une broche. La bille monte, frappe sa face inférieure et part
+   * vers sa cible ; la palette encaisse le choc (elle bascule un instant) et son liseré
+   * s'allume dans la couleur de la piste.
+   */
+  buildPaddles(group, { brass, dark, chrome }) {
+    const row = this.row;
+    const b = row.ballRadius;
+    const sts = row.stations.filter((st) => st.kick);
+    const n = row.stations.length;
+    const pr = b * 1.9; // rayon de la palette
+    const a = b + 0.03; // demi-écart de la fourche
+    const plateGeo = new THREE.CylinderGeometry(pr, pr * 0.92, 0.014, 28);
+    const rimGeo = new THREE.TorusGeometry(pr * 0.97, 0.006, 6, 28);
+    rimGeo.rotateX(Math.PI / 2);
+    rimGeo.translate(0, -0.008, 0);
+    const unit = new THREE.CylinderGeometry(1, 1, 1, 8);
+    unit.translate(0, 0.5, 0);
+    const plates = new THREE.InstancedMesh(plateGeo, brass, n);
+    const rims = fx(new THREE.InstancedMesh(rimGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), n));
+    rims.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
+    const arms = new THREE.InstancedMesh(unit, dark, 4 * n);
+    const pins = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.011, 0.011, 2 * a + 0.03, 10).rotateZ(Math.PI / 2), chrome, n);
+    for (const mesh of [plates, rims, arms, pins]) {
+      mesh.frustumCulled = false;
+      mesh.count = n;
+      mesh.userData.unfold = true; // contrôle des collisions : chaque instance est une pièce
+    }
+    arms.count = 4 * n;
+    const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    this.paddle = row.stations.map((st, i) => {
+      if (!st.kick) {
+        for (const mesh of [plates, rims, pins]) mesh.setMatrixAt(i, hidden);
+        for (let k = 0; k < 4; k++) arms.setMatrixAt(4 * i + k, hidden);
+        return null;
+      }
+      const nrm = V(...st.kick.normal);
+      const D = V(...st.kick.at);
+      // Palette : sa face inférieure tangente à la bille au point de renvoi.
+      const P = D.clone().addScaledVector(nrm, -(b + 0.007 + 0.002));
+      // Broche : derrière la palette, décalée dans son plan (la poussée de la bille la fait basculer).
+      const side = new THREE.Vector3(1, 0, 0).cross(nrm).normalize();
+      const S = P.clone().addScaledVector(nrm, -0.035).addScaledVector(side, side.y > 0 ? pr * 0.8 : -pr * 0.8);
+      const from = V(...st.kick.from);
+      // Fourche : de la bouche de la buse à la broche, de part et d'autre du passage de la bille.
+      const rt = row.tubeRadius;
+      [-a, a].forEach((dx, k) => {
+        const A = from.clone().add(V(dx, -0.06, 0));
+        const B = S.clone().add(V(dx, 0, 0));
+        const dir = B.clone().sub(A);
+        arms.setMatrixAt(4 * i + k, m.compose(A, q.setFromUnitVectors(UP, dir.clone().normalize()), new THREE.Vector3(0.007, dir.length(), 0.007)));
+        // Patte : de la paroi de la buse au pied de la tige.
+        const w = V(Math.sign(dx), 0, 0);
+        arms.setMatrixAt(4 * i + 2 + k, m.compose(from.clone().add(V(Math.sign(dx) * (rt - 0.002), -0.06, 0)), q.setFromUnitVectors(UP, w), new THREE.Vector3(0.008, a - rt + 0.006, 0.008)));
+      });
+      pins.setMatrixAt(i, m.makeTranslation(S.x, S.y, S.z));
+      const rest = new THREE.Quaternion().setFromUnitVectors(UP, nrm.clone().negate()); // face inférieure (−y local) vers la bille
+      return { st, S, offset: P.clone().sub(S), rest, swing: side.y > 0 ? 1 : -1 };
+    });
+    group.add(plates, rims, arms, pins);
+    Object.assign(this, { plates, rims });
+    this._pq = new THREE.Quaternion();
+    this._pv = new THREE.Vector3();
+  }
+
+  /** Basculement des palettes au choc, et liseré à la couleur de la piste. */
+  updatePaddles(t) {
+    const m = this._m ?? (this._m = new THREE.Matrix4());
+    const X = new THREE.Vector3(1, 0, 0);
+    const one = new THREE.Vector3(1, 1, 1);
+    this.paddle.forEach((p, i) => {
+      if (!p) return;
+      const st = p.st;
+      const k = upperBound(st.shots, t + st.flightIn, (s) => s.time) - 1;
+      const shot = k >= 0 && !st.shots[k].pass ? st.shots[k] : null;
+      const dt = shot ? t - (shot.time - st.flightIn) : Infinity;
+      const kickA = dt < 1 ? 0.3 * (0.5 + 0.5 * shot.velocity) * Math.exp(-dt * 9) * Math.sin(dt * 30) : 0;
+      this._pq.setFromAxisAngle(X, p.swing * kickA);
+      this._pv.copy(p.offset).applyQuaternion(this._pq).add(p.S);
+      const q = this._pq.clone().multiply(p.rest);
+      m.compose(this._pv, q, one);
+      this.plates.setMatrixAt(i, m);
+      this.rims.setMatrixAt(i, m);
+      const level = dt < 1 ? Math.exp(-dt * 7) * (0.4 + 0.6 * shot.velocity) : 0;
+      if (shot) this._c.copy(this.trackColors[shot.track]).multiplyScalar(5 * level).add(this._idle);
+      else this._c.copy(this._idle);
+      this.rims.setColorAt(i, this._c);
+    });
+    this.plates.instanceMatrix.needsUpdate = true;
+    this.rims.instanceMatrix.needsUpdate = true;
+    this.rims.instanceColor.needsUpdate = true;
   }
 
   /**
@@ -265,6 +365,32 @@ export class BallRowView {
     this._m = new THREE.Matrix4();
   }
 
+  /** Bas de la tige du poussoir d'une coupelle (repère de l'instrument) : là où s'accroche une vergette. */
+  cupGrip(st) {
+    return [st.hit[0], st.hit[1] - this.row.ballRadius - 0.24, st.hit[2]];
+  }
+
+  /**
+   * Vergettes : de la tige de chaque coupelle à l'organe qu'elle actionne (soupape, déclencheur…).
+   * `paths[i]` : polyligne qui part du bas de la tige (voir cupGrip), ou null. La vergette
+   * descend avec la coupelle quand la bille l'enfonce.
+   */
+  linkCups(group, paths, { rodMat = mat.gunmetal(), knobMat = mat.brass() } = {}) {
+    const knobGeo = new THREE.SphereGeometry(0.012, 10, 8);
+    this.links = paths.map((pts) => {
+      if (!pts) return null;
+      const link = new THREE.Group();
+      for (let k = 1; k < pts.length; k++) link.add(rod(V(...pts[k - 1]), V(...pts[k]), 0.006, rodMat, 6));
+      for (const p of [pts[0], pts[pts.length - 1]]) {
+        const knob = new THREE.Mesh(knobGeo, knobMat);
+        knob.position.set(...p);
+        link.add(knob);
+      }
+      group.add(link);
+      return link;
+    });
+  }
+
   updateCups(t) {
     const row = this.row;
     const b = row.ballRadius;
@@ -272,6 +398,7 @@ export class BallRowView {
       const k = upperBound(st.shots, t, (s) => s.time) - 1;
       const shot = st.shots[k];
       const lift = shot ? cupLift(st, t - shot.time, shot.hold) : 0;
+      if (this.links?.[i]) this.links[i].position.y = lift;
       const held = shot && t - shot.time < shot.hold;
       this._m.makeTranslation(st.hit[0], st.hit[1] - b + lift, st.hit[2]);
       this.dishes.setMatrixAt(i, this._m);
@@ -300,12 +427,13 @@ export class BallRowView {
         else this._c.copy(this._idle);
         mesh.setColorAt(i, this._c);
       };
-      glow(this.nozzleRings, -st.flightIn);
+      glow(this.nozzleRings, -st.flightIn - (st.kick?.T ?? 0));
       // Coupelles : le cornet s'allume quand la bille éjectée y tombe, après la tenue de la note.
       const k = row.kind === 'cups' ? upperBound(st.shots, t, (s) => s.time + s.hold) - 1 : -1;
       glow(this.catchRings, st.flightOut + (k >= 0 ? st.shots[k].hold : 0));
     });
     this.nozzleRings.instanceColor.needsUpdate = true;
     this.catchRings.instanceColor.needsUpdate = true;
+    if (this.paddle) this.updatePaddles(t);
   }
 }

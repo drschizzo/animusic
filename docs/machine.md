@@ -209,3 +209,23 @@ toujours deux parties distinctes.
 
 Même idée pour les vents mêlés : les cuivres pointent leur pavillon vers le public, les anches
 se dressent presque à la verticale.
+
+### Même niveau de détail partout
+
+Chaque instrument montre le chemin de la bille jusqu'au son, avec au moins une étape
+intermédiaire visible :
+- **Palette de renvoi** (toutes les rangées de buses : cordes, cloches, coupelles des vents,
+  de l'orgue et du laser) : la buse tire la bille à la verticale ; une palette de laiton,
+  portée par une fourche plantée sur la buse et articulée sur une broche, la renvoie vers sa
+  cible, bascule sous le choc et s'allume dans la couleur de la piste (`withKick`,
+  `ballistics.js`). La trajectoire vers la cible est inchangée. Les claviers gardent leur tir
+  direct (leurs deux rampes sont l'une au-dessus de l'autre) : la touche et le marteau y sont
+  déjà l'étape intermédiaire.
+- **Vergettes** (coupelles des notes tenues) : la bille posée enfonce le poussoir de sa
+  coupelle, qui tire une vergette jusqu'à l'organe qui sonne : la soupape de son tuyau sur le
+  sommier (orgue), la soupape de sa nourrice (cors et anches), le déclencheur de son émetteur
+  (laser).
+- **Orgue** : sommier de bois cerclé de laiton, soupapes qui s'ouvrent sur sa face, tuyaux à
+  pied conique, bouche à lèvres dorées, coulisse d'accord, planche de maintien et corniche.
+- **Cloches** : couronnes bombées et crochets, bague de frappe, double traverse à balustres et
+  fronton doré.

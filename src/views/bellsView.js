@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { hammerAngle, bellState } from '../models/bells.js';
 import { mat, glassy } from '../render/materials.js';
-import { rod, plinth, V } from './parts.js';
+import { rod, plinth, lathe, V } from './parts.js';
 
 /** Rendu du carillon de cloches tubulaires (voir bells.js). */
 export class BellsView extends InstrumentView {
@@ -37,6 +37,24 @@ export class BellsView extends InstrumentView {
       g.add(cap, foot);
     }
     g.add(rod(V(-half, top, 0), V(half, top, 0), 0.05, mat.steel(), 20));
+    // Couronnement : une seconde traverse au-dessus, reliée à la première par des balustres, et
+    // un fronton doré cintré d'un montant à l'autre.
+    const gold = mat.gold();
+    g.add(rod(V(-half, top + 0.2, 0), V(half, top + 0.2, 0), 0.03, dark, 16));
+    const nb = Math.max(2, Math.round((2 * half) / 0.45));
+    for (let i = 0; i <= nb; i++) {
+      const x = -half + (2 * half * i) / nb;
+      const spindle = lathe([[0, 0], [0.016, 0], [0.022, 0.05], [0.012, 0.1], [0.02, 0.15], [0.016, 0.2], [0, 0.2]], 14, mat.brass());
+      spindle.position.set(x, top, 0);
+      g.add(spindle);
+    }
+    const arch = new THREE.CatmullRomCurve3([V(-half, top + 0.27), V(-half * 0.5, top + 0.42), V(0, top + 0.47), V(half * 0.5, top + 0.42), V(half, top + 0.27)]);
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(arch, 48, 0.022, 10), gold));
+    for (let i = 1; i < nb; i++) {
+      const x = -half + (2 * half * i) / nb;
+      const y = arch.getPoint(0.5 + x / (2 * half)).y;
+      if (y > top + 0.25) g.add(rod(V(x, top + 0.2, 0), V(x, y, 0), 0.008, gold, 6));
+    }
     // Rail des marteaux, derrière les cloches.
     const railZ = -0.36;
     const railY = top - o.cord - 0.1;
@@ -59,7 +77,18 @@ export class BellsView extends InstrumentView {
       const rimBottom = rimTop.clone();
       rimBottom.position.y = -o.cord - b.length;
       tube.castShadow = true;
-      pivot.add(cord, tube, rimTop, rimBottom);
+      // Couronne bombée (capuchon renforcé) et son anneau d'attache ; crochet sur la traverse.
+      const crown = lathe([[0, 0.03], [r * 0.5, 0.028], [r * 0.95, 0.012], [r + 0.012, 0], [r + 0.012, -0.05], [r * 0.98, -0.055]], 28, chrome);
+      crown.position.y = -o.cord;
+      const eye = new THREE.Mesh(new THREE.TorusGeometry(0.018, 0.005, 6, 14), chrome);
+      eye.position.y = -o.cord + 0.045;
+      const hook = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.007, 6, 14, Math.PI * 1.3), mat.gunmetal());
+      hook.position.y = -0.03;
+      hook.rotation.z = -Math.PI * 0.15;
+      // Bague de frappe : là où la bille (ou le marteau) touche le tube.
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.003, r + 0.003, 0.03, 28, 1, true), chrome);
+      band.position.y = -o.cord - 0.175; // juste sous le point de frappe (y = −cord − 0.1)
+      pivot.add(cord, tube, rimTop, rimBottom, crown, eye, hook, band);
       g.add(pivot);
       if (row) return { b, pivot, tubeMat };
 

@@ -122,8 +122,23 @@ export class LaserView extends InstrumentView {
       }
       core.scale.set(0.012, len, 0.012);
       sheath.scale.set(0.045, len, 0.045);
-      return { e, irisMat, core, sheath, coreMat, sheathMat, len };
+      return { e, irisMat, core, sheath, coreMat, sheathMat, len, p, s };
     });
+    // Avec les billes : la tige de chaque coupelle tire une vergette jusqu'au déclencheur de son
+    // émetteur (un boîtier sur la tourelle) ; la bille posée, l'iris s'ouvre.
+    if (this.rowView) {
+      const trig = new THREE.BoxGeometry(0.05, 0.07, 0.04);
+      const paths = this.emitterViews.map((v, i) => {
+        const st = model.row.stations[i];
+        const [x, gy, gz] = this.rowView.cupGrip(st);
+        const zt = v.p.z + 0.12 * v.s + 0.02;
+        const box = new THREE.Mesh(trig, dark);
+        box.position.set(v.p.x, 0.4, zt - 0.02);
+        g.add(box);
+        return [[x, gy, gz], [x, gy, zt + 0.05], [x, 0.43, zt + 0.05], [x, 0.43, zt]];
+      });
+      this.rowView.linkCups(g, paths);
+    }
     this._c = new THREE.Color();
   }
 

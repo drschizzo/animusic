@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { windState } from '../models/winds.js';
 import { mat, fx } from '../render/materials.js';
-import { plinth, rod, lathe, V, lamp } from './parts.js';
+import { plinth, rod, lathe, roundedBox, V, lamp } from './parts.js';
 import { nodes } from '../render/gpu.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -49,6 +49,19 @@ export class WindsView extends InstrumentView {
     const half = model.width / 2 - 0.25;
     const manifoldY = deck + 0.12;
     g.add(rod(V(-half, manifoldY, -0.38), V(half, manifoldY, -0.38), 0.05, dark, 16));
+    // Cors et anches, avec les billes : sur la nourrice, une soupape par tuyau, tirée par la
+    // vergette de sa coupelle (la bille posée ouvre l'air du tuyau).
+    if (model.row && style !== 'flute') {
+      this.attachRow([{}, { pipe: 'chrome', horn: 'chrome' }, { pipe: 'copper', horn: 'copper' }][finish]);
+      const paths = model.pipes.map((p, i) => {
+        const valve = roundedBox(0.06, 0.06, 0.07, 0.01, chrome);
+        valve.position.set(p.x, manifoldY + 0.08, -0.38);
+        g.add(valve);
+        const [x, gy, gz] = this.rowView.cupGrip(model.row.stations[i]);
+        return [[x, gy, gz], [x, gy, -0.5], [x, manifoldY + 0.08, -0.5], [x, manifoldY + 0.08, -0.415]];
+      });
+      this.rowView.linkCups(g, paths);
+    }
 
     const plumeGeo = new THREE.CylinderGeometry(1, 1.9, 1, 28, 1, true); // de la bouche (bas) vers le large (haut)
     plumeGeo.translate(0, 0.5, 0);
@@ -147,7 +160,7 @@ export class WindsView extends InstrumentView {
     this.lamp.position.set(0, 1.4, 0.9);
     g.add(this.lamp);
     this._c = new THREE.Color();
-    this.attachRow([{}, { pipe: 'chrome', horn: 'chrome' }, { pipe: 'copper', horn: 'copper' }][finish]);
+    if (!this.rowView) this.attachRow([{}, { pipe: 'chrome', horn: 'chrome' }, { pipe: 'copper', horn: 'copper' }][finish]);
   }
 
   update(t) {

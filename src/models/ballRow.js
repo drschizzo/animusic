@@ -8,7 +8,7 @@
 // Les trajectoires sont dans des plans x = constante, donc parallèles : deux billes de
 // cibles voisines ne peuvent pas se croiser.
 
-import { planStrike, buildStation, assignShots, maxConcurrent, fallTime, fillet, stationBall, GRAVITY } from './ballistics.js';
+import { planStrike, buildStation, assignShots, maxConcurrent, fallTime, fillet, stationBall, GRAVITY, withKick } from './ballistics.js';
 import { planCircuit, CIRCUIT_RECIPES } from './circuits.js';
 
 export const ROW_DEFAULTS = {
@@ -21,6 +21,7 @@ export const ROW_DEFAULTS = {
   pipeRadius: 0.058,
   maxBall: 0.047,
   margin: 0.35, // débord de la rampe au-delà des cibles extrêmes
+  kick: 0.24, // renvoi (voir withKick) : la buse tire à la verticale, cette hauteur sous la palette ; 0 = tir direct
 };
 
 const unit = (a) => {
@@ -49,7 +50,10 @@ export function buildBallRow(targets, face, spacing, options = {}) {
     const strike = planStrike({ hit: [x, face.y, face.z + ballRadius], normal: [0, 0, 1], vIn: o.vIn, flightIn: o.flightIn, restitution: o.restitution, flightOut });
     const n = unit(strike.v0);
     const m = unit(strike.vCatch);
-    return buildStation(strike, { ballRadius, feed: [along(strike.mouth, n, -o.reach), strike.mouth], drain: [strike.catch, along(strike.catch, m, o.reach)], hide: o.hide });
+    const drain = [strike.catch, along(strike.catch, m, o.reach)];
+    const k = o.kick > 0 && withKick(strike, o.kick, o.reach);
+    if (k) return buildStation(k.strike, { ballRadius, feed: k.feed, drain, hide: o.hide });
+    return buildStation(strike, { ballRadius, feed: [along(strike.mouth, n, -o.reach), strike.mouth], drain, hide: o.hide });
   };
   const stations = targets.map((target) => {
     const ref = reference(target.x);
@@ -84,6 +88,7 @@ export function buildBallRow(targets, face, spacing, options = {}) {
  * entre le plus droit dans son cornet. Null si rien ne convient.
  */
 function offHeight(ref, y, o, ballRadius) {
+  if (ref.kick) return offHeightKick(ref, y, o, ballRadius);
   const R0 = ref.feed.points[0];
   const dRef = unit(sub3(ref.mouth, R0));
   const C = ref.drain.points[ref.drain.points.length - 1];
@@ -132,6 +137,47 @@ function offHeight(ref, y, o, ballRadius) {
   return buildStation(strike, { ballRadius, feed: [R0, best.mouth], drain: [best.p, C], hide: Math.min(o.hide, L - o.pipeRadius - ballRadius - 0.01) });
 }
 
+/**
+ * Même chose avec renvoi : la buse reste verticale, plantée dans la rampe commune ; c'est la
+ * palette qui monte ou descend sur son axe. On cherche l'arrivée (vitesse, angle) dont la
+ * parabole, remontée, coupe l'axe de la buse à une hauteur de palette raisonnable.
+ */
+function offHeightKick(ref, y, o, ballRadius) {
+  const R0 = ref.feed.points[0];
+  const top = ref.kick.from[1]; // bouche de la buse
+  const C = ref.drain.points[ref.drain.points.length - 1];
+  const H = [ref.hit[0], y, ref.hit[2]];
+  let best = null;
+  for (let speed = 1.5; speed <= 5.5; speed += 0.1)
+    for (let a = -0.95; a <= 0.95; a += 0.025) {
+      const vIn = [0, -speed * Math.sin(a), -speed * Math.cos(a)];
+      if (vIn[2] > -0.3) continue;
+      const t = (R0[2] - H[2]) / -vIn[2]; // remonter jusqu'à l'axe de la buse
+      if (t < 0.12 || t > 0.6) continue;
+      const D = [H[0], H[1] - vIn[1] * t - 0.5 * GRAVITY * t * t, R0[2]];
+      const rise = D[1] - top;
+      if (rise < 0.12 || rise > 0.6) continue;
+      const v0 = [0, vIn[1] + GRAVITY * t, vIn[2]];
+      const vOut = [0, vIn[1], -o.restitution * vIn[2]];
+      for (let tau = 0.03; tau < 0.7; tau += 0.005) {
+        const p = [H[0], H[1] + vOut[1] * tau - 0.5 * GRAVITY * tau * tau, H[2] + vOut[2] * tau];
+        const toC = sub3(C, p);
+        const dist = Math.hypot(toC[1], toC[2]);
+        if (dist > o.reach) continue;
+        const vC = [0, vOut[1] - GRAVITY * tau, vOut[2]];
+        const cos = (vC[1] * toC[1] + vC[2] * toC[2]) / (Math.hypot(vC[1], vC[2]) * dist);
+        const score = cos - 0.3 * Math.abs(rise - o.kick);
+        if (cos > Math.cos(0.35) && (!best || score > best.score)) best = { score, T: t, mouth: D, v0, vIn, vOut, tau, p, vC, rise };
+        break;
+      }
+    }
+  if (!best) return null;
+  const strike = { hit: H, normal: [0, 0, 1], vIn: best.vIn, v0: best.v0, mouth: best.mouth, vOut: best.vOut, catch: best.p, vCatch: best.vC, flightIn: best.T, flightOut: best.tau, restitution: o.restitution };
+  const k = withKick(strike, best.rise, top - R0[1]);
+  if (!k) return null;
+  return buildStation(k.strike, { ballRadius, feed: k.feed, drain: [best.p, C], hide: o.hide });
+}
+
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 
 // --- Coupelles : notes tenues ---------------------------------------------------------
@@ -144,7 +190,8 @@ const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 export const CUP_DEFAULTS = {
   ...ROW_DEFAULTS,
   vIn: [0, -4, -0.8], // arrivée presque verticale dans la coupelle
-  flightIn: 0.3,
+  flightIn: 0.45, // palette de renvoi loin de la coupelle : les lobs des batteries passent entre elles
+  kick: 0.4, // buse longue : la rampe descend au niveau de la coupelle, hors du chemin des lobs
   vExit: [0, 1.2, 0.9], // éjection : petit saut vers le cornet
   drop: 0.45,
   cupTravel: 0.035, // course du poussoir
@@ -178,7 +225,8 @@ export function buildCupRow(targets, place, spacing, options = {}) {
     const strike = { hit, normal: [0, 1, 0], vIn, v0, mouth, vOut, catch: caught, vCatch: [0, vOut[1] - 9.8 * flightOut, vOut[2]], flightIn: T, flightOut, restitution: 0 };
     const n = unit(strike.v0);
     const m = unit(strike.vCatch);
-    const station = buildStation(strike, { ballRadius, feed: [along(mouth, n, -o.reach), mouth], drain: [caught, along(caught, m, o.reach)], hide: o.hide });
+    const k = o.kick > 0 && withKick(strike, o.kick, o.reach);
+    const station = buildStation(k ? k.strike : strike, { ballRadius, feed: k ? k.feed : [along(mouth, n, -o.reach), mouth], drain: [caught, along(caught, m, o.reach)], hide: o.hide });
     Object.assign(station, { cup: true, cupTravel: o.cupTravel, out0, minGap: o.minGap, target });
     // Une bille par note, tenue jusqu'à la fin de la note ou jusqu'à l'arrivée de la suivante.
     station.shots = [];
@@ -254,7 +302,7 @@ function circuit(first, W0, W1, R, o, ballRadius) {
       machineZ: e.maxZ,
       // Ce qui dépasse le plus à l'arrière de la rangée (z < 0) : collecteur, rampe ou machines.
       backZ: Math.min(zm - R, zc - R, e.minZ),
-      top: Math.max(ym, first.mouth[1], e.top) + R + 0.05,
+      top: Math.max(ym, first.mouth[1] + (first.kick ? 0.12 : 0), e.top) + R + 0.05, // palette de renvoi comprise
     },
   };
 }

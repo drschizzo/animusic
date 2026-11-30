@@ -131,10 +131,28 @@ export function planStrike({ hit, normal, vIn, flightIn, restitution, flightOut 
  * après la capture (`drain`, polyligne qui part du cornet, dans l'axe de vCatch). La
  * bille naît cachée à `hide` m de la bouche et disparaît à `hide` m dans le cornet.
  */
+/**
+ * Renvoi : au lieu de viser sa cible, la buse tire la bille à la verticale, `rise` m sous la
+ * bouche prévue ; à cet endroit une palette inclinée la renvoie (choc élastique) avec la
+ * vitesse prévue. La trajectoire vers la cible ne change pas. Renvoie la frappe complétée de
+ * `kick` { from, v, T, at, normal } et le bout du tuyau d'alimentation (vertical, sous la buse).
+ */
+export function withKick(strike, rise, reach) {
+  const s = len(strike.v0);
+  const vb = [0, s, 0];
+  const d = sub(strike.v0, vb);
+  if (len(d) < 0.3 * s) return null; // déjà presque vertical : pas de palette
+  const normal = unit(d);
+  const from = [strike.mouth[0], strike.mouth[1] - rise, strike.mouth[2]];
+  const u0 = Math.sqrt(s * s + 2 * GRAVITY * rise);
+  const kick = { from, v: [0, u0, 0], T: (u0 - s) / GRAVITY, at: strike.mouth, normal };
+  return { strike: { ...strike, kick }, feed: [[from[0], from[1] - reach, from[2]], from] };
+}
+
 export function buildStation(strike, { ballRadius, feed, drain, hide = 0.3, hideOut = hide }) {
   const feedPath = polyline(feed);
   const drainPath = polyline(drain);
-  const speedIn = len(strike.v0);
+  const speedIn = len(strike.kick ? strike.kick.v : strike.v0);
   const speedOut = len(strike.vCatch);
   const hideIn = Math.min(hide, feedPath.length);
   hideOut = Math.min(hideOut, drainPath.length);
@@ -148,7 +166,7 @@ export function buildStation(strike, { ballRadius, feed, drain, hide = 0.3, hide
     hideIn,
     hideOut,
     /** Vie d'une bille autour de l'instant de frappe : de −before à +after. */
-    before: strike.flightIn + hideIn / speedIn,
+    before: strike.flightIn + (strike.kick?.T ?? 0) + hideIn / speedIn,
     after: strike.flightOut + hideOut / speedOut,
   };
   // Écart minimal entre deux frappes : coûteux, calculé à la première lecture (les passes
@@ -187,10 +205,12 @@ export function cupLift(station, dt, hold) {
  */
 export function stationBall(station, dt, out = [0, 0, 0], hold = 0) {
   if (dt < -station.before || dt >= hold + station.after) return false;
-  if (dt < -station.flightIn) {
+  const kT = station.kick ? station.kick.T : 0;
+  if (dt < -station.flightIn - kT) {
     // Dans le tuyau : vitesse de sortie constante, le long de son axe.
-    station.feed.pointAt(station.feed.length - (-station.flightIn - dt) * station.speedIn, out);
-  } else if (dt < 0) ballistic(station.mouth, station.v0, dt + station.flightIn, out);
+    station.feed.pointAt(station.feed.length - (-station.flightIn - kT - dt) * station.speedIn, out);
+  } else if (dt < -station.flightIn) ballistic(station.kick.from, station.kick.v, dt + station.flightIn + kT, out); // vers la palette de renvoi
+  else if (dt < 0) ballistic(station.mouth, station.v0, dt + station.flightIn, out);
   else if (dt < hold) {
     out[0] = station.hit[0];
     out[1] = station.hit[1] + cupLift(station, dt, hold);

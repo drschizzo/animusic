@@ -133,6 +133,8 @@ export function solvePass({ pivot, axis, y, rho, caught, restitution, barrel }) 
 /** Vrai si le point p (scène) survole de trop près l'un des encombrements, ou frôle un tuyau du réseau. */
 function tooLow(p, obstacles) {
   if (obstacles.trunks && trunkDistance(obstacles.trunks, p) < 0.3) return true;
+  // Les tubes des batteries déjà plantées (tige, rotule et fût).
+  for (const [x, z, top] of obstacles.tubes ?? []) if (p[1] < top + 0.12 && Math.hypot(p[0] - x, p[2] - z) < 0.2) return true;
   // Le marimba : ses billes volent de la tourelle aux lames, sa gouttière et ses entonnoirs l'entourent.
   if (obstacles.dome && Math.hypot(p[0], p[2]) < obstacles.dome && p[1] < PASS_DEFAULTS.domeY) return true;
   for (const g of obstacles) {
@@ -193,7 +195,7 @@ function cupPassStation(pivot, receiver, target, o, obstacles) {
     }
     const vIn = [v0[0], v0[1] - GRAVITY * T, v0[2]];
     const slope = Math.atan2(Math.hypot(vIn[0], vIn[2]), -vIn[1]); // angle d'arrivée, depuis la verticale
-    if (slope < 0.6 || slope > 1.0 || f.toLocal(add(hit, vIn, -0.1))[2] * row.sign < f.toLocal(hit)[2] * row.sign) continue;
+    if (slope < 0.2 || slope > 1.0 || f.toLocal(add(hit, vIn, -0.1))[2] * row.sign < f.toLocal(hit)[2] * row.sign) continue;
     let ok = true;
     const p = [0, 0, 0];
     for (let s = 0.02; s < T && ok; s += 0.01) {
@@ -288,7 +290,7 @@ export function* planPassSteps(ensemble, options = {}) {
   const song = analyzeSong(ensemble);
   const cannons = [];
   const batteries = [];
-  const tubes = []; // tubes déjà plantés : [x, z]
+  const tubes = []; // tubes déjà plantés : [x, z, haut du fût]
   const grid = floorGrid(ensemble, TRUNK_DEFAULTS);
   // Colonnes de verre des machines des rangées (repère de la scène) : un lob ne les frôle pas.
   const columns = { segments: [] };
@@ -350,6 +352,7 @@ export function* planPassSteps(ensemble, options = {}) {
     const receiver = { inst: recv, frame };
     const obstacles = inst.filter((other, i) => other.footprint && i !== k).map((other) => other.footprint);
     obstacles.trunks = columns;
+    obstacles.tubes = tubes;
     obstacles.dome = dome;
     const oo = { ...o, barrel: o.tubeBarrel, hide: o.tubeBarrel / 2 };
     // Tubes : chacun dans l'axe de sa cible (les lobs restent en plans parallèles), vers la
@@ -386,6 +389,8 @@ export function* planPassSteps(ensemble, options = {}) {
         const n = row.stations.length;
         const H = o.tubeHeights;
         const want = H[H.length - 1] - ((H[H.length - 1] - H[0]) * i) / Math.max(1, n - 1);
+        // Les autres tubes de la batterie (à leur plus haut) : le lob passe à côté d'eux aussi.
+        obstacles.tubes = tubes.concat(spots.filter((_, j) => j !== i).map(([x, z]) => [x, z, H[H.length - 1] + oo.barrel]));
         for (const h of [...H].sort((a, b) => Math.abs(a - want) - Math.abs(b - want))) {
           st = passStation([spots[i][0], h, spots[i][1]], receiver, target, oo, obstacles);
           if (st) {
@@ -458,7 +463,7 @@ export function* planPassSteps(ensemble, options = {}) {
       };
       launchers.push(cannons.length);
       cannons.push(cannon);
-      tubes.push(found.spots[i]);
+      tubes.push([...found.spots[i], st.pivot[1] + oo.barrel]);
     }
     row.shots.length = 0;
     remoteRow(row);
