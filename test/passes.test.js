@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { solvePass, frameOf, planPasses } from '../src/models/passes.js';
+import { solvePass, frameOf, planPasses, batteryDeploy } from '../src/models/passes.js';
 import { ballistic, bounce, stationBall } from '../src/models/ballistics.js';
 import { buildEnsemble } from '../src/core/arranger.js';
 
@@ -128,4 +128,19 @@ test('champ de lanceurs : plantés au sol hors des estrades, de longs lobs seule
   // Sans champ, les mêmes notes restent aux buses et aux canons voisins.
   const off = build({ field: false });
   assert.equal(off.passes.cannons.filter((c) => c.field).length, 0);
+});
+
+test('batteries du champ : une forêt serrée, dressée à chaque tir, rentrée sous le plancher sinon', () => {
+  const e = build();
+  const { batteries, cannons, options: o } = e.passes;
+  assert.ok(batteries.length >= 1, 'au moins une batterie');
+  for (const b of batteries) {
+    const tubes = b.launchers.map((i) => cannons[i]);
+    assert.ok(tubes.every((c) => c && c.field && c.receiver === b.receiver), 'des tubes du champ, tous vers la même rangée');
+    for (const c of tubes) assert.ok(Math.hypot(c.pivot[0] - b.center[0], c.pivot[2] - b.center[1]) <= b.radius);
+    for (const c of tubes) for (const l of c.launches) assert.equal(batteryDeploy(b, l.time - o.aimWindow, o), 1, 'batterie dressée avant de viser');
+    // Avant sa première sortie, elle est sous le plancher.
+    assert.equal(batteryDeploy(b, b.spans[0][0] - o.fieldRise - 0.1, o), 0);
+    assert.ok(b.link && b.link.length === 2, 'un rail vers l\'estrade de l\'instrument joué');
+  }
 });

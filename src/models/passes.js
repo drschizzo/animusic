@@ -11,7 +11,7 @@
 
 import { GRAVITY, buildStation, stationBall, maxConcurrent } from './ballistics.js';
 import { analyzeSong, deployAt } from '../core/sections.js';
-import { lowerBound, drain } from '../core/util.js';
+import { lowerBound, drain, clamp, smoothstep, easeBack } from '../core/util.js';
 import { ballPosition, activeBallRange } from './choreography.js';
 import { trunkDistance, floorGrid, TRUNK_DEFAULTS } from './trunks.js';
 
@@ -38,9 +38,16 @@ export const PASS_DEFAULTS = {
   // sections les plus intenses, tirent de longs lobs vers les rangées.
   field: true,
   fieldHeights: [1.1, 1.6, 2.2, 2.9], // hauteurs possibles de la rotule au-dessus du plancher
-  fieldPerReceiver: 3, // lanceurs au plus par rangée visée
-  fieldSpacing: 0.85, // (m) écart minimal entre deux lanceurs
-  fieldStep: 0.6, // (m) pas du semis des emplacements possibles
+  fieldPerReceiver: 6, // tubes au plus dans la batterie d'une rangée
+  fieldSpacing: 0.55, // (m) écart minimal entre deux tubes : une batterie est une forêt serrée
+  fieldBarrel: 0.4, // (m) fût d'un tube du champ (plus court que celui d'un canon : les tubes sont serrés)
+  fieldCluster: 1.7, // (m) distance maximale d'un tube au premier de sa batterie
+  fieldAway: 0.85, // (m) distance minimale à un canon voisin ou à une autre batterie
+  fieldStep: 0.5, // (m) pas du semis des emplacements possibles
+  fieldRise: 1.6, // (s) sortie du sol d'une batterie (et rentrée)
+  fieldLead: 2.4, // (s) la batterie est sortie au moins ce temps avant son premier tir
+  fieldTail: 1.5, // (s) … et rentre ce temps après son dernier
+  fieldMerge: 8, // (s) deux salves plus proches restent dans la même sortie
   fieldClear: 0.3, // (m) rayon du socle d'un lanceur, à garder libre
   fieldSolvable: 0.4, // part minimale de cibles atteignables
   fieldFlight: 2.0, // (s) au-delà, un lob plus long ne compte pas plus au repérage
@@ -358,9 +365,11 @@ export function* planPassSteps(ensemble, options = {}) {
   }
   // Champ de lanceurs : dans les sections les plus intenses, des tubes plantés dans le plancher
   // tirent de longs lobs vers les rangées (voir planField).
+  const batteries = [];
   const field = o.field ? yield* planField() : { windows: [] };
   for (const mount of mounts.values()) mount.launches.sort((a, b) => a.time - b.time);
-  return { options: o, cannons, windows, fieldWindows: field.windows };
+  for (const b of batteries) b.launchers = b.launchers.map((c) => cannons.indexOf(c));
+  return { options: o, cannons, windows, fieldWindows: field.windows, batteries };
 
   /**
    * Prépare un canon : rotule à la plus petite hauteur d'où la plupart des cibles de la rangée
@@ -380,10 +389,12 @@ export function* planPassSteps(ensemble, options = {}) {
     const obstacles = [...inst.filter((other, i) => other.footprint && i !== k && i !== best.j).map((other) => other.footprint), ...(ensemble.props ?? [])];
     obstacles.trunks = o.trunks;
     obstacles.dome = best.j === null ? ensemble.radius + (o.domePad ?? 1.6) : 0;
+    // Fût plus court (tubes du champ) : la bille naît plus près de la bouche, hors de la rotule.
+    const oo = best.barrel ? { ...o, barrel: best.barrel, hide: Math.min(o.hide, best.barrel / 2) } : o;
     const base = best.j === null ? 0 : (inst[best.j].riser ?? 0);
     for (const above of best.heights ?? o.pivotAbove) {
       const pivot = [best.x, base + above, best.z];
-      const tried = row.stations.map((target) => passStation(pivot, receiver, target, o, obstacles));
+      const tried = row.stations.map((target) => passStation(pivot, receiver, target, oo, obstacles));
       if (tried.filter(Boolean).length >= (best.solvable ?? o.solvable) * tried.length) {
         stations = tried;
         best.pivot = pivot;
@@ -403,7 +414,7 @@ export function* planPassSteps(ensemble, options = {}) {
       mount: key,
       baseY: 0,
       restDir: unit([toRow[0], 1.1, toRow[2]]),
-      barrel: o.barrel,
+      barrel: oo.barrel,
       ballRadius: row.ballRadius,
       track: best.j === null ? (recv.mainTrack ?? recv.tracks?.[0] ?? 0) : (inst[best.j].mainTrack ?? inst[best.j].tracks?.[0] ?? 0),
       stations,
@@ -540,31 +551,41 @@ export function* planPassSteps(ensemble, options = {}) {
         obstacles.trunks = o.trunks;
         obstacles.dome = ensemble.radius + o.domePad;
         for (const h of [o.fieldHeights[1]]) {
-          const flights = probe.map((target) => passStation([site.x, h, site.z], receiver, target, o, obstacles)).filter(Boolean).map((st) => st.flightIn);
+          const flights = probe.map((target) => passStation([site.x, h, site.z], receiver, target, { ...o, barrel: o.fieldBarrel, hide: o.fieldBarrel / 2 }, obstacles)).filter(Boolean).map((st) => st.flightIn);
           // Les lobs longs d'abord : c'est eux qu'on voit de loin.
           score = Math.max(score, flights.length * 2 + flights.reduce((x, f) => x + Math.min(f, o.fieldFlight), 0));
         }
         if (score > 0) scored.push({ site, q, score });
       }
       scored.sort((a, b) => b.score - a.score);
-      // Les meilleurs sites, assez écartés les uns des autres.
+      // Une batterie : le meilleur site, puis les meilleurs de ses voisins (une forêt de tubes serrés).
       const chosen = [];
       for (const c of scored) {
         if (chosen.length >= o.fieldPerReceiver) break;
-        if (c.site.used || chosen.some((d) => Math.hypot(d.site.x - c.site.x, d.site.z - c.site.z) < o.fieldSpacing)) continue;
+        if (c.site.used) continue;
+        if (chosen.length && Math.hypot(chosen[0].site.x - c.site.x, chosen[0].site.z - c.site.z) > o.fieldCluster) continue;
+        if (chosen.some((d) => Math.hypot(d.site.x - c.site.x, d.site.z - c.site.z) < o.fieldSpacing - 1e-6)) continue;
         chosen.push(c);
       }
       // De gauche à droite, vu de la rangée : chacun sa part des cibles.
       chosen.sort((a, b) => a.q[0] - b.q[0]);
       const launchers = [];
-      for (const c of chosen) {
-        const cannon = prepare({ j: null, k, x: c.site.x, z: c.site.z, heights: o.fieldHeights, solvable: o.fieldSolvable });
-        if (!cannon) continue;
+      chosen.forEach((c, m) => {
+        // Hauteurs essayées à partir d'un rang propre à chaque tube : une forêt aux cimes inégales.
+        const H = o.fieldHeights;
+        const start = (m * 3 + k) % H.length;
+        const heights = [...H.slice(start), ...H.slice(0, start)];
+        const cannon = prepare({ j: null, k, x: c.site.x, z: c.site.z, heights, solvable: o.fieldSolvable, barrel: o.fieldBarrel });
+        if (!cannon) return;
         c.site.used = true;
-        for (const other of sites) if (Math.hypot(other.x - c.site.x, other.z - c.site.z) < o.fieldSpacing) other.used = true;
         pending.push(cannon);
         launchers.push(cannon);
-      }
+      });
+      // Dans la forêt, un lob ne frôle ni la tige ni le fût d'un tube voisin : ces cibles-là
+      // restent aux autres tubes.
+      for (const c of launchers) c.stations = c.stations.map((st) => (st && launchers.every((d) => d === c || besideTube(st, d)) ? st : null));
+      // La batterie et ses abords sont pris : une autre batterie se plante ailleurs.
+      for (const c of launchers) for (const other of sites) if (Math.hypot(other.x - c.pivot[0], other.z - c.pivot[2]) < o.fieldAway) other.used = true;
       yield;
       if (!launchers.length) continue;
       const M = launchers.length;
@@ -576,6 +597,8 @@ export function* planPassSteps(ensemble, options = {}) {
         for (const cannon of order) if (serve(cannon, shot)) break;
       }
       for (const cannon of launchers) finish(cannon);
+      const kept = launchers.filter((c) => c.shots.length);
+      if (kept.length) batteries.push(batteryOf(kept, recv, o));
       yield;
     }
     return { windows: fieldWins };
@@ -622,8 +645,79 @@ function fieldSites(ensemble, o, taken) {
       if (o.trunks?.occupied(x, z, o.fieldClear)) continue;
       // Salles des machines : la rangée des départs, l'arbre, la machine et sa courroie.
       if (banks.some((b) => Math.abs(x - (b.x + b.side * 1.2)) < 4.2 && z > b.z - 2.2 && z < b.z + 4.6)) continue;
-      if (taken.some((t) => Math.hypot(t[0] - x, t[1] - z) < o.fieldSpacing)) continue;
+      if (taken.some((t) => Math.hypot(t[0] - x, t[1] - z) < o.fieldAway)) continue;
       sites.push({ x, z });
     }
   return sites;
+}
+
+/**
+ * Batterie du champ : ses tubes, son centre, ses sorties du sol (de quoi tirer toutes ses
+ * salves, voir fieldLead / fieldTail) et son lien au sol vers l'estrade de la rangée qu'elle
+ * joue (du centre de la batterie au point le plus proche du bord de l'estrade).
+ */
+function batteryOf(launchers, recv, o) {
+  const cx = launchers.reduce((a, c) => a + c.pivot[0], 0) / launchers.length;
+  const cz = launchers.reduce((a, c) => a + c.pivot[2], 0) / launchers.length;
+  const times = launchers.flatMap((c) => c.launches.map((l) => l.time)).sort((a, b) => a - b);
+  const spans = [];
+  for (const t of times) {
+    const last = spans[spans.length - 1];
+    if (last && t - o.fieldLead - last[1] <= o.fieldMerge) last[1] = t + o.fieldTail;
+    else spans.push([t - o.fieldLead, t + o.fieldTail]);
+  }
+  const g = recv.footprint;
+  let link = null;
+  if (g) {
+    const c = Math.cos(g.yaw);
+    const s = Math.sin(g.yaw);
+    const dx = cx - g.center[0];
+    const dz = cz - g.center[1];
+    const lx = Math.max(-g.halfW, Math.min(g.halfW, c * dx - s * dz));
+    const lz = Math.max(-g.halfD, Math.min(g.halfD, s * dx + c * dz));
+    link = [[cx, cz], [g.center[0] + c * lx + s * lz, g.center[1] - s * lx + c * lz]];
+  }
+  const radius = Math.max(...launchers.map((c) => Math.hypot(c.pivot[0] - cx, c.pivot[2] - cz))) + 0.35;
+  return { receiver: launchers[0].receiver, track: launchers[0].track, launchers, center: [cx, cz], radius, spans, times, link };
+}
+
+/**
+ * Sortie d'une batterie à l'instant t : 0 sous le plancher, 1 dressée (montée avec un léger
+ * dépassement, comme un vérin qui se cale ; descente adoucie). Toujours 1 pendant ses salves.
+ */
+export function batteryDeploy(battery, t, o = PASS_DEFAULTS) {
+  const spans = battery.spans;
+  let i = spans.length - 1;
+  while (i >= 0 && spans[i][0] - o.fieldRise > t) i--;
+  if (i < 0) return 0;
+  const [s, e] = spans[i];
+  if (t < s) return easeBack(clamp((t - (s - o.fieldRise)) / o.fieldRise, 0, 1), 0.6);
+  if (t <= e) return 1;
+  return 1 - smoothstep((t - e) / o.fieldRise);
+}
+
+/** Éclat d'une batterie à l'instant t : 1 au tir, qui retombe en un quart de seconde. */
+export function batteryFlash(battery, t) {
+  const i = lowerBound(battery.times, t + 1e-9) - 1;
+  if (i < 0) return 0;
+  return Math.exp(-(t - battery.times[i]) * 8);
+}
+
+/**
+ * Vrai si la bille de la station (de sa sortie du fût à la frappe) passe au large du tube `d`
+ * de la même batterie : de sa tige (cylindre vertical jusqu'à la rotule) et de la sphère que
+ * balaie son fût autour de la rotule.
+ */
+function besideTube(station, d) {
+  const p = [0, 0, 0];
+  const r = station.ballRadius;
+  const stem = d.ballRadius + 0.09 + r; // tige, rotule et bagues comprises
+  const reach = d.barrel + d.ballRadius + 0.07 + r;
+  for (let dt = -station.before; dt <= 0; dt += 1 / 240) {
+    stationBall(station, dt, p);
+    const h = Math.hypot(p[0] - d.pivot[0], p[2] - d.pivot[2]);
+    if (p[1] < d.pivot[1] + 0.05 && h < stem) return false;
+    if (Math.hypot(h, p[1] - d.pivot[1]) < reach) return false;
+  }
+  return true;
 }
