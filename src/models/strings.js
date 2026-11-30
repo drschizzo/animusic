@@ -200,3 +200,85 @@ export function stringVibration(model, string, t) {
   if (t > off) amp *= Math.exp(-(t - off) * o.release);
   return { amp, since, track: h.track };
 }
+
+/** Gabarits des sections d'une machine fusionnée (voir buildStringMix). */
+const SEGMENTS = {
+  bass: { lenLow: 3.0, lenHigh: 1.6, spacing: 0.32, maxWidth: 4.4 },
+  plucked: { lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, maxWidth: 3.6 },
+  bells: { lenLow: 1.1, lenHigh: 0.5, spacing: 0.3, maxWidth: 3.6, bell: true },
+};
+const SEGMENT_GAP = 0.55; // (m) entre deux sections : la place d'un montant
+
+/**
+ * Machine fusionnée (instruments mêlés) : deux parties (ou plus) de familles frappées —
+ * basse, cordes pincées, cloches — jouées par une même rangée de billes. Chaque partie a sa
+ * section, de gauche à droite (la plus grave d'abord) : grosses cordes, cordes fines ou
+ * cloches suspendues, toutes frappées de face à la même hauteur, sous un même joug. Mêmes
+ * buses, même collecteur, mêmes machines, même estrade ; chaque note garde la couleur de sa piste.
+ * @param segments [{ family: 'bass'|'plucked'|'bells', notes }]
+ */
+export function buildStringMix(segments, options = {}) {
+  const variant = options.variant ?? 0;
+  const o = { ...STRING_DEFAULTS, ...STRING_VARIANTS[variant % STRING_VARIANTS.length], ...options, player: 'balls', form: 'harp' };
+  const bottom = o.bottom;
+  const shortest = Math.min(...segments.filter((s) => !SEGMENTS[s.family].bell).map((s) => SEGMENTS[s.family].lenHigh), 1.6);
+  const strikeY = bottom + shortest * 0.62;
+  const strings = [];
+  const sections = [];
+  let x = 0;
+  let minSpacing = Infinity;
+  for (const [si, seg] of segments.entries()) {
+    const P = SEGMENTS[seg.family];
+    const { sorted, pitches } = byPitch(seg.notes);
+    const { spacing, slots } = pitchRow(pitches, P);
+    minSpacing = Math.min(minSpacing, spacing);
+    const offset = x - slots[0].x;
+    const first = strings.length;
+    for (const slot of slots) {
+      const s = { ...slot, x: slot.x + offset, segment: si, family: seg.family, hits: [] };
+      if (P.bell) {
+        const len = Math.max(0.3, Math.min(lerp(P.lenLow, P.lenHigh, slot.u), (strikeY - bottom - 0.12) / 0.7));
+        const r = Math.min(0.05, spacing * 0.28);
+        const top = strikeY + 0.3 * len;
+        s.type = 'bell';
+        s.bell = { radius: r, top, bottom: top - len, z: 0.022 - r, hang: top + 0.35 };
+        s.length = s.bell.hang - bottom;
+      } else {
+        s.length = Math.max(lerp(P.lenLow, P.lenHigh, slot.u), strikeY - bottom + 0.3);
+        s.ends = [[s.x, bottom], [s.x, bottom + s.length]];
+      }
+      strings.push(s);
+    }
+    const byMidi = new Map(strings.slice(first).map((s) => [s.midi, s]));
+    for (const note of sorted) byMidi.get(note.midi).hits.push({ time: note.time, duration: note.duration, velocity: note.velocity, track: note.track });
+    sections.push({ family: seg.family, x0: strings[first].x, x1: strings[strings.length - 1].x });
+    x = strings[strings.length - 1].x + SEGMENT_GAP;
+  }
+  // Centrée sur l'origine.
+  const mid = (strings[0].x + strings[strings.length - 1].x) / 2;
+  for (const s of strings) {
+    s.x -= mid;
+    if (s.ends) s.ends = s.ends.map(([ex, ey]) => [ex - mid, ey]);
+  }
+  for (const sec of sections) {
+    sec.x0 -= mid;
+    sec.x1 -= mid;
+  }
+  const notes = segments.flatMap((s) => s.notes).sort((a, b) => a.time - b.time);
+  const model = {
+    options: { ...o, arch: 0.999 }, // joug cintré, qui suit le haut de chaque section
+    variant,
+    form: 'harp',
+    mixed: true,
+    sections,
+    origin: o.origin ?? [0, 0, 0],
+    yaw: o.yaw ?? 0,
+    spacing: minSpacing,
+    width: strings[strings.length - 1].x - strings[0].x + 0.9,
+    strings,
+    carriers: [],
+    onsets: notes.map((n) => n.time),
+  };
+  model.row = buildBallRow(strings, { y: strikeY, z: 0.022 }, minSpacing, { drop: 0.5, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'plucked', variant), ...(o.vIn ? { vIn: o.vIn } : {}) });
+  return model;
+}

@@ -47,6 +47,19 @@ export class StringsView extends InstrumentView {
     if ((o.arch ?? 1) === 1) g.add(rod(V(x0, topL + 0.05), V(x1, topR + 0.05), 0.07, frame, 20));
     else {
       const tops = [V(x0, topL + 0.05), ...strings.map((s) => V(s.x, o.bottom + s.length + 0.05)), V(x1, topR + 0.05)];
+      // Machine fusionnée : entre deux sections, un montant ; le joug passe sur sa tête.
+      for (const [i, sec] of (model.sections ?? []).entries()) {
+        if (!i) continue;
+        const prev = model.sections[i - 1];
+        const xb = (prev.x1 + sec.x0) / 2;
+        const near = strings.filter((s) => Math.abs(s.x - xb) < 0.6);
+        const yb = o.bottom + Math.max(...near.map((s) => s.length), 0.5) + 0.12;
+        tops.splice(tops.findIndex((p) => p.x > xb), 0, V(xb, yb));
+        g.add(rod(V(xb, 0.1), V(xb, yb), 0.07, frame, 16));
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 10), gold);
+        cap.position.set(xb, yb, 0);
+        g.add(cap);
+      }
       const beam = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tops), 8 * tops.length, 0.07, 20), frame);
       beam.castShadow = beam.receiveShadow = true;
       const caps = [x0, x1].map((x, i) => {

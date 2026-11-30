@@ -193,3 +193,26 @@ test('instruments mêlés : harpe-carillon (cloches dans l\'aigu, même frappe),
   const w = buildWinds(notes, { player: 'balls', style: 'brass', hybrid: true });
   assert.deepEqual([...new Set(w.pipes.map((p) => p.style))], ['brass', 'reed']);
 });
+
+test('machine fusionnée : sections de familles différentes sur une seule rangée', async () => {
+  const { buildStringMix } = await import('../src/models/strings.js');
+  const notes = (lo, n, track) => Array.from({ length: n * 3 }, (_, i) => ({ midi: lo + (i % n), time: 1 + i * 0.5, duration: 0.3, velocity: 0.8, track }));
+  const m = buildStringMix(
+    [
+      { family: 'bass', notes: notes(36, 6, 0) },
+      { family: 'plucked', notes: notes(60, 8, 1) },
+      { family: 'bells', notes: notes(76, 5, 2) },
+    ],
+    { kind: 'bass' },
+  );
+  assert.equal(m.mixed, true);
+  assert.deepEqual(m.sections.map((s) => s.family), ['bass', 'plucked', 'bells']);
+  assert.equal(m.strings.length, 19);
+  // Sections dans l'ordre, sans recouvrement, du grave à l'aigu.
+  for (let i = 1; i < m.sections.length; i++) assert.ok(m.sections[i].x0 >= m.sections[i - 1].x1);
+  for (let i = 1; i < m.strings.length; i++) assert.ok(m.strings[i].x > m.strings[i - 1].x && m.strings[i].midi > m.strings[i - 1].midi);
+  assert.equal(m.strings.filter((s) => s.bell).length, 5);
+  // Une station par cible, et chaque note jouée par une bille.
+  assert.equal(m.row.stations.length, 19);
+  assert.equal(m.row.stations.reduce((a, s) => a + s.shots.length, 0), 57);
+});

@@ -11,7 +11,7 @@ import { buildDrumKit } from '../models/drums.js';
 import { planPassSteps } from '../models/passes.js';
 import { planTrunkSteps, scheduleTrunks } from '../models/trunks.js';
 import { planAir, addCompressors } from '../models/air.js';
-import { buildBassStrings, STRING_FORMS } from '../models/strings.js';
+import { buildBassStrings, buildStringMix, STRING_FORMS } from '../models/strings.js';
 import { buildPipes } from '../models/pipes.js';
 import { buildBells } from '../models/bells.js';
 import { buildLaserHarp } from '../models/laser.js';
@@ -345,12 +345,22 @@ const sustained = (model, notes) => {
   return timing(model, notes, { lead: o.anticipation, after: o.release, tail: o.release + (model.row ? 1 : 0) });
 };
 
+/** Machine fusionnée (voir buildStringMix) : plusieurs parties frappées sur une même rangée. */
+const fused = (kind) => (notes, ctx) => {
+  const model = buildStringMix(ctx.segments, { variant: ctx.variant, kind });
+  model.style = ctx.segments.some((s) => s.family === 'plucked') ? 'plucked' : undefined;
+  const bells = ctx.segments.some((s) => s.family === 'bells');
+  return { model, focusY: 1.5, ...rowSeat(model, kind), ...timing(model, notes, { lead: 0.3, after: bells ? 3 : 1 }) };
+};
+
 const FACTORIES = {
   bass: (notes, ctx) => {
+    if (ctx.segments) return fused('bass')(notes, ctx);
     const model = buildBassStrings(notes, { variant: ctx.variant, form: STRING_FORMS[ctx.form % STRING_FORMS.length], hybrid: ctx.hybrid, player: playedBy(ctx, 'picks') });
     return { model, focusY: 1.6, ...rowSeat(model, 'bass'), ...timing(model, notes, { lead: 0.3, after: 1 }) };
   },
   plucked: (notes, ctx) => {
+    if (ctx.segments) return fused('plucked')(notes, ctx);
     // Guitare, shamisen, harpe : cordes plus courtes, autant de médiators que d'accords serrés.
     const carriers = clamp(Math.ceil(trackStats(notes).polyphony) + 1, 2, 4);
     const model = buildBassStrings(notes, { lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, maxWidth: 4.2, bottom: 0.55, pickY: 0.9, carriers, kind: 'plucked', variant: ctx.variant, form: STRING_FORMS[ctx.form % STRING_FORMS.length], hybrid: ctx.hybrid, player: playedBy(ctx, 'picks') });
@@ -362,6 +372,7 @@ const FACTORIES = {
     return { model, focusY: 1.6, ...rowSeat(model, 'pads'), ...sustained(model, notes) };
   },
   bells: (notes, ctx) => {
+    if (ctx.segments) return fused('plucked')(notes, ctx);
     const model = buildBells(notes, { player: playedBy(ctx, 'hammers') });
     return {
       model,
@@ -409,6 +420,43 @@ const FACTORIES = {
 const side = (angle, r) => [Math.sin(angle) * r, 0, -Math.cos(angle) * r];
 /** Orientation (yaw) pour que l'instrument fasse face au point (0, 0, z) : le « public ». */
 const facing = ([x, , z], audienceZ) => Math.atan2(-x, audienceZ - z);
+
+const FUSIBLE = new Set(['bass', 'plucked', 'bells']);
+
+/**
+ * Fusionne deux parties frappées en une machine (modifie `list` en place) : les deux plus
+ * fournies, de familles différentes si possible, si elles tiennent ensemble sur une rangée
+ * raisonnable (56 hauteurs au plus, chaque section dans sa largeur). Une fois sur trois environ, la paire reste séparée.
+ */
+function fuseParts(list) {
+  const cand = list.filter((p) => FUSIBLE.has(p.kind) && p.notes.length && !p.segments).sort((a, b) => b.notes.length - a.notes.length);
+  if (cand.length < 2) return;
+  const pitches = (p) => new Set(p.notes.map((n) => n.midi)).size;
+  // Toutes les paires, les plus fournies d'abord, de familles différentes avant les autres.
+  const pairs = [];
+  for (let i = 0; i < cand.length; i++) for (let j = i + 1; j < cand.length; j++) pairs.push([cand[i], cand[j]]);
+  pairs.sort(([a1, b1], [a2, b2]) => (a1.kind === b1.kind) - (a2.kind === b2.kind));
+  const pair = pairs.find(([p, q]) => pitches(p) + pitches(q) <= 56); // chaque section reste dans sa largeur (voir SEGMENTS)
+  if (!pair) return;
+  const [a, b] = pair;
+  const seed = a.notes.length * 31 + b.notes.length * 17 + a.notes.slice(0, 16).reduce((s, n) => s + n.midi, 0);
+  if (hash(seed, 9) < 0.34) return;
+  const mean = (p) => p.notes.reduce((s, n) => s + n.midi, 0) / p.notes.length;
+  const [low, high] = mean(a) <= mean(b) ? [a, b] : [b, a];
+  // La machine prend le genre de sa partie grave (sa place sur scène, ses machines).
+  const merged = {
+    kind: low.kind === 'bells' ? 'plucked' : low.kind,
+    notes: [...low.notes, ...high.notes],
+    tracks: [...new Set([...(low.tracks ?? tracksOf(low.notes)), ...(high.tracks ?? tracksOf(high.notes))])],
+    segments: [
+      { family: low.kind, notes: low.notes },
+      { family: high.kind, notes: high.notes },
+    ],
+  };
+  list.splice(list.indexOf(a), 1);
+  list.splice(list.indexOf(b), 1);
+  list.push(merged);
+}
 
 /**
  * Places d'orchestre. La scène est un amphithéâtre de gradins derrière l'arc de lames,
@@ -618,8 +666,9 @@ export function buildEnsemble(parts, controls, programs, options) {
 /** La même construction, par étapes (voir `sliced` dans util.js) : un instrument, une ligne du réseau à la fois. */
 export function* ensembleSteps(parts, controls = [], programs = [], { style = 'arms', passes: passOptions = {} } = {}) {
   ({ aisle: AISLE, gap: SEAT_GAP } = SPACING[style === 'balls' ? 'balls' : 'arms']);
+  // Une copie : la fusion des instruments mêlés ne touche pas aux parties de l'appelant (le son).
   const list = Array.isArray(parts)
-    ? parts
+    ? [...parts]
     : Object.entries(parts)
         .filter(([, notes]) => notes?.length)
         .map(([kind, notes]) => ({ kind, notes, tracks: tracksOf(notes) }));
@@ -651,6 +700,10 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   const others = [];
   // Variante de chaque instance d'un même type : la plus fournie garde le modèle de base, les
   // suivantes ont leur facture et leur circuit de billes (voir les tables *_VARIANTS).
+  // Instruments mêlés (style « billes ») : deux parties frappées (basse, cordes pincées,
+  // cloches) peuvent fusionner en une seule machine, une rangée commune à deux sections (voir
+  // buildStringMix). Tiré d'après le morceau : chaque musique a sa scène.
+  if (style === 'balls') fuseParts(list);
   const variants = {};
   const family = (kind) => (kind === 'bass' || kind === 'plucked' ? 'strings' : kind);
   for (const p of list.filter((p) => FACTORIES[p.kind] && p.notes.length).sort((a, b) => b.notes.length - a.notes.length)) {
@@ -666,6 +719,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
         // Instrument mêlé (deux familles sur une même rangée, voir strings.js, winds.js) : tiré
         // d'après les notes de la partie, une fois sur deux environ. Le même morceau donne
         // toujours la même scène, deux morceaux des scènes différentes.
+        segments: p.segments,
         hybrid: style === 'balls' && hash(p.notes.length + p.notes.reduce((a, n, i) => (i < 32 ? a + n.midi * (i + 1) : a), 0), 5) < 0.5,
         tracks,
         controls,

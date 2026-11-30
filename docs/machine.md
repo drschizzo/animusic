@@ -170,3 +170,14 @@ même collecteur, mêmes machines) : harpe-carillon (cordes dans le grave, cloch
 dans l'aigu, leur face avant dans le plan des cordes), vents mêlés (cuivres dans le grave,
 anches dans l'aigu). Le mélange est tiré d'après les notes de la partie : le même morceau
 donne toujours la même scène, deux morceaux des scènes différentes.
+
+### Machines fusionnées
+
+Plus loin que l'hybride : deux ou trois parties de familles différentes (basse, cordes
+pincées, cloches) peuvent partager **une seule machine** quand leurs notes tiennent sur une
+rangée (56 cibles au plus). La machine est découpée en sections, du grave à l'aigu, séparées
+par un montant doré : longues cordes de basse, cordes pincées plus courtes, puis cloches
+suspendues au joug. Toutes sont frappées à la même hauteur relative, par la même rampe de
+buses, et les billes tombent dans le même collecteur. Le choix est tiré d'après le morceau
+(environ deux fois sur trois quand c'est possible) : une machine de moins sur scène, mais une
+machine plus longue et plus riche.

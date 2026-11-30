@@ -261,14 +261,19 @@ export function floorGrid(ensemble, o) {
 /** Case libre la plus proche de (x, z), dans un rayon de quelques cases. */
 function freeCell(grid, x, z) {
   const [ci, cj] = grid.toCell(x, z);
-  let best = null;
-  for (let i = ci - 6; i <= ci + 6; i++)
-    for (let j = cj - 6; j <= cj + 6; j++) {
-      if (!grid.inside(i, j) || grid.blocked[grid.index(i, j)]) continue;
-      const d = Math.hypot(i * grid.cell - x, j * grid.cell - z);
-      if (!best || d < best.d) best = { i, j, d };
-    }
-  return best;
+  // Le pied peut être loin sous une grande estrade (machine fusionnée) : on élargit la
+  // recherche jusqu'à trouver une case libre.
+  for (const r of [6, 12, 24]) {
+    let best = null;
+    for (let i = ci - r; i <= ci + r; i++)
+      for (let j = cj - r; j <= cj + r; j++) {
+        if (!grid.inside(i, j) || grid.blocked[grid.index(i, j)]) continue;
+        const d = Math.hypot(i * grid.cell - x, j * grid.cell - z);
+        if (!best || d < best.d) best = { i, j, d };
+      }
+    if (best) return best;
+  }
+  return null;
 }
 
 /**
@@ -574,7 +579,10 @@ function* layoutSteps(ensemble, banks, sequence, o) {
     const to = goals.get(l);
     let rest = paths.get(l);
     if (!rest || rest.slice(1).some((c) => grid.blocked[at(c)] && !(c[0] === to.i && c[1] === to.j))) rest = to && route(grid, tipOf(l), to, 3, pipes, o, null, zones.get(l));
-    if (!rest || rest.length < 2) continue;
+    if (!rest || rest.length < 2) {
+      o.debug?.(`sans tracé : ${ensemble.instruments[l.instrument].kind}#${l.instrument} ${l.kind}, départ ${JSON.stringify(tipOf(l))}, arrivée ${JSON.stringify(to)}`);
+      continue;
+    }
     mark(rest);
     const end = rest[rest.length - 1];
     const ok = (end[0] === to.i && end[1] === to.j) || zones.get(l).has(at(end));
