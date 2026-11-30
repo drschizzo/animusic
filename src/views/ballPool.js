@@ -14,11 +14,14 @@ const TRAIL = 5; // fantômes lumineux derrière chaque bille (qualité moyenne 
  * Usage, à chaque image : begin() ; add(…) et ghost(…) pour chaque bille ; end().
  */
 export class BallPool {
-  /** @param options comet : traînée longue et vive, toujours visible (billes de passe, vues de loin) */
+  /**
+   * @param options comet : traînée un peu plus longue que celle des billes ordinaires (billes de
+   *   passe, vues de loin), mais discrète : la bille doit se lire, pas sa queue lumineuse
+   */
   constructor(parent, radius, count, { comet = false } = {}) {
-    this.trailStep = comet ? 0.028 : TRAIL_STEP;
-    this.trailGain = comet ? 2.5 : 0.22;
-    this.trailSize = comet ? 2.2 : 1;
+    this.trailStep = comet ? 0.016 : TRAIL_STEP;
+    this.trailGain = comet ? 0.45 : 0.22;
+    this.trailSize = comet ? 1.05 : 1;
     const pool = Math.max(1, count);
     const material = ballMaterial();
     const balls = (this.balls = new THREE.InstancedMesh(new THREE.SphereGeometry(radius, 16, 10), material, pool));
