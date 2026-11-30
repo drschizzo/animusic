@@ -345,6 +345,40 @@ const sustained = (model, notes) => {
   return timing(model, notes, { lead: o.anticipation, after: o.release, tail: o.release + (model.row ? 1 : 0) });
 };
 
+/**
+ * Instrument mêlé (harpe-carillon, vents mêlés) : seulement s'il a un sens musical. La partie
+ * doit réunir deux pistes de timbres différents (programmes General MIDI distincts), l'une
+ * dans le grave, l'autre dans l'aigu : chaque élément de la rangée a alors son propre son. On
+ * cherche la hauteur de coupure qui sépare le mieux les deux pistes (chaque hauteur comptée
+ * pour la piste qui la joue le plus) ; null si elles s'entremêlent.
+ * @returns { cut } : les hauteurs ≥ cut sont jouées par le second élément
+ */
+export function trackSplit(notes, programs = []) {
+  const byPitch = new Map();
+  for (const n of notes) {
+    const m = byPitch.get(n.midi) ?? new Map();
+    m.set(n.track, (m.get(n.track) ?? 0) + 1);
+    byPitch.set(n.midi, m);
+  }
+  const pitches = [...byPitch.keys()].sort((a, b) => a - b);
+  const owner = pitches.map((p) => [...byPitch.get(p)].sort((a, b) => b[1] - a[1])[0][0]);
+  if (new Set(owner).size < 2 || pitches.length < 6) return null;
+  let best = null;
+  for (let k = 3; k <= pitches.length - 3; k++) {
+    const count = (list) => list.reduce((m, t) => m.set(t, (m.get(t) ?? 0) + 1), new Map());
+    const top = (m) => [...m].sort((a, b) => b[1] - a[1])[0];
+    const [A, a] = top(count(owner.slice(0, k)));
+    const [B, b] = top(count(owner.slice(k)));
+    if (A === B) continue;
+    const pa = programs[A] ?? -1;
+    const pb = programs[B] ?? -1;
+    if (pa === pb) continue; // même son des deux côtés
+    const agree = (a + b) / pitches.length;
+    if (agree >= 0.85 && (!best || agree > best.agree)) best = { agree, cut: pitches[k] };
+  }
+  return best && { cut: best.cut };
+}
+
 /** Machine fusionnée (voir buildStringMix) : plusieurs parties frappées sur une même rangée. */
 const fused = (kind) => (notes, ctx) => {
   const model = buildStringMix(ctx.segments, { variant: ctx.variant, kind, layout: ctx.layout });
@@ -515,7 +549,7 @@ const OVERLAP = 0.45;
 const DECK_CLEAR = 0.6; // de quoi faire passer sous le plateau les tubes des monte-billes (voir trunks.js)
 // Couronne entre l'arc de lames et le premier gradin : un passage pour les tapis du réseau, et
 // la place des batteries de tubes et des cuves d'air (voir passes.js, air.js).
-const FIELD_RING = 1.2;
+const FIELD_RING = 1.5;
 let AISLE = SPACING.arms.aisle;
 let SEAT_GAP = SPACING.arms.gap;
 
@@ -717,12 +751,11 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
         // Basses et cordes pincées sont un même instrument (cordes frappées) : leurs formes
         // (harpe, éventail, lyre) se succèdent d'un instrument à l'autre, tous types confondus.
         form: (variants[`form:${family(p.kind)}`] = (variants[`form:${family(p.kind)}`] ?? -1) + 1),
-        // Instrument mêlé (deux familles sur une même rangée, voir strings.js, winds.js) : tiré
-        // d'après les notes de la partie, une fois sur deux environ. Le même morceau donne
-        // toujours la même scène, deux morceaux des scènes différentes.
+        // Instrument mêlé (deux familles sur une même rangée, voir strings.js, winds.js) :
+        // seulement quand la partie réunit deux pistes de timbres différents, séparées en hauteur.
         segments: p.segments,
         layout: p.layout,
-        hybrid: style === 'balls' && hash(p.notes.length + p.notes.reduce((a, n, i) => (i < 32 ? a + n.midi * (i + 1) : a), 0), 5) < 0.5,
+        hybrid: style === 'balls' && !p.segments ? trackSplit(p.notes, programs) : null,
         tracks,
         controls,
         program: programs[main] ?? -1,

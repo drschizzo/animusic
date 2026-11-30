@@ -48,6 +48,13 @@ test('batterie : la basse du fond est jouée de loin, une note = une bille d\'un
   const all = battery.launchers.flatMap((ci) => e.passes.cannons[ci].shots);
   assert.equal(new Set(all.map((s) => s.time)).size, all.length, 'une seule bille par note');
   assert.ok(all.length >= 110, `${all.length} notes jouées sur 120`);
+  // Aucun tube planté sur la gouttière en arc du marimba (ni ses entonnoirs).
+  const tower = e.instruments.find((i) => i.kind === 'balls').model;
+  const Rt = tower.radius + tower.options.troughGap;
+  for (const ci of battery.launchers) {
+    const [x, , z] = e.passes.cannons[ci].pivot;
+    if (Math.abs(Math.atan2(x, -z)) < tower.arc / 2 + 0.4) assert.ok(Math.abs(Math.hypot(x, z) - Rt) > 0.5, 'tube sur la gouttière');
+  }
   // La guitare du premier rang garde ses buses, sans batterie.
   const guitar = e.instruments.find((i) => i.kind === 'plucked');
   assert.equal(guitar.battery, undefined);

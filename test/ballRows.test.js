@@ -176,8 +176,15 @@ test('claviers : piano à queue (cornets) ou piano droit (gouttière commune, un
 test('instruments mêlés : harpe-carillon (cloches dans l\'aigu, même frappe), vents mêlés', async () => {
   const { buildBassStrings } = await import('../src/models/strings.js');
   const { buildWinds } = await import('../src/models/winds.js');
-  const notes = Array.from({ length: 60 }, (_, i) => ({ midi: 40 + (i % 10), time: i * 0.3, duration: 0.2, velocity: 0.8, track: 0 }));
-  const m = buildBassStrings(notes, { player: 'balls', form: 'harp', hybrid: true });
+  // Deux pistes de timbres différents, l'une dans le grave, l'autre dans l'aigu.
+  const notes = Array.from({ length: 60 }, (_, i) => ({ midi: 40 + (i % 10), time: i * 0.3, duration: 0.2, velocity: 0.8, track: i % 10 < 6 ? 0 : 1 }));
+  const { trackSplit } = await import('../src/core/arranger.js');
+  const hybrid = trackSplit(notes, [33, 14]);
+  assert.deepEqual(hybrid, { cut: 46 });
+  // Un seul son, ou deux pistes du même timbre : pas d'instrument mêlé.
+  assert.equal(trackSplit(notes.map((n) => ({ ...n, track: 0 })), [33]), null);
+  assert.equal(trackSplit(notes, [33, 33]), null);
+  const m = buildBassStrings(notes, { player: 'balls', form: 'harp', hybrid });
   const bells = m.strings.filter((s) => s.type === 'bell');
   assert.ok(bells.length >= 2 && bells.length < m.strings.length, 'des cordes et des cloches');
   assert.ok(m.strings.findIndex((s) => s.type === 'bell') > m.strings.findLastIndex((s) => s.type !== 'bell'), 'les cloches dans l\'aigu');
@@ -189,8 +196,12 @@ test('instruments mêlés : harpe-carillon (cloches dans l\'aigu, même frappe),
     assert.ok(s.bell.bottom > m.options.bottom, 'au-dessus du chevalet bas');
     assert.ok(s.bell.hang > s.bell.top, 'suspendue au joug');
   }
-  assert.ok(!buildBassStrings(notes, { player: 'balls', form: 'fan', hybrid: true }).strings.some((s) => s.type === 'bell'), 'pas pour l\'éventail');
-  const w = buildWinds(notes, { player: 'balls', style: 'brass', hybrid: true });
+  assert.ok(bells.every((s) => s.midi >= 46) && m.strings.every((s) => s.type === 'bell' || s.midi < 46), 'la coupure suit les pistes');
+  // Lyre : la coupure suit les hauteurs, pas la place dans la rangée.
+  const lyre = buildBassStrings(notes, { player: 'balls', form: 'lyre', hybrid });
+  assert.ok(lyre.strings.every((s) => (s.type === 'bell') === (s.midi >= 46)));
+  assert.ok(!buildBassStrings(notes, { player: 'balls', form: 'fan', hybrid }).strings.some((s) => s.type === 'bell'), 'pas pour l\'éventail');
+  const w = buildWinds(notes, { player: 'balls', style: 'brass', hybrid });
   assert.deepEqual([...new Set(w.pipes.map((p) => p.style))], ['brass', 'reed']);
 });
 
@@ -226,7 +237,7 @@ test('cordes : une ou deux cordes seulement → forme harpe (pas d éventail ni 
 test('machine fusionnée : une section couchée, frappée chacune à sa hauteur depuis la rampe commune', async () => {
   const { buildStringMix } = await import('../src/models/strings.js');
   const notes = (lo, n, track) => Array.from({ length: n * 3 }, (_, i) => ({ midi: lo + (i % n), time: 1 + i * 0.5, duration: 0.3, velocity: 0.8, track }));
-  const m = buildStringMix([{ family: 'bass', notes: notes(36, 6, 0) }, { family: 'plucked', notes: notes(60, 10, 1) }], { kind: 'bass', layout: 0.8 });
+  const m = buildStringMix([{ family: 'bass', notes: notes(36, 6, 0) }, { family: 'plucked', notes: notes(60, 10, 1) }], { kind: 'bass', orient: ['upright', 'flat'] });
   assert.deepEqual(m.sections.map((s) => s.orient), ['upright', 'flat']);
   const flat = m.row.stations.filter((st) => st.target.flat);
   assert.equal(flat.length, 10);
@@ -243,5 +254,47 @@ test('machine fusionnée : une section couchée, frappée chacune à sa hauteur 
     assert.ok(Math.hypot(st.feed.points[0][1] - ref.feed.points[0][1], st.feed.points[0][2] - ref.feed.points[0][2]) < 1e-9);
     const end = (s) => s.drain.points[s.drain.points.length - 1];
     assert.ok(Math.hypot(end(st)[1] - end(ref)[1], end(st)[2] - end(ref)[2]) < 1e-9);
+  }
+});
+
+test('machine fusionnée : cloches couchées, ou éventail à côté d une harpe', async () => {
+  const { buildStringMix } = await import('../src/models/strings.js');
+  const notes = (lo, n, track) => Array.from({ length: n * 3 }, (_, i) => ({ midi: lo + (i % n), time: 1 + i * 0.5, duration: 0.3, velocity: 0.8, track }));
+  const bells = buildStringMix([{ family: 'bass', notes: notes(36, 6, 0) }, { family: 'bells', notes: notes(72, 8, 1) }], { kind: 'bass', orient: ['upright', 'flat'] });
+  const lying = bells.strings.filter((s) => s.bell?.flat);
+  assert.equal(lying.length, 8);
+  for (const s of lying) {
+    const st = bells.row.stations[bells.strings.indexOf(s)];
+    assert.ok(Math.abs(st.hit[1] - s.bell.y) < 1e-9, 'frappée sur son tube');
+    assert.ok(st.hit[0] > s.bell.x0 && st.hit[0] < s.bell.x1);
+    assert.ok(Math.abs(s.bell.z + s.bell.radius - 0.022) < 1e-9, 'face avant dans le plan de frappe');
+  }
+  // Les plus graves sont les plus longues, et deux tubes voisins ne se touchent pas.
+  for (let i = 1; i < lying.length; i++) {
+    assert.ok(lying[i].bell.x1 - lying[i].bell.x0 < lying[i - 1].bell.x1 - lying[i - 1].bell.x0);
+    assert.ok(lying[i].bell.y - lying[i - 1].bell.y > lying[i].bell.radius + lying[i - 1].bell.radius);
+  }
+  const fan = buildStringMix([{ family: 'bass', notes: notes(36, 6, 0) }, { family: 'plucked', notes: notes(60, 10, 1) }], { kind: 'bass', orient: ['upright', 'fan'] });
+  const fanned = fan.strings.filter((s) => s.fan);
+  assert.equal(fanned.length, 10);
+  const len = (s) => Math.hypot(s.ends[1][0] - s.ends[0][0], s.ends[1][1] - s.ends[0][1]);
+  for (let i = 1; i < fanned.length; i++) assert.ok(len(fanned[i]) < len(fanned[i - 1]), 'la corde la plus grave est la plus longue');
+  // Chaque bille frappe sa corde : le point de frappe est sur la corde.
+  for (const s of fanned) {
+    const st = fan.row.stations[fan.strings.indexOf(s)];
+    const [[ax, ay], [bx, by]] = s.ends;
+    const t = (st.hit[1] - ay) / (by - ay);
+    assert.ok(Math.abs(ax + t * (bx - ax) - st.hit[0]) < 1e-6);
+  }
+});
+
+test('cordes : la longueur réelle suit la note, quelle que soit la forme', async () => {
+  const { buildBassStrings } = await import('../src/models/strings.js');
+  const notes = Array.from({ length: 24 }, (_, i) => ({ midi: 40 + (i % 12) * 2, time: 1 + i * 0.5, duration: 0.3, velocity: 0.8, track: 0 }));
+  for (const form of ['harp', 'fan', 'lyre']) {
+    const m = buildBassStrings(notes, { player: 'balls', form });
+    const by = [...m.strings].sort((a, b) => a.midi - b.midi);
+    const L = by.map((s) => Math.hypot(s.ends[1][0] - s.ends[0][0], s.ends[1][1] - s.ends[0][1]));
+    for (let i = 1; i < L.length; i++) assert.ok(L[i] < L[i - 1], `${form} : corde ${i}`);
   }
 });

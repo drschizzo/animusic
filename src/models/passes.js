@@ -329,8 +329,13 @@ export function* planPassSteps(ensemble, options = {}) {
     const [ci, cj] = grid.toCell(x, z);
     return grid.inside(ci, cj) && !grid.blocked[grid.index(ci, cj)];
   };
+  // Gouttière en arc du marimba (et ses entonnoirs, au bout) : aucun tube ne la traverse.
+  const tower = inst.find((i) => i.kind === 'balls')?.model;
+  const Rt = tower ? tower.radius + tower.options.troughGap : 0;
+  const troughEnd = tower ? tower.arc / 2 + 0.14 + 0.25 / Rt + 0.12 : 0;
+  const onTrough = (x, z) => tower && Math.abs(Math.atan2(x, -z)) < troughEnd && Math.abs(Math.hypot(x, z) - Rt) < 0.45 + o.tubeClear;
   const freeAt = (x, z) => {
-    if (Math.hypot(x, z) < dome - 0.4) return false;
+    if (Math.hypot(x, z) < dome - 0.4 || onTrough(x, z)) return false;
     const [ci, cj] = grid.toCell(x, z);
     const n = Math.ceil(o.tubeClear / grid.cell);
     for (let i = ci - n; i <= ci + n; i++) for (let j = cj - n; j <= cj + n; j++) if (!grid.inside(i, j) || grid.blocked[grid.index(i, j)]) return false;

@@ -64,14 +64,14 @@ export function buildWinds(notes, options = {}) {
     p.maxDur = Math.max(p.maxDur, duration);
   }
   const style = o.style ?? 'brass';
-  if (o.hybrid && style !== 'flute' && pipes.length >= 4) {
-    const split = Math.ceil(pipes.length * 0.5);
-    // Les cuivres pointent vers le public, les anches se dressent (presque à la verticale) :
-    // deux familles, deux silhouettes sur la même rangée.
-    pipes.forEach((p, i) => {
-      p.style = i < split ? 'brass' : 'reed';
+  // Vents mêlés (voir trackSplit dans l'arrangeur) : les hauteurs de la piste grave sont des
+  // cuivres pointés vers le public, celles de la piste aiguë des anches dressées.
+  const cut = o.hybrid?.cut;
+  if (cut !== undefined && style !== 'flute') {
+    for (const p of pipes) {
+      p.style = p.midi < cut ? 'brass' : 'reed';
       if (p.style === 'reed') p.tilt = 1.3;
-    });
+    }
   }
   const model = {
     options: o,

@@ -126,7 +126,7 @@ Les quatre étapes sont en place :
 3. **Resserrage** (`src/core/arranger.js`, `src/models/choreography.js`) : mur à 1 m du bord
    de la scène, arc de lames de 5 m de rayon au moins (au lieu de 6 : tout le fer à cheval se
    rapproche), allées de 0,45 m, écarts de 0,3 m, débord d'estrade de 0,3 m, couronne de
-   1,2 m ; les branches d'air passent 0,5 m au-dessus du plus haut instrument. Le tracé du réseau a droit à 8 s pour que toutes les lignes arrivent.
+   1,5 m (les tubes des batteries ne se plantent jamais sur la gouttière du marimba) ; les branches d'air passent 0,5 m au-dessus du plus haut instrument. Le tracé du réseau a droit à 8 s pour que toutes les lignes arrivent.
 4. **Élévateurs** (`src/views/circuitView.js`, `riserDuty` dans `src/models/trunks.js`) : vis,
    roues et couronne du moteur ne tournent que pendant qu'une bille passe dans la machine.
 
@@ -170,8 +170,8 @@ pied des colonnes des rangées, ou les en descendent. La vis ne tourne qu'au pas
 Une rangée peut porter des cibles de deux familles, frappées de la même façon (mêmes buses,
 même collecteur, mêmes machines) : harpe-carillon (cordes dans le grave, cloches tubulaires
 dans l'aigu, leur face avant dans le plan des cordes), vents mêlés (cuivres dans le grave,
-anches dans l'aigu). Le mélange est tiré d'après les notes de la partie : le même morceau
-donne toujours la même scène, deux morceaux des scènes différentes.
+anches dans l'aigu), seulement quand deux pistes de timbres différents se partagent la partie
+(voir plus bas).
 
 ### Machines fusionnées
 
@@ -184,13 +184,28 @@ buses, et les billes tombent dans le même collecteur. Le choix est tiré d'apr�
 (environ deux fois sur trois quand c'est possible) : une machine de moins sur scène, mais une
 machine plus longue et plus riche.
 
-Les sections ne se ressemblent pas : l'une est **couchée**, cordes horizontales empilées en
-triangle (la plus grave en bas, la plus longue), tenues à gauche par un chevalet en biais et à
-droite par le montant ; les autres sont debout, les cloches pendent. Les billes d'une section
-couchée frappent chacune sa corde à sa hauteur, sur une diagonale : leurs buses partent de la
-même rampe mais s'orientent et s'allongent chacune à sa façon, et leurs cornets versent au
-même collecteur (`offHeight` dans `ballRow.js`). Seule une section d'au plus onze cordes peut
-se coucher (elles tiennent sur 80 cm de haut) ; laquelle est tirée d'après le morceau.
+Les sections ne se ressemblent pas : une seule sort de l'ordinaire, tirée d'après le morceau
+parmi celles qui le peuvent, les autres restent debout (cordes) ou pendues (cloches) :
+- **cordes couchées** : horizontales, empilées en triangle (la plus grave en bas, la plus
+  longue), tenues à gauche par un chevalet en biais et à droite par le montant ;
+- **cloches couchées** : tubes dorés horizontaux empilés de même ;
+- **éventail** : les cordes de la section convergent vers une couronne au-dessus de son milieu,
+  à côté d'une harpe aux cordes droites.
+
+Les billes d'une section couchée frappent chacune sa corde (ou sa cloche) à sa hauteur, sur une
+diagonale : leurs buses partent de la même rampe mais s'orientent et s'allongent chacune à sa
+façon, et leurs cornets versent au même collecteur (`offHeight` dans `ballRow.js`). Seule une
+section d'au plus onze notes peut se coucher (elles tiennent sur 80 cm de haut).
+
+Quelle que soit la forme, la longueur *réelle* d'une corde suit sa note : dans un éventail, les
+cordes les plus inclinées seraient plus longues que leur note ; la hauteur de leur tête est
+réglée en conséquence (`fanStrings`).
+
+Un instrument mêlé doit avoir un sens musical : la harpe-carillon et les vents mêlés ne
+viennent que d'une partie qui réunit deux pistes de timbres différents, l'une dans le grave,
+l'autre dans l'aigu (`trackSplit` dans l'arrangeur). Chaque élément de la rangée a alors son
+propre son ; la coupure suit les hauteurs jouées par chaque piste. Une machine fusionnée réunit
+toujours deux parties distinctes.
 
 Même idée pour les vents mêlés : les cuivres pointent leur pavillon vers le public, les anches
 se dressent presque à la verticale.

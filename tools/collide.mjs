@@ -328,6 +328,29 @@ function check(name, song, style) {
       views.forEach((v, k) => probe(set, solids[k], `coulisses ↔ ${v.inst.kind}#${k}`));
     }
   }
+  // 2 ter. Tubes des batteries (dressés) contre chaque instrument : tige et rotule de chaque tube,
+  // points tous les 5 cm sur l'axe, rayon de la tige.
+  if (mounted.passView) {
+    for (const bv of mounted.passView.batteries) {
+      bv.group.position.y = 0;
+      for (const tv of bv.tubes) {
+        const [px, py, pz] = tv.c.pivot;
+        const r = tv.c.ballRadius + 0.02;
+        const hitBy = new Set();
+        for (let y = 0.1; y <= py; y += 0.05) {
+          p.set(px, y, pz);
+          views.forEach((v, k) => {
+            if (hitBy.has(k) || !solids[k].box.containsPoint(p)) return;
+            const hit = sphereHit(solids[k].grid, p, r);
+            if (hit) {
+              hitBy.add(k);
+              problems.push(`tube de batterie ↔ ${v.inst.kind}#${k} : ${hit.e.name}, ex. ${fmt(p)}`);
+            }
+          });
+        }
+      }
+    }
+  }
   for (let a = 0; a < views.length; a++)
     for (let b = 0; b < views.length; b++) {
       if (a === b) continue;

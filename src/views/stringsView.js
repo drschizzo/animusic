@@ -46,7 +46,8 @@ export class StringsView extends InstrumentView {
     // Poutre haute : droite, ou cintrée en suivant le haut des cordes (profil `arch`).
     if ((o.arch ?? 1) === 1) g.add(rod(V(x0, topL + 0.05), V(x1, topR + 0.05), 0.07, frame, 20));
     else {
-      const tops = [V(x0, topL + 0.05), ...strings.map((s) => V(s.x, o.bottom + s.length + 0.05)), V(x1, topR + 0.05)];
+      // Le joug passe sur la tête de chaque corde (resserrées au-dessus du milieu pour un éventail).
+      const tops = [V(x0, topL + 0.05), ...strings.map((s) => (s.fan ? V(s.ends[1][0], s.ends[1][1] + 0.05) : V(s.x, o.bottom + s.length + 0.05))), V(x1, topR + 0.05)].sort((a, b) => a.x - b.x);
       // Machine fusionnée : entre deux sections, un montant ; le joug passe sur sa tête.
       for (const [i, sec] of (model.sections ?? []).entries()) {
         if (!i) continue;
@@ -63,6 +64,16 @@ export class StringsView extends InstrumentView {
       // Section couchée : un chevalet en biais tient le bout gauche des cordes empilées, et
       // s'appuie sur le chevalet bas ; à droite, elles sont tendues sur un montant.
       for (const sec of model.sections ?? []) {
+        if (sec.orient === 'fan') {
+          // Éventail : un chevalet juste sous la frappe, sur deux colonnes posées sur le chevalet bas.
+          const own = strings.filter((s) => s.x >= sec.x0 - 1e-6 && s.x <= sec.x1 + 1e-6);
+          const by = own[0].ends[0][1] - 0.05;
+          const bx0 = Math.min(...own.map((s) => s.ends[0][0]));
+          const bx1 = Math.max(...own.map((s) => s.ends[0][0]));
+          g.add(rod(V(bx0, by, -0.02), V(bx1, by, -0.02), 0.05, frame, 16));
+          for (const xc of [bx0 + 0.12, bx1 - 0.12]) g.add(rod(V(xc, o.bottom - 0.05, -0.06), V(xc, by, -0.06), 0.04, frame, 12));
+          continue;
+        }
         if (sec.orient !== 'flat') continue;
         const own = strings.filter((s) => s.x >= sec.x0 - 1e-6 && s.x <= sec.x1 + 1e-6);
         const lo = V(...own[0].ends[0], -0.06);
@@ -179,9 +190,36 @@ export class StringsView extends InstrumentView {
     this._c = new THREE.Color();
   }
 
+  /**
+   * Cloche couchée (section couchée d'une machine fusionnée) : tube doré horizontal, tenu à
+   * gauche par le chevalet en biais et à droite par le montant, chacun par une broche.
+   */
+  addFlatBell(g, s, gold) {
+    const b = s.bell;
+    const tubeMat = mat.gold();
+    tubeMat.side = THREE.DoubleSide;
+    tubeMat.emissive = new THREE.Color(0x000000);
+    const len = b.x1 - b.x0;
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(b.radius, b.radius, len, 24, 1, true), tubeMat);
+    tube.rotation.z = Math.PI / 2;
+    tube.position.set((b.x0 + b.x1) / 2, b.y, b.z);
+    tube.castShadow = true;
+    g.add(tube);
+    for (const x of [b.x0, b.x1]) {
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(b.radius, 0.007, 6, 24), gold);
+      rim.rotation.y = Math.PI / 2;
+      rim.position.set(x, b.y, b.z);
+      g.add(rim);
+    }
+    // Broches : du tube (près de chaque bout) vers l'arrière, jusqu'au chevalet ou au montant.
+    for (const x of [b.x0 + 0.03, b.x1 - 0.03]) g.add(rod(V(x, b.y, b.z - b.radius), V(x, b.y, -0.06), 0.006, mat.gunmetal(), 6));
+    return { s, coreMat: tubeMat, bell: true };
+  }
+
   /** Cloche de la harpe-carillon : tube doré suspendu au joug par un cordon, frappé de face. */
   addBell(g, s, gold) {
     const b = s.bell;
+    if (b.flat) return this.addFlatBell(g, s, gold);
     const tubeMat = mat.gold();
     tubeMat.side = THREE.DoubleSide;
     tubeMat.emissive = new THREE.Color(0x000000);
