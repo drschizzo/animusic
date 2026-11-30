@@ -318,7 +318,8 @@ const rowSeat = (model, kind) =>
     ? {
         seat: {
           depth: Math.max(SEATS[kind].depth, 2 * (Math.max(model.row.extent.maxZ, model.row.extent.machineZ ?? 0) + 0.3)),
-          height: Math.max(SEATS[kind].height, model.row.extent.top + 0.1),
+          // Cordes : leur tête, la console qui passe dessus et ses fleurons.
+          height: Math.max(SEATS[kind].height, model.row.extent.top + 0.1, ...(model.strings ?? []).map((s) => (s.ends?.[1][1] ?? 0) + 0.27)),
           // Les colonnes du réseau sont plantées au bout de la rangée, à gauche ou à droite (l'estrade est centrée, d'où le facteur 2).
           width: Math.max(model.width + (SEATS[kind].extraW ?? 0), 2 * (Math.max(-model.row.extent.minX, model.row.extent.maxX) + 0.15)),
         },

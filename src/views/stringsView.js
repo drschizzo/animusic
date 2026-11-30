@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
-import { carrierPose, stringVibration } from '../models/strings.js';
+import { carrierPose, stringVibration, damperLift, DAMPER } from '../models/strings.js';
 import { mat, fx } from '../render/materials.js';
 import { rod, plinth, roundedBox, V } from './parts.js';
 
@@ -127,9 +127,18 @@ export class StringsView extends InstrumentView {
       16,
     );
     const pegGeo = new THREE.SphereGeometry(0.035, 12, 8);
+    const eyeletGeo = new THREE.TorusGeometry(0.03, 0.008, 6, 14);
+    const pinGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.22, 8);
+    const keyGeo = new THREE.BoxGeometry(0.05, 0.022, 0.02);
+    // Cordes debout jouées par des billes (pied sur la table d'harmonie, voir strings.js).
+    const upright = (s) => row && s.span !== undefined && !s.fan && !s.flat && s.type !== 'bell';
     this.stringViews = strings.map((s) => {
       const r = 0.022 - 0.01 * s.u;
-      const coreMat = stringMat();
+      // Cordes pincées (boyau, nylon) : comme sur une harpe, les Do en rouge et les Fa en bleu nuit,
+      // repères de l'octave ; les autres, et les cordes filées de la basse, en métal.
+      const gut = (model.mixed ? s.family === 'plucked' : plucked) && row;
+      const mark = gut ? { 0: 0xb3241c, 5: 0x1d2c66 }[s.midi % 12] : undefined;
+      const coreMat = mark !== undefined ? mat.plastic(mark, 0.38) : stringMat();
       coreMat.emissive = new THREE.Color(0x000000);
       if (s.type === 'bell') return this.addBell(g, s, gold);
       // La corde va d'un bout à l'autre (verticale, ou inclinée dans l'éventail).
@@ -146,13 +155,29 @@ export class StringsView extends InstrumentView {
       blur.scale.set(0.001, len, 0.001);
       core.castShadow = true;
       g.add(core, blur);
-      for (const p of [a, b]) {
-        const peg = new THREE.Mesh(pegGeo, gold);
-        peg.position.copy(p);
-        g.add(peg);
-      }
+      if (upright(s)) {
+        // Pied : un œillet sur la table d'harmonie ; tête : une cheville d'accord qui traverse la console.
+        const eyelet = new THREE.Mesh(eyeletGeo, gold);
+        eyelet.rotation.x = Math.PI / 2;
+        eyelet.position.copy(a);
+        const pin = new THREE.Mesh(pinGeo, chrome);
+        pin.rotation.x = Math.PI / 2;
+        pin.position.set(b.x, b.y + 0.035, -0.01);
+        const key = new THREE.Mesh(keyGeo, dark);
+        key.position.set(b.x, b.y + 0.035, -0.13);
+        g.add(eyelet, pin, key);
+      } else
+        for (const p of [a, b]) {
+          const peg = new THREE.Mesh(pegGeo, gold);
+          peg.position.copy(p);
+          g.add(peg);
+        }
       return { s, coreMat, blur, blurMat };
     });
+    if (row) {
+      this.buildSoundboxes(g, strings.filter(upright), { frame, gold, spacing: model.spacing });
+      this.buildDampers(g, strings.filter(upright), model, { dark, spacing: model.spacing });
+    }
 
     this._c = new THREE.Color();
     if (row) {
@@ -188,6 +213,120 @@ export class StringsView extends InstrumentView {
       return { c, pickMat, eyeMat };
     });
     this._c = new THREE.Color();
+  }
+
+  /**
+   * Table d'harmonie : sous chaque groupe de cordes debout voisines, une caisse dont le dessus
+   * suit le pied des cordes (en biais : chaque corde est frappée vers 40 % de sa longueur),
+   * posée sur le chevalet bas ; une ou deux ouïes cerclées sur sa face avant.
+   */
+  buildSoundboxes(g, strings, { frame, gold, spacing }) {
+    const o = this.model.options;
+    const base = o.bottom - 0.05;
+    const groups = [];
+    for (const s of [...strings].sort((p, q) => p.x - q.x)) {
+      const last = groups[groups.length - 1];
+      const prev = last?.[last.length - 1];
+      if (prev && s.x - prev.x < spacing * 1.6 && s.segment === prev.segment) last.push(s);
+      else groups.push([s]);
+    }
+    // Les cloches pendues coupent un groupe : la caisse ne passe pas sous elles.
+    const bells = this.model.strings.filter((s) => s.type === 'bell' && !s.bell.flat).map((s) => s.x);
+    const split = groups.flatMap((grp) => {
+      const out = [[]];
+      for (const s of grp) {
+        const cur = out[out.length - 1];
+        if (cur.length && bells.some((x) => x > cur[cur.length - 1].x && x < s.x)) out.push([s]);
+        else cur.push(s);
+      }
+      return out;
+    });
+    const holeMat = mat.plastic(0x060607, 0.9);
+    const pad = Math.min(0.1, spacing * 0.45);
+    for (const grp of split) {
+      const feet = grp.map((s) => [s.ends[0][0], s.ends[0][1] - 0.022]);
+      const shape = new THREE.Shape();
+      shape.moveTo(feet[0][0] - pad, base);
+      shape.lineTo(feet[0][0] - pad, feet[0][1]);
+      for (const [x, y] of feet) shape.lineTo(x, y);
+      shape.lineTo(feet[feet.length - 1][0] + pad, feet[feet.length - 1][1]);
+      shape.lineTo(feet[feet.length - 1][0] + pad, base);
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.11, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 2, curveSegments: 2 });
+      const box = new THREE.Mesh(geo, frame);
+      box.position.z = -0.085; // face avant à z ≈ 0,037 : devant, la bille frappe et retombe dans son cornet
+      box.castShadow = box.receiveShadow = true;
+      g.add(box);
+      // Ouïes : là où la caisse est assez haute, une ou deux le long du groupe.
+      const x0 = feet[0][0];
+      const x1 = feet[feet.length - 1][0];
+      const n = Math.max(1, Math.round((x1 - x0) / 1.2));
+      const footAt = (x) => {
+        let y = feet[0][1];
+        for (let i = 1; i < feet.length; i++) if (x >= feet[i - 1][0]) y = feet[i - 1][1] + ((feet[i][1] - feet[i - 1][1]) * (x - feet[i - 1][0])) / (feet[i][0] - feet[i - 1][0] || 1);
+        return Math.min(y, ...feet.map((f) => f[1]).filter((_, i) => Math.abs(feet[i][0] - x) < 0.15));
+      };
+      for (let k = 0; k < n; k++) {
+        const x = n === 1 ? (x0 + x1) / 2 : x0 + ((x1 - x0) * (k + 0.5)) / n;
+        const h = footAt(x) - base;
+        if (h < 0.3) continue;
+        const r = Math.min(0.085, h * 0.22);
+        const y = base + h * 0.5;
+        const hole = new THREE.Mesh(new THREE.CircleGeometry(r, 24), holeMat);
+        hole.position.set(x, y, 0.039);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.011, 6, 28), gold);
+        ring.position.set(x, y, 0.039);
+        g.add(hole, ring);
+      }
+    }
+  }
+
+  /**
+   * Étouffoirs : derrière les cordes debout, une barre ; sur elle, un levier par corde dont le
+   * feutre appuie sur la corde. Il se lève juste avant la frappe et retombe à la fin de la note
+   * (voir damperLift) : on voit combien de temps chaque note sonne.
+   */
+  buildDampers(g, strings, model, { dark, spacing }) {
+    this.dampers = [];
+    if (!strings.length) return;
+    const y = model.strikeY + DAMPER.above;
+    const zRail = -0.17;
+    const felt = mat.plastic(0xd9cfbd, 0.95);
+    const block = mat.wood(0x3a1c0e);
+    const lever = mat.gunmetal();
+    const w = Math.min(0.07, spacing * 0.75);
+    const feltGeo = new THREE.BoxGeometry(w, 0.1, 0.026);
+    const blockGeo = new THREE.BoxGeometry(w, 0.13, 0.04);
+    const armGeo = new THREE.BoxGeometry(0.014, 0.014, -zRail - 0.07);
+    // Une barre par groupe de cordes voisines, portée par deux montants sur le socle.
+    const sorted = [...strings].sort((p, q) => p.x - q.x);
+    const runs = [];
+    for (const s of sorted) {
+      const last = runs[runs.length - 1];
+      if (last && s.x - last[last.length - 1].x < spacing * 1.6 && s.segment === last[last.length - 1].segment) last.push(s);
+      else runs.push([s]);
+    }
+    for (const run of runs) {
+      const xa = run[0].x - spacing * 0.5;
+      const xb = run[run.length - 1].x + spacing * 0.5;
+      g.add(rod(V(xa, y, zRail), V(xb, y, zRail), 0.018, dark, 10));
+      for (const x of [xa, xb]) g.add(rod(V(x, 0.12, zRail), V(x, y, zRail), 0.016, dark, 10));
+    }
+    for (const s of strings) {
+      // Levier articulé sur la barre ; le feutre au bout, contre le dos de la corde.
+      const pivot = new THREE.Group();
+      pivot.position.set(s.x, y, zRail);
+      const arm = new THREE.Mesh(armGeo, lever);
+      arm.position.z = (-zRail - 0.07) / 2;
+      // Tête : un bloc de bois, et le feutre clair qui appuie au dos de la corde.
+      const pad = new THREE.Mesh(feltGeo, felt);
+      pad.position.z = -zRail - 0.013 - (0.022 - 0.01 * s.u) - 0.001;
+      const head = new THREE.Mesh(blockGeo, block);
+      head.position.z = pad.position.z - 0.013 - 0.02;
+      pivot.add(arm, head, pad);
+      g.add(pivot);
+      this.dampers.push({ s, pivot });
+    }
   }
 
   /**
@@ -294,6 +433,8 @@ export class StringsView extends InstrumentView {
     if (this._lit) this.led.emissive.copy(this._lit);
     this.led.emissiveIntensity = 0.25 + 3 * glow;
     this.rowView?.update(t);
+    // Étouffoirs : levés (bascule vers l'arrière, le feutre quitte la corde) pendant la note.
+    for (const d of this.dampers ?? []) d.pivot.rotation.x = -0.8 * damperLift(d.s, t);
     m.carriers.forEach((c, i) => {
       const { x, z, sway, tilt } = carrierPose(m, c, t);
       const view = this.carrierViews[i];

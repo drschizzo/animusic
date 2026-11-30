@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildEnsemble } from '../src/core/arranger.js';
-import { planShots, cameraAt } from '../src/core/director.js';
+import { planShots, cameraAt, pillarsOf, DIRECTOR_DEFAULTS } from '../src/core/director.js';
 import { ballPosition } from '../src/models/choreography.js';
 
 // Billes pendant 0-20 s, puis un solo de batterie 20-30 s.
@@ -267,4 +267,21 @@ test('un solo est repéré et le soliste filmé pendant son solo', () => {
     const ratio = size(b, vb) / size(a, va);
     assert.ok(!(same && cos > Math.cos(Math.PI / 6) && ratio > 0.75 && ratio < 1.33), `saut à ${s.start.toFixed(1)} s`);
   }
+});
+
+test('la caméra ne se colle jamais à un tuyau vertical (descentes d\'air, colonnes)', () => {
+  const line = (base, track, n = 60, step = 0.3) => Array.from({ length: n }, (_, i) => ({ midi: base + (i % 7), time: i * step, duration: 0.25, velocity: 0.8, track }));
+  const e = buildEnsemble({ balls: line(60, 0), plucked: line(55, 1), bass: line(36, 2), keys: line(64, 3, 60, 0.4) }, [], [], { style: 'balls' });
+  const pillars = pillarsOf(e);
+  assert.ok(pillars.length > 3, 'tuyaux recensés');
+  const plan = planShots(e);
+  let worst = Infinity;
+  for (let t = e.start; t <= e.end; t += 1 / 15) {
+    const [x, y, z] = cameraAt(plan, t).position;
+    for (const p of pillars) {
+      const dy = y < p.y0 ? p.y0 - y : y > p.y1 ? y - p.y1 : 0;
+      worst = Math.min(worst, Math.hypot(Math.max(0, Math.hypot(x - p.x, z - p.z) - p.r), dy));
+    }
+  }
+  assert.ok(worst > DIRECTOR_DEFAULTS.pillarGap - 0.05, `objectif à ${worst.toFixed(2)} m d'un tuyau`);
 });

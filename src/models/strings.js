@@ -35,10 +35,13 @@ export const STRING_DEFAULTS = {
  * poutre haute droite, < 1 = poutre cintrée) ; `vIn` : arrivée de la bille sur la corde ;
  * `mirror` : colonnes du réseau à droite.
  */
+// Arrivée en cloche (`vIn`, `flightIn`) : la palette de renvoi est à ~40 cm sous la frappe et
+// ~70 cm devant ; la bille remonte en arc et retombe sur la corde. Tirée presque à plat, de la
+// hauteur de la frappe, la palette se trouvait entre la caméra et le point d'impact.
 export const STRING_VARIANTS = [
-  { form: 'harp' },
-  { form: 'fan', arch: 0.55, ballHeight: 0.5, mirror: true, vIn: [0, -2.3, -2.7] },
-  { form: 'lyre', arch: 1.6, ballHeight: 0.62, mirror: true, vIn: [0, -1.1, -3.4] },
+  { form: 'harp', vIn: [0, -1.2, -1.8], flightIn: 0.45 },
+  { form: 'fan', arch: 0.55, ballHeight: 0.5, mirror: true, vIn: [0, -1.4, -1.9], flightIn: 0.45 },
+  { form: 'lyre', arch: 1.6, ballHeight: 0.62, mirror: true, vIn: [0, -1.0, -1.9], flightIn: 0.42 },
 ];
 
 /**
@@ -52,7 +55,25 @@ export const STRING_VARIANTS = [
  */
 export const STRING_FORMS = ['harp', 'fan', 'lyre'];
 const FAN_TOP = 0.5; // éventail : resserrement des têtes de cordes vers le milieu
-const FAN_BRIDGE = 0.18; // … et hauteur du chevalet sous le point de frappe
+const FAN_BRIDGE = 0.55; // … et hauteur du chevalet sous le point de frappe
+// Cordes debout jouées par des billes : la frappe est commune (une rangée de buses), mais
+// chaque corde est placée pour être frappée à cette part de sa longueur, comptée du bas
+// (une harpe : les pieds des cordes suivent la table d'harmonie, en biais). Pincée trop
+// près du chevalet, une corde a l'air frappée par en dessous.
+export const STRIKE_AT = 0.4;
+
+/**
+ * Cordes debout autour d'une frappe commune `strikeY` : chacune de `s.span` de long, pied à
+ * STRIKE_AT de sa longueur sous la frappe. `s.length` : hauteur de sa tête au-dessus du
+ * chevalet bas `bottom` (encombrement, comme pour l'éventail).
+ */
+function uprightStrings(strings, strikeY, bottom) {
+  for (const s of strings) {
+    s.span = s.length;
+    s.ends = [[s.x, strikeY - STRIKE_AT * s.span], [s.x, strikeY + (1 - STRIKE_AT) * s.span]];
+    s.length = s.ends[1][1] - bottom;
+  }
+}
 
 /**
  * @param {Array<{midi,time,duration,velocity,track}>} notes
@@ -76,8 +97,13 @@ export function buildBassStrings(notes, options = {}) {
   }
   const strings = slots.map((slot) => ({ ...slot, length: lerp(o.lenLow, o.lenHigh, slot.u ** (o.arch ?? 1)), hits: [] }));
   // Les deux bouts de chaque corde (repère local, z = 0) : verticale, ou inclinée pour l'éventail.
-  const strikeY = o.bottom + o.lenHigh * o.ballHeight;
+  // Billes : la frappe à STRIKE_AT de la plus longue corde (son pied sur le chevalet bas) ;
+  // éventail : assez haut au-dessus de son chevalet. Médiators : au rail des chariots.
+  const balls = o.player === 'balls';
+  const longest = Math.max(...strings.map((s) => s.length));
+  const strikeY = !balls ? o.bottom + o.lenHigh * o.ballHeight : form === 'fan' ? Math.max(o.bottom + o.lenHigh * o.ballHeight, o.bottom + FAN_BRIDGE + 0.2) : o.bottom + STRIKE_AT * longest;
   if (form === 'fan') fanStrings(strings, 0, strikeY, o.bottom);
+  else if (balls) uprightStrings(strings, strikeY, o.bottom);
   else for (const s of strings) s.ends = [[s.x, o.bottom], [s.x, o.bottom + s.length]];
   // Harpe-carillon (instrument mêlé, voir trackSplit dans l'arrangeur) : les hauteurs de la
   // seconde piste (l'aiguë) sont des cloches tubulaires suspendues au joug, frappées par les
@@ -94,6 +120,7 @@ export function buildBassStrings(notes, options = {}) {
       const top = strikeY + 0.3 * len;
       s.type = 'bell';
       s.bell = { radius: r, top, bottom: top - len, z: 0.022 - r, hang: o.bottom + s.length };
+      s.ends = null;
     });
   }
   const byMidi = new Map(strings.map((s) => [s.midi, s]));
@@ -150,7 +177,8 @@ export function buildBassStrings(notes, options = {}) {
   // Billes : pas de chariots ; chaque corde est frappée de face, toutes à la même hauteur.
   if (o.player === 'balls') {
     model.carriers = [];
-    model.row = buildBallRow(strings, { y: o.bottom + o.lenHigh * o.ballHeight, z: 0.022 }, spacing, { drop: 0.5, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'bass', variant), ...(o.vIn ? { vIn: o.vIn } : {}) });
+    model.strikeY = strikeY;
+    model.row = buildBallRow(strings, { y: strikeY, z: 0.022 }, spacing, { drop: 0.5, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'bass', variant), ...(o.vIn ? { vIn: o.vIn } : {}), ...(o.flightIn ? { flightIn: o.flightIn } : {}) });
   }
   return model;
 }
@@ -197,6 +225,33 @@ export function stringVibration(model, string, t) {
   const off = h.time + h.duration;
   if (t > off) amp *= Math.exp(-(t - off) * o.release);
   return { amp, since, track: h.track };
+}
+
+/** Étouffoirs (cordes debout jouées par des billes, voir stringsView.js). */
+export const DAMPER = {
+  above: 0.3, // (m) au-dessus de la frappe commune : le feutre appuie derrière la corde
+  lead: 0.1, // (s) l'étouffoir se lève avant l'arrivée de la bille…
+  move: 0.07, // (s) … en ce temps, et retombe de même à la fin de la note
+  minUp: 0.12, // (s) levé au moins ce temps après la frappe, même pour une note très brève
+};
+
+/**
+ * Levée de l'étouffoir d'une corde à l'instant t (0 : contre la corde, 1 : levé) : il se lève
+ * juste avant la frappe et retombe à la fin de la note ; entre deux notes qui se suivent de
+ * près, il reste levé.
+ */
+export function damperLift(string, t, o = DAMPER) {
+  const hits = string.hits;
+  const i = upperBound(hits, t + o.lead, (h) => h.time) - 1;
+  if (i < 0) return 0;
+  const offOf = (h) => h.time + Math.max(h.duration, o.minUp);
+  let off = offOf(hits[i]);
+  let prevOff = -Infinity;
+  for (let j = i - 1; j >= Math.max(0, i - 8); j--) prevOff = Math.max(prevOff, offOf(hits[j]));
+  off = Math.max(off, prevOff);
+  const start = hits[i].time - o.lead;
+  const up = prevOff + o.move >= start ? 1 : smoothstep((t - start) / o.move);
+  return Math.min(up, 1 - smoothstep((t - off) / o.move));
 }
 
 /**
@@ -271,7 +326,9 @@ export function buildStringMix(segments, options = {}) {
   const orient = options.orient ?? segments.map((seg, i) => (i === pick ? how : SEGMENTS[seg.family].bell ? 'hang' : 'upright'));
   // Une section couchée descend sous la frappe commune : on la remonte pour que sa corde la plus
   // basse reste au-dessus du chevalet.
-  const strikeY = Math.max(bottom + shortest * 0.62, orient.includes('flat') ? bottom + FLAT.span - FLAT.above + 0.2 : 0);
+  // Frappe commune : à STRIKE_AT de la plus longue corde debout (son pied sur le chevalet bas).
+  const upright = segments.filter((seg, i) => orient[i] === 'upright').map((seg) => SEGMENTS[seg.family].lenLow);
+  const strikeY = Math.max(bottom + shortest * 0.62, bottom + STRIKE_AT * Math.max(0, ...upright), orient.includes('fan') ? bottom + FAN_BRIDGE + 0.2 : 0, orient.includes('flat') ? bottom + FLAT.span - FLAT.above + 0.2 : 0);
   const strings = [];
   const sections = [];
   let x = 0;
@@ -313,8 +370,8 @@ export function buildStringMix(segments, options = {}) {
         s.bell = { radius: r, top, bottom: top - len, z: 0.022 - r, hang: top + 0.35 };
         s.length = s.bell.hang - bottom;
       } else {
-        s.length = Math.max(lerp(P.lenLow, P.lenHigh, slot.u), strikeY - bottom + 0.3);
-        s.ends = [[s.x, bottom], [s.x, bottom + s.length]];
+        s.length = Math.max(lerp(P.lenLow, P.lenHigh, slot.u), 0.5 / (1 - STRIKE_AT));
+        uprightStrings([s], strikeY, bottom);
       }
       strings.push(s);
     }
@@ -355,8 +412,9 @@ export function buildStringMix(segments, options = {}) {
     strings,
     carriers: [],
     onsets: notes.map((n) => n.time),
+    strikeY,
   };
-  model.row = buildBallRow(strings, { y: strikeY, z: 0.022 }, minSpacing, { drop: 0.5, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'plucked', variant), ...(o.vIn ? { vIn: o.vIn } : {}) });
+  model.row = buildBallRow(strings, { y: strikeY, z: 0.022 }, minSpacing, { drop: 0.5, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'plucked', variant), ...(o.vIn ? { vIn: o.vIn } : {}), ...(o.flightIn ? { flightIn: o.flightIn } : {}) });
   // Une corde couchée hors de portée des buses (voir offHeight) : sa section se redresse.
   const missed = new Set(model.row.stations.filter((st) => st.target.flat && Math.abs(st.hit[1] - st.target.hitY) > 1e-6).map((st) => st.target.segment));
   if (missed.size) return buildStringMix(segments, { ...options, orient: orient.map((v, i) => (missed.has(i) ? (SEGMENTS[segments[i].family].bell ? 'hang' : 'upright') : v)) });

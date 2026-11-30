@@ -282,7 +282,9 @@ export class BallRowView {
   }
 
   /** Cornet d'une cible : il reçoit la bille après la frappe et la verse au collecteur. */
-  addHorn(st, i, group, { hornProfile, brass, bore, discGeo, m, q, one }) {
+  addHorn(target, i, group, { hornProfile, brass, bore, discGeo, m, q, one }) {
+    // Cible jouée de loin : le cornet choisi pour les lobs (voir steeperStation, passes.js).
+    const st = target.passHorn ?? target;
     const caught = V(...st.catch);
     const into = V(...st.drain.tangentAt(0)); // sens d'entrée de la bille
     if (this.row.catchStyle === 'trough') {
@@ -430,7 +432,7 @@ export class BallRowView {
       glow(this.nozzleRings, -st.flightIn - (st.kick?.T ?? 0));
       // Coupelles : le cornet s'allume quand la bille éjectée y tombe, après la tenue de la note.
       const k = row.kind === 'cups' ? upperBound(st.shots, t, (s) => s.time + s.hold) - 1 : -1;
-      glow(this.catchRings, st.flightOut + (k >= 0 ? st.shots[k].hold : 0));
+      glow(this.catchRings, (st.passHorn ?? st).flightOut + (k >= 0 ? st.shots[k].hold : 0));
     });
     this.nozzleRings.instanceColor.needsUpdate = true;
     this.catchRings.instanceColor.needsUpdate = true;

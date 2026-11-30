@@ -8,7 +8,7 @@
 // point d'impact, durée du lob, durée du rebond), trois équations (la parabole remontée
 // depuis l'impact passe par la bouche du canon) : résolues par Newton.
 
-import { GRAVITY, ballistic, buildStation, maxConcurrent, stationBall } from './ballistics.js';
+import { GRAVITY, ballistic, buildStation, maxConcurrent, stationBall, polyline } from './ballistics.js';
 import { analyzeSong } from '../core/sections.js';
 import { drain, clamp, smoothstep, easeBack } from '../core/util.js';
 import { trunkDistance, floorGrid, TRUNK_DEFAULTS } from './trunks.js';
@@ -35,6 +35,11 @@ export const PASS_DEFAULTS = {
   minHold: 0.05, // (s) tenue minimale d'une bille dans sa coupelle
   domePad: 1.6, // (m) au-delà de l'arc de lames : le marimba, que les lobs survolent de haut
   domeY: 3.4, // (m) hauteur minimale d'un lob au-dessus du marimba
+  // Arrivée des lobs : le cornet habituel (fait pour la buse, qui tire presque à plat) ne
+  // reçoit le rebond que d'une bille arrivée à ~35° ; une bille tombée de haut arrive plus
+  // raide. Une fois la batterie posée, chaque cible joue de loin reçoit un cornet plus
+  // proche sous elle, pour une arrivée vers `steep` (rad sous l'horizontale).
+  steep: 0.9,
 };
 
 const add = (a, b, s = 1) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
@@ -225,7 +230,7 @@ function cupPassStation(pivot, receiver, target, o, obstacles) {
   return station;
 }
 
-function passStation(pivot, receiver, target, o, obstacles = []) {
+function passStation(pivot, receiver, target, o, obstacles = [], horn = null, loose = false) {
   const row = receiver.inst.model.row;
   if (row.kind === 'cups') return cupPassStation(pivot, receiver, target, o, obstacles);
   const f = receiver.frame;
@@ -233,7 +238,9 @@ function passStation(pivot, receiver, target, o, obstacles = []) {
   const rho = local[2];
   const [ax, , az] = f.toWorld([local[0], 0, 0]);
   const y = f.toWorld(local)[1];
-  const caught = f.toWorld(target.catch);
+  // `horn` : un autre cornet (repère de la rangée) que celui de la buse, versant au même point du collecteur.
+  const drainLocal = horn ? horn.points : target.drain.points;
+  const caught = f.toWorld(drainLocal[0]);
   const strike = solvePass({ pivot, axis: [ax, az], y, rho, caught, restitution: row.options.restitution, barrel: o.barrel });
   if (!strike) return o.debug?.('pas de solution') ?? null;
   if (strike.flightOut < 0.045 || strike.flightOut > 0.5 || strike.flightIn < 0.45 || strike.flightIn > o.maxFlight) return o.debug?.(`durées ${strike.flightIn.toFixed(2)} ${strike.flightOut.toFixed(2)}`) ?? null;
@@ -243,8 +250,10 @@ function passStation(pivot, receiver, target, o, obstacles = []) {
   const front = f.dirToWorld([0, 0, 1]);
   if (dot(n, front) < 0.6) return o.debug?.('face arrière') ?? null;
   // Entrée dans le cornet proche de son axe.
-  const hornAxis = f.dirToWorld(target.drain.tangentAt(0));
-  if (dot(unit(strike.vCatch), hornAxis) < Math.cos(0.3)) return o.debug?.(`cornet ${Math.acos(dot(unit(strike.vCatch), hornAxis)).toFixed(2)}`) ?? null;
+  const hornAxis = f.dirToWorld(horn ? horn.axis : target.drain.tangentAt(0));
+  // `loose` : le cornet de la buse peut ne pas convenir, un autre sera cherché (voir steeperStation).
+  const hornOk = dot(unit(strike.vCatch), hornAxis) >= Math.cos(0.3);
+  if (!hornOk && !loose) return o.debug?.(`cornet ${Math.acos(dot(unit(strike.vCatch), hornAxis)).toFixed(2)}`) ?? null;
   // Le lob passe franchement au-dessus de la rampe des buses et arrive par-dessus le bord de l'estrade.
   const ramp = row.loop[row.loop.length - 1]; // axe de la rampe : [x, y, z] local
   const nozzle = target.mouth; // bouche de la buse habituelle : [x, y, z] local
@@ -261,9 +270,46 @@ function passStation(pivot, receiver, target, o, obstacles = []) {
     if (q[2] < ramp[2] + 0.7 && (Math.hypot(q[1] - ramp[1], q[2] - ramp[2]) < 0.26 || Math.hypot(q[1] - nozzle[1], q[2] - nozzle[2]) < 0.19)) return o.debug?.('rampe') ?? null;
     if (q[2] < row.extent.maxZ + 0.9 && q[1] < 0.5) return o.debug?.(`bord ${q[2].toFixed(2)} ${q[1].toFixed(2)}`) ?? null;
   }
-  const station = buildStation(strike, { ballRadius: row.ballRadius, feed: [pivot, strike.mouth], drain: target.drain.points.map(f.toWorld), hide: o.hide, hideOut: target.hideOut });
+  const station = buildStation(strike, { ballRadius: row.ballRadius, feed: [pivot, strike.mouth], drain: drainLocal.map(f.toWorld), hide: o.hide, hideOut: target.hideOut });
   station.dir = strike.dir;
+  station.hornOk = hornOk;
   return station;
+}
+
+/** Angle d'arrivée d'une station (rad sous l'horizontale). */
+const slopeOf = (st) => Math.atan2(-st.vIn[1], Math.hypot(st.vIn[0], st.vIn[2]));
+
+/**
+ * Station plus raide pour le tube posé en `pivot` : cornets essayés de plus en plus près sous
+ * la cible (même bouche sur le collecteur), celui dont l'arrivée approche le plus `o.steep`.
+ * Le cornet reste devant la cible, sous la frappe, assez long et pas plus couché que 50°.
+ * Null si aucun ne fait mieux que la station donnée.
+ */
+function steeperStation(pivot, receiver, target, o, obstacles, current) {
+  const row = receiver.inst.model.row;
+  if (row.kind === 'cups' || row.catchStyle === 'trough') return current.hornOk === false ? null : current;
+  const C = target.drain.points[target.drain.points.length - 1];
+  const [hx, hy, hz] = target.hit;
+  const clearZ = hz + row.ballRadius + row.hornRadius * 0.6;
+  // Le cornet de la buse ne compte que s'il reçoit vraiment le rebond de ce lob.
+  let best = current.hornOk === false ? { st: current, gap: Infinity } : { st: current, gap: Math.abs(slopeOf(current) - o.steep) };
+  for (let dz = 0.1; dz <= 0.4; dz += 0.03)
+    for (let drop = 0.22; drop <= 0.72; drop += 0.05) {
+      const p = [hx, hy - drop, hz + dz];
+      if (p[2] < clearZ) continue;
+      const v = [0, C[1] - p[1], C[2] - p[2]];
+      const L = Math.hypot(v[1], v[2]);
+      // Cornet : assez long pour sa forme, plongeant (pas plus couché que 50° sur l'horizontale).
+      if (L < 0.24 || L > 0.85 || -v[1] / L < Math.sin(0.7)) continue;
+      const st = passStation(pivot, receiver, target, o, obstacles, { points: [p, C], axis: [0, v[1] / L, v[2] / L] });
+      if (!st) continue;
+      const gap = Math.abs(slopeOf(st) - o.steep);
+      if (gap < best.gap - 0.02) best = { st, gap, horn: [p, C] };
+    }
+  if (!best.horn) return current.hornOk === false ? null : current;
+  best.st.pivot = pivot;
+  best.st.horn = best.horn;
+  return best.st;
 }
 
 
@@ -396,11 +442,13 @@ export function* planPassSteps(ensemble, options = {}) {
         // Les autres tubes de la batterie (à leur plus haut) : le lob passe à côté d'eux aussi.
         obstacles.tubes = tubes.concat(spots.filter((_, j) => j !== i).map(([x, z]) => [x, z, H[H.length - 1] + oo.barrel]));
         for (const h of [...H].sort((a, b) => Math.abs(a - want) - Math.abs(b - want))) {
-          st = passStation([spots[i][0], h, spots[i][1]], receiver, target, oo, obstacles);
-          if (st) {
-            st.pivot = [spots[i][0], h, spots[i][1]];
-            break;
-          }
+          const pivot = [spots[i][0], h, spots[i][1]];
+          st = passStation(pivot, receiver, target, oo, obstacles, null, true);
+          if (st) st.pivot = pivot;
+          // Arrivée plus raide : un cornet plus proche sous la cible, si le lob le permet (et
+          // obligatoirement si celui de la buse ne reçoit pas ce rebond).
+          if (st) st = steeperStation(pivot, receiver, target, oo, obstacles, st);
+          if (st) break;
         }
         if (!st) break;
         stations.push(st);
@@ -409,6 +457,19 @@ export function* planPassSteps(ensemble, options = {}) {
     }
     yield;
     if (!found) continue;
+    for (const [i, steep] of found.stations.entries()) {
+      if (!steep.horn) continue;
+      // La cible reçoit le cornet des lobs (la vue le dessine à la place du sien) ; sa
+      // trajectoire de buse, qu'aucune bille ne suit plus, reste telle quelle.
+      const target = row.stations[i];
+      const [p, C] = steep.horn;
+      const dirLocal = (v) => {
+        const a = frame.toLocal([0, 0, 0]);
+        const b = frame.toLocal(v);
+        return [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      };
+      target.passHorn = { catch: p, drain: polyline([p, C]), vCatch: dirLocal(steep.vCatch), flightOut: steep.flightOut, hideOut: steep.hideOut };
+    }
 
     // L'instrument est désormais joué de loin : chaque frappe passe à son tube.
     const launchers = [];

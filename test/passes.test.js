@@ -74,8 +74,9 @@ test('batterie : la bille frappe la corde à l\'instant de la note et finit dans
       const q = f.toLocal(p);
       assert.ok(Math.abs(Math.hypot(q[0] - target.hit[0], q[2]) - target.hit[2]) < 1e-6);
       assert.ok(Math.abs(q[1] - target.hit[1]) < 1e-6);
+      // … et finit dans le cornet dessiné : celui des lobs s'il y en a un (plus près sous la corde).
       stationBall(shot.station, shot.station.flightOut - 1e-6, p);
-      close(f.toLocal(p), target.catch, 1e-4);
+      close(f.toLocal(p), (target.passHorn ?? target).catch, 1e-4);
       // Elle naît dans le fût du tube.
       stationBall(shot.station, -shot.station.before + 1e-6, p);
       assert.ok(Math.hypot(p[0] - tube.pivot[0], p[1] - tube.pivot[1], p[2] - tube.pivot[2]) < tube.barrel);
@@ -118,4 +119,15 @@ test('pas de batterie hors du style « billes », ni pour un instrument du premi
   const alone = buildEnsemble({ balls: line(60, 0), bass: line(36, 2) }, [], [], { style: 'balls' });
   assert.equal(alone.passes.batteries.length, 0);
   assert.equal(typeof planPasses, 'function');
+});
+
+test('batterie : les lobs arrivent plongeants (vers 50°), pas à plat', () => {
+  const e = build();
+  const bass = e.instruments.find((i) => i.kind === 'bass');
+  for (const ci of e.passes.batteries[bass.battery].launchers) {
+    const st = e.passes.cannons[ci].shots[0]?.station;
+    if (!st) continue;
+    const slope = Math.atan2(-st.vIn[1], Math.hypot(st.vIn[0], st.vIn[2]));
+    assert.ok(slope > 0.8, `arrivée à ${((slope * 180) / Math.PI).toFixed(0)}°`);
+  }
 });

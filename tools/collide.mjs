@@ -152,7 +152,8 @@ function check(name, song, style) {
     const matrix = (v.view.group ?? v.view.content).matrixWorld; // l'instrument est posé sur son estrade
     if (v.inst.kind === 'drums' && m.player === 'balls')
       return [{ name: 'batterie', matrix, shots: m.shots, before: m.before, after: m.after, stations: m.pieces.map((p) => [p.name, p.station]), circuits: m.pieces.flatMap((p) => (p.circuit ? [[p.name, p.circuit]] : [])) }];
-    if (m.row) return [{ name: `${v.inst.kind}#${views.indexOf(v)}`, matrix, shots: m.row.shots, before: m.row.before, after: m.row.after, stations: m.row.stations.map((st, i) => [`${v.inst.kind} n° ${i + 1}`, st]) }];
+    // Rangée jouée de loin (remoteRow) : ses buses ne tirent plus, leurs trajectoires ne sont suivies par aucune bille.
+    if (m.row) return [{ name: `${v.inst.kind}#${views.indexOf(v)}`, matrix, shots: m.row.shots, before: m.row.before, after: m.row.after, stations: m.row.remote ? [] : m.row.stations.map((st, i) => [`${v.inst.kind} n° ${i + 1}`, st]) }];
     return [];
   });
   // Passes : billes tirées d'un instrument vers un autre, en coordonnées de la scène.

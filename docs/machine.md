@@ -155,7 +155,13 @@ quinconce : chaque tube reste dans l'axe de sa cible, mais peut avancer ou recul
 ### Variété des instruments
 
 - Cordes (basses et cordes pincées confondues) : harpe, éventail (cordes convergeant vers le
-  haut depuis un chevalet juste sous la frappe), lyre (la plus grave au milieu).
+  haut depuis un chevalet sous la frappe), lyre (la plus grave au milieu). Cordes debout :
+  la frappe est commune, mais chaque corde est placée pour être frappée vers 40 % de sa
+  longueur (`STRIKE_AT`) : leurs pieds suivent en biais une table d'harmonie, comme sur une
+  harpe, au lieu de partir tous du chevalet bas (frappées tout en bas, elles semblaient
+  touchées par en dessous). Leurs buses tirent en cloche : la palette de renvoi est à ~40 cm
+  sous la frappe et ~80 cm devant, la bille remonte en arc et retombe sur la corde ; tirée
+  presque à plat depuis la hauteur de la frappe, la palette masquait le point d'impact.
 - Claviers : piano à queue (cornets en deux rangées) ou piano droit (caisse haute, cadre doré,
   et un bac commun où les billes tombent avant de filer par le trou de leur touche).
 
@@ -229,3 +235,26 @@ intermédiaire visible :
   pied conique, bouche à lèvres dorées, coulisse d'accord, planche de maintien et corniche.
 - **Cloches** : couronnes bombées et crochets, bague de frappe, double traverse à balustres et
   fronton doré.
+- **Cordes debout** (billes) : table d'harmonie à ouïes cerclées sous le pied des cordes,
+  œillets, chevilles d'accord à travers la console ; cordes pincées marquées comme sur une
+  harpe (Do rouges, Fa bleu nuit). Derrière les cordes, une barre d'étouffoirs : le feutre de
+  chaque levier appuie au dos de sa corde, se lève juste avant la frappe et retombe à la fin
+  de la note (`damperLift`) : on voit combien de temps la note sonne.
+
+### Arrivée des lobs
+
+Le cornet d'une cible est fait pour sa buse, qui tire presque à plat : il ne reçoit le rebond
+que d'une bille arrivée à 35° environ, et les lobs des batteries arrivaient trop à plat pour
+une bille tombée de si haut. Une fois une batterie posée, chaque cible jouée de loin reçoit
+un cornet plus proche sous elle, versant au même point du collecteur (`steeperStation` dans
+`passes.js`) : les lobs arrivent vers 50°. Le cornet est choisi pendant la recherche de la
+batterie : un tube n'est retenu que si l'un des cornets essayés reçoit le rebond de son lob.
+
+### Caméra et tuyaux verticaux
+
+Les descentes d'air, cuves, montées des compresseurs, colonnes de verre et monte-billes sont
+des obstacles de la caméra (`pillarsOf` dans `director.js`). Trop fins pour être survolés
+comme une estrade, ils sont contournés : un plan dont l'objectif serait à moins de 1,5 m
+d'un tuyau, ou dont un tuyau proche barrerait l'axe, est écarté ; à la lecture, l'objectif
+s'écarte encore de tout tuyau (`clearOfPillars`). Un tuyau peut passer dans le champ, pas
+contre l'objectif. Mesure : `node tools/pillars.mjs [morceau.mid]`.

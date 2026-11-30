@@ -28,6 +28,8 @@ import { ballPosition } from '../models/choreography.js';
 import { SECTION_DEFAULTS, introGrace, analyzeSong } from './sections.js';
 import { planShow, strongBeats } from './show.js';
 import { PROP_SIZES } from './props.js';
+import { AIR_DEFAULTS } from '../models/air.js';
+import { TRUNK_DEFAULTS } from '../models/trunks.js';
 
 export const DIRECTOR_DEFAULTS = {
   minShot: 4.5,
@@ -45,6 +47,9 @@ export const DIRECTOR_DEFAULTS = {
   duoSpan: 9, // distance maximale (m) entre deux instruments cadrés ensemble
   phraseGap: 0.8, // silence (s) qui sépare deux phrases
   clearance: 0.6, // marge (m) au-dessus d'un instrument survolé
+  // Tuyaux verticaux (descentes d'air, cuves, colonnes de verre) : la caméra ne les survole
+  // pas, elle les tient à distance. Un tuyau peut passer dans le champ, pas contre l'objectif.
+  pillarGap: 1.5, // (m) distance minimale de l'objectif à la paroi d'un tuyau
 
   // Partage de l'écran : chaque instrument a droit à un temps d'écran en rapport avec ce qu'il joue.
   fairness: 0.22, // poids du temps d'écran dû (par seconde due) dans le choix du sujet
@@ -188,6 +193,80 @@ export function obstaclesOf(ensemble) {
 }
 
 /**
+ * Tuyaux verticaux plantés sur la scène : descentes d'air et cuves (air.js), montées des
+ * compresseurs, colonnes de verre des lignes de tapis et monte-billes (trunks.js). Chacun
+ * est un cylindre { x, z, r, y0, y1 }. Trop fins pour être survolés comme une estrade, ils
+ * sont contournés : la caméra s'en tient à `pillarGap`, et un tuyau proche ne doit pas
+ * barrer la vue sur le sujet.
+ */
+export function pillarsOf(ensemble) {
+  const out = [];
+  const add = (a, b, r) => {
+    if (Math.abs(b[1] - a[1]) < 0.6) return;
+    out.push({ type: 'pillar', x: (a[0] + b[0]) / 2, z: (a[2] + b[2]) / 2, r, y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) });
+  };
+  const air = ensemble.air;
+  if (air) {
+    const ao = air.options ?? AIR_DEFAULTS;
+    for (const c of air.consumers ?? []) {
+      if (!c.path) continue;
+      // Descente le long du mur, puis descente sur la cuve.
+      add(c.path[0], c.path[1], ao.branchR);
+      add(c.path[2], c.path[3], ao.branchR);
+      if (c.tank) {
+        const y0 = c.kind === 'tower' ? c.tankY ?? 0 : 0;
+        out.push({ type: 'pillar', x: c.tank[0], z: c.tank[1], r: ao.tankR, y0, y1: y0 + ao.tankH });
+      }
+    }
+    for (const k of air.compressors ?? []) add(k.path[0], k.path[1], ao.branchR * 1.3);
+  }
+  const R = ensemble.trunks?.options?.radius ?? TRUNK_DEFAULTS.radius;
+  for (const line of ensemble.trunks?.lines ?? []) {
+    if (line.lift) add(line.lift.path[0], line.lift.path[1], R + 0.02);
+    // Colonnes : les tronçons presque verticaux du tracé de la colonne.
+    const pts = line.riser?.points;
+    if (!pts) continue;
+    let start = 0;
+    for (let i = 1; i <= pts.length; i++) {
+      const steep = i < pts.length && Math.abs(pts[i][1] - pts[i - 1][1]) > 2 * Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][2] - pts[i - 1][2]);
+      if (steep) continue;
+      if (i - 1 > start) add(pts[start], pts[i - 1], R + 0.02);
+      start = i;
+    }
+  }
+  return out;
+}
+
+/** Distance (m) de l'objectif p à la paroi d'un tuyau vertical. */
+function pillarDistance(o, p) {
+  const dy = p[1] < o.y0 ? o.y0 - p[1] : p[1] > o.y1 ? p[1] - o.y1 : 0;
+  return Math.hypot(Math.max(0, Math.hypot(p[0] - o.x, p[2] - o.z) - o.r), dy);
+}
+
+/**
+ * Écarte l'objectif des tuyaux verticaux (horizontalement, au plus près) : il reste à
+ * `gap` de leur paroi. Continu, donc sans à-coup quand la caméra glisse le long d'un tuyau.
+ */
+export function clearOfPillars(pillars, p, gap) {
+  let [x, y, z] = p;
+  for (let pass = 0; pass < 2; pass++)
+    for (const o of pillars) {
+      if (y < o.y0 - gap || y > o.y1 + gap) continue;
+      const dx = x - o.x;
+      const dz = z - o.z;
+      const d = Math.hypot(dx, dz);
+      // Au-dessus ou au-dessous du tuyau, l'écart horizontal requis se réduit.
+      const dy = y < o.y0 ? o.y0 - y : y > o.y1 ? y - o.y1 : 0;
+      const need = o.r + Math.sqrt(Math.max(0, gap * gap - dy * dy));
+      if (d >= need) continue;
+      const u = d > 1e-4 ? 1 / d : 0;
+      x = o.x + (u ? dx * u : 1) * need;
+      z = o.z + (u ? dz * u : 0) * need;
+    }
+  return x === p[0] && z === p[2] ? p : [x, y, z];
+}
+
+/**
  * Distance horizontale (m) d'un point à l'emprise d'un obstacle (0 dedans).
  */
 function outside(o, x, z) {
@@ -218,9 +297,12 @@ function outside(o, x, z) {
  * elle approche, avec une rampe douce (la caméra monte en approchant, pas d'à-coup).
  */
 const RAMP = 2.5;
+const PILLAR_GAP = DIRECTOR_DEFAULTS.pillarGap;
+const PILLAR_SIGHT = 4.5; // (m) un tuyau plus loin dans l'axe ne gêne plus
 export function minCameraHeight(obstacles, x, z, margin = 0.6) {
   let h = 0;
   for (const o of obstacles) {
+    if (o.type === 'pillar') continue;
     // Rampe d'approche de 2,5 m : sur 1,5 m, une caméra qui glissait vers un instrument haut
     // montait de plusieurs mètres par seconde (un sursaut à l'image).
     const d = outside(o, x, z);
@@ -232,12 +314,22 @@ export function minCameraHeight(obstacles, x, z, margin = 0.6) {
 
 /** Le segment p → q passe-t-il à travers un obstacle (en ignorant les derniers 15 %) ? */
 function blocked(obstacles, p, q, skip) {
+  const L = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+  for (const o of obstacles) if (o.type === 'pillar' && pillarDistance(o, p) < PILLAR_GAP) return true;
   for (let k = 1; k <= 20; k++) {
     const u = (k / 20) * 0.85;
     const x = p[0] + (q[0] - p[0]) * u;
     const y = p[1] + (q[1] - p[1]) * u;
     const z = p[2] + (q[2] - p[2]) * u;
-    for (const o of obstacles) if (o !== skip && y < o.top && outside(o, x, z) === 0) return true;
+    for (const o of obstacles) {
+      if (o === skip) continue;
+      if (o.type === 'pillar') {
+        // Un tuyau proche de l'objectif, dans l'axe, barre l'image ; loin, il passe.
+        if (u * L < PILLAR_SIGHT && y > o.y0 && y < o.y1 && Math.hypot(x - o.x, z - o.z) < o.r + 0.2 + 0.1 * u * L) return true;
+        continue;
+      }
+      if (y < o.top && outside(o, x, z) === 0) return true;
+    }
   }
   return false;
 }
@@ -408,7 +500,7 @@ export function planShots(ensemble, options = {}) {
   const beats = strongBeats(ensemble);
   const ballsIndex = inst.findIndex((i) => i.kind === 'balls');
   const ballsModel = ballsIndex >= 0 ? inst[ballsIndex].model : null;
-  const obstacles = obstaclesOf(ensemble);
+  const obstacles = [...obstaclesOf(ensemble), ...pillarsOf(ensemble)];
   const own = inst.map((ins) => obstacles.find((ob) => ob.type === 'box' && ins.footprint && ob.cx === ins.footprint.center[0] && ob.cz === ins.footprint.center[1]));
   const stageR = ensemble.stageRadius ?? R + 6.2;
 
@@ -1483,6 +1575,10 @@ export function cameraAt(plan, t, aspect = 16 / 9) {
   }
   // Jamais à travers un instrument : la caméra le survole (rampe douce à l'approche).
   if (plan.obstacles) {
+    // Ni contre un tuyau vertical : l'objectif s'en écarte (glisse autour de lui).
+    const pillars = (plan.pillars ??= plan.obstacles.filter((ob) => ob.type === 'pillar'));
+    const cleared = clearOfPillars(pillars, pose.position, options.pillarGap ?? PILLAR_GAP);
+    if (cleared !== pose.position) pose = { ...pose, position: cleared };
     const [x, y, z] = pose.position;
     const floor = minCameraHeight(plan.obstacles, x, z, options.clearance);
     if (y < floor) pose = { ...pose, position: [x, floor, z] };

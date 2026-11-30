@@ -298,3 +298,33 @@ test('cordes : la longueur réelle suit la note, quelle que soit la forme', asyn
     for (let i = 1; i < L.length; i++) assert.ok(L[i] < L[i - 1], `${form} : corde ${i}`);
   }
 });
+
+test('cordes debout : frappées vers 40 % de leur longueur, pieds en biais sur la table d\'harmonie', async () => {
+  const { buildBassStrings, buildStringMix, STRIKE_AT } = await import('../src/models/strings.js');
+  const notes = (base, n, track = 0) => Array.from({ length: n }, (_, i) => ({ midi: base + i * 2, time: i * 0.5, duration: 0.3, velocity: 0.8, track }));
+  const models = [
+    buildBassStrings(notes(36, 10), { player: 'balls', form: 'harp' }),
+    buildBassStrings(notes(50, 12), { player: 'balls', form: 'lyre', lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, bottom: 0.55 }),
+    buildStringMix([{ family: 'bass', notes: notes(36, 8) }, { family: 'plucked', notes: notes(55, 8, 1) }], { orient: ['upright', 'upright'] }),
+  ];
+  for (const m of models) {
+    const y = m.row.stations[0].hit[1];
+    for (const s of m.strings.filter((x) => x.span !== undefined && x.type !== 'bell')) {
+      const [[, y0], [, y1]] = s.ends;
+      assert.ok(y0 >= m.options.bottom - 1e-9, 'au-dessus du chevalet bas');
+      const at = (y - y0) / (y1 - y0);
+      assert.ok(Math.abs(at - STRIKE_AT) < 0.02, `frappée à ${(at * 100).toFixed(0)} % de sa longueur`);
+    }
+  }
+});
+
+test('étouffoir : levé juste avant la frappe, retombé après la fin de la note, levé entre deux notes liées', async () => {
+  const { damperLift, DAMPER } = await import('../src/models/strings.js');
+  const s = { hits: [{ time: 1, duration: 0.5 }, { time: 1.55, duration: 0.3 }, { time: 4, duration: 0.02 }] };
+  assert.equal(damperLift(s, 0.5), 0);
+  assert.equal(damperLift(s, 1 - DAMPER.lead - 0.01), 0);
+  assert.equal(damperLift(s, 1), 1, 'levé à la frappe');
+  assert.equal(damperLift(s, 1.52), 1, 'reste levé entre deux notes qui se suivent');
+  assert.equal(damperLift(s, 1.85 + DAMPER.move + 0.01), 0, 'retombé après la note');
+  assert.equal(damperLift(s, 4 + DAMPER.minUp * 0.5), 1, 'une note brève le lève quand même');
+});
