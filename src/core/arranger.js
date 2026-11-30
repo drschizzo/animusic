@@ -459,10 +459,10 @@ const reachOfYaw = (it) => {
 // Allée entre deux gradins (et entre l'arc de lames et le premier) et espace entre deux estrades
 // voisines. Style « billes » : à peine plus que ce qu'il faut au réseau de tuyaux qui y court ;
 // la machine se lit d'un seul bloc, pas comme des îlots séparés par du plancher.
-const SPACING = { arms: { aisle: 0.7, gap: 0.8 }, balls: { aisle: 1.0, gap: 0.8 } };
-// Couronne du champ de lanceurs (style « billes ») : entre l'arc de lames et le premier gradin,
-// une bande de plancher réservée aux tubes qui tirent les longs lobs (voir passes.js).
-const FIELD_RING = 1.6;
+const SPACING = { arms: { aisle: 0.7, gap: 0.8 }, balls: { aisle: 0.7, gap: 0.5 } };
+// Couronne entre l'arc de lames et le premier gradin : un passage pour les tapis du réseau, et
+// la place des batteries de tubes et des cuves d'air (voir passes.js, air.js).
+const FIELD_RING = 0.9;
 let AISLE = SPACING.arms.aisle;
 let SEAT_GAP = SPACING.arms.gap;
 
@@ -816,9 +816,9 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   const start = instruments.length ? Math.min(...instruments.map((i) => i.start)) : 0;
   const end = instruments.length ? Math.max(...instruments.map((i) => i.end)) : 0;
   // Rayon de la scène : jusqu'au bord de l'instrument (ou de l'objet) le plus éloigné.
-  // Style « billes » : le réseau fait le tour du dernier gradin pour servir ses estrades par
-  // l'arrière, il lui faut de la place derrière.
-  const margin = style === 'balls' ? 2.2 : 0.8;
+  // Style « billes » : le réseau fait le tour du dernier gradin pour servir par l'arrière ce
+  // qui n'est pas joué par une batterie ; juste la place de quelques tapis derrière lui.
+  const margin = style === 'balls' ? 1.0 : 0.8;
   const radiusOf = (seats) => Math.max(R + 6.2, ...seats.filter(Boolean).map((f) => Math.hypot(...f.center) + Math.max(f.halfW, f.halfD) + margin));
   const ensemble = { instruments, start, end, radius: R, stageRadius: radiusOf(instruments.map((i) => i.footprint)), props: [] };
   // Batteries de tubes qui jouent les rangs du fond (voir passes.js), puis le réseau de tapis
