@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { activeBallRange, ballPosition, ballScale, barPulse, launcherPose } from '../models/choreography.js';
+import { ballMatrix, flightEase } from './squash.js';
 import { lowerBound, upperBound } from '../core/util.js';
 import { mat, fx, ballMaterial, glassy } from '../render/materials.js';
 import { roundedBox, lathe, rod, ringOf, footShadow, channelGeometry, V, lamp } from './parts.js';
@@ -18,6 +19,35 @@ const hash = (a, b) => {
   return x - Math.floor(x);
 };
 
+/**
+ * Écrasement et étirement d'une bille du marimba à l'instant t : { flight, hit } (voir
+ * squash.js), ou null dans la gouttière et le tube de retour. Chaque segment de vol part d'une
+ * lame (sauf le premier, qui part du canon) ; le choc y change la vitesse de la bille.
+ */
+function marimbaDeform(ch, b, t, hit) {
+  if (b.path && t >= b.path.t0) return null;
+  const segs = b.segs;
+  let k = segs.length - 1;
+  while (k > 0 && segs[k].t0 > t) k--;
+  const end = k + 1 < segs.length ? segs[k + 1].t0 : b.path ? b.path.t0 : Infinity;
+  const out = (b._deform ??= { flight: 0, hit: null });
+  out.flight = flightEase(t - segs[k].t0, end - t);
+  out.hit = null;
+  if (k > 0) {
+    // Changement de vitesse au choc (calculé une fois par segment).
+    const s = segs[k];
+    if (!s.squash) {
+      const prev = segs[k - 1];
+      const dt = s.t0 - prev.t0;
+      const d = [s.v[0] - prev.v[0], s.v[1] - (prev.v[1] - ch.options.gravity * dt), s.v[2] - prev.v[2]];
+      const dv = Math.hypot(d[0], d[1], d[2]) || 1;
+      s.squash = { normal: [d[0] / dv, d[1] / dv, d[2] / dv], dv };
+    }
+    out.hit = Object.assign(hit, { since: t - s.t0, normal: s.squash.normal, dv: s.squash.dv, max: undefined });
+  }
+  return out;
+}
+
 /** Rendu des canons, des billes et de l'arc de lames de marimba. */
 export class BallsView {
   constructor(ch, trackColors, parent) {
@@ -27,6 +57,9 @@ export class BallsView {
     parent.add(this.content);
     const o = ch.options;
     this._tmp = [0, 0, 0];
+    this._vel = [0, 0, 0];
+    this._pos = [0, 0, 0];
+    this._hit = { since: 0, normal: null, dv: 0, max: undefined };
     this._m = new THREE.Matrix4();
     this._q = new THREE.Quaternion();
     this._v = new THREE.Vector3();
@@ -393,16 +426,22 @@ export class BallsView {
       const color = this.trackColors[b.track];
       ballPosition(ch, b, t, this._tmp);
       this._v.set(this._tmp[0], this._tmp[1], this._tmp[2]);
-      this._s.setScalar(sc);
-      this._m.compose(this._v, this._q, this._s);
-      this.balls.setMatrixAt(n, this._m);
       this.balls.setColorAt(n, color);
       // Vitesse exacte : écart de trajectoire sur 1/120 s (nulle avant le tir).
       const before = t - VELOCITY_STEP;
+      const vel = this._vel;
       if (before >= b.launch) {
         ballPosition(ch, b, before, this._tmp);
-        this.velocity.setXYZ(n, (this._v.x - this._tmp[0]) / VELOCITY_STEP, (this._v.y - this._tmp[1]) / VELOCITY_STEP, (this._v.z - this._tmp[2]) / VELOCITY_STEP);
-      } else this.velocity.setXYZ(n, 0, 0, 0);
+        vel[0] = (this._v.x - this._tmp[0]) / VELOCITY_STEP;
+        vel[1] = (this._v.y - this._tmp[1]) / VELOCITY_STEP;
+        vel[2] = (this._v.z - this._tmp[2]) / VELOCITY_STEP;
+      } else vel[0] = vel[1] = vel[2] = 0;
+      this.velocity.setXYZ(n, vel[0], vel[1], vel[2]);
+      // Écrasée au choc sur la lame, étirée en vol (voir squash.js).
+      const d = marimbaDeform(ch, b, t, this._hit);
+      if (d) ballMatrix(this._m, this._v.toArray(this._pos), o.ballRadius, vel, d.flight, d.hit, sc);
+      else this._m.compose(this._v, this._q, this._s.setScalar(sc));
+      this.balls.setMatrixAt(n, this._m);
       n++;
       for (let j = 1; j <= TRAIL && k < maxTrail; j++) {
         const tj = t - j * TRAIL_STEP;

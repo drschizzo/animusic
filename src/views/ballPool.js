@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mat, fx, ballMaterial } from '../render/materials.js';
 import { stationBall } from '../models/ballistics.js';
 import { lowerBound, upperBound } from '../core/util.js';
+import { ballMatrix, flightEase, stationImpacts } from './squash.js';
 
 const TRAIL_STEP = 0.012; // écart (s) entre deux fantômes d'une bille
 export const VELOCITY_STEP = 1 / 120; // pas (s) de la différence qui donne la vitesse d'une bille
@@ -38,6 +39,8 @@ export class BallPool {
     trails.count = 0;
     parent.add(balls, trails);
     this.trailLength = TRAIL;
+    this.radius = radius;
+    this._hit = { since: 0, normal: null, dv: 0, max: undefined };
     this._m = new THREE.Matrix4();
     this._c = new THREE.Color();
     this.n = 0;
@@ -67,7 +70,7 @@ export class BallPool {
       // Vitesse exacte : écart de trajectoire sur 1/120 s (nulle à la naissance).
       if (stationBall(st, dt - VELOCITY_STEP, this._q, hold)) for (let c = 0; c < 3; c++) this._v[c] = (this._p[c] - this._q[c]) / VELOCITY_STEP;
       else this._v[0] = this._v[1] = this._v[2] = 0;
-      this.add(this._p, this._v, color);
+      this.add(this._p, this._v, color, 1, this.stationDeform(st, dt, hold));
       // Pas de fantôme dans les tuyaux : il brillerait à travers le métal.
       if (dt >= hold + st.flightOut || (dt >= 0 && dt < hold)) continue;
       for (let j = 1; j <= TRAIL; j++) {
@@ -81,15 +84,42 @@ export class BallPool {
     this.end();
   }
 
+  /**
+   * Écrasement et étirement d'une bille de station à dt s de sa frappe (voir squash.js) :
+   * { flight, hit } ou null (dans un tuyau).
+   */
+  stationDeform(st, dt, hold) {
+    const { hit, kick } = stationImpacts(st);
+    const kT = st.kick ? st.kick.T : 0;
+    const h = this._hit;
+    const out = (this._deform ??= { flight: 0, hit: null });
+    out.hit = null;
+    out.flight = 0;
+    if (dt < -st.flightIn - kT) return null; // dans le tuyau
+    if (dt < -st.flightIn) out.flight = flightEase(dt + st.flightIn + kT, -st.flightIn - dt); // vers la palette
+    else if (dt < 0) {
+      out.flight = flightEase(dt + st.flightIn, -dt);
+      if (kick) out.hit = Object.assign(h, { since: dt + st.flightIn, normal: kick.normal, dv: kick.dv, max: undefined });
+    } else if (dt < hold + st.flightOut) {
+      if (dt >= hold) out.flight = flightEase(dt - hold, hold + st.flightOut - dt);
+      // Posée dans une coupelle, la bille s'écrase moins : son renflement reste dans le creux.
+      out.hit = Object.assign(h, { since: dt, normal: hit.normal, dv: hit.dv, max: hold > 0 ? 0.14 : undefined });
+    } else return null; // dans le cornet
+    return out;
+  }
+
   begin() {
     this.n = 0;
     this.k = 0;
   }
 
-  /** Bille au point p (tableau), de vitesse v (m/s), dans la couleur donnée (et à l'échelle donnée). */
-  add(p, v, color, scale = 1) {
+  /** Bille au point p (tableau), de vitesse v (m/s), dans la couleur donnée (et à l'échelle donnée), déformée selon `deform` (voir stationDeform). */
+  add(p, v, color, scale = 1, deform = null) {
     if (this.n >= this.balls.instanceMatrix.count) return;
-    this.balls.setMatrixAt(this.n, scale === 1 ? this._m.makeTranslation(p[0], p[1], p[2]) : this._m.makeScale(scale, scale, scale).setPosition(p[0], p[1], p[2]));
+    if (deform) ballMatrix(this._m, p, this.radius, v, deform.flight, deform.hit, scale);
+    else if (scale === 1) this._m.makeTranslation(p[0], p[1], p[2]);
+    else this._m.makeScale(scale, scale, scale).setPosition(p[0], p[1], p[2]);
+    this.balls.setMatrixAt(this.n, this._m);
     this.balls.setColorAt(this.n, color);
     this.velocity.setXYZ(this.n, v[0], v[1], v[2]);
     this.n++;
