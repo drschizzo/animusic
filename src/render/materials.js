@@ -21,7 +21,13 @@ export const LAMP_MIN_ROUGHNESS = 0.3;
  * l'éclaire franchement, sans allumer chaque tube d'acier comme un néon.
  */
 export const LAMP_SPECULAR = 0.55;
-nodes.installLampModel(LAMP_MIN_ROUGHNESS, LAMP_SPECULAR);
+/**
+ * Rugosité minimale du reflet des lampes sur un vernis (couche transparente) : plus faible.
+ * Le vernis tendu d'une laque renvoie un reflet net et petit, celui d'un jouet verni ; à 0,3,
+ * les fûts laqués et les dessus d'estrade n'avaient qu'une tache molle, comme une peinture mate.
+ */
+export const LAMP_MIN_COAT_ROUGHNESS = 0.12;
+nodes.installLampModel(LAMP_MIN_ROUGHNESS, LAMP_SPECULAR, LAMP_MIN_COAT_ROUGHNESS);
 
 const textures = new Map();
 
@@ -148,13 +154,65 @@ function detailTexture() {
   // de valeur seul laisse voir sa grille (une trame de points), leur mélange non.
   const height = (u, v) =>
     0.12 * n(u * 23, v * 23, 23, 23) + 0.4 * n((u + v) * 29 + 7.3, (u - v) * 29 + 2.1, 29, 29) + 0.48 * n(u * 53 + 11.7, v * 53 + 5.9, 53, 53);
+  // Appelée à chaque matériau : le champ de marbrures (0,15 s de calcul) ne se fait qu'une fois.
+  if (textures.has('detail')) return textures.get('detail');
   const e = 1 / 256;
+  const smudge = smudgeField(256, 71);
   return pixelTexture('detail', 256, (u, v) => {
     const dx = (height(u + e, v) - height(u - e, v)) * 1.6;
     const dy = (height(u, v + e) - height(u, v - e)) * 1.6;
-    const smudge = 0.55 * n(u * 4, v * 4, 4, 4) + 0.3 * n(u * 9, v * 9, 9, 9) + 0.15 * n(u * 20, v * 20, 20, 20);
-    return [255 * Math.min(1, Math.max(0, 0.5 + dx)), 255 * Math.min(1, Math.max(0, 0.5 + dy)), 255 * smudge];
+    return [255 * Math.min(1, Math.max(0, 0.5 + dx)), 255 * Math.min(1, Math.max(0, 0.5 + dy)), 255 * smudge(u, v)];
   });
+}
+
+/**
+ * Marbrures sans trame (canal bleu de la texture de détail) : somme d'ondes de directions et de
+ * phases tirées au hasard, de vecteurs d'onde entiers (la texture se raccorde à elle-même).
+ * Un bruit de valeur dessine sa grille : ses taches s'alignent sur un réseau, qui reparaissait en
+ * losanges réguliers sur les grandes faces. Ici, aucune direction ni aucun pas privilégiés.
+ * Taches de 1/26 à 1/5 de la texture ; moyenne 0,5, écart type 0,125 (ceux de l'ancien bruit).
+ */
+function smudgeField(size, seed) {
+  let s = seed >>> 0;
+  const random = () => {
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    return (s >>> 0) / 4294967296;
+  };
+  const waves = [];
+  for (const [k, weight, count] of [[5, 0.5, 12], [9, 0.3, 16], [15, 0.17, 22], [26, 0.09, 28]]) {
+    for (let j = 0; j < count; j++) {
+      const a = random() * 2 * Math.PI;
+      const r = k * (0.75 + 0.5 * random());
+      const kx = Math.round(r * Math.cos(a));
+      const ky = Math.round(r * Math.sin(a));
+      const phase = random() * 2 * Math.PI;
+      if (kx || ky) waves.push([kx, ky, Math.cos(phase), Math.sin(phase), weight / Math.sqrt(count)]);
+    }
+  }
+  // Angles entiers modulo la taille : une table de cosinus et de sinus suffit.
+  const cos = Float32Array.from({ length: size }, (_, i) => Math.cos((2 * Math.PI * i) / size));
+  const sin = Float32Array.from({ length: size }, (_, i) => Math.sin((2 * Math.PI * i) / size));
+  const field = new Float32Array(size * size);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      let sum = 0;
+      for (const [kx, ky, cp, sp, w] of waves) {
+        const i = (((kx * x + ky * y) % size) + size) % size;
+        sum += w * (cos[i] * cp - sin[i] * sp);
+      }
+      field[y * size + x] = sum;
+    }
+  let mean = 0;
+  let square = 0;
+  for (const f of field) (mean += f), (square += f * f);
+  mean /= field.length;
+  const spread = Math.sqrt(square / field.length - mean * mean) || 1;
+  return (u, v) => {
+    const f = field[Math.round(v * size) % size * size + (Math.round(u * size) % size)];
+    return Math.min(1, Math.max(0, 0.5 + ((f - mean) / spread) * 0.125));
+  };
 }
 
 /** Stries de métal brossé (le long de u) : sert de carte de rugosité. */

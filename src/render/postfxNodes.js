@@ -590,7 +590,14 @@ export class PostFX {
         const dark = p.oneMinus().mul(p.oneMinus());
         const split = p.add(u.shadowTint.mul(dark)).mul(mix(vec3(1), u.highlightTint, p.mul(p)));
         const tinted = clamp(split, 0, 1).pow(vec3(2.2));
-        const colour = clamp(mix(vec3(luminance(tinted)), tinted, u.saturation), 0, 1);
+        // Vibrance plutôt que saturation uniforme : le gain de saturation de la section porte
+        // surtout sur les couleurs ternes (bois, peintures, ombres teintées) et s'efface sur
+        // celles qui sont déjà vives (lames allumées, néons), qui viraient au fluo. Réglé pour
+        // donner le gain d'origine à une saturation de 0,375 (une couleur de matière typique).
+        const top = max(tinted.r, max(tinted.g, tinted.b));
+        const chroma = top.sub(min(tinted.r, min(tinted.g, tinted.b))).div(max(top, 1e-4));
+        const vibrance = u.saturation.sub(1).mul(chroma.oneMinus().mul(1.6)).add(1);
+        const colour = clamp(mix(vec3(luminance(tinted)), tinted, vibrance), 0, 1);
         // L'image SDR reste celle de l'étalonnage ; seules les hautes lumières montent au-delà
         // du blanc, sans changer de teinte. sRVB étendu : la courbe vaut aussi au-delà de 1.
         return vec4(grain(workingToColorSpace(colour.mul(boost), SRGBColorSpace).rgb), 1);

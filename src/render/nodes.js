@@ -167,7 +167,7 @@ const rimTerm = () => {
   return rimLight.uColor.mul(fresnel.mul(side).mul(notFloor));
 };
 
-export function installLampModel(minRoughness, specular) {
+export function installLampModel(minRoughness, specular, minCoatRoughness = minRoughness) {
   for (const Material of [MeshStandardNodeMaterial, MeshPhysicalNodeMaterial]) {
     const setup = Material.prototype.setupLightingModel;
     Material.prototype.setupLightingModel = function (builder) {
@@ -198,7 +198,7 @@ export function installLampModel(minRoughness, specular) {
         if (this.clearcoat === true) {
           coatRough = clearcoatRoughness.toVar();
           coatBefore = this.clearcoatSpecularDirect.toVar();
-          clearcoatRoughness.assign(max(coatRough, minRoughness));
+          clearcoatRoughness.assign(max(coatRough, minCoatRoughness));
         }
         direct.call(this, input, stack);
         reflectedLight.directSpecular.assign(mix(before, reflectedLight.directSpecular, specular));
@@ -250,9 +250,20 @@ function detailNodes(map, { scale, bump, rough, tarnish, tint, wear }) {
   const uv = pick(q.yz, q.xz, q.xy);
   const gx = pick(dx.yz, dx.xz, dx.xy);
   const gy = pick(dy.yz, dy.xz, dy.xy);
-  // Seconde lecture tournée de 37° et trois fois plus large.
+  // Seconde lecture tournée de 37° et 2,7 fois plus large : relief large (pentes, canaux r et v).
   const turn = (v) => vec2(v.x.mul(0.2954).sub(v.y.mul(0.2225)), v.x.mul(0.2225).add(v.y.mul(0.2954)));
-  const broad = texture(map, turn(uv).add(vec2(0.37, 0.61))).grad(turn(gx), turn(gy));
+  const broadRelief = texture(map, turn(uv).add(vec2(0.37, 0.61))).grad(turn(gx), turn(gy));
+  // Marbrures (canal b : rugosité, ternissement, plaques d'usure). Lues à part, à une période de
+  // plusieurs mètres (11 fois celle du grain fin), en deux lectures tournées différemment dont
+  // les périodes sont dans le rapport du nombre d'or : la somme ne se répète sur aucune pièce.
+  // Lues avec le relief large (période de 60 cm sur la fonte), elles pavaient les grands plans
+  // satinés (dessus d'estrade) d'un quadrillage de losanges bien visible dans les reflets.
+  const wideA = (v) => turn(v).mul(0.25);
+  const wideB = (v) => vec2(v.x.mul(0.111).add(v.y.mul(0.2003)), v.y.mul(0.111).sub(v.x.mul(0.2003))).mul(0.25);
+  const smudgeA = texture(map, wideA(uv).add(vec2(0.37, 0.61))).grad(wideA(gx), wideA(gy)).b;
+  const smudgeB = texture(map, wideB(uv).add(vec2(0.13, 0.83))).grad(wideB(gx), wideB(gy)).b;
+  // Moyenne recentrée, écart rendu (deux bruits indépendants moyennés perdent un facteur √2).
+  const broad = { b: smudgeA.add(smudgeB).sub(1).mul(0.72).add(0.5).clamp(0, 1), g: smudgeB };
   let roughnessNode = materialRoughness.add(broad.b.sub(0.5).mul(2 * rough));
   // Usure de la teinte, par plaques (les mêmes marbrures) : laiton bruni, chrome voilé,
   // poussière claire sur les matières sombres.
@@ -272,7 +283,7 @@ function detailNodes(map, { scale, bump, rough, tarnish, tint, wear }) {
   if (colorNode) out.colorNode = colorNode;
   if (bump > 0) {
     const fine = texture(map, uv).grad(gx, gy);
-    const b = broad.rg.sub(0.5);
+    const b = broadRelief.rg.sub(0.5);
     const broadSlope = vec2(b.x.mul(0.7986).add(b.y.mul(0.6018)), b.y.mul(0.7986).sub(b.x.mul(0.6018)));
     const slope = fine.rg.sub(0.5).add(broadSlope.mul(0.7)).mul(2 * bump);
     const u = pick(basis[1], basis[0], basis[0]).normalize();
