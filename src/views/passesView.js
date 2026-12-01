@@ -26,7 +26,7 @@ export class PassesView {
     const steel = mat.steel();
     const chrome = mat.chrome();
     const brass = mat.brass();
-    const bore = new THREE.MeshBasicMaterial({ color: 0x000000 });
+    const bore = mat.bore();
     this.aim = { options: { aimWindow: passes.options.aimWindow } };
     this._dir = new THREE.Vector3();
     this.barrels = new Set(); // maillages des fûts (la bille en sort : exclus du contrôle des collisions)
@@ -71,13 +71,12 @@ export class PassesView {
         hatch.add(cap);
       }
       content.add(hatch);
-      hatch.traverse((x) => (x.userData.pass = true));
       // Les tubes : leur groupe s'enfonce sous le plancher quand l'instrument n'est pas en scène.
       const group = new THREE.Group();
       content.add(group);
       const sink = Math.max(...tubes.map((c) => c.pivot[1] + c.barrel)) + 0.3;
       const views = tubes.map((c) => this.makeTube(c, group, { dark, steel, chrome, brass, bore }));
-      return { b, group, sink, stripMat, tubes: views };
+      return { b, hatch, group, sink, stripMat, tubes: views };
     });
   }
 
@@ -143,7 +142,6 @@ export class PassesView {
     barrel.quaternion.setFromUnitVectors(UP, this._dir.set(...c.restDir));
     barrel.traverse((o) => this.barrels.add(o));
     group.add(barrel);
-    group.traverse((x) => (x.userData.pass = true));
     return { c, barrel, ringMat, pivot: new THREE.Vector3(px, py, pz), launcher: { shots: c.launches, restDir: c.restDir } };
   }
 

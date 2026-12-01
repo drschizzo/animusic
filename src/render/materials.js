@@ -730,6 +730,8 @@ export const mat = {
       envMapIntensity: theme().glass?.env ?? 2.2,
     })),
   /** Surface lumineuse (éteinte par défaut) : l'intensité est pilotée par la vue. */
+  /** Fond noir d'un alésage (bouche de tube) : matière à nœuds, donc fusionnable avec ses semblables. */
+  bore: () => S({ color: 0x000000, roughness: 1, metalness: 0 }),
   glow: (color = 0xffffff, intensity = 0) => S({ color: 0x050506, roughness: 0.4, emissive: tone(color), emissiveIntensity: intensity }),
   /** Lumière pure additive (rayons, halos), ignorée par les ombres et l'occlusion. */
   light: (color = 0xffffff) =>

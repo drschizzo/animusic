@@ -167,7 +167,7 @@ export function batchStage(content, entries) {
     const refs = view ? referenced(view) : new Set();
     const list = [];
     const visit = (o) => {
-      if (o.userData.pass || o.userData.batched) return; // canons de passe : posés par une autre vue
+      if (o.userData.batched) return;
       if (o.isMesh && accepts(o)) list.push(o);
       for (const c of o.children) visit(c);
     };

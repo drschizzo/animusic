@@ -93,13 +93,12 @@ import { taau } from './vendor/three-advanced-techniques/rendering/taau/TAAUNode
 import { xeGTAO } from './vendor/three-advanced-techniques/rendering/ambient-occlusion/XeGTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ssr, ssrComposite, ssrGBuffer } from './vendor/three-advanced-techniques/rendering/screen-space-reflections/SSRNode.js';
+import { colorPyramid } from './vendor/three-advanced-techniques/rendering/screen-space-reflections/utils/ColorPyramidNode.js';
 import { motion } from './nodes.js';
 
 const TILE = 16; // côté (pixels) des pavés du flou de mouvement
 const BLUR_SAMPLES = 16;
 const DOF_TAPS = 36;
-const GI_RAYS = 6;
-const GI_STEPS = 10;
 const BEAMS = 8; // têtes de projecteur tracées dans la brume
 const SHADOWED = 2; // dont celles qui lisent leur carte d'ombres (les poursuites)
 const BEAM_STEPS = 10;
@@ -110,6 +109,8 @@ const BEAM_STEPS = 10;
  */
 const giAlbedo = Fn((builder) => {
   const { material, object } = builder;
+  // Fond de scène (conque) : hors du jeu ; ses lattes, teintées par instance, y comptaient pour du blanc.
+  if (material.noRim) return vec4(0, 0, 0, 1);
   const weight = material.metalness === undefined ? 1 : 1 + material.metalness * (Math.min(1, material.roughness * 1.4) - 1);
   return vec4(materialColor.rgb.mul(weight).add(object.userData.giAlbedo ?? 0.05), 1);
 })();
@@ -141,9 +142,7 @@ export class PostFX {
       projectionInverse: uniform(new Matrix4()),
       cameraWorld: uniform(new Matrix4()),
       eye: uniform(new Vector3()),
-      giIntensity: uniform(2.4),
-      giRadius: uniform(3.2),
-      giThickness: uniform(0.35),
+      giIntensity: uniform(0.2),
       giClamp: uniform(8),
       time: uniform(0),
       vignette: uniform(0.3),
@@ -231,100 +230,22 @@ export class PostFX {
     const resolve = (this.taa = taau(beauty, depth, speed, camera));
     const steady = resolve.getTextureNode();
 
-    // --- Lumière indirecte (demi-résolution). L'occlusion est celle de XeGTAO : la tirer
-    // aussi de ces rayons l'aurait comptée deux fois, et sur l'éclairage direct.
-    const half = { resolutionScale: 0.5, depthBuffer: false };
-    const traced = rtt(
-      Fn(() => {
-        const result = vec4(0, 0, 0, 1).toVar();
-        const depth = depthAt(uv()).toVar();
-        If(depth.lessThan(1), () => {
-          const P = viewAt(uv(), depth).toVar();
-          const N = normalAt(uv()).toVar();
-          const T = normalize(select(N.z.abs().lessThan(0.99), cross(N, vec3(0, 0, 1)), vec3(1, 0, 0))).toVar();
-          const B = cross(N, T).toVar();
-          const noise = interleavedGradientNoise(screenCoordinate.xy).toVar();
-          const origin = P.add(N.mul(P.z.negate().mul(0.004).add(0.02))).toVar();
-          const sum = vec3(0).toVar();
-          Loop(GI_RAYS, ({ i }) => {
-            // Direction tirée selon le cosinus : chaque rayon compte autant.
-            const u1 = fract(noise.add(float(i).mul(0.61803399)));
-            const u2 = float(i).add(fract(noise.mul(5.17).add(0.37))).div(GI_RAYS).toVar();
-            const r = sqrt(u2);
-            const phi = u1.mul(6.2831853).toVar();
-            const dir = normalize(T.mul(r.mul(cos(phi))).add(B.mul(r.mul(sin(phi)))).add(N.mul(sqrt(max(0, u2.oneMinus()))))).toVar();
-            const jitter = fract(noise.mul(3.31).add(float(i).mul(0.41))).toVar();
-            Loop({ start: 0, end: GI_STEPS, name: 's' }, ({ s }) => {
-              // Pas resserrés près de la surface, plus longs au loin.
-              const f = float(s).add(jitter).div(GI_STEPS);
-              const dist = f.mul(f).mul(u.giRadius).toVar();
-              const Q = origin.add(dir.mul(dist)).toVar();
-              If(Q.z.greaterThan(-0.1), () => {
-                Break();
-              });
-              const at = getScreenPosition(Q, u.projection).toVar();
-              If(at.x.lessThan(0).or(at.x.greaterThan(1)).or(at.y.lessThan(0)).or(at.y.greaterThan(1)), () => {
-                Break();
-              });
-              const sceneDepth = depthAt(at).toVar();
-              If(sceneDepth.lessThan(1), () => {
-                const behind = viewAt(at, sceneDepth).z.sub(Q.z).toVar();
-                If(behind.greaterThan(0).and(behind.lessThan(dist.mul(0.25).add(u.giThickness))), () => {
-                  // Seule une surface tournée vers nous peut nous éclairer.
-                  const facing = step(0, dot(normalAt(at), dir).negate());
-                  sum.addAssign(min(steady.sample(at).level(0).rgb, u.giClamp).mul(facing));
-                  Break();
-                });
-              });
-            });
-          });
-          result.assign(vec4(sum.div(GI_RAYS), 1));
-        });
-        return result;
-      })(),
-      null,
-      null,
-      half,
-    );
-    // Débruitage : flous qui respectent les arêtes (même profondeur, même orientation).
-    const denoised = (input, x, y) =>
-      rtt(
-        Fn(() => {
-          const result = vec4(0, 0, 0, 1).toVar();
-          const depth = depthAt(uv()).toVar();
-          If(depth.lessThan(1), () => {
-            const z = viewAt(uv(), depth).z.toVar();
-            const n = normalAt(uv()).toVar();
-            const sum = vec4(0).toVar();
-            const total = float(0).toVar();
-            Loop(9, ({ i }) => {
-              const k = float(i).sub(4).toVar();
-              const at = uv().add(vec2(x, y).div(u.size.mul(0.5)).mul(k)).toVar();
-              const d = depthAt(at).toVar();
-              If(d.lessThan(1), () => {
-                const dz = viewAt(at, d).z.sub(z).abs().div(z.negate().mul(0.03).add(0.04));
-                const w = exp(k.mul(k).mul(-0.12)).mul(exp(dz.mul(dz).negate())).mul(max(0, dot(n, normalAt(at))).pow(8));
-                sum.addAssign(input.sample(at).level(0).mul(w));
-                total.addAssign(w);
-              });
-            });
-            result.assign(select(total.greaterThan(1e-4), sum.div(max(total, 1e-4)), vec4(0, 0, 0, 1)));
-          });
-          return result;
-        })(),
-        null,
-        null,
-        half,
-      );
-    // Deux tours de flou (horizontal puis vertical), le second plus large.
-    const indirect = denoised(denoised(denoised(denoised(traced, 1, 0), 0, 1), 2.5, 0), 0, 2.5);
+    // --- Lumière indirecte, « triche » gratuite : la pyramide de flous de l'image (celle que
+    // construisent déjà les reflets), lue à son niveau le plus grossier (1/32 de la résolution),
+    // éclaire chaque surface selon sa couleur de base. Une surface claire prend ainsi le ton de ce
+    // qui l'entoure (le néon sur le plancher, le bois sur les touches). Elle remplace un tracé de
+    // rayons en espace écran et ses quatre débruitages (~3 ms par image). Mesuré sur sept plans
+    // de la démo, elle rend le ton d'ensemble du tracé, pas son placement exact (le tracé voyait
+    // les recoins) ; une version décalée selon la normale, ou qui ne gardait que les voisins plus
+    // clairs, s'en éloignait davantage.
+    const pyramid = colorPyramid(color, { levels: 5 });
     const lit = rtt(
       Fn(() => {
         const base = steady.sample(uv());
         // Hors des surfaces opaques (fond, vitres seules) : ni ombre ni lumière.
         const solid = step(depthAt(uv()), 0.9999999);
-        const gi = indirect.sample(uv());
-        return vec4(base.rgb.add(gi.rgb.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid).mul(u.giIntensity)), base.a);
+        const bounce = min(pyramid.sample(uv(), float(5)), u.giClamp);
+        return vec4(base.rgb.add(bounce.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid).mul(u.giIntensity)), base.a);
       })(),
     );
 

@@ -227,6 +227,8 @@ class StageShell {
     ));
     slats.receiveShadow = true;
     slats.frustumCulled = false;
+    // Fond de l'image : le liseré, fait pour détacher les silhouettes, n'a rien à y faire (voir nodes.rimLight).
+    for (const m of [this.wall.material, this.plinth.material, slats.material]) m.noRim = true;
     this.paint(theme().shell);
     this.group.add(this.wall, this.plinth, this.slats);
   }

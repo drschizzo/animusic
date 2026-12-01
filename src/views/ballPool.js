@@ -143,5 +143,9 @@ export class BallPool {
     this.trails.count = this.k;
     this.trails.instanceMatrix.needsUpdate = true;
     this.trails.instanceColor.needsUpdate = true;
+    // Réservoir vide : three dessine quand même un maillage instancié sans instance (un appel
+    // par passe). Hors de toutes les couches, il ne coûte rien ; `visible` reste aux vues.
+    this.balls.layers.mask = this.n > 0 ? 1 : 0;
+    this.trails.layers.mask = this.k > 0 ? 1 : 0;
   }
 }

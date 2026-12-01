@@ -172,6 +172,9 @@ export function installLampModel(minRoughness, specular) {
     const setup = Material.prototype.setupLightingModel;
     Material.prototype.setupLightingModel = function (builder) {
       const model = setup.call(this, builder);
+      // Fond de scène (conque, lattes) : pas de liseré. Sur les flancs de 7 cm des lattes, vus de
+      // profil, il traçait un filet d'un pixel toutes les 42 cm, soit une trame qui moirait.
+      if (this.noRim) return model; // propriété propre : elle entre dans la clé de cache du programme (userData n'y entre pas)
       // Liseré : diffus pour les matières peintes, spéculaire (teinté du métal) pour les métaux ;
       // ajouté à la lumière indirecte, il passe sous l'occlusion ambiante (rien au fond des creux).
       const indirectDiffuse = model.indirectDiffuse;
