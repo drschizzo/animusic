@@ -315,7 +315,7 @@ export const mirror = (profile) => profile.map(([l, y]) => [-l, y]).reverse();
  * parallèle à x passant par (y, z), de l'angle a0 à a1 (angle a : point (y + R cos a,
  * z + R sin a)), de largeur w.
  */
-export function arcBand(x, cy, cz, R, a0, a1, w, segments = 24) {
+export function arcBand(x, cy, cz, R, a0, a1, w, segments = arcSegments(R, a1 - a0)) {
   const pos = [];
   const nor = [];
   const uv = [];
@@ -338,6 +338,16 @@ export function arcBand(x, cy, cz, R, a0, a1, w, segments = 24) {
 }
 
 /**
+ * Facettes d'un arc de rayon R : la corde de chacune ne s'écarte pas de l'arc de plus de
+ * 0,3 mm. Une courroie posée à quelques millimètres d'une jante la traversait sinon au milieu
+ * de chaque facette (grand volant : 12 facettes, 4,6 mm de flèche pour 4 mm de jeu).
+ */
+function arcSegments(R, angle) {
+  const step = 2 * Math.acos(Math.max(-1, 1 - 0.0003 / Math.max(R, 1e-6)));
+  return Math.max(12, Math.ceil(Math.abs(angle) / step));
+}
+
+/**
  * Courroie ouverte entre deux poulies d'axes parallèles à x, dans le plan x : deux brins
  * tangents et les arcs d'enroulement. c1, c2 : centres [y, z].
  */
@@ -347,7 +357,7 @@ export function beltLoop(x, c1, r1, c2, r2, w) {
   const D = Math.hypot(dy, dz);
   const phi = Math.atan2(dz, dy);
   const alpha = Math.acos(Math.max(-1, Math.min(1, (r1 - r2) / D)));
-  const parts = [arcBand(x, c1[0], c1[1], r1, phi + alpha, phi - alpha + Math.PI * 2, w), arcBand(x, c2[0], c2[1], r2, phi - alpha, phi + alpha, w, 12)];
+  const parts = [arcBand(x, c1[0], c1[1], r1, phi + alpha, phi - alpha + Math.PI * 2, w), arcBand(x, c2[0], c2[1], r2, phi - alpha, phi + alpha, w)];
   for (const sgn of [1, -1]) {
     const a = phi + sgn * alpha;
     const P = [c1[0] + r1 * Math.cos(a), c1[1] + r1 * Math.sin(a)];

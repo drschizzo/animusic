@@ -11,6 +11,10 @@ import { softCylinder, softBox, softTorus } from './machineKit.js';
 const UP = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
 const TOWER_DECK = 0.2; // dessus du plateau de la tourelle, au centre (voir ballsView.js)
+// Tige du compresseur : son pied reste dans la culasse (dessus à 1,25 m) sur toute la course.
+const ROD_LENGTH = 0.64;
+const ROD_STROKE = 0.12;
+const ROD_CENTER = 1.25 - 0.14 + ROD_LENGTH / 2; // pied entre 0,99 et 1,23 m
 /** Point du segment [a, b] le plus proche de p (au sol). */
 function nearestOnSegment(a, b, p) {
   const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
@@ -286,7 +290,10 @@ export class AirView {
         ),
       );
       body.position.set(x, 0, z);
-      const rodMesh = add(new THREE.Mesh(softCylinder(0.05, 0.05, 0.5, 12), chrome));
+      // Presse-étoupe : la tige en sort toujours, même en haut de course.
+      const gland = add(lathe([[0, 0], [0.1, 0], [0.1, 0.03], [0.075, 0.06], [0, 0.06]], 20, dark), false);
+      gland.position.set(x, 1.25, z);
+      const rodMesh = add(new THREE.Mesh(softCylinder(0.05, 0.05, ROD_LENGTH, 12), chrome));
       rodMesh.name = 'piston';
       const wheel = add(new THREE.Mesh(softCylinder(0.42, 0.42, 0.07, 32), dark));
       wheel.name = 'volant';
@@ -295,7 +302,6 @@ export class AirView {
       const spoke = add(new THREE.Mesh(softBox(0.075, 0.08, 0.8), steel), false);
       spoke.name = 'rayon du volant';
       wheel.add(spoke);
-      spoke.position.set(0, 0, 0);
       spoke.rotation.x = Math.PI / 2;
       this.compressors.push({ k, rod: rodMesh, wheel, phase: 0, last: null, x, z });
     }
@@ -358,12 +364,17 @@ export class AirView {
     // Compresseurs : un coup de piston par tour de volant, d'autant plus vite que la machine tire.
     const rate = compressorRate(this.air, t);
     for (const k of this.compressors) {
-      const turns = (k.last === null ? 0 : Math.max(0, t - k.last)) * (0.4 + rate * 0.18);
+      // Allure plafonnée (2 tours/s) et prise en douceur : plus vite, le volant tournerait de
+      // plus de 12° par image et son flou de mouvement (une corde) sortirait du disque.
+      const target = 0.4 + 1.6 * (1 - Math.exp(-rate / 8));
+      const dt = k.last === null ? 0 : t - k.last;
+      k.speed = dt > 0 && dt < 0.5 && k.speed !== undefined ? k.speed + (target - k.speed) * (1 - Math.exp(-dt * 1.5)) : target;
+      const turns = Math.max(0, dt) * k.speed;
       k.last = t;
       k.phase = t < 0 ? 0 : k.phase + turns * Math.PI * 2;
       // Lecture à l'envers (recherche dans le morceau) : on repart de la phase courante.
       k.wheel.rotation.x = k.phase;
-      k.rod.position.set(k.x, 1.25 + 0.25 + 0.12 * Math.sin(k.phase), k.z);
+      k.rod.position.set(k.x, ROD_CENTER + ROD_STROKE * Math.sin(k.phase), k.z);
     }
   }
 }

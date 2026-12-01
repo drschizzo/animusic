@@ -290,7 +290,10 @@ export class PostFX {
       const base = lit.sample(uv());
       const result = base.toVar();
       const noise = interleavedGradientNoise(screenCoordinate.xy);
-      const reach = (at) => min(length(pixels(speed.sample(at).level(0))).mul(0.5), u.maxBlur);
+      // Portée d'un pixel le long de la direction du flou : sa vitesse projetée sur cette
+      // direction, pas sa longueur. Un disque qui tourne sur son axe a, au bord, une vitesse
+      // tangente à sa silhouette : comptée en longueur, elle l'étalait hors du disque.
+      const reach = (at, dir) => min(dot(pixels(speed.sample(at).level(0)), dir).abs().mul(0.5), u.maxBlur);
       const cone = (d, r) => d.div(max(r, 1e-3)).oneMinus().clamp(0, 1);
       const cylinder = (d, r) => smoothstep(r.mul(0.95), r.mul(1.05).add(1e-3), d).oneMinus();
       // Pavé lu avec un léger décalage aléatoire : pas de frontière visible entre pavés.
@@ -299,7 +302,7 @@ export class PostFX {
       If(span.greaterThanEqual(0.75), () => {
         const dir = around.div(span.mul(2));
         span.assign(min(span, u.maxBlur));
-        const mine = reach(uv()).toVar();
+        const mine = reach(uv(), dir).toVar();
         const z = viewDist(uv()).toVar();
         const extent = z.mul(0.02).add(0.08);
         const total = float(1).div(max(mine, 1)).toVar();
@@ -308,7 +311,7 @@ export class PostFX {
           const along = mix(-1, 1, float(i).add(noise).div(BLUR_SAMPLES)).mul(span);
           const at = uv().add(dir.mul(along).div(u.size));
           const d = along.abs();
-          const theirs = reach(at);
+          const theirs = reach(at, dir);
           const zs = viewDist(at);
           const inFront = zs.sub(z).div(extent).oneMinus().clamp(0, 1);
           const behind = z.sub(zs).div(extent).oneMinus().clamp(0, 1);
