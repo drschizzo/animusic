@@ -102,6 +102,9 @@ const DOF_TAPS = 36;
 const BEAMS = 8; // têtes de projecteur tracées dans la brume
 const SHADOWED = 2; // dont celles qui lisent leur carte d'ombres (les poursuites)
 const BEAM_STEPS = 10;
+// Virage des noirs des ambiances (theme.js), amplifié : à leur échelle d'origine (±0,01 en
+// valeurs perçues), il ne se voyait pas. Ombres bleutées ou violacées face à une face chaude.
+const SHADOW_TINT_GAIN = 2.5;
 
 /**
  * Couleur de base vue par la lumière indirecte : un métal poli ne
@@ -154,9 +157,11 @@ export class PostFX {
       streakTint: uniform(new Vector3(0.55, 0.75, 1)),
       // Étalonnage (voir lens) : contraste au-dessus et au-dessous du gris moyen, virage des
       // noirs (ajouté) et des hautes lumières (multiplié), saturation.
-      contrast: uniform(1.35),
-      toe: uniform(1.3), // pied marqué : des noirs francs, des couleurs qui tiennent dans les ombres
-      shadowTint: uniform(new Vector3(-0.008, 0.003, 0.012)),
+      contrast: uniform(1.7), // pente au gris : l'épaule (voir lens) la rend aux hautes lumières
+      // Pied adouci (1,3 auparavant) : les ombres gardent leur couleur au lieu de s'écraser ;
+      // le virage des noirs (amplifié, voir SHADOW_TINT_GAIN) les sépare des hautes lumières.
+      toe: uniform(1.25),
+      shadowTint: uniform(new Vector3(-0.008, 0.003, 0.012).multiplyScalar(SHADOW_TINT_GAIN)),
       highlightTint: uniform(new Vector3(1.03, 1.0, 0.955)),
       saturation: uniform(1.15),
       // HDR : pic des hautes lumières, en multiples du blanc SDR (1 : sortie SDR, inchangée).
@@ -245,7 +250,10 @@ export class PostFX {
         // Hors des surfaces opaques (fond, vitres seules) : ni ombre ni lumière.
         const solid = step(depthAt(uv()), 0.9999999);
         const bounce = min(pyramid.sample(uv(), float(5)), u.giClamp);
-        return vec4(base.rgb.add(bounce.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid).mul(u.giIntensity)), base.a);
+        // Lumière ambiante comme une autre : l'occlusion l'éteint au fond des creux et au
+        // contact des pièces (sans elle, ce voile uniforme aplatissait le modelé des contacts).
+        const shade = mix(1, occlusion.getAONode().r.clamp(0, 1), u.ao);
+        return vec4(base.rgb.add(bounce.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid.mul(shade)).mul(u.giIntensity)), base.a);
       })(),
     );
 
@@ -567,16 +575,18 @@ export class PostFX {
         // Éclat HDR, calculé sur la scène exposée avant la courbe (qui écrase tout vers 1).
         const over = max(luminance(lit.mul(toneMappingExposure)).sub(u.hdrKnee), 0);
         const boost = u.hdrPeak.sub(1).mul(over.div(over.add(u.hdrSoft))).add(1);
-        // Étalonnage après la courbe. Contraste autour du gris moyen, plus doux sous le gris
-        // (pied) qu'au-dessus : les hautes lumières gardent leur éclat, les ombres leur détail
-        // au lieu de s'effondrer. Puis, en valeurs perçues (gamma 2,2) comme un étalonneur, des
-        // noirs virés au bleu-vert et des hautes lumières à peine chaudes : la séparation vient
-        // de la couleur plutôt que d'un contraste qui écrase.
-        const x = max(toned, 0).div(0.18);
-        // Le pied (exposant plus faible) l'emporte sous le gris, le contraste au-dessus : le
-        // plus grand des deux suffit à choisir (les deux courbes se croisent en x = 1).
-        const graded = max(x.pow(vec3(u.toe)), x.pow(vec3(u.contrast))).mul(0.18);
-        const p = clamp(graded, 0, 1).pow(vec3(1 / 2.2));
+        // Étalonnage après la courbe, en valeurs perçues (gamma 2,2) comme un étalonneur.
+        // Courbe en S autour du gris moyen : sous le gris, le pied (exposant `toe`) ; au-dessus,
+        // une épaule qui rejoint le blanc en douceur (pente `contrast` au gris, 1 reste 1).
+        // Un simple exposant au-dessus du gris écrêtait tout ce qui dépassait 0,8 de luminance
+        // de scène : l'épaule d'AgX disparaissait, les couleurs vives viraient en aplats.
+        // Puis des noirs virés au bleu-vert et des hautes lumières à peine chaudes : la
+        // séparation vient de la couleur plutôt que d'un contraste qui écrase.
+        const q = clamp(toned, 0, 1).pow(vec3(1 / 2.2));
+        const pivot = Math.pow(0.18, 1 / 2.2);
+        const low = q.div(pivot).pow(vec3(u.toe)).mul(pivot);
+        const high = q.oneMinus().div(1 - pivot).pow(vec3(u.contrast)).mul(-(1 - pivot)).add(1);
+        const p = mix(low, high, step(vec3(pivot), q)); // par canal (un select vectoriel n'existe pas en GLSL)
         const dark = p.oneMinus().mul(p.oneMinus());
         const split = p.add(u.shadowTint.mul(dark)).mul(mix(vec3(1), u.highlightTint, p.mul(p)));
         const tinted = clamp(split, 0, 1).pow(vec3(2.2));
@@ -634,7 +644,7 @@ export class PostFX {
   /** Étalonnage de la section : virage des noirs et des hautes lumières, saturation. */
   setGrade({ shadow, high, sat }) {
     const u = this.uniforms;
-    u.shadowTint.value.copy(shadow);
+    u.shadowTint.value.copy(shadow).multiplyScalar(SHADOW_TINT_GAIN);
     u.highlightTint.value.copy(high);
     u.saturation.value = sat;
   }
