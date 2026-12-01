@@ -4,6 +4,7 @@ import { windState } from '../models/winds.js';
 import { mat, fx } from '../render/materials.js';
 import { plinth, rod, lathe, roundedBox, V, lamp } from './parts.js';
 import { nodes } from '../render/gpu.js';
+import { softCylinder, softTorus } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -63,7 +64,7 @@ export class WindsView extends InstrumentView {
       this.rowView.linkCups(g, paths);
     }
 
-    const plumeGeo = new THREE.CylinderGeometry(1, 1.9, 1, 28, 1, true); // de la bouche (bas) vers le large (haut)
+    const plumeGeo = softCylinder(1, 1.9, 1, 28, 1, true); // de la bouche (bas) vers le large (haut)
     plumeGeo.translate(0, 0.5, 0);
     this.pipeViews = model.pipes.map((p) => {
       const L = p.length;
@@ -73,15 +74,19 @@ export class WindsView extends InstrumentView {
         const r = 0.05 - 0.015 * p.u;
         const tube = lathe([[r, 0], [r, L], [r * 0.82, L], [r * 0.82, 0.02]], 24, body);
         tube.position.set(p.x, deck, 0);
-        g.add(tube);
+        // Bourrelet roulé au bord du tuyau : la lèvre où la buse souffle se lit, et prend la lumière.
+        const lip = new THREE.Mesh(softTorus(r * 0.91, r * 0.09, 10, 28), body);
+        lip.rotation.x = Math.PI / 2;
+        lip.position.set(p.x, deck + L, 0);
+        g.add(tube, lip);
         const top = deck + L;
         // Buse sur un bras articulé, qui s'abaisse vers le bord du tuyau.
         const nozzle = new THREE.Group();
         nozzle.position.set(p.x, top + 0.12, -0.16);
-        const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.16, 10), dark);
+        const arm = new THREE.Mesh(softCylinder(0.012, 0.016, 0.16, 10), dark);
         arm.rotation.x = Math.PI / 2;
         arm.position.z = 0.08;
-        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.06, 12), chrome);
+        const tip = new THREE.Mesh(softCylinder(0.008, 0.024, 0.06, 14), chrome);
         tip.rotation.x = Math.PI / 2;
         tip.position.z = 0.17;
         nozzle.add(arm, tip);
@@ -92,7 +97,7 @@ export class WindsView extends InstrumentView {
         plume.position.set(p.x, top, 0);
         plume.scale.set(r * 0.9, 0.45, r * 0.9);
         const glowMat = mat.light(0x000000);
-        const glow = fx(new THREE.Mesh(new THREE.CylinderGeometry(r * 0.7, r * 0.7, L * 0.96, 16, 1, true), glowMat));
+        const glow = fx(new THREE.Mesh(softCylinder(r * 0.7, r * 0.7, L * 0.96, 16, 1, true), glowMat));
         glow.position.set(p.x, deck + L / 2, 0);
         g.add(plume, glow);
         Object.assign(v, { nozzle, plume, plumeMat, glowMat, glow, rest: -0.35 });
@@ -100,7 +105,7 @@ export class WindsView extends InstrumentView {
       }
       // Cor ou anche : tube puis pavillon évasé, pointé vers le public et légèrement vers le haut.
       const rb = 0.17 - 0.07 * p.u; // rayon du pavillon
-      const r0 = 0.034 - 0.01 * p.u;
+      const r0 = (0.034 - 0.01 * p.u) * 1.2; // tube un peu charnu : il porte le pavillon
       const horn = new THREE.Group();
       const height = deck + 0.5 + 0.25 * (1 - p.u);
       horn.position.set(p.x, height, -0.3);
@@ -111,7 +116,7 @@ export class WindsView extends InstrumentView {
       const tubeLen = L * 0.62;
       // Vents mêlés : chaque tuyau a sa facture (cuivre ou anche).
       const own = p.style && p.style !== style ? mixed[p.style] : null;
-      const tube = new THREE.Mesh(new THREE.CylinderGeometry(r0, r0, tubeLen, 16), own?.body ?? body);
+      const tube = new THREE.Mesh(softCylinder(r0, r0, tubeLen, 16), own?.body ?? body);
       tube.position.y = tubeLen / 2;
       tube.castShadow = true;
       const flare = [];
@@ -120,10 +125,10 @@ export class WindsView extends InstrumentView {
         flare.push([r0 + (rb - r0) * u ** 3, tubeLen + (L - tubeLen) * u]);
       }
       const bell = lathe(flare, 36, own?.bell ?? bellMat);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(rb, 0.012, 8, 36), own?.bell ?? bellMat);
+      const rim = new THREE.Mesh(softTorus(rb, 0.012, 8, 36), own?.bell ?? bellMat);
       rim.rotation.x = Math.PI / 2;
       rim.position.y = L;
-      const mouth = new THREE.Mesh(new THREE.CylinderGeometry(r0 * 1.4, r0 * 0.8, 0.07, 14), chrome);
+      const mouth = new THREE.Mesh(softCylinder(r0 * 1.4, r0 * 0.8, 0.07, 14), chrome);
       mouth.position.y = -0.02;
       // Piston : enfoncé pendant la note (l'air est dirigé vers ce tuyau).
       const pistonMat = mat.glow(0xffffff, 0);
@@ -131,8 +136,8 @@ export class WindsView extends InstrumentView {
       pistonMat.metalness = 1;
       pistonMat.roughness = 0.25;
       const piston = new THREE.Group();
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(r0 * 0.9, r0 * 0.9, 0.16, 12), chrome);
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(r0 * 1.5, r0 * 1.5, 0.025, 16), pistonMat);
+      const shaft = new THREE.Mesh(softCylinder(r0 * 0.9, r0 * 0.9, 0.16, 12), chrome);
+      const cap = new THREE.Mesh(softCylinder(r0 * 1.5, r0 * 1.5, 0.025, 16), pistonMat);
       cap.position.y = 0.09;
       piston.add(shaft, cap);
       // Le dessus du tube est du côté −z local (le cor est couché vers le public).

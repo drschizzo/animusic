@@ -65,6 +65,7 @@ import {
   positionLocal,
   positionWorld,
   positionViewDirection,
+  positionView,
   normalGeometry,
   normalLocal,
   normalView,
@@ -172,15 +173,29 @@ export function installLampModel(minRoughness, specular) {
 }
 
 /** Grain de surface (materials.js, `detail`). */
-export function detail(material, map, { scale, bump, rough, tarnish = 0, tint = [1, 1, 1] }) {
-  const { roughnessNode, normalNode, colorNode } = recipe(`detail|${map.uuid}|${scale}|${bump}|${rough}|${tarnish}|${tint}`, () => detailNodes(map, { scale, bump, rough, tarnish, tint }));
+export function detail(material, map, { scale, bump, rough, tarnish = 0, tint = [1, 1, 1], wear = null }) {
+  const key = `detail|${map.uuid}|${scale}|${bump}|${rough}|${tarnish}|${tint}|${wear ? JSON.stringify(wear) : ''}`;
+  const { roughnessNode, normalNode, colorNode } = recipe(key, () => detailNodes(map, { scale, bump, rough, tarnish, tint, wear }));
   material.roughnessNode = roughnessNode;
   if (normalNode) material.normalNode = normalNode;
   if (colorNode) material.colorNode = colorNode;
   return material;
 }
 
-function detailNodes(map, { scale, bump, rough, tarnish, tint }) {
+/**
+ * Courbure de la surface (1/m), signée : positive sur une arête saillante, négative au fond
+ * d'un creux. Tirée à l'écran de la variation de la normale d'un pixel à l'autre, rapportée à
+ * celle de la position : sur un congé de rayon r, elle vaut 1/r dans le sens du congé.
+ * Moyenne des deux directions de l'écran, ce qui suffit pour masquer arêtes et creux.
+ */
+const curvature = () => {
+  const n = normalView;
+  const p = positionView;
+  const along = (dn, dp) => dn.dot(dp).div(max(dp.dot(dp), 1e-12));
+  return along(dFdx(n), dFdx(p)).add(along(dFdy(n), dFdy(p))).mul(0.5);
+};
+
+function detailNodes(map, { scale, bump, rough, tarnish, tint, wear }) {
   const out = {};
   const p = varying(positionGeometry.mul(modelScale), 'vDetailP');
   const axis = varying(normalGeometry, 'vDetailN').abs();
@@ -197,10 +212,23 @@ function detailNodes(map, { scale, bump, rough, tarnish, tint }) {
   // Seconde lecture tournée de 37° et trois fois plus large.
   const turn = (v) => vec2(v.x.mul(0.2954).sub(v.y.mul(0.2225)), v.x.mul(0.2225).add(v.y.mul(0.2954)));
   const broad = texture(map, turn(uv).add(vec2(0.37, 0.61))).grad(turn(gx), turn(gy));
-  out.roughnessNode = materialRoughness.add(broad.b.sub(0.5).mul(2 * rough)).clamp(0.04, 1);
+  let roughnessNode = materialRoughness.add(broad.b.sub(0.5).mul(2 * rough));
   // Usure de la teinte, par plaques (les mêmes marbrures) : laiton bruni, chrome voilé,
   // poussière claire sur les matières sombres.
-  if (tarnish > 0) out.colorNode = materialColor.mul(mix(vec3(1, 1, 1), vec3(...tint), smoothstep(0.42, 0.78, broad.b).mul(tarnish)));
+  let colorNode = tarnish > 0 ? materialColor.mul(mix(vec3(1, 1, 1), vec3(...tint), smoothstep(0.42, 0.78, broad.b).mul(tarnish))) : null;
+  // Vécu : les arêtes saillantes, frottées par les mains et les chiffons, s'éclaircissent et
+  // se polissent (peinture usée jusqu'au métal, laiton qui brille) ; la crasse se loge dans
+  // les creux. Masque tiré de la courbure (voir `curvature`), par plaques irrégulières.
+  if (wear) {
+    const k = curvature().toVar();
+    const patchy = smoothstep(0.25, 0.75, broad.g).mul(0.6).add(0.4);
+    const edge = smoothstep(wear.from ?? 14, wear.to ?? 50, k).mul(patchy).mul(wear.amount);
+    const cavity = smoothstep(-(wear.from ?? 14), -(wear.to ?? 50) * 1.5, k).mul(wear.grime ?? 0);
+    colorNode = mix(colorNode ?? materialColor, vec3(...wear.color), edge).mul(cavity.mul(-0.55).add(1));
+    roughnessNode = roughnessNode.sub(edge.mul(wear.polish ?? 0)).add(cavity.mul(0.15));
+  }
+  out.roughnessNode = roughnessNode.clamp(0.04, 1);
+  if (colorNode) out.colorNode = colorNode;
   if (bump > 0) {
     const fine = texture(map, uv).grad(gx, gy);
     const b = broad.rg.sub(0.5);

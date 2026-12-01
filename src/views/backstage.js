@@ -13,6 +13,7 @@ import { tone, themed } from '../core/theme.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { rod as fullRod, V } from './parts.js';
 import { electronicMaterials, mixingConsole, rackCase, micStand, wedge, guitarAmp, stageBox } from './electronics.js';
+import { softCylinder, softTorus } from './machineKit.js';
 
 // Pièces allégées : une seule subdivision d'arrondi, des tiges à 6 pans au plus. Ces objets se
 // voient à quelques mètres, au milieu de centaines d'autres : leur poids en sommets compte.
@@ -94,7 +95,7 @@ function flightCase(add, m, w, h, d, { wheels = false } = {}) {
   if (wheels)
     for (const sx of [-1, 1])
       for (const sz of [-1, 1]) {
-        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.035, 16), m.rubber);
+        const wheel = new THREE.Mesh(softCylinder(0.045, 0.045, 0.035, 16), m.rubber);
         wheel.rotation.z = Math.PI / 2;
         add(wheel, sx * (w / 2 - 0.08), 0.045, sz * (d / 2 - 0.08));
         add(roundedBox(0.06, 0.04, 0.06, 0.006, m.steel), sx * (w / 2 - 0.08), 0.085, sz * (d / 2 - 0.08));
@@ -133,7 +134,7 @@ function ballCrate(add, balls, m, w, h, d, seed) {
 /** Bobine de câble posée à plat, et le câble qui file le long de la paroi. */
 function cableCoil(add, m, trailing = true) {
   for (let k = 0; k < 7; k++) {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.2 + 0.012 * (k % 3), 0.011, 6, 40), m.rubber);
+    const ring = new THREE.Mesh(softTorus(0.2 + 0.012 * (k % 3), 0.011, 6, 40), m.rubber);
     ring.rotation.x = Math.PI / 2;
     add(ring, (hash(k, 5) - 0.5) * 0.02, 0.011 + k * 0.02, (hash(k, 6) - 0.5) * 0.02);
   }
@@ -177,7 +178,7 @@ function workbench(add, balls, m) {
   const base = V(0.1, H, -0.2);
   const elbow = V(-0.05, H + 0.45, -0.05);
   const head = V(-0.2, H + 0.38, 0.12);
-  add(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.025, 18), m.iron), base.x, base.y + 0.012, base.z);
+  add(new THREE.Mesh(softCylinder(0.06, 0.07, 0.025, 18), m.iron), base.x, base.y + 0.012, base.z);
   add(rod(base, elbow, 0.01, m.steel, 8), 0, 0, 0);
   add(rod(elbow, head, 0.01, m.steel, 8), 0, 0, 0);
   const shade = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.1, 20, 1, true), m.iron);
@@ -212,7 +213,7 @@ function rack(add, balls, m, k) {
   }
   // Troisième tablette : fagot de tubes de verre, et une bobine de câble.
   for (let i = 0; i < 7; i++) {
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.1, 14, 1, true), m.glass);
+    const tube = new THREE.Mesh(softCylinder(0.03, 0.03, 1.1, 14, 1, true), m.glass);
     tube.rotation.z = Math.PI / 2;
     add(tube, -0.25 + (hash(i, 9) - 0.5) * 0.04, 1.2 + 0.045 + (i % 3) * 0.055, -0.12 + Math.floor(i / 3) * 0.065);
   }
@@ -225,12 +226,12 @@ function rack(add, balls, m, k) {
 
 /** Tabouret d'atelier : assise ronde sur trois pieds. */
 function stool(add, m) {
-  add(new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.04, 24), m.top), 0, 0.66, 0);
+  add(new THREE.Mesh(softCylinder(0.17, 0.17, 0.04, 24), m.top), 0, 0.66, 0);
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2;
     add(rod(V(Math.cos(a) * 0.1, 0.64, Math.sin(a) * 0.1), V(Math.cos(a) * 0.22, 0, Math.sin(a) * 0.22), 0.012, m.green, 6), 0, 0, 0);
   }
-  add(new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.008, 6, 24), m.steel), 0, 0.25, 0, Math.PI / 2);
+  add(new THREE.Mesh(softTorus(0.16, 0.008, 6, 24), m.steel), 0, 0.25, 0, Math.PI / 2);
 }
 
 /**
@@ -313,7 +314,7 @@ function toolChest(add, m) {
   add(rod(V(W / 2 + 0.07, lift + H - 0.1, -0.18), V(W / 2 + 0.07, lift + H - 0.1, 0.18), 0.014, m.steel, 8), 0, 0, 0);
   for (const sx of [-1, 1])
     for (const sz of [-1, 1]) {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.035, 16), m.rubber);
+      const wheel = new THREE.Mesh(softCylinder(0.045, 0.045, 0.035, 16), m.rubber);
       wheel.rotation.z = Math.PI / 2;
       add(wheel, sx * (W / 2 - 0.07), 0.045, sz * (D / 2 - 0.07));
       add(roundedBox(0.05, 0.04, 0.05, 0.006, m.steel), sx * (W / 2 - 0.07), 0.09, sz * (D / 2 - 0.07));
@@ -330,21 +331,21 @@ function drum(add, balls, m, open, seed) {
   const H = 0.88;
   // Chaque fût tourné au hasard : la texture (éclats, étiquette) ne se répète pas d'un fût à l'autre.
   add.at(0, 0, 0, hash(seed, 12) * Math.PI * 2, () => {
-    add(new THREE.Mesh(new THREE.CylinderGeometry(R, R, H, 40, 1, true), m.drum), 0, H / 2, 0);
-    add(new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.01, 32), m.iron), 0, 0.005, 0);
+    add(new THREE.Mesh(softCylinder(R, R, H, 40, 1, true), m.drum), 0, H / 2, 0);
+    add(new THREE.Mesh(softCylinder(R, R, 0.01, 32), m.iron), 0, 0.005, 0);
     // Bords roulés du haut et du bas, cercles de roulement au tiers et aux deux tiers.
-    for (const y of [0.012, H - 0.012]) add(new THREE.Mesh(new THREE.TorusGeometry(R + 0.002, 0.012, 6, 40), m.steel), 0, y, 0, Math.PI / 2);
-    for (const y of [H / 3, (2 * H) / 3]) add(new THREE.Mesh(new THREE.TorusGeometry(R + 0.004, 0.011, 6, 40), m.hoop), 0, y, 0, Math.PI / 2);
+    for (const y of [0.012, H - 0.012]) add(new THREE.Mesh(softTorus(R + 0.002, 0.012, 6, 40), m.steel), 0, y, 0, Math.PI / 2);
+    for (const y of [H / 3, (2 * H) / 3]) add(new THREE.Mesh(softTorus(R + 0.004, 0.011, 6, 40), m.hoop), 0, y, 0, Math.PI / 2);
     if (!open) {
-      add(new THREE.Mesh(new THREE.CylinderGeometry(R - 0.004, R - 0.004, 0.012, 32), m.hoop), 0, H - 0.018, 0);
+      add(new THREE.Mesh(softCylinder(R - 0.004, R - 0.004, 0.012, 32), m.hoop), 0, H - 0.018, 0);
       // Bondes : la grande et la petite, près du bord.
       for (const [x, z, br] of [[0.17, 0.05, 0.034], [-0.16, -0.08, 0.02]]) {
-        add(new THREE.Mesh(new THREE.CylinderGeometry(br + 0.008, br + 0.008, 0.008, 16), m.steel), x, H - 0.008, z);
-        add(new THREE.Mesh(new THREE.CylinderGeometry(br, br, 0.014, 6), m.steel), x, H - 0.001, z);
+        add(new THREE.Mesh(softCylinder(br + 0.008, br + 0.008, 0.008, 16), m.steel), x, H - 0.008, z);
+        add(new THREE.Mesh(softCylinder(br, br, 0.014, 6), m.steel), x, H - 0.001, z);
       }
       return;
     }
-    add(new THREE.Mesh(new THREE.CylinderGeometry(R - 0.003, R - 0.003, H - 0.01, 32, 1, true), m.iron), 0, H / 2 + 0.005, 0);
+    add(new THREE.Mesh(softCylinder(R - 0.003, R - 0.003, H - 0.01, 32, 1, true), m.iron), 0, H / 2 + 0.005, 0);
   });
   if (!open) return;
   // Billes affleurant : une couche en quinconce sous le bord.

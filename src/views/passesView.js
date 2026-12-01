@@ -7,6 +7,7 @@ import { batteryDeploy, TUBE_MANIFOLD_Y } from '../models/passes.js';
 import { fillet } from '../models/ballistics.js';
 import { sweepGeometry } from './trunksView.js';
 import { upperBound } from '../core/util.js';
+import { softCylinder, softTorus } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -37,8 +38,8 @@ export class PassesView {
       // avec un piquage vers chaque tube (la conduite de la cuve d'air s'y raccorde, voir airView.js).
       const hatch = new THREE.Group();
       const stripMat = mat.glow(0xffffff, 0);
-      const plateGeo = new THREE.CylinderGeometry(1, 1.06, 1, 28);
-      const rimGeo = new THREE.TorusGeometry(1, 0.06, 6, 28);
+      const plateGeo = new THREE.CylinderGeometry(1, 1.06, 1, 28); // géométrie unité mise à l'échelle : un congé y serait déformé
+      const rimGeo = softTorus(1, 0.06, 6, 28);
       const yawQ = new THREE.Quaternion().setFromAxisAngle(UP, b.yaw);
       const local = (x, z) => new THREE.Vector3(x, 0, z).applyQuaternion(yawQ);
       for (const tube of tubes) {
@@ -101,7 +102,7 @@ export class PassesView {
     stem.position.set(px, 0, pz);
     stem.castShadow = true;
     group.add(stem);
-    const bandGeo = new THREE.TorusGeometry(rs + 0.002, 0.006, 6, 16);
+    const bandGeo = softTorus(rs + 0.002, 0.006, 6, 16);
     for (let y = 0.4; y < py - 0.2; y += 0.35) {
       const band = new THREE.Mesh(bandGeo, brass);
       band.rotation.x = Math.PI / 2;
@@ -134,7 +135,7 @@ export class PassesView {
     hole.rotation.x = -Math.PI / 2;
     hole.position.y = L - 0.25;
     const ringMat = mat.glow(0xffffff, 0);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(r + 0.02, 0.008, 6, 18), ringMat);
+    const ring = new THREE.Mesh(softTorus(r + 0.02, 0.008, 6, 18), ringMat);
     ring.rotation.x = Math.PI / 2;
     ring.position.y = L - 0.03;
     barrel.add(tube, hole, ring);

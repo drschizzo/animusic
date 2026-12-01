@@ -8,6 +8,7 @@ import { lathe, ringOf, rod, roundedBox, V } from './parts.js';
 import { upperBound } from '../core/util.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { drumClipMic, clipMicMaterials } from './electronics.js';
+import { softCylinder, softBox, softTorus } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -26,14 +27,14 @@ class PathCurve extends THREE.Curve {
 }
 
 /** Boulon d'ancrage des colonnes. */
-const anchorGeo = new THREE.CylinderGeometry(0.014, 0.014, 0.01, 6);
+const anchorGeo = softCylinder(0.014, 0.014, 0.01, 6);
 
 /** Tête de vis des flasques d'articulation. */
-const boltGeo = new THREE.CylinderGeometry(0.006, 0.006, 0.006, 6);
+const boltGeo = softCylinder(0.006, 0.006, 0.006, 6);
 
 /** Segment de bras caréné le long de +x, de 0 à length. */
 function linkGeometry(length, r0, r1) {
-  const g = new THREE.CylinderGeometry(r1, r0, length, 20);
+  const g = softCylinder(r1, r0, length, 20);
   g.rotateZ(-Math.PI / 2);
   g.translate(length / 2, 0, 0);
   return g;
@@ -82,11 +83,17 @@ function membrane(material, radius, angle, { shared = null } = {}) {
 /** Pied de cymbale ou de fût : tube chromé sur trépied. */
 function stand(group, x, z, height, chrome, dark) {
   group.add(rod(V(x, 0.02, z), V(x, height, z), 0.018, chrome, 10));
+  // Noix d'embase : le trépied s'accroche au tube par un collier, pas à même le chrome.
+  const hubY = Math.min(0.32, height * 0.5);
+  const collar = new THREE.Mesh(softCylinder(0.036, 0.036, 0.07, 18), dark);
+  collar.position.set(x, hubY, z);
+  collar.castShadow = true;
+  group.add(collar);
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + 0.5;
     const foot = V(x + Math.cos(a) * 0.3, 0.02, z + Math.sin(a) * 0.3);
     group.add(rod(V(x, Math.min(0.32, height * 0.5), z), foot, 0.012, chrome, 8));
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), dark);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.028, 14, 10), dark);
     tip.position.copy(foot);
     group.add(tip);
   }
@@ -237,12 +244,12 @@ function woodBlock(p, m) {
 
   // Moyeu sous la semelle, puis noix de serrage qui coiffe le haut du pied.
   const under = -H - padH - plateH;
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.028, 0.03, 20), m.joint);
+  const hub = new THREE.Mesh(softCylinder(0.022, 0.028, 0.03, 20), m.joint);
   hub.position.y = under - 0.015;
   const clampTop = under - 0.03;
-  const clamp = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.055, 20), m.chrome);
+  const clamp = new THREE.Mesh(softCylinder(0.03, 0.03, 0.055, 20), m.chrome);
   clamp.position.y = clampTop - 0.0275;
-  const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.02, 14), m.joint);
+  const knob = new THREE.Mesh(softCylinder(0.014, 0.014, 0.02, 14), m.joint);
   knob.rotation.x = Math.PI / 2;
   knob.position.set(0, clampTop - 0.0275, -0.045);
   group.add(hub, clamp, knob, rod(V(0, clampTop - 0.0275, -0.03), V(0, clampTop - 0.0275, -0.036), 0.006, m.chrome, 10));
@@ -273,6 +280,7 @@ export class DrumKitView {
       horn: twoSided(mat.brass()),
       joint: mat.gunmetal(),
       rubber: mat.rubber(),
+      felt: mat.felt(0xe6dccb),
       stick: mat.paleWood(),
       collar: mat.steel(),
     });
@@ -287,7 +295,7 @@ export class DrumKitView {
         const kettle = p.kind === 'drum' && p.name !== 'snare';
         const headMat = membrane(mat.skin(), R * 0.985, p.armDir ? Math.atan2(p.armDir[1], p.armDir[0]) : 0);
         const head = new THREE.Mesh(headGeometry(R * 0.985), headMat);
-        const hoopGeo = new THREE.TorusGeometry(R + 0.004, 0.016, 10, 56);
+        const hoopGeo = softTorus(R + 0.004, 0.016, 10, 56);
         const hoop = new THREE.Mesh(hoopGeo, m.chrome);
         const hoop2 = new THREE.Mesh(hoopGeo, m.chrome);
         const drum = new THREE.Group();
@@ -318,7 +326,7 @@ export class DrumKitView {
           stand(this.group, x, z, y - d, m.chrome, m.joint);
         } else if (p.kind === 'drum') {
           // Caisse claire : fût de laiton, deux cercles, tirants, déclencheur du timbre.
-          const shell = new THREE.Mesh(new THREE.CylinderGeometry(R, R, p.depth, 56, 1, true), m.brass);
+          const shell = new THREE.Mesh(softCylinder(R, R, p.depth, 56, 1, true), m.brass);
           shell.castShadow = shell.receiveShadow = true;
           shell.position.y = -p.depth / 2;
           head.rotation.x = -Math.PI / 2;
@@ -332,7 +340,7 @@ export class DrumKitView {
           // Déclencheur : boîtier posé contre le fût, entre deux tirants, côté opposé au bras.
           const step = Math.PI / 4; // un tirant tous les 45° : le boîtier se cale à mi-chemin
           const away = (Math.round((Math.atan2(p.armDir[1], p.armDir[0]) + Math.PI) / step - 0.5) + 0.5) * step;
-          const strainer = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.09, 0.05), m.chrome);
+          const strainer = new THREE.Mesh(softBox(0.03, 0.09, 0.05), m.chrome);
           strainer.position.set(Math.cos(away) * (R + 0.015), -p.depth / 2, Math.sin(away) * (R + 0.015));
           strainer.rotation.y = -away;
           strainer.castShadow = true;
@@ -340,11 +348,11 @@ export class DrumKitView {
           drum.position.set(x, y, z);
           stand(this.group, x, z, y - p.depth, m.chrome, m.joint);
         } else {
-          const shell = new THREE.Mesh(new THREE.CylinderGeometry(R, R, p.depth, 56, 1, true), m.copper);
+          const shell = new THREE.Mesh(softCylinder(R, R, p.depth, 56, 1, true), m.copper);
           shell.castShadow = shell.receiveShadow = true;
           const lugs = ringOf(10, R + 0.014, lugGeo, m.chrome);
           // Cercles en érable, plus épais que ceux des autres fûts.
-          const woodHoop = new THREE.TorusGeometry(R + 0.006, 0.022, 10, 56);
+          const woodHoop = softTorus(R + 0.006, 0.022, 10, 56);
           hoop.geometry = hoop2.geometry = woodHoop;
           hoop.material = hoop2.material = m.maple;
           // Grosse caisse couchée, peaux vers ±z ; la peau arrière reçoit le batteur.
@@ -364,13 +372,13 @@ export class DrumKitView {
           frontMat.roughness = 0.42;
           const front = new THREE.Mesh(portedHeadGeometry(R * 0.985, port), frontMat);
           front.position.z = p.depth / 2;
-          const ringGeo = new THREE.TorusGeometry(port[2] + 0.008, 0.008, 8, 40);
+          const ringGeo = softTorus(port[2] + 0.008, 0.008, 8, 40);
           ringGeo.translate(port[0], port[1], 0);
           const portRing = new THREE.Mesh(ringGeo, membrane(mat.chrome(), R * 0.985, 0, { shared: frontMat.userData.membrane }));
           portRing.position.z = p.depth / 2 + 0.008;
           // Intérieur du fût, visible par l'évent : paroi et cloison sombres. La cloison
           // est à 6 cm de la peau frappée, hors de portée de sa vibration.
-          const liner = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.97, R * 0.97, p.depth, 40, 1, true), new THREE.MeshStandardMaterial({ color: 0x0b0a09, roughness: 0.9, side: THREE.BackSide }));
+          const liner = new THREE.Mesh(softCylinder(R * 0.97, R * 0.97, p.depth, 40, 1, true), new THREE.MeshStandardMaterial({ color: 0x0b0a09, roughness: 0.9, side: THREE.BackSide }));
           liner.rotation.x = Math.PI / 2;
           const baffle = new THREE.Mesh(new THREE.CircleGeometry(R * 0.97, 40), m.rubber);
           baffle.position.z = -p.depth / 2 + 0.06;
@@ -419,7 +427,7 @@ export class DrumKitView {
         const cymbalMat = mat.cymbal();
         const cymbal = lathe(profile, 72, cymbalMat);
         cymbal.position.y = -0.02;
-        const nut = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.05, 10), m.chrome);
+        const nut = new THREE.Mesh(softCylinder(0.018, 0.018, 0.05, 10), m.chrome);
         nut.position.y = 0.06;
         pivot.add(cymbal, nut);
         if (p.name === 'hihat') {
@@ -474,7 +482,7 @@ export class DrumKitView {
     const at = (s) => V(...path.pointAt(s));
     const dirAt = (s) => V(...path.tangentAt(s));
     const ringAt = (s, radius, thickness, material) => {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, thickness, 8, 32), material);
+      const ring = new THREE.Mesh(softTorus(radius, thickness, 8, 32), material);
       ring.position.copy(at(s));
       ring.quaternion.setFromUnitVectors(V(0, 0, 1), dirAt(s));
       this.group.add(ring);
@@ -505,7 +513,7 @@ export class DrumKitView {
     for (let s = hornDepth + 0.5; s < path.length - 0.6; s += 0.8) ringAt(s, R + 0.004, 0.008, m.chrome);
     const floorY = this.kit.options.pipeFloorY;
     for (const [x, , z] of st.feet) {
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, floorY - R, 20), m.joint);
+      const foot = new THREE.Mesh(softCylinder(0.13, 0.15, floorY - R, 20), m.joint);
       foot.position.set(x, (floorY - R) / 2, z);
       foot.castShadow = foot.receiveShadow = true;
       const bolts = ringOf(5, 0.115, anchorGeo, m.chrome, floorY - R + 0.004);
@@ -577,15 +585,15 @@ export class DrumKitView {
       // Pédale de grosse caisse : tige + mailloche.
       const beater = new THREE.Group();
       const rodMesh = new THREE.Mesh(linkGeometry(links[0].length - 0.06, 0.012, 0.012), m.chrome);
-      const felt = new THREE.Mesh(new THREE.SphereGeometry(0.065, 20, 14), m.robot);
+      const felt = new THREE.Mesh(new THREE.SphereGeometry(0.065, 20, 14), m.felt);
       felt.position.x = links[0].length - 0.06;
       felt.castShadow = true;
       beater.add(rodMesh, felt);
       rootGroup.add(beater);
-      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.035, 0.46), m.joint);
+      const plate = new THREE.Mesh(softBox(0.2, 0.035, 0.46), m.joint);
       plate.position.set(root[0], 0.018, root[2] + 0.02);
       plate.castShadow = plate.receiveShadow = true;
-      const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.24, 12), m.chrome);
+      const axle = new THREE.Mesh(softCylinder(0.03, 0.03, 0.24, 12), m.chrome);
       axle.rotation.z = Math.PI / 2;
       axle.position.set(root[0], root[1], root[2]);
       this.group.add(plate, axle);
@@ -616,8 +624,8 @@ export class DrumKitView {
     this.group.add(anchors);
 
     const jointRing = (radius) => {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.012, 8, 28), m.collar);
-      const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.8, radius * 0.8, radius * 2.3, 20), m.joint);
+      const ring = new THREE.Mesh(softTorus(radius, 0.012, 8, 28), m.collar);
+      const hubCap = new THREE.Mesh(softCylinder(radius * 0.8, radius * 0.8, radius * 2.3, 20), m.joint);
       hubCap.rotation.x = Math.PI / 2;
       const group = new THREE.Group();
       const ring2 = ring.clone();
@@ -651,7 +659,7 @@ export class DrumKitView {
     const tip = new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 8), m.stick);
     tip.scale.x = 1.5;
     tip.position.x = links[1].length - 0.014;
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.09, 16), m.joint);
+    const grip = new THREE.Mesh(softCylinder(0.04, 0.045, 0.09, 16), m.joint);
     grip.rotation.z = Math.PI / 2;
     grip.position.x = metal;
     foreMesh.castShadow = stick.castShadow = true;

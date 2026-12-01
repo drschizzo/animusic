@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { bowPose, bowedString } from '../models/bowed.js';
 import { mat, fx } from '../render/materials.js';
-import { lathe, rod, roundedBox, V, lamp } from './parts.js';
+import { lathe, rod, roundedBox, V, lamp, finial as turnedFinial } from './parts.js';
+import { softCylinder, softTorus, CHUNK } from './machineKit.js';
 
 /** Rendu des cordes frottées (voir bowed.js). */
 export class BowedView extends InstrumentView {
@@ -33,10 +34,10 @@ export class BowedView extends InstrumentView {
       wood,
     );
     this.ledMat = mat.glow(0xff8a3d, 2.5);
-    const led = new THREE.Mesh(new THREE.TorusGeometry(R + 0.51, 0.014, 8, 96), this.ledMat);
+    const led = new THREE.Mesh(softTorus(R + 0.51, 0.014, 8, 96), this.ledMat);
     led.rotation.x = Math.PI / 2;
     led.position.y = 0.2;
-    const tail = new THREE.Mesh(new THREE.TorusGeometry(R, 0.035, 10, 96), gold);
+    const tail = new THREE.Mesh(softTorus(R, 0.035, 10, 96), gold);
     tail.rotation.x = Math.PI / 2;
     tail.position.y = o.bottom;
     g.add(base, led, tail);
@@ -46,11 +47,11 @@ export class BowedView extends InstrumentView {
     const tops = strings.map((s) => at(s.angle, R, o.bottom + s.length));
     const topY = Math.max(...tops.map((p) => p.y));
     g.add(rod(V(0, 0.3, 0), V(0, topY + 0.25, 0), 0.07, dark, 20));
-    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.13, 24, 16), gold);
+    const finial = turnedFinial(0.13, gold);
     finial.position.set(0, topY + 0.3, 0);
     g.add(finial);
     if (tops.length > 1) {
-      const helix = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tops), tops.length * 6, 0.04, 10), wood);
+      const helix = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tops), tops.length * 6, 0.04 * CHUNK, 12), wood);
       helix.castShadow = true;
       g.add(helix);
     }
@@ -75,7 +76,7 @@ export class BowedView extends InstrumentView {
       const coreMat = mat.copper();
       coreMat.emissive = new THREE.Color(0x000000);
       const p = at(s.angle, R, o.bottom + s.length / 2);
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(r, r, s.length, 8), coreMat);
+      const core = new THREE.Mesh(softCylinder(r, r, s.length, 8), coreMat);
       core.position.copy(p);
       core.castShadow = true;
       const blurMat = mat.light(0x000000);
@@ -91,7 +92,7 @@ export class BowedView extends InstrumentView {
 
     // Archets : chacun sur son anneau, à sa hauteur.
     this.bowViews = model.bows.map((b) => {
-      const rail = new THREE.Mesh(new THREE.TorusGeometry(R + 0.6, 0.022, 8, 96), mat.steel());
+      const rail = new THREE.Mesh(softTorus(R + 0.6, 0.022, 8, 96), mat.steel());
       rail.rotation.x = Math.PI / 2;
       rail.position.y = b.y + 0.1;
       g.add(rail);
@@ -108,14 +109,14 @@ export class BowedView extends InstrumentView {
       eye.position.set(0, b.y + 0.13, R + 0.685);
       carriage.add(body, eye);
       // Bras télescopique vers la cage (se rallonge pour poser l'archet).
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1, 10), chrome);
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1, 10), chrome); // géométrie unité mise à l'échelle : un congé y serait déformé
       arm.rotation.x = Math.PI / 2;
       const holder = roundedBox(0.12, 0.08, 0.06, 0.015, dark);
       carriage.add(arm, holder);
       // L'archet glisse dans son support, le long de la tangente (axe x local).
       const bow = new THREE.Group();
       const L = o.bowLength;
-      const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.019, L, 10), mat.wood(0x5a2410));
+      const stick = new THREE.Mesh(softCylinder(0.015, 0.019, L, 10), mat.wood(0x5a2410));
       stick.rotation.z = Math.PI / 2;
       stick.position.z = 0.03;
       const hairMat = mat.glow(0xffffff, 0);

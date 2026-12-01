@@ -4,6 +4,7 @@ import { laserState, laserExpression } from '../models/laser.js';
 import { mat, fx } from '../render/materials.js';
 import { nodes, shared } from '../render/gpu.js';
 import { rod, plinth, lathe, V, lamp } from './parts.js';
+import { softCylinder, softBox, softTorus } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -29,14 +30,18 @@ export class LaserView extends InstrumentView {
     for (const x of [-half, half]) {
       g.add(rod(V(x, 0, -0.45), V(x, focus.y + 0.2, -0.45), 0.055, dark));
       g.add(rod(V(x, focus.y + 0.2, -0.45), V(Math.sign(x) * 0.52, focus.y, 0), 0.03, mat.steel()));
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.06, 24), dark);
+      const foot = new THREE.Mesh(softCylinder(0.14, 0.18, 0.06, 24), dark);
       foot.position.set(x, 0.03, -0.45);
-      g.add(foot);
+      // Rotule en tête de mât, d'où part le bras : l'articulation se lit.
+      const knuckle = new THREE.Mesh(new THREE.SphereGeometry(0.095, 20, 14), chrome);
+      knuckle.position.set(x, focus.y + 0.2, -0.45);
+      knuckle.castShadow = true;
+      g.add(foot, knuckle);
     }
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.03, 12, 64), chrome);
+    const ring = new THREE.Mesh(softTorus(0.52, 0.03, 12, 64), chrome);
     ring.position.copy(focus);
     ring.castShadow = true;
-    this.gimbal = new THREE.Mesh(new THREE.TorusGeometry(0.43, 0.018, 10, 56), mat.gold());
+    this.gimbal = new THREE.Mesh(softTorus(0.43, 0.018, 10, 56), mat.gold());
     this.gimbal.position.copy(focus);
     g.add(ring, this.gimbal);
 
@@ -62,7 +67,7 @@ export class LaserView extends InstrumentView {
     this.halo = fx(new THREE.Mesh(new THREE.SphereGeometry(0.5, 24, 16), this.haloMat));
     this.halo.position.copy(focus);
     this.skyMat = mat.light(0x000000);
-    const sky = new THREE.CylinderGeometry(0.5, 0.04, 16, 24, 1, true);
+    const sky = softCylinder(0.5, 0.04, 16, 24, 1, true);
     sky.translate(0, 8, 0);
     this.sky = fx(new THREE.Mesh(sky, this.skyMat));
     this.skyMat.side = THREE.DoubleSide;
@@ -73,7 +78,7 @@ export class LaserView extends InstrumentView {
     this.attachRow();
 
     // Rayon subdivisé sur sa longueur : il se courbe avec le pitch bend et ondule avec la modulation.
-    const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 10, 32, true);
+    const beamGeo = softCylinder(1, 1, 1, 10, 32, true);
     beamGeo.translate(0, 0.5, 0);
     const bendable = (material) => {
       const u = (material.userData.uniforms = shared({ uBend: { value: 0 }, uWave: { value: 0 }, uTime: { value: 0 } }));
@@ -101,7 +106,7 @@ export class LaserView extends InstrumentView {
       const body = lathe(turret, 20, dark);
       body.scale.setScalar(s);
       const irisMat = mat.glow(0xffffff, 0);
-      const iris = new THREE.Mesh(new THREE.TorusGeometry(0.07 * s, 0.014 * s, 8, 24), irisMat);
+      const iris = new THREE.Mesh(softTorus(0.07 * s, 0.014 * s, 8, 24), irisMat);
       iris.rotation.x = Math.PI / 2;
       iris.position.y = 0.4 * s;
       head.add(body, iris);
@@ -127,7 +132,7 @@ export class LaserView extends InstrumentView {
     // Avec les billes : la tige de chaque coupelle tire une vergette jusqu'au déclencheur de son
     // émetteur (un boîtier sur la tourelle) ; la bille posée, l'iris s'ouvre.
     if (this.rowView) {
-      const trig = new THREE.BoxGeometry(0.05, 0.07, 0.04);
+      const trig = softBox(0.05, 0.07, 0.04);
       const paths = this.emitterViews.map((v, i) => {
         const st = model.row.stations[i];
         const [x, gy, gz] = this.rowView.cupGrip(st);

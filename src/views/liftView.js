@@ -4,6 +4,7 @@ import { mat } from '../render/materials.js';
 import { fillet } from '../models/ballistics.js';
 import { riserDuty, dutyAt, TRUNK_DEFAULTS } from '../models/trunks.js';
 import { sweepGeometry } from './trunksView.js';
+import { softCylinder, softTorus } from './machineKit.js';
 
 const PITCH = 0.1; // pas de la vis, comme celle des colonnes des rangées (voir circuitView.js)
 
@@ -29,7 +30,7 @@ export class LiftView {
       const path = line.lift.path;
       glassGeos.push(sweepGeometry(fillet(path, 0.12), R, 12));
       // Socle au sol et collier sous le plateau.
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.05, R + 0.07, 0.08, 20), dark);
+      const base = new THREE.Mesh(softCylinder(R + 0.05, R + 0.07, 0.08, 20), dark);
       base.position.set(path[0][0], 0.04, path[0][2]);
       this.group.add(base);
       // Vis dans le tronçon vertical (le premier) : une spirale d'acier.
@@ -46,7 +47,7 @@ export class LiftView {
       this.group.add(screw);
       // Brides le long du tube vertical, tous les 1,2 m.
       for (let y = a[1] + 0.6; y < b[1] - 0.2; y += 1.2) {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(R + 0.008, 0.012, 6, 20), dark);
+        const ring = new THREE.Mesh(softTorus(R + 0.008, 0.012, 6, 20), dark);
         ring.rotation.x = Math.PI / 2;
         ring.position.set(a[0], y, a[2]);
         this.group.add(ring);

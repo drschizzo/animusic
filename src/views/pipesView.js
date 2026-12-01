@@ -3,8 +3,9 @@ import { InstrumentView } from './instrumentView.js';
 import { pipeState } from '../models/pipes.js';
 import { cupLift } from '../models/ballistics.js';
 import { mat } from '../render/materials.js';
-import { plinth, lamp, lathe, rod, roundedBox, V } from './parts.js';
+import { plinth, lamp, lathe, rod, roundedBox, V, finial as turnedFinial } from './parts.js';
 import { upperBound } from '../core/util.js';
+import { softCylinder, softBox, softTorus, CHUNK } from './machineKit.js';
 
 /**
  * Rendu des tuyaux d'orgue lumineux (voir pipes.js) : un petit orgue mécanique. Les tuyaux
@@ -64,16 +65,16 @@ export class PipesView extends InstrumentView {
       ].map(([x, y]) => new THREE.Vector2(x, y)),
       28,
     );
-    const capGeo = new THREE.TorusGeometry(r, 0.016, 10, 32);
-    const sleeveGeo = new THREE.CylinderGeometry(r * 1.06, r * 1.06, 0.07, 28, 1, true);
+    const capGeo = softTorus(r, 0.016, 10, 32);
+    const sleeveGeo = softCylinder(r * 1.06, r * 1.06, 0.07, 28, 1, true);
     const lipGeo = new THREE.BoxGeometry(r * 1.25, mouthH, 0.008);
     const slotGeo = new THREE.BoxGeometry(r * 1.05, 0.016, 0.006);
     const earGeo = new THREE.BoxGeometry(0.008, mouthH * 0.9, 0.03);
-    const column = new THREE.CylinderGeometry(1, 1, 1, 24);
+    const column = new THREE.CylinderGeometry(1, 1, 1, 24); // géométrie unité mise à l'échelle : un congé y serait déformé
     column.translate(0, 0.5, 0); // base à y = 0
     // Soupape : volet de laiton charnière en haut, contre la face avant du sommier.
     const palletW = Math.min(0.1, model.spacing * 0.7);
-    const palletGeo = new THREE.BoxGeometry(palletW, 0.09, 0.012);
+    const palletGeo = softBox(palletW, 0.09, 0.012);
     palletGeo.translate(0, -0.045, 0.006);
     const holeGeo = new THREE.PlaneGeometry(palletW * 0.85, 0.075);
     const bore = new THREE.MeshBasicMaterial({ color: 0x000000 });
@@ -89,7 +90,7 @@ export class PipesView extends InstrumentView {
       foot.position.set(p.x, y0, 0);
       foot.castShadow = true;
       const mouthY = y0 + footH;
-      const tube = new THREE.Mesh(new THREE.CylinderGeometry(r, r, bodyH, 32, 1, true), glass);
+      const tube = new THREE.Mesh(softCylinder(r, r, bodyH, 32, 1, true), glass);
       tube.position.set(p.x, mouthY + bodyH / 2, 0);
       tube.renderOrder = 2;
       // Bouche : écusson doré (lèvre supérieure), fente sombre, oreilles de part et d'autre.
@@ -111,7 +112,7 @@ export class PipesView extends InstrumentView {
       const sleeve = new THREE.Mesh(sleeveGeo, chrome);
       sleeve.position.set(p.x, top - 0.12 - 0.25 * (1 - p.u), 0);
       // Collier de la planche de maintien.
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(r + 0.008, 0.01, 6, 24), brass);
+      const collar = new THREE.Mesh(softTorus(r + 0.008, 0.01, 6, 24), brass);
       collar.rotation.x = Math.PI / 2;
       collar.position.set(p.x, Math.min(rackY, top - 0.2), 0);
       const lightMat = new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false });
@@ -135,7 +136,7 @@ export class PipesView extends InstrumentView {
     for (const x of [xa, xb]) {
       g.add(rod(V(x, chestTop, 0), V(x, rackY + 0.25, 0), 0.04, wood, 14));
       g.add(rod(V(x, rackY, r + 0.035), V(x, rackY, -(r + 0.035)), 0.014, wood, 8));
-      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.07, 20, 14), gold);
+      const finial = turnedFinial(0.07, gold);
       finial.position.set(x, rackY + 0.3, 0);
       g.add(finial);
     }
@@ -145,7 +146,7 @@ export class PipesView extends InstrumentView {
     crest.push(V(xb, Math.max(rackY + 0.3, this.pipeViews[this.pipeViews.length - 1].top + 0.12), -r - 0.06));
     if (tallest > 0) {
       const curve = new THREE.CatmullRomCurve3(crest);
-      g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 12 * crest.length, 0.018, 10), gold));
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 12 * crest.length, 0.018 * CHUNK, 12), gold));
       for (const v of this.pipeViews) g.add(rod(V(v.p.x, v.top + 0.12, -r - 0.06), V(v.p.x, v.top - 0.04, -r + 0.004), 0.006, gold, 6));
     }
 
@@ -168,7 +169,7 @@ export class PipesView extends InstrumentView {
         tracker.add(knob);
         g.add(tracker);
         // Équerre : charnière sur le sommier, au-dessus de la soupape.
-        const pivot = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, palletW * 0.6, 8), chrome);
+        const pivot = new THREE.Mesh(softCylinder(0.01, 0.01, palletW * 0.6, 8), chrome);
         pivot.rotation.z = Math.PI / 2;
         pivot.position.set(x, palletY + 0.02, chestD / 2 + 0.03);
         g.add(pivot, rod(V(x, palletY + 0.02, chestD / 2 + 0.03), V(x, palletY + 0.02, z1), 0.005, brass, 6));

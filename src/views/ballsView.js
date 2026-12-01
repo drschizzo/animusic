@@ -3,6 +3,7 @@ import { activeBallRange, ballPosition, ballScale, barPulse, launcherPose } from
 import { lowerBound, upperBound } from '../core/util.js';
 import { mat, fx, ballMaterial, glassy } from '../render/materials.js';
 import { roundedBox, lathe, rod, ringOf, footShadow, channelGeometry, V, lamp } from './parts.js';
+import { softCylinder, softTorus, CHUNK } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const TRAIL = 6; // fantômes lumineux derrière chaque bille
@@ -83,7 +84,7 @@ export class BallsView {
         const a = -half + (2 * half * i) / 64;
         pts.push(new THREE.Vector3(Math.sin(a) * r, railY, -Math.cos(a) * r));
       }
-      const rail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 160, 0.04, 12), steel);
+      const rail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 160, 0.04 * CHUNK, 14), steel);
       rail.castShadow = rail.receiveShadow = true;
       this.content.add(rail);
     }
@@ -96,7 +97,7 @@ export class BallsView {
         this.content.add(rod(at(radii[1], 0), at(radii[1], railY), 0.035, dark));
         this.content.add(rod(at(radii[0], railY * 0.45), at(radii[1], railY * 0.45), 0.022, dark));
         for (const r of radii) {
-          const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.095, 0.04, 16), dark);
+          const foot = new THREE.Mesh(softCylinder(0.075, 0.095, 0.04, 16), dark);
           foot.position.copy(at(r, 0.02));
           foot.receiveShadow = true;
           this.content.add(foot);
@@ -126,10 +127,10 @@ export class BallsView {
       // Ombre de contact au sol : le plateau ne « flotte » plus sur son reflet.
       this.content.add(footShadow(0, 0, R + 0.6, { spread: 0.9, strength: 0.8 }));
       this.hubMat = mat.glow(0xffc46b, 1.6);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(R + 0.53, 0.018, 8, 96), this.hubMat);
+      const ring = new THREE.Mesh(softTorus(R + 0.53, 0.018, 8, 96), this.hubMat);
       ring.rotation.x = Math.PI / 2;
       ring.position.y = 0.165;
-      const inner = new THREE.Mesh(new THREE.TorusGeometry(R - 0.55, 0.012, 8, 72), this.hubMat);
+      const inner = new THREE.Mesh(softTorus(R - 0.55, 0.012, 8, 72), this.hubMat);
       inner.rotation.x = Math.PI / 2;
       inner.position.y = 0.215;
       this.content.add(hub, ring, inner);
@@ -152,12 +153,12 @@ export class BallsView {
       [0.085, L - 0.45],
     ];
     const barrelGeo = new THREE.LatheGeometry(barrelProfile.map(([r, y]) => new THREE.Vector2(r, y)), 28);
-    const bandGeo = new THREE.TorusGeometry(0.125, 0.018, 8, 28);
-    const muzzleGeo = new THREE.TorusGeometry(0.112, 0.022, 10, 28);
+    const bandGeo = softTorus(0.125, 0.018, 8, 28);
+    const muzzleGeo = softTorus(0.112, 0.022, 10, 28);
     const bore = new THREE.MeshBasicMaterial({ color: 0x000000 });
-    const flangeGeo = new THREE.CylinderGeometry(0.27, 0.29, 0.04, 28);
-    const boltGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.03, 8);
-    const seatGeo = new THREE.TorusGeometry(0.3, 0.008, 6, 40);
+    const flangeGeo = softCylinder(0.27, 0.29, 0.04, 28);
+    const boltGeo = softCylinder(0.018, 0.018, 0.03, 8);
+    const seatGeo = softTorus(0.3, 0.008, 6, 40);
     const boreGeo = new THREE.CircleGeometry(0.085, 20);
     this.launcherParts = ch.launchers.map((launcher) => {
       const pivot = new THREE.Vector3(...launcher.pivot);
@@ -285,7 +286,7 @@ export class BallsView {
       for (let i = 0; i <= path.troughSteps - 3; i += Math.max(4, Math.round(path.troughSteps / 6))) {
         const p = trough[i];
         this.content.add(rod(V(p.x, 0, p.z), V(p.x, p.y - rc, p.z), 0.025, dark, 10));
-        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 0.03, 14), dark);
+        const foot = new THREE.Mesh(softCylinder(0.06, 0.075, 0.03, 14), dark);
         foot.position.set(p.x, 0.015, p.z);
         this.content.add(foot);
       }
@@ -308,7 +309,7 @@ export class BallsView {
       this.content.add(funnel);
       const rimMat = mat.glow(0xffc46b, 0.4);
       this.portMats.push(rimMat);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.014, 8, 40), rimMat);
+      const rim = new THREE.Mesh(softTorus(0.5, 0.014, 8, 40), rimMat);
       rim.rotation.x = Math.PI / 2;
       rim.position.set(f.x, f.top, f.z);
       this.content.add(rim);
@@ -320,7 +321,7 @@ export class BallsView {
         const top = V(f.x + dir[0] * 0.46, f.top - 0.05, f.z + dir[1] * 0.46);
         const bottom = V(f.x + dir[0] * 0.72, 0, f.z + dir[1] * 0.72);
         this.content.add(rod(bottom, top, 0.022, dark, 8));
-        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.065, 0.03, 12), dark);
+        const foot = new THREE.Mesh(softCylinder(0.05, 0.065, 0.03, 12), dark);
         foot.position.set(bottom.x, 0.015, bottom.z);
         this.content.add(foot);
       }
@@ -335,7 +336,7 @@ export class BallsView {
       tube.renderOrder = 2;
       this.content.add(tube);
       // Bagues chromées régulières sur le tube.
-      const ringGeo = new THREE.TorusGeometry(rt + 0.012, 0.014, 8, 24);
+      const ringGeo = softTorus(rt + 0.012, 0.014, 8, 24);
       const len = curve.getLength();
       for (let d = 0.6; d < len - 0.3; d += 0.9) {
         const u = d / len;
@@ -362,13 +363,13 @@ export class BallsView {
       this.content.add(loader);
       const mouthMat = mat.glow(0xffc46b, 0.5);
       this.portMats.push(mouthMat);
-      const mouth = new THREE.Mesh(new THREE.TorusGeometry(rt + 0.02, 0.024, 8, 24), mouthMat);
+      const mouth = new THREE.Mesh(softTorus(rt + 0.02, 0.024, 8, 24), mouthMat);
       mouth.position.copy(port);
       mouth.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), out2);
       this.content.add(mouth);
       const capMat = mat.glow(0xffc46b, 0.4);
       this.portMats.push(capMat);
-      const cap = new THREE.Mesh(new THREE.TorusGeometry(L.radius - 0.03, 0.012, 8, 32), capMat);
+      const cap = new THREE.Mesh(softTorus(L.radius - 0.03, 0.012, 8, 32), capMat);
       cap.rotation.x = Math.PI / 2;
       cap.position.set(L.x, 0.56, L.z);
       this.content.add(cap);

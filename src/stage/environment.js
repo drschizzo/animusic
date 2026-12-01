@@ -10,6 +10,7 @@ import { theme } from '../core/theme.js';
 // Préfiltrage d'environnement en une passe pour tous les niveaux (three en fait une par
 // face et par niveau) : la sonde de reflets le refait toutes les six images.
 import { SlicedPMREMGenerator as PMREM } from '../render/vendor/three-advanced-techniques/rendering/environment-lighting/SlicedPMREMGenerator.js';
+import { softCylinder, softTorus, CHUNK } from '../views/machineKit.js';
 
 const HAZE_TINT = 0.2; // part de la couleur d'horizon de la section dans la brume
 
@@ -209,7 +210,7 @@ class StageShell {
       return nodes.wash(material, this.uniforms);
     };
     const arc = (material) => {
-      const geo = new THREE.CylinderGeometry(1, 1, 1, 120, 1, true, Math.PI - SHELL_SPAN / 2, SHELL_SPAN);
+      const geo = softCylinder(1, 1, 1, 120, 1, true, Math.PI - SHELL_SPAN / 2, SHELL_SPAN);
       geo.translate(0, 0.5, 0);
       const mesh = new THREE.Mesh(geo, material);
       mesh.receiveShadow = true;
@@ -281,27 +282,27 @@ class Rigging {
   constructor(rig, root) {
     this.rig = rig;
     const steel = mat.gunmetal();
-    this.pipes = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.05, 0.05, 1, 10), steel, BATTEN_MAX + 2);
-    this.cables = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), steel, 4);
+    this.pipes = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.05, 0.05, 1, 10), steel, BATTEN_MAX + 2); // géométrie unité mise à l'échelle : un congé y serait déformé
+    this.cables = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), steel, 4); // géométrie unité mise à l'échelle : un congé y serait déformé
     root.add(this.pipes, this.cables);
     this.chords = [0, 1, 2].map(() => new THREE.Mesh(new THREE.BufferGeometry(), steel));
-    this.struts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.016, 0.016, 1, 6), steel, TRUSS_NODES * 5);
+    this.struts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.016 * CHUNK, 0.016 * CHUNK, 1, 8), steel, TRUSS_NODES * 5); // géométrie unité mise à l'échelle : un congé y serait déformé
     // Une rotule sous la membrure basse, au-dessus de chaque projecteur.
     this.clamps = new THREE.InstancedMesh(new THREE.SphereGeometry(0.07, 12, 8), steel, 8);
     rig.add(...this.chords, this.struts, this.clamps);
     // Palans à chaîne : le pont n'est pas posé en l'air, il pend à quatre moteurs accrochés
     // à sa membrure haute, dont la chaîne monte jusqu'aux porteuses ; un sac recueille le mou.
     const body = new RoundedBoxGeometry(0.24, 0.34, 0.2, 3, 0.03);
-    const gear = new THREE.CylinderGeometry(0.075, 0.075, 0.2, 18);
+    const gear = softCylinder(0.075, 0.075, 0.2, 18);
     gear.rotateZ(Math.PI / 2);
     gear.translate(0, 0.06, 0);
-    const cap = new THREE.CylinderGeometry(0.05, 0.05, 0.05, 14);
+    const cap = softCylinder(0.05, 0.05, 0.05, 14);
     cap.translate(0, 0.19, 0);
     this.hoists = new THREE.InstancedMesh(mergeGeometries([body, gear, cap].map((g) => (g.index ? g.toNonIndexed() : g))), mat.enamel(0x17181b), 4);
-    const link = new THREE.TorusGeometry(0.016, 0.0055, 4, 8);
+    const link = softTorus(0.016, 0.0055, 4, 8);
     link.scale(1, 1.7, 1); // maillon allongé, dans le plan vertical
     this.links = new THREE.InstancedMesh(link, mat.steel(), 4 * CHAIN_MAX);
-    this.bags = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.085, 0.095, 0.32, 16), mat.rubber(), 4);
+    this.bags = new THREE.InstancedMesh(softCylinder(0.085, 0.095, 0.32, 16), mat.rubber(), 4);
     root.add(this.hoists, this.links, this.bags);
     for (const o of [this.pipes, this.cables, this.struts, this.clamps, this.hoists, this.links, this.bags]) {
       o.frustumCulled = false;
@@ -403,7 +404,7 @@ function makeBackdrop() {
   const uniforms = { uHaze: { value: new THREE.Color(theme().haze) }, uA: { value: new THREE.Color(0x1a3a6a) }, uB: { value: new THREE.Color(0x4a1848) }, uPulse: { value: 0 } };
   const options = { side: THREE.BackSide, depthWrite: false };
   const material = nodes.backdrop(uniforms, options);
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(85, 85, 90, 96, 1, true), material);
+  const mesh = new THREE.Mesh(softCylinder(85, 85, 90, 96, 1, true), material);
   mesh.position.y = 44.5;
   mesh.renderOrder = -10;
   mesh.frustumCulled = false;
@@ -494,10 +495,10 @@ export class Environment {
 
     // Bordure lumineuse du plateau.
     this.edgeMat = mat.glow(this.theme.accents[0], 1);
-    this.edge = new THREE.Mesh(new THREE.TorusGeometry(1, 0.035, 8, 200), this.edgeMat);
+    this.edge = new THREE.Mesh(softTorus(1, 0.035, 8, 200), this.edgeMat);
     this.edge.rotation.x = Math.PI / 2;
     this.edge.position.y = 0.02;
-    this.curb = new THREE.Mesh(new THREE.TorusGeometry(1, 0.09, 10, 200), mat.gunmetal());
+    this.curb = new THREE.Mesh(softTorus(1, 0.09, 10, 200), mat.gunmetal());
     this.curb.rotation.x = Math.PI / 2;
     root.add(this.edge, this.curb);
 
@@ -505,9 +506,9 @@ export class Environment {
     this.rig = new THREE.Group();
     root.add(this.rig);
     this.rigging = new Rigging(this.rig, root);
-    const cone = new THREE.CylinderGeometry(0.12, 1, 1, 40, 1, true);
+    const cone = softCylinder(0.12, 1, 1, 40, 1, true);
     cone.translate(0, -0.5, 0); // sommet à l'origine, s'ouvre vers -y
-    const headGeo = new THREE.CylinderGeometry(0.2, 0.26, 0.45, 20);
+    const headGeo = softCylinder(0.2, 0.26, 0.45, 20);
     const lensGeo = new THREE.CircleGeometry(0.17, 20);
     this.heads = Array.from({ length: 8 }, (_, i) => {
       const accents = this.theme.accents;

@@ -2,7 +2,14 @@ import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { carrierPose, stringVibration, damperLift, DAMPER } from '../models/strings.js';
 import { mat, fx } from '../render/materials.js';
-import { rod, plinth, roundedBox, V } from './parts.js';
+import { rod, plinth, roundedBox, lathe, V, finial as turnedFinial } from './parts.js';
+import { softCylinder, softBox, softTorus, CHUNK } from './machineKit.js';
+
+/**
+ * Fleuron tourné (tête des montants) : collet, bulbe, gorge et bouton, posé sur y = 0.
+ * Une boule seule fait « pièce de quincaillerie » ; un profil tourné donne du caractère.
+ */
+const finialProfile = (k) => [[0.001, 0], [0.07, 0], [0.085, 0.025], [0.06, 0.05], [0.1, 0.11], [0.12, 0.18], [0.1, 0.25], [0.045, 0.3], [0.055, 0.33], [0.035, 0.37], [0.001, 0.39]].map(([r, y]) => [r * k, y * k]);
 
 /** Rendu de la basse à cordes pincées (voir strings.js). */
 export class StringsView extends InstrumentView {
@@ -82,10 +89,10 @@ export class StringsView extends InstrumentView {
         g.add(rod(lo, hi.clone().setY(hi.y + 0.12), 0.04, frame, 14));
         // (à droite : le montant entre deux sections, ou celui du bout du châssis)
       }
-      const beam = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tops), 8 * tops.length, 0.07, 20), frame);
+      const beam = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tops), 8 * tops.length, 0.07 * CHUNK, 20), frame);
       beam.castShadow = beam.receiveShadow = true;
       const caps = [x0, x1].map((x, i) => {
-        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.07, 20, 12), frame);
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.07 * CHUNK, 20, 12), frame);
         cap.position.copy(tops[i ? tops.length - 1 : 0]);
         return cap;
       });
@@ -98,22 +105,27 @@ export class StringsView extends InstrumentView {
         [x1, topR, -1],
       ]) {
         const curve = new THREE.CatmullRomCurve3([V(x, 0.1), V(x - sx * 0.05, (top + 0.1) * 0.35), V(x + sx * 0.02, (top + 0.1) * 0.75), V(x + sx * 0.14, top + 0.12)]);
-        const arm = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.075, 16), frame);
+        const arm = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.075 * CHUNK, 16), frame);
         arm.castShadow = arm.receiveShadow = true;
         g.add(arm);
       }
     } else {
       g.add(rod(V(x0, 0.1), V(x0, topL + 0.12), 0.085, frame, 20));
       g.add(rod(V(x1, 0.1), V(x1, topR + 0.12), 0.085, frame, 20));
+      // Pied évasé au bas de chaque montant : la colonne s'ancre au socle au lieu d'y être plantée.
+      for (const x of [x0, x1]) {
+        const foot = lathe([[0.001, 0.1], [0.19, 0.1], [0.2, 0.13], [0.15, 0.17], [0.12, 0.24], [0.115, 0.3], [0.001, 0.3]], 28, frame);
+        foot.position.x = x;
+        g.add(foot);
+      }
     }
     for (const [x, y] of [
       [x0, topL + 0.13],
       [x1, topR + 0.13],
     ]) {
-      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.12, 24, 16), gold);
-      finial.position.set(x, y, 0);
-      finial.castShadow = true;
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.022, 8, 24), gold);
+      const finial = lathe(finialProfile(0.8), 28, gold);
+      finial.position.set(x, y - 0.12, 0);
+      const collar = new THREE.Mesh(softTorus(0.09, 0.022, 8, 24), gold);
       collar.rotation.x = Math.PI / 2;
       collar.position.set(x, o.bottom + 0.12, 0);
       if (form === 'lyre') finial.position.x += x === x0 ? 0.14 : -0.14;
@@ -127,9 +139,9 @@ export class StringsView extends InstrumentView {
       16,
     );
     const pegGeo = new THREE.SphereGeometry(0.035, 12, 8);
-    const eyeletGeo = new THREE.TorusGeometry(0.03, 0.008, 6, 14);
-    const pinGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.22, 8);
-    const keyGeo = new THREE.BoxGeometry(0.05, 0.022, 0.02);
+    const eyeletGeo = softTorus(0.03, 0.008, 6, 14);
+    const pinGeo = softCylinder(0.011, 0.011, 0.22, 8);
+    const keyGeo = softBox(0.05, 0.022, 0.02);
     // Cordes debout jouées par des billes (pied sur la table d'harmonie, voir strings.js).
     const upright = (s) => row && s.span !== undefined && !s.fan && !s.flat && s.type !== 'bell';
     this.stringViews = strings.map((s) => {
@@ -145,7 +157,7 @@ export class StringsView extends InstrumentView {
       const [a, b] = (s.ends ?? [[s.x, o.bottom], [s.x, o.bottom + s.length]]).map(([x, y]) => V(x, y));
       const len = a.distanceTo(b);
       const tilt = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 10), coreMat);
+      const core = new THREE.Mesh(softCylinder(r, r, len, 10), coreMat);
       core.position.copy(a).add(b).multiplyScalar(0.5);
       core.quaternion.copy(tilt);
       const blurMat = mat.light(0x000000);
@@ -200,7 +212,7 @@ export class StringsView extends InstrumentView {
       const eye = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, 0.012), eyeMat);
       eye.position.set(0, 0.03, railZ + 0.085);
       const armLen = railZ - 0.05;
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, armLen, 8), chrome);
+      const arm = new THREE.Mesh(softCylinder(0.015, 0.015, armLen, 8), chrome);
       arm.rotation.x = Math.PI / 2;
       arm.position.z = railZ - armLen / 2;
       const pickMat = mat.glow(0xffffff, 0.2);
@@ -274,7 +286,7 @@ export class StringsView extends InstrumentView {
         const y = base + h * 0.5;
         const hole = new THREE.Mesh(new THREE.CircleGeometry(r, 24), holeMat);
         hole.position.set(x, y, 0.039);
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.011, 6, 28), gold);
+        const ring = new THREE.Mesh(softTorus(r, 0.011, 6, 28), gold);
         ring.position.set(x, y, 0.039);
         g.add(hole, ring);
       }
@@ -291,13 +303,13 @@ export class StringsView extends InstrumentView {
     if (!strings.length) return;
     const y = model.strikeY + DAMPER.above;
     const zRail = -0.17;
-    const felt = mat.plastic(0xd9cfbd, 0.95);
+    const felt = mat.felt(0xd9cfbd);
     const block = mat.wood(0x3a1c0e);
     const lever = mat.gunmetal();
     const w = Math.min(0.07, spacing * 0.75);
-    const feltGeo = new THREE.BoxGeometry(w, 0.1, 0.026);
-    const blockGeo = new THREE.BoxGeometry(w, 0.13, 0.04);
-    const armGeo = new THREE.BoxGeometry(0.014, 0.014, -zRail - 0.07);
+    const feltGeo = softBox(w, 0.1, 0.026);
+    const blockGeo = softBox(w, 0.13, 0.04);
+    const armGeo = softBox(0.014, 0.014, -zRail - 0.07);
     // Une barre par groupe de cordes voisines, portée par deux montants sur le socle.
     const sorted = [...strings].sort((p, q) => p.x - q.x);
     const runs = [];
@@ -339,13 +351,13 @@ export class StringsView extends InstrumentView {
     tubeMat.side = THREE.DoubleSide;
     tubeMat.emissive = new THREE.Color(0x000000);
     const len = b.x1 - b.x0;
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(b.radius, b.radius, len, 24, 1, true), tubeMat);
+    const tube = new THREE.Mesh(softCylinder(b.radius, b.radius, len, 24, 1, true), tubeMat);
     tube.rotation.z = Math.PI / 2;
     tube.position.set((b.x0 + b.x1) / 2, b.y, b.z);
     tube.castShadow = true;
     g.add(tube);
     for (const x of [b.x0, b.x1]) {
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(b.radius, 0.007, 6, 24), gold);
+      const rim = new THREE.Mesh(softTorus(b.radius, 0.007, 6, 24), gold);
       rim.rotation.y = Math.PI / 2;
       rim.position.set(x, b.y, b.z);
       g.add(rim);
@@ -362,12 +374,12 @@ export class StringsView extends InstrumentView {
     const tubeMat = mat.gold();
     tubeMat.side = THREE.DoubleSide;
     tubeMat.emissive = new THREE.Color(0x000000);
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(b.radius, b.radius, b.top - b.bottom, 24, 1, true), tubeMat);
+    const tube = new THREE.Mesh(softCylinder(b.radius, b.radius, b.top - b.bottom, 24, 1, true), tubeMat);
     tube.position.set(s.x, (b.top + b.bottom) / 2, b.z);
     tube.castShadow = true;
     g.add(tube);
     for (const y of [b.top, b.bottom]) {
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(b.radius, 0.008, 6, 24), gold);
+      const rim = new THREE.Mesh(softTorus(b.radius, 0.008, 6, 24), gold);
       rim.rotation.x = Math.PI / 2;
       rim.position.set(s.x, y, b.z);
       g.add(rim);
@@ -390,11 +402,11 @@ export class StringsView extends InstrumentView {
     const bx1 = Math.max(...bottoms.map((p) => p.x));
     g.add(rod(V(bx0, by - 0.05), V(bx1, by - 0.05), 0.06, frame, 20));
     for (const x of [bx0 + 0.3, (bx0 + bx1) / 2, bx1 - 0.3]) g.add(rod(V(x, 0.1, -0.06), V(x, by - 0.05, -0.06), 0.06, frame, 16));
-    const crown = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tops.map((p) => p.clone().setY(p.y + 0.06))), 12 * tops.length, 0.06, 16), frame);
+    const crown = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tops.map((p) => p.clone().setY(p.y + 0.06))), 12 * tops.length, 0.06 * CHUNK, 16), frame);
     crown.castShadow = crown.receiveShadow = true;
     g.add(crown);
     for (const p of [tops[0], tops[tops.length - 1]]) {
-      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.1, 20, 12), gold);
+      const finial = turnedFinial(0.1, gold);
       finial.position.copy(p).setY(p.y + 0.06);
       g.add(finial);
     }

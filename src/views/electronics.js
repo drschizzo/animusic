@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mat, CONSOLE } from '../render/materials.js';
 import { rod as fullRod, V } from './parts.js';
+import { softCylinder, softTorus } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 // Les pièces de moins d'un centimètre (diodes, repères, touches) n'ont pas besoin d'arêtes
@@ -18,7 +19,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 const box = (w, h, d, radius, material, segments = 1) =>
   new THREE.Mesh(Math.min(w, h, d) < 0.01 && Math.max(w, h, d) < 0.03 ? new THREE.BoxGeometry(w, h, d) : new RoundedBoxGeometry(w, h, d, segments, Math.min(radius, w / 2, h / 2, d / 2)), material);
 const rod = (a, b, radius, material, segments = 8) => fullRod(a, b, radius, material, segments);
-const cyl = (r0, r1, h, material, segments = 16, open = false) => new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, h, segments, 1, open), material);
+const cyl = (r0, r1, h, material, segments = 16, open = false) => new THREE.Mesh(softCylinder(r0, r1, h, segments, 1, open), material);
 const hash = (k, salt) => {
   const x = Math.sin(k * 127.1 + salt * 311.7) * 43758.5453;
   return x - Math.floor(x);
@@ -426,7 +427,7 @@ function condenserMic(add, m, at, dir, side) {
     add(cyl(0.0095, 0.0095, 0.02, m.steel, 16), 0, 0.01, 0); // fiche
     add(cyl(0.024, 0.021, 0.11, m.machined, 24), 0, 0.075, 0);
     add(cyl(0.0245, 0.0245, 0.006, m.chrome, 24), 0, 0.13, 0);
-    const g = scaleUV(new THREE.CylinderGeometry(0.0245, 0.0245, 0.045, 24, 1, true), 6, 1.4);
+    const g = scaleUV(softCylinder(0.0245, 0.0245, 0.045, 24, 1, true), 6, 1.4);
     add(new THREE.Mesh(g, m.micGrille), 0, 0.155, 0);
     const dome = scaleUV(new THREE.SphereGeometry(0.0245, 24, 6, 0, Math.PI * 2, 0, Math.PI / 2), 6, 0.8);
     add(new THREE.Mesh(dome, m.micGrille), 0, 0.1775, 0);
@@ -434,7 +435,7 @@ function condenserMic(add, m, at, dir, side) {
     add(cyl(0.004, 0.004, 0.002, m.gold, 12), 0, 0.105, side * 0.0235, Math.PI / 2);
     // Suspension : deux anneaux, élastiques en croix vers le corps, étrier vers la pince.
     for (const y of [0.04, 0.12]) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.004, 8, 32), m.knob);
+      const ring = new THREE.Mesh(softTorus(0.045, 0.004, 8, 32), m.knob);
       ring.rotation.x = Math.PI / 2;
       add(ring, 0, y, 0);
       for (let k = 0; k < 4; k++) {
@@ -507,7 +508,7 @@ export function micStand(add, m, seed, kind = 'dynamic') {
     condenserMic(add, m, at, V(0, 1, 0), 1);
     tail = at;
   } else {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0145, 0.004, 6, 18, Math.PI * 1.4), m.knob);
+    const ring = new THREE.Mesh(softTorus(0.0145, 0.004, 6, 18, Math.PI * 1.4), m.knob);
     ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), md);
     ring.position.copy(clip).addScaledVector(md, 0.012);
     add(ring, 0, 0, 0);
@@ -712,7 +713,7 @@ export function stageBox(add, m, seed) {
   add(core, tx, ty, 0);
   for (let layer = 0; layer < 3; layer++)
     for (let k = 0; k < 6; k++) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.085 + layer * 0.022 + (k % 2) * 0.003, 0.011, 6, 30), m.rubber);
+      const ring = new THREE.Mesh(softTorus(0.085 + layer * 0.022 + (k % 2) * 0.003, 0.011, 6, 30), m.rubber);
       ring.rotation.y = Math.PI / 2;
       add(ring, tx - gap / 2 + 0.018 + k * 0.025, ty, 0);
     }

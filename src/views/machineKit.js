@@ -96,16 +96,93 @@ export function turn(profile, { segments = 32, smooth = 32, start = 0, length = 
   return g;
 }
 
-/** Cylindre plein chanfreiné, d'axe y, centré. */
-export const cylinder = (r, h, c = Math.min(r, h) * 0.12, segments = 32) =>
-  turn([[0, -h / 2], [r - c, -h / 2], [r, -h / 2 + c], [r, h / 2 - c], [r - c, h / 2], [0, h / 2]], { segments });
+/**
+ * Part des arêtes arrondies : le congé d'une pièce mesure au moins ROUND fois sa plus petite
+ * demi-dimension. Un congé large attrape un filet de lumière sur toute l'arête, ce qui
+ * donne aux pièces leur aspect moulé, « jouet de luxe », au lieu d'une arête de CAO.
+ */
+export const ROUND = 0.35;
+/**
+ * Embonpoint des pièces fines (tiges, pieds, entretoises) : un trait de CAO, juste au
+ * millimètre, paraît grêle à l'écran. Les objets de film d'animation sont un peu plus
+ * charnus que nature ; les fabriques de tiges multiplient leur rayon par CHUNK.
+ */
+export const CHUNK = 1.3;
+const ARC = 4; // segments par quart de congé
 
-/** Bague (rondelle, collier, bride) d'axe y, centrée, percée de rIn. */
-export const ring = (rOut, rIn, h, c = Math.min(rOut - rIn, h) * 0.2, segments = 32) =>
-  turn([[rIn, -h / 2], [rOut - c, -h / 2], [rOut, -h / 2 + c], [rOut, h / 2 - c], [rOut - c, h / 2], [rIn, h / 2], [rIn, -h / 2]], { segments });
+/** Quart de cercle de centre (cx, cy), de l'angle a0 à a1 (radians), extrémités comprises. */
+function arc(cx, cy, R, a0, a1, n = ARC) {
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const a = a0 + ((a1 - a0) * i) / n;
+    return [cx + R * Math.cos(a), cy + R * Math.sin(a)];
+  });
+}
 
-/** Boîte aux arêtes arrondies. */
-export const rbox = (w, h, d, r = 0.006) => new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2.01, h / 2.01, d / 2.01));
+const H = Math.PI / 2;
+/** Congé effectif : au moins ROUND × la plus petite demi-dimension, jamais plus qu'elle. */
+const fillet = (c, ...half) => {
+  const m = Math.min(...half.filter((x) => x > 0));
+  return Math.min(Math.max(c ?? 0, ROUND * m), 0.95 * m);
+};
+
+/** Cylindre plein aux arêtes arrondies, d'axe y, centré (`c` : congé minimal). */
+export const cylinder = (r, h, c, segments = 32) => {
+  const f = fillet(c, r, h / 2);
+  return turn([[0, -h / 2], ...arc(r - f, -h / 2 + f, f, -H, 0), ...arc(r - f, h / 2 - f, f, 0, H), [0, h / 2]], { segments });
+};
+
+/** Bague (rondelle, collier, bride) d'axe y, centrée, percée de rIn, arêtes arrondies. */
+export const ring = (rOut, rIn, h, c, segments = 32) => {
+  const f = fillet(c, (rOut - rIn) / 2, h / 2);
+  return turn(
+    [
+      ...arc(rOut - f, -h / 2 + f, f, -H, 0),
+      ...arc(rOut - f, h / 2 - f, f, 0, H),
+      ...arc(rIn + f, h / 2 - f, f, H, 2 * H),
+      ...arc(rIn + f, -h / 2 + f, f, 2 * H, 3 * H),
+      [rOut - f, -h / 2],
+    ],
+    { segments },
+  );
+};
+
+/** Boîte aux arêtes arrondies (congé d'au moins ROUND × la plus petite demi-dimension). */
+export const rbox = (w, h, d, r = 0.006) => new RoundedBoxGeometry(w, h, d, 3, fillet(r, w / 2, h / 2, d / 2));
+
+/**
+ * Remplaçant de THREE.CylinderGeometry, mêmes paramètres, arêtes arrondies : pièce tournée
+ * (LatheGeometry : normales lissées, coordonnées de texture) dont chaque fond rejoint le
+ * flanc par un congé. Un cylindre ouvert ou une portion d'angle reste un cylindre de three.js.
+ */
+export function softCylinder(rTop = 1, rBottom = 1, height = 1, radial = 32, heightSegments = 1, open = false, thetaStart = 0, thetaLength = Math.PI * 2, { round } = {}) {
+  if (open || thetaLength < Math.PI * 2 - 1e-6) return new THREE.CylinderGeometry(rTop, rBottom, height, radial, heightSegments, open, thetaStart, thetaLength);
+  const h = height / 2;
+  const f = fillet(round, ...[rTop, rBottom].filter((r) => r > 0), h);
+  const points = [[0, -h]];
+  if (rBottom > 0) points.push(...arc(rBottom - f, -h + f, f, -H, 0));
+  const side = [rBottom > 0 ? -h + f : -h, rTop > 0 ? h - f : h];
+  for (let i = 1; i < heightSegments; i++) {
+    const t = i / heightSegments;
+    points.push([rBottom + (rTop - rBottom) * t, side[0] + (side[1] - side[0]) * t]);
+  }
+  if (rTop > 0) points.push(...arc(rTop - f, h - f, f, 0, H));
+  points.push([0, h]);
+  const unique = points.filter((p, i) => i === 0 || Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) > 1e-9);
+  return new THREE.LatheGeometry(unique.map(([x, y]) => new THREE.Vector2(Math.max(0, x), y)), radial, thetaStart, thetaLength);
+}
+
+/**
+ * Remplaçant de THREE.TorusGeometry : jonc épaissi de CHUNK (bagues, liserés, jantes), vers
+ * l'extérieur seulement. Le bord intérieur ne bouge pas : une bague serrée sur un tuyau
+ * n'empiète pas sur le passage des billes.
+ */
+export const softTorus = (radius = 1, tube = 0.4, radial = 12, tubular = 48, arc = Math.PI * 2) => {
+  const thick = Math.min(tube * CHUNK, radius * 0.9);
+  return new THREE.TorusGeometry(radius + thick - tube, thick, radial, tubular, arc);
+};
+
+/** Remplaçant de THREE.BoxGeometry, arêtes arrondies. */
+export const softBox = (w = 1, h = 1, d = 1, round) => new RoundedBoxGeometry(w, h, d, 3, fillet(round, w / 2, h / 2, d / 2));
 
 /** Écrou hexagonal d'axe y, posé sur y = 0 (pans plats). */
 export function nut(s = 0.006, h = s * 0.8) {
@@ -140,7 +217,7 @@ export function between(g, a, b, { unit = false } = {}) {
 }
 
 /** Tige ronde chanfreinée entre deux points. */
-export const rod = (a, b, r, segments = 14) => between(cylinder(r, Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), r * 0.25, segments), a, b);
+export const rod = (a, b, r, segments = 14) => between(cylinder(r * CHUNK, Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), r * CHUNK * 0.5, segments), a, b);
 
 /**
  * Palier à semelle (axe x, centré sur l'axe de l'arbre) : semelle boulonnée, corps,

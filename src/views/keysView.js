@@ -4,6 +4,7 @@ import { keyDepth, keyHammerAngle, tineVibration, sustainPedal } from '../models
 import { mat, instanceGlow } from '../render/materials.js';
 import { themedColor } from '../core/theme.js';
 import { rod, roundedBox, lathe, Piston, V } from './parts.js';
+import { softCylinder } from './machineKit.js';
 
 const KEY_TOP = 0.92; // hauteur du dessus des touches blanches
 const WHITE_LEN = 0.62;
@@ -54,17 +55,17 @@ export class KeysView extends InstrumentView {
     const body = finish === 1 ? mat.wood(0x5a2a14) : finish === 2 ? mat.lacquer(0xd9d0bf, 0.05) : mat.lacquer(0x0a0a0d, 0.2);
 
     // Meuble : sommier sous les touches, joues, bandeau arrière qui porte les lames.
-    const bed = roundedBox(model.width, 0.14, WHITE_LEN + 0.5, 0.03, body);
+    const bed = roundedBox(model.width, 0.14, WHITE_LEN + 0.5, 0.055, body);
     bed.position.set(0, KEY_TOP - 0.13, -0.2);
     g.add(bed);
     for (const x of [-half + 0.09, half - 0.09]) {
-      const cheek = roundedBox(0.16, 0.2, WHITE_LEN + 0.12, 0.03, body);
+      const cheek = roundedBox(0.16, 0.2, WHITE_LEN + 0.12, 0.07, body);
       cheek.position.set(x, KEY_TOP - 0.02, 0.05);
       g.add(cheek);
     }
     const combY = KEY_TOP + 0.1;
     const combZ = -0.42;
-    const comb = roundedBox(model.width, 0.1, 0.12, 0.02, dark);
+    const comb = roundedBox(model.width, 0.1, 0.12, 0.04, dark);
     comb.position.set(0, combY - 0.05, combZ);
     this.ledMat = mat.glow([0x49d8ff, 0xffc46b, 0xff4fa3][finish], 1.5);
     const led = new THREE.Mesh(new THREE.BoxGeometry(model.width - 0.4, 0.014, 0.014), this.ledMat);
@@ -74,7 +75,8 @@ export class KeysView extends InstrumentView {
       // Quatre pieds tournés sous les joues, bagués de laiton, et une barre d'entretoise.
       for (const x of [-half + 0.09, half - 0.09]) {
         for (const z of [-0.42, 0.12]) {
-          const leg = lathe([[0.001, 0], [0.03, 0], [0.032, 0.05], [0.022, 0.12], [0.026, 0.4], [0.038, 0.55], [0.03, KEY_TOP - 0.21], [0.001, KEY_TOP - 0.21]], 16, body);
+          // Pied tourné galbé : boule au sol, fût renflé, collet sous la joue.
+          const leg = lathe([[0.001, 0], [0.03, 0], [0.045, 0.035], [0.04, 0.07], [0.026, 0.12], [0.032, 0.3], [0.05, 0.5], [0.044, 0.6], [0.036, KEY_TOP - 0.26], [0.046, KEY_TOP - 0.23], [0.04, KEY_TOP - 0.21], [0.001, KEY_TOP - 0.21]], 20, body);
           leg.position.set(x, 0, z);
           g.add(leg);
         }
@@ -84,27 +86,40 @@ export class KeysView extends InstrumentView {
     } else if (finish === 2) {
       // Joues pleines jusqu'au sol, reliées par une traverse basse.
       for (const x of [-half * 0.72, half * 0.72]) {
-        const panel = roundedBox(0.05, KEY_TOP - 0.2, 0.5, 0.012, body);
+        const panel = roundedBox(0.06, KEY_TOP - 0.2, 0.5, 0.028, body);
         panel.position.set(x, (KEY_TOP - 0.2) / 2, -0.2);
-        const shoe = roundedBox(0.09, 0.04, 0.6, 0.012, dark);
+        const shoe = roundedBox(0.11, 0.05, 0.62, 0.024, dark);
         shoe.position.set(x, 0.02, -0.2);
         g.add(panel, shoe);
       }
       g.add(rod(V(-half * 0.72, 0.22, -0.4), V(half * 0.72, 0.22, -0.4), 0.02, chrome));
     } else {
       // Piètement en X.
+      // Piètement en X : rotule au croisement, patins de caoutchouc au sol.
+      const hub = new THREE.SphereGeometry(0.052, 20, 14);
+      const pad = softCylinder(0.05, 0.056, 0.035, 20);
       for (const x of [-half * 0.72, half * 0.72]) {
-        g.add(rod(V(x, 0, -0.5), V(x, KEY_TOP - 0.2, 0.2), 0.028, chrome));
-        g.add(rod(V(x, 0, 0.3), V(x, KEY_TOP - 0.2, -0.4), 0.028, chrome));
+        g.add(rod(V(x, 0.03, -0.5), V(x, KEY_TOP - 0.2, 0.2), 0.028, chrome));
+        g.add(rod(V(x, 0.03, 0.3), V(x, KEY_TOP - 0.2, -0.4), 0.028, chrome));
+        const joint = new THREE.Mesh(hub, dark);
+        joint.position.set(x, (KEY_TOP - 0.2) * (0.8 / 1.4), -0.1);
+        joint.castShadow = true;
+        g.add(joint);
+        for (const z of [-0.5, 0.3]) {
+          const foot = new THREE.Mesh(pad, mat.rubber());
+          foot.position.set(x, 0.0175, z);
+          foot.castShadow = foot.receiveShadow = true;
+          g.add(foot);
+        }
       }
       g.add(rod(V(-half * 0.72, 0.35, -0.11), V(half * 0.72, 0.35, -0.11), 0.02, chrome));
     }
 
     if (model.form === 'upright') this.buildUpright(g, model, { body, dark, chrome });
 
-    const whiteGeo = roundedBox(kw * 0.93, 0.05, WHITE_LEN, 0.008).geometry;
+    const whiteGeo = roundedBox(kw * 0.93, 0.05, WHITE_LEN, 0.012).geometry;
     whiteGeo.translate(0, -0.025, WHITE_LEN / 2);
-    const blackGeo = roundedBox(kw * 0.56, 0.085, BLACK_LEN, 0.012).geometry;
+    const blackGeo = roundedBox(kw * 0.56, 0.085, BLACK_LEN, 0.02).geometry;
     blackGeo.translate(0, 0.0, BLACK_LEN / 2);
     const tineW = Math.max(0.018, kw * 0.42);
     const hammerZ = -0.14; // axe des marteaux, entre le fond des touches et les lames
@@ -131,13 +146,13 @@ export class KeysView extends InstrumentView {
     const armLen = hammerZ - combZ - 0.006 - headR;
     // Bras couché le long de -z, feutre au bout : posés dans la géométrie, l'instance ne
     // porte que la position et l'angle du marteau.
-    const armGeo = new THREE.CylinderGeometry(0.006, 0.006, armLen, 6);
+    const armGeo = softCylinder(0.009, 0.009, armLen, 8);
     armGeo.rotateX(Math.PI / 2);
     armGeo.translate(0, 0, -armLen / 2);
-    const headGeo = new THREE.SphereGeometry(headR, 12, 8);
+    const headGeo = new THREE.SphereGeometry(headR, 16, 12);
     headGeo.translate(0, 0, -armLen);
     this.arms = instanced(armGeo, mat.steel(), played.length);
-    this.heads = instanced(headGeo, mat.rubber(), played.length, { cast: true });
+    this.heads = instanced(headGeo, mat.felt(0xe8dcc4), played.length, { cast: true });
     g.add(this.whiteKeys, this.blackKeys, this.tines, this.tips, this.arms, this.heads);
 
     const slot = new Map([...whites.map((k, i) => [k, i]), ...blacks.map((k, i) => [k, i])]);
@@ -160,7 +175,7 @@ export class KeysView extends InstrumentView {
     this.damperZ = combZ - 0.035;
     const damper = new THREE.Group();
     const felt2 = roundedBox(model.width - 0.5, 0.05, 0.04, 0.012, mat.rubber());
-    felt2.material = themedColor(new THREE.MeshStandardMaterial({ roughness: 0.9 }), 0x6b1420);
+    felt2.material = themedColor(mat.felt(0x6b1420), 0x6b1420);
     const bar = roundedBox(model.width - 0.45, 0.03, 0.03, 0.01, chrome);
     bar.position.z = -0.03;
     damper.add(felt2, bar);
@@ -172,11 +187,11 @@ export class KeysView extends InstrumentView {
     damper.add(damperLed);
     g.add(damper);
     const pedal = new THREE.Group();
-    const plate = roundedBox(0.13, 0.025, 0.32, 0.01, mat.brass());
+    const plate = roundedBox(0.14, 0.03, 0.32, 0.014, mat.brass());
     plate.position.z = 0.16;
     pedal.add(plate);
     pedal.position.set(0.25, 0.09, 0.12);
-    const pedalBox = roundedBox(0.5, 0.08, 0.32, 0.02, dark);
+    const pedalBox = roundedBox(0.5, 0.08, 0.32, 0.035, dark);
     pedalBox.position.set(0.25, 0.04, 0.0);
     this.pedal = pedal;
     g.add(pedal, pedalBox);
@@ -200,13 +215,13 @@ export class KeysView extends InstrumentView {
     const top = tineTop + 0.25;
     const D = zFront - zBack;
     for (const x of [-half + 0.04, half - 0.04]) {
-      const cheek = roundedBox(0.08, top, D + 0.04, 0.02, body);
+      const cheek = roundedBox(0.09, top, D + 0.04, 0.04, body);
       cheek.position.set(x, top / 2, (zFront + zBack) / 2);
       g.add(cheek);
     }
     const back = roundedBox(model.width, top - 0.1, 0.05, 0.015, body);
     back.position.set(0, (top - 0.1) / 2 + 0.05, zBack + 0.025);
-    const lid = roundedBox(model.width + 0.1, 0.06, D + 0.12, 0.02, body);
+    const lid = roundedBox(model.width + 0.1, 0.07, D + 0.12, 0.034, body);
     lid.position.set(0, top + 0.03, (zFront + zBack) / 2 + 0.03);
     const plinthBox = roundedBox(model.width - 0.1, 0.12, D, 0.02, dark);
     plinthBox.position.set(0, 0.06, (zFront + zBack) / 2);

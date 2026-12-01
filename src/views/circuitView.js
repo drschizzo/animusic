@@ -8,6 +8,7 @@ import { rod, roundedBox, V } from './parts.js';
 import { sweepGeometry } from './trunksView.js';
 import { fillet } from '../models/ballistics.js';
 import { TRUNK_DEFAULTS, dutyAt } from '../models/trunks.js';
+import { softCylinder, softTorus } from './machineKit.js';
 
 const SCREW_PITCH = 0.1; // pas de la vis d'Archimède des colonnes
 const RAIL_SPACE = Math.SQRT1_2;
@@ -95,9 +96,9 @@ export function buildMachines(row, group, { metal, dark, chrome }) {
       }
     }
     for (const part of bay.parts) {
-      if (part.type === 'rod') group.add(rod(V(...part.a), V(...part.b), part.radius, dark, 10));
+      if (part.type === 'rod') group.add(rod(V(...part.a), V(...part.b), part.radius, dark, 10, { exact: true }));
       else if (part.type === 'foot') {
-        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 0.03, 18), dark);
+        const foot = new THREE.Mesh(softCylinder(0.06, 0.075, 0.03, 18), dark);
         foot.position.set(part.at[0], 0.015, part.at[2]);
         group.add(foot);
       } else if (part.type === 'board') {
@@ -127,7 +128,7 @@ export function buildMachines(row, group, { metal, dark, chrome }) {
         // Moteur au pied de la colonne : sa couronne dentée entraîne la vis ; elle ne tourne
         // qu'avec elle, quand une bille monte.
         const [mx, my, mz] = part.motorAt ?? [part.at[0], part.at[1] + 0.01, part.at[2]];
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.03, R + 0.03, 0.04, 20), dark);
+        const base = new THREE.Mesh(softCylinder(R + 0.03, R + 0.03, 0.04, 20), dark);
         base.position.set(mx, my, mz);
         group.add(base);
         const Rc = R + 0.03; // même empreinte que le socle
@@ -138,11 +139,11 @@ export function buildMachines(row, group, { metal, dark, chrome }) {
         gears.push({ crown, bay: bayName });
       } else if (part.type === 'mast') {
         const [x, , z] = part.at;
-        group.add(rod(V(x, 0, z), V(x, part.top, z), part.radius, chrome, 14));
+        group.add(rod(V(x, 0, z), V(x, part.top, z), part.radius, chrome, 14, { exact: true }));
         const cap = new THREE.Mesh(new THREE.SphereGeometry(part.radius * 1.6, 16, 10), metal);
         cap.position.set(x, part.top, z);
         // Socle étroit : le tire-bouchon tourne à corkR (13 cm) de l'axe, ses billes le survolent.
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.08, 0.04, 20), dark);
+        const base = new THREE.Mesh(softCylinder(0.065, 0.08, 0.04, 20), dark);
         base.position.set(x, 0.02, z);
         group.add(cap, base);
         if (part.arms) {
@@ -162,9 +163,9 @@ export function buildMachines(row, group, { metal, dark, chrome }) {
         }
       } else if (part.type === 'blower') {
         const [x, , z] = part.at;
-        const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.065, 0.14, 20), board);
+        const housing = new THREE.Mesh(softCylinder(0.06, 0.065, 0.14, 20), board);
         housing.position.set(x, 0.07, z);
-        const grille = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.006, 6, 20), chrome);
+        const grille = new THREE.Mesh(softTorus(0.06, 0.006, 6, 20), chrome);
         grille.rotation.x = Math.PI / 2;
         grille.position.set(x, 0.14, z);
         group.add(housing, grille);
@@ -208,16 +209,16 @@ function buildWheel(group, part, { metal, dark, chrome, speed }) {
   const b = part.ball;
   const wheel = new THREE.Group();
   wheel.position.set(x, y, z);
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 1.7 * b + 0.014, 48, 1, true), dark);
+  const band = new THREE.Mesh(softCylinder(R, R, 1.7 * b + 0.014, 48, 1, true), dark);
   band.rotation.x = Math.PI / 2;
   band.material = twoSided(dark.clone());
   wheel.add(band);
   for (const s of [-1, 1]) {
-    const flange = new THREE.Mesh(new THREE.TorusGeometry(R + 0.35 * b, 0.006, 6, 64), metal);
+    const flange = new THREE.Mesh(softTorus(R + 0.35 * b, 0.006, 6, 64), metal);
     flange.position.z = s * (0.85 * b + 0.008);
     wheel.add(flange);
   }
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.08, 20), chrome);
+  const hub = new THREE.Mesh(softCylinder(0.05, 0.05, 0.08, 20), chrome);
   hub.rotation.x = Math.PI / 2;
   wheel.add(hub);
   for (let k = 0; k < 6; k++) {
@@ -255,16 +256,16 @@ function buildReservoir(group, part, glassGeos, ball, { metal, dark, chrome }) {
   const h = part.height;
   const r = ball + 0.014;
   glassGeos.push(sweepGeometry([[x, 0.05, z], [x, h, z]], r, 14));
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.035, r + 0.045, 0.07, 20), dark);
+  const base = new THREE.Mesh(softCylinder(r + 0.035, r + 0.045, 0.07, 20), dark);
   base.position.set(x, 0.035, z);
   base.castShadow = base.receiveShadow = true;
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.025, r + 0.025, 0.05, 20), metal);
+  const cap = new THREE.Mesh(softCylinder(r + 0.025, r + 0.025, 0.05, 20), metal);
   cap.position.set(x, h + 0.025, z);
   cap.castShadow = true;
   group.add(base, cap);
   // Graduation : une bague toutes les cinq billes.
   const pitch = 2.04 * ball;
-  const ring = new THREE.TorusGeometry(r + 0.004, 0.004, 6, 24);
+  const ring = softTorus(r + 0.004, 0.004, 6, 24);
   ring.rotateX(Math.PI / 2);
   for (let y = 0.06 + 5 * pitch; y < h - 0.05; y += 5 * pitch) {
     const m = new THREE.Mesh(ring, chrome);
@@ -279,7 +280,7 @@ function buildReservoir(group, part, glassGeos, ball, { metal, dark, chrome }) {
   const inlet = new THREE.Mesh(sweepGeometry(pipe, 0.022, 10), dark);
   inlet.castShadow = true;
   group.add(inlet);
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.03, 14), dark);
+  const collar = new THREE.Mesh(softCylinder(0.035, 0.04, 0.03, 14), dark);
   collar.position.set(x + ax * off, 0.015, z + az * off);
   group.add(collar);
 }

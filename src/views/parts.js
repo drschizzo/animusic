@@ -3,16 +3,21 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mat, fx } from '../render/materials.js';
+import { softCylinder, ROUND, CHUNK } from './machineKit.js';
 import { nodes } from '../render/gpu.js';
 import { tone } from '../core/theme.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 export const V = (x, y, z = 0) => new THREE.Vector3(x, y, z);
 
-/** Tige cylindrique entre deux points. */
-export function rod(a, b, radius, material, segments = 14) {
+/**
+ * Tige cylindrique entre deux points, épaissie de CHUNK. `exact` : rayon tenu tel quel
+ * (tuyau où passent des billes, pièce ajustée à une autre).
+ */
+export function rod(a, b, thin, material, segments = 14, { exact = false } = {}) {
+  const radius = exact ? thin : thin * CHUNK;
   const len = a.distanceTo(b);
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, segments), material);
+  const m = new THREE.Mesh(softCylinder(radius, radius, len, segments, 1, false, 0, Math.PI * 2, { round: radius * 0.5 }), material);
   m.position.copy(a).add(b).multiplyScalar(0.5);
   m.quaternion.setFromUnitVectors(UP, b.clone().sub(a).normalize());
   m.castShadow = m.receiveShadow = true;
@@ -21,13 +26,14 @@ export function rod(a, b, radius, material, segments = 14) {
 
 /** Boîte aux arêtes adoucies (les arêtes vives ne prennent pas la lumière). */
 export function roundedBox(w, h, d, radius = 0.02, material) {
-  const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, Math.min(radius, w / 2, h / 2, d / 2)), material);
+  const half = Math.min(w, h, d) / 2;
+  const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, Math.min(Math.max(radius, ROUND * half), 0.95 * half)), material);
   m.castShadow = m.receiveShadow = true;
   return m;
 }
 
 const KICK = 0.07; // hauteur de la plinthe en retrait au pied des socles et des estrades
-const screwGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.004, 8);
+const screwGeo = softCylinder(0.012, 0.012, 0.004, 8);
 
 /**
  * Corps d'un meuble de scène posé au sol : au-dessus de 30 cm, il repose sur une plinthe
@@ -122,7 +128,7 @@ export function riserBlock(halfX, halfZ, h, style = 0, { avoid = [], openFront =
     const clear = ([x, z]) => avoid.every(([ax, az]) => Math.hypot(ax - x, az - z) > 0.35);
     for (const [x, z] of legs.filter(clear)) {
       group.add(rod(V(x, 0, z), V(x, top, z), legR, steel, 10));
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.02, 14), mat.rubber());
+      const foot = new THREE.Mesh(softCylinder(0.05, 0.06, 0.02, 14), mat.rubber());
       foot.position.set(x, 0.01, z);
       group.add(foot);
     }
@@ -223,6 +229,19 @@ export function lathe(profile, segments = 40, material) {
   return m;
 }
 
+/**
+ * Fleuron tourné, à la place d'une boule en tête de montant : collet, bulbe, gorge, bouton.
+ * Même rayon `r` et même sommet qu'une sphère de ce centre (il monte de r au-dessus et
+ * descend de 1,6 r au-dessous, dans le montant qui le porte) : on le substitue à une boule
+ * sans rien déplacer ni dépasser l'encombrement.
+ */
+export function finial(r, material) {
+  const profile = [[0.001, -1], [0.62, -1], [0.75, -0.85], [0.55, -0.68], [0.9, -0.35], [1, 0], [0.86, 0.38], [0.38, 0.72], [0.46, 0.9], [0.3, 1.25], [0.12, 1.5], [0.001, 1.6]];
+  const m = new THREE.Mesh(new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x * r, (y - 0.6) * r)), 28), material);
+  m.castShadow = m.receiveShadow = true;
+  return m;
+}
+
 /** Couronne de petits éléments identiques (tirants, boulons) autour de l'axe y. */
 export function ringOf(count, radius, geometry, material, y = 0) {
   const mesh = new THREE.InstancedMesh(geometry, material, count);
@@ -240,7 +259,7 @@ export function ringOf(count, radius, geometry, material, y = 0) {
   return mesh;
 }
 
-const pistonBody = new THREE.CylinderGeometry(1, 1, 1, 16);
+const pistonBody = new THREE.CylinderGeometry(1, 1, 1, 16); // géométrie unité mise à l'échelle : un congé y serait déformé
 pistonBody.translate(0, 0.5, 0); // de 0 à 1 le long de y
 
 /**

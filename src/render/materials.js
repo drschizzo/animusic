@@ -597,10 +597,10 @@ export const base = { standard: S, physical: P, basic: (o) => nodes.basic(o) };
  *   l'écran, sa répétition dessine une trame) ; bump : force du relief ; rough :
  *   amplitude des variations de rugosité (marbrures)
  */
-function detail(material, { scale = 8, bump = 0.2, rough = 0.1, tarnish = 0, tint = [1, 1, 1] } = {}) {
+function detail(material, { scale = 8, bump = 0.2, rough = 0.1, tarnish = 0, tint = [1, 1, 1], wear = null } = {}) {
   // Le grain est exprimé dans le repère de la pièce : la fusion des pièces fixes le conserve.
   material.userData.freezable = true;
-  return nodes.detail(material, detailTexture(), { scale, bump, rough, tarnish, tint });
+  return nodes.detail(material, detailTexture(), { scale, bump, rough, tarnish, tint, wear });
 }
 
 /**
@@ -642,32 +642,54 @@ export function twoSided(material) {
   return material;
 }
 
+/**
+ * Usure des arêtes (voir nodes.detail) : `color` est la teinte de l'arête frottée, `amount`
+ * sa part, `polish` la rugosité perdue, `grime` la crasse des creux.
+ */
+const WEAR = {
+  /** Peinture sombre sur fonte : arêtes usées jusqu'à l'acier nu. */
+  paintedIron: { amount: 0.75, color: [0.42, 0.42, 0.44], polish: 0.25, grime: 0.45 },
+  /** Acier brossé : arêtes plus claires, lustrées par les mains. */
+  steel: { amount: 0.5, color: [0.86, 0.87, 0.9], polish: 0.3, grime: 0.4 },
+  brass: { amount: 0.7, color: [1, 0.84, 0.5], polish: 0.3, grime: 0.6 },
+  copper: { amount: 0.6, color: [1, 0.7, 0.52], polish: 0.25, grime: 0.55 },
+  /** Vernis et laques : l'arête accroche un liseré plus clair, le creux s'encrasse. */
+  lacquer: { amount: 0.18, color: [0.85, 0.83, 0.8], polish: 0, grime: 0.35 },
+  /** Carter peint gris chaud : éraflures claires. */
+  shell: { amount: 0.4, color: [0.88, 0.86, 0.8], polish: 0.1, grime: 0.4 },
+  /** Plastique et caoutchouc : arêtes blanchies, poussière dans les creux. */
+  plastic: { amount: 0.15, color: [0.32, 0.32, 0.33], polish: 0, grime: 0.3 },
+  /** Bois verni : le vernis s'use sur les arêtes, qui blondissent ; les creux foncent. */
+  wood: { amount: 0.35, color: [0.95, 0.72, 0.45], polish: 0, grime: 0.45 },
+  rubber: { amount: 0.2, color: [0.2, 0.2, 0.2], polish: 0, grime: 0.3 },
+};
+
 /** Fabriques de matériaux : chaque appel rend un matériau neuf (textures partagées). */
 export const mat = {
   chrome: () => detail(S({ color: metal('chrome', 0xdfe3ec), roughness: 0.12, metalness: 1 }), { scale: 3, bump: 0, rough: 0.07, tarnish: 0.3, tint: [0.78, 0.77, 0.76] }),
   /** Métaux brossés : stries (carte de rugosité), traces de doigts et micro-relief par-dessus. */
-  steel: () => detail(S({ color: metal('steel', 0x9aa1b2), roughness: 0.5, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.1, tarnish: 0.35, tint: [0.72, 0.69, 0.66] }),
+  steel: () => detail(S({ color: metal('steel', 0x9aa1b2), roughness: 0.5, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.1, tarnish: 0.35, tint: [0.72, 0.69, 0.66], wear: WEAR.steel }),
   /** Fonte peinte au four : grain de poudre, poli inégal. */
-  gunmetal: () => detail(S({ color: 0x23262f, roughness: 0.55, metalness: 0.9, roughnessMap: brushedTexture() }), { scale: 4.5, bump: 0.14, rough: 0.14, tarnish: 0.35, tint: [1.35, 1.3, 1.22] }),
-  brass: () => detail(S({ color: metal('brass', 0xe0ac4a), roughness: 0.42, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.6, tint: [0.62, 0.55, 0.4] }),
+  gunmetal: () => detail(S({ color: 0x23262f, roughness: 0.55, metalness: 0.9, roughnessMap: brushedTexture() }), { scale: 4.5, bump: 0.14, rough: 0.14, tarnish: 0.35, tint: [1.35, 1.3, 1.22], wear: WEAR.paintedIron }),
+  brass: () => detail(S({ color: metal('brass', 0xe0ac4a), roughness: 0.42, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.6, tint: [0.62, 0.55, 0.4], wear: WEAR.brass }),
   /** Bronze de cymbale, tourné : sillons concentriques autour de l'axe de la pièce. */
   cymbal: () => lathed(S({ color: metal('cymbal', 0xc8a258), roughness: 0.24, metalness: 1, emissive: 0x000000, side: THREE.DoubleSide })),
   /** Cuivre martelé : mille petits coups de marteau, relief large et marqué. */
-  hammered: (color = 0xc9764e) => detail(S({ color: metal('copper', color), roughness: 0.34, metalness: 1 }), { scale: 2.2, bump: 0.55, rough: 0.1 }),
-  copper: () => detail(S({ color: metal('copper', 0xd9825a), roughness: 0.3, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.55, tint: [0.55, 0.44, 0.4] }),
+  hammered: (color = 0xc9764e) => detail(S({ color: metal('copper', color), roughness: 0.34, metalness: 1 }), { scale: 2.2, bump: 0.55, rough: 0.1, wear: WEAR.copper }),
+  copper: () => detail(S({ color: metal('copper', 0xd9825a), roughness: 0.3, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.55, tint: [0.55, 0.44, 0.4], wear: WEAR.copper }),
   gold: () => detail(S({ color: metal('gold', 0xffcf6a), roughness: 0.16, metalness: 1 }), { scale: 3, bump: 0, rough: 0.07, tarnish: 0.3, tint: [0.78, 0.7, 0.55] }),
   /** Laque sous vernis (fûts de batterie, carrosserie) : vernis tendu, poli marbré dessous. */
   lacquer: (color, metalness = 0.55) =>
-    detail(P({ color: tone(color), roughness: 0.42, metalness, clearcoat: 1, clearcoatRoughness: 0.06 }), { scale: 2.5, bump: 0.03, rough: 0.12 }),
+    detail(P({ color: tone(color), roughness: 0.42, metalness, clearcoat: 1, clearcoatRoughness: 0.06 }), { scale: 2.5, bump: 0.03, rough: 0.12, wear: WEAR.lacquer }),
   /** Carter d'aluminium moulé, peint gris chaud (bras des robots). */
-  shell: () => detail(P({ color: 0xb4b0a6, roughness: 0.5, metalness: 0, clearcoat: 0.3, clearcoatRoughness: 0.35 }), { scale: 5, bump: 0.14, rough: 0.12 }),
+  shell: () => detail(P({ color: 0xb4b0a6, roughness: 0.5, metalness: 0, clearcoat: 0.3, clearcoatRoughness: 0.35 }), { scale: 5, bump: 0.14, rough: 0.12, wear: WEAR.shell }),
   /** Émail de machine sur fonte : peinture épaisse et tendue, vernis satiné, grain à peine sensible. */
   enamel: (color = 0x24453a) =>
-    detail(twoSided(P({ color: tone(color), roughness: 0.4, metalness: 0.05, clearcoat: 0.7, clearcoatRoughness: 0.22 })), { scale: 2.2, bump: 0.012, rough: 0.05 }),
+    detail(twoSided(P({ color: tone(color), roughness: 0.4, metalness: 0.05, clearcoat: 0.7, clearcoatRoughness: 0.22 })), { scale: 2.2, bump: 0.012, rough: 0.05, wear: WEAR.paintedIron }),
   /** Fonte noircie (bâtis, socles) : mate, à peine métallique, grain de fonderie discret. */
-  castIron: () => detail(twoSided(S({ color: 0x1b1c1f, roughness: 0.58, metalness: 0.6 })), { scale: 3, bump: 0.035, rough: 0.08, tarnish: 0.4, tint: [1.45, 1.38, 1.28] }),
+  castIron: () => detail(twoSided(S({ color: 0x1b1c1f, roughness: 0.58, metalness: 0.6 })), { scale: 3, bump: 0.035, rough: 0.08, tarnish: 0.4, tint: [1.45, 1.38, 1.28], wear: WEAR.paintedIron }),
   /** Acier usiné (arbres, axes, pièces tournées) : poli de tour, reflets nets. */
-  machined: () => detail(S({ color: metal('machined', 0xb9bec8), roughness: 0.24, metalness: 1, roughnessMap: brushedTexture() }), { scale: 5, bump: 0.01, rough: 0.05, tarnish: 0.25, tint: [0.8, 0.78, 0.75] }),
+  machined: () => detail(S({ color: metal('machined', 0xb9bec8), roughness: 0.24, metalness: 1, roughnessMap: brushedTexture() }), { scale: 5, bump: 0.01, rough: 0.05, tarnish: 0.25, tint: [0.8, 0.78, 0.75], wear: { ...WEAR.steel, amount: 0.3 } }),
   /** Fût de stockage en acier peint, usé (texture complète : éclats, rouille, étiquette ; voir barrelTexture). */
   paintedDrum: () => {
     const surface = barrelSurfaceTexture();
@@ -676,22 +698,24 @@ export const mat = {
   /** Peinture au pochoir posée sur une pièce (plan découpé par l'alpha de stencilTexture). */
   decal: (color = 0xe8e4d8) => S({ color, map: stencilTexture(), alphaTest: 0.5, roughness: 0.7, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2 }),
   /** Plastique moulé (boutons, capuchons, coques) : satiné, grain à peine sensible. */
-  plastic: (color = 0x141518, roughness = 0.42) => detail(S({ color: tone(color), roughness, metalness: 0 }), { scale: 7, bump: 0.015, rough: 0.08 }),
+  plastic: (color = 0x141518, roughness = 0.42) => detail(S({ color: tone(color), roughness, metalness: 0 }), { scale: 7, bump: 0.015, rough: 0.08, wear: WEAR.plastic }),
   /** Tôle perforée peinte (grilles d'enceintes, têtes de micro) : un carreau d'UV = 8 trous de large. */
   grille: (color = 0x4b4f56, metalness = 0.55) => detail(S({ color, map: grilleTexture(), roughness: 0.48, metalness }), { scale: 4, bump: 0.02, rough: 0.1, tarnish: 0.2, tint: [0.9, 0.88, 0.86] }),
   /** Toile de baffle d'ampli (tissée) : un carreau d'UV = 64 fils. */
-  cloth: () => S({ color: 0xffffff, map: clothTexture(), roughness: 0.95, metalness: 0 }),
+  cloth: () => P({ color: 0xffffff, map: clothTexture(), roughness: 0.95, metalness: 0, sheen: 1, sheenRoughness: 0.5, sheenColor: 0x8a8a8a }),
+  /** Feutre (têtes de mailloche, patins, étouffoirs) : duvet qui s'allume en lumière rasante. */
+  felt: (color = 0xd9cfbd) => P({ color: tone(color), roughness: 1, metalness: 0, sheen: 1, sheenRoughness: 0.45, sheenColor: tone(color) }),
   /** Panneau sérigraphié de la console (voir CONSOLE) : aluminium anodisé, à peine verni. */
   consolePanel: () => detail(P({ color: 0xffffff, map: consoleTexture(), roughness: 0.5, metalness: 0.25, clearcoat: 0.15, clearcoatRoughness: 0.5 }), { scale: 5, bump: 0.008, rough: 0.08 }),
   /** Écran rétroéclairé de la console, sous sa vitre. */
   screen: (intensity = 1.4) => P({ color: 0x020203, roughness: 0.15, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05, emissive: 0xffffff, emissiveMap: screenTexture(), emissiveIntensity: intensity }),
-  rubber: () => detail(S({ color: 0x0b0c10, roughness: 0.85, metalness: 0 }), { scale: 5, bump: 0.3, rough: 0.1, tarnish: 0.4, tint: [1.7, 1.65, 1.55] }),
-  wood: (color = 0xb5562a) => P({ color: woodTone(color), map: woodTexture(), roughness: 0.42, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.25 }),
-  paleWood: () => S({ color: woodTone(0xf0d6a4), map: woodTexture(), roughness: 0.55 }),
+  rubber: () => detail(S({ color: 0x0b0c10, roughness: 0.85, metalness: 0 }), { scale: 5, bump: 0.3, rough: 0.1, tarnish: 0.4, tint: [1.7, 1.65, 1.55], wear: WEAR.rubber }),
+  wood: (color = 0xb5562a) => detail(P({ color: woodTone(color), map: woodTexture(), roughness: 0.42, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.25 }), { scale: 3, bump: 0.01, rough: 0.08, wear: WEAR.wood }),
+  paleWood: () => detail(S({ color: woodTone(0xf0d6a4), map: woodTexture(), roughness: 0.55 }), { scale: 3, bump: 0.01, rough: 0.08, wear: WEAR.wood }),
   /** Peau de fût : la vue y greffe sa vibration (voir drumsView.js), donc pas de grain ici. */
-  skin: () => S({ color: 0xdcd8cc, map: drumheadTexture(), roughness: 0.66, metalness: 0, emissive: 0x000000 }),
-  ivory: () => detail(P({ color: 0xc9c5b8, roughness: 0.3, clearcoat: 0.6, clearcoatRoughness: 0.2, emissive: 0x000000 }), { scale: 6, bump: 0, rough: 0.12 }),
-  ebony: () => detail(P({ color: 0x0c0c0f, roughness: 0.28, clearcoat: 0.8, clearcoatRoughness: 0.12, emissive: 0x000000 }), { scale: 6, bump: 0, rough: 0.12 }),
+  skin: () => P({ color: 0xdcd8cc, map: drumheadTexture(), roughness: 0.66, metalness: 0, emissive: 0x000000, sheen: 0.6, sheenRoughness: 0.55, sheenColor: 0xfff4e0 }),
+  ivory: () => detail(P({ color: 0xc9c5b8, roughness: 0.3, clearcoat: 0.6, clearcoatRoughness: 0.2, emissive: 0x000000 }), { scale: 6, bump: 0, rough: 0.12, wear: WEAR.lacquer }),
+  ebony: () => detail(P({ color: 0x0c0c0f, roughness: 0.28, clearcoat: 0.8, clearcoatRoughness: 0.12, emissive: 0x000000 }), { scale: 6, bump: 0, rough: 0.12, wear: { ...WEAR.plastic, amount: 0.25 } }),
   glass: () =>
     rimmed(P({
       color: metal('glass', 0xbfd0ff),

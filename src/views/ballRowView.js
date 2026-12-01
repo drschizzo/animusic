@@ -7,6 +7,7 @@ import { upperBound } from '../core/util.js';
 import { tone, themed } from '../core/theme.js';
 import { sweepGeometry } from './trunksView.js';
 import { buildMachines } from './circuitView.js';
+import { softCylinder, softTorus } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
@@ -66,7 +67,7 @@ export class BallRowView {
     }
     // Collecteurs supplémentaires (touches noires) : droits, bouchés à gauche, raccordés au coude à droite.
     for (const [a, b] of row.pipes ?? []) {
-      group.add(rod(V(...a), V(...b), R, steel, 14));
+      group.add(rod(V(...a), V(...b), R, steel, 14, { exact: true }));
       const cap = new THREE.Mesh(new THREE.SphereGeometry(R * 1.02, 16, 10), chrome);
       cap.position.set(...a);
       group.add(cap);
@@ -75,7 +76,7 @@ export class BallRowView {
     if (row.machines) this.machines = buildMachines(row, group, { metal: steel, dark, chrome });
     for (const [x, y, z] of row.posts) {
       group.add(rod(V(x, 0, z), V(x, y, z), 0.04, dark, 12));
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 0.05, 20), dark);
+      const foot = new THREE.Mesh(softCylinder(0.12, 0.15, 0.05, 20), dark);
       foot.position.set(x, 0.025, z);
       group.add(foot);
     }
@@ -83,7 +84,7 @@ export class BallRowView {
 
     // Buses et cornets : mêmes pièces pour toutes les cibles.
     const reach = o.reach;
-    const nozzleGeo = new THREE.CylinderGeometry(r, r, reach, 16, 1, true);
+    const nozzleGeo = softCylinder(r, r, reach, 16, 1, true);
     nozzleGeo.translate(0, -reach / 2, 0); // de la bouche (origine) vers la rampe (−y)
     const hornProfile = (length) => [
       [r, -length],
@@ -93,12 +94,12 @@ export class BallRowView {
       [row.hornRadius + 0.008, 0.01],
     ];
     const discGeo = new THREE.CircleGeometry(r * 0.97, 14);
-    const collarGeo = new THREE.TorusGeometry(r + 0.004, 0.007, 6, 20);
+    const collarGeo = softTorus(r + 0.004, 0.007, 6, 20);
     const count = row.stations.length;
     // Anneaux lumineux, instanciés : couleur de la piste, vive au tir et à la capture.
     const ringMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     const rings = (radius, tube) => {
-      const mesh = fx(new THREE.InstancedMesh(new THREE.TorusGeometry(radius, tube, 4, 16), ringMat, count));
+      const mesh = fx(new THREE.InstancedMesh(softTorus(radius, tube, 4, 16), ringMat, count));
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
       mesh.frustumCulled = false;
       group.add(mesh);
@@ -163,17 +164,17 @@ export class BallRowView {
     const n = row.stations.length;
     const pr = b * 1.9; // rayon de la palette
     const a = b + 0.03; // demi-écart de la fourche
-    const plateGeo = new THREE.CylinderGeometry(pr, pr * 0.92, 0.014, 28);
-    const rimGeo = new THREE.TorusGeometry(pr * 0.97, 0.006, 6, 28);
+    const plateGeo = softCylinder(pr, pr * 0.92, 0.014, 28);
+    const rimGeo = softTorus(pr * 0.97, 0.006, 6, 28);
     rimGeo.rotateX(Math.PI / 2);
     rimGeo.translate(0, -0.008, 0);
-    const unit = new THREE.CylinderGeometry(1, 1, 1, 8);
+    const unit = new THREE.CylinderGeometry(1, 1, 1, 8); // géométrie unité mise à l'échelle : un congé y serait déformé
     unit.translate(0, 0.5, 0);
     const plates = new THREE.InstancedMesh(plateGeo, brass, n);
     const rims = fx(new THREE.InstancedMesh(rimGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), n));
     rims.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
     const arms = new THREE.InstancedMesh(unit, dark, 4 * n);
-    const pins = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.011, 0.011, 2 * a + 0.03, 10).rotateZ(Math.PI / 2), chrome, n);
+    const pins = new THREE.InstancedMesh(softCylinder(0.011, 0.011, 2 * a + 0.03, 10).rotateZ(Math.PI / 2), chrome, n);
     for (const mesh of [plates, rims, arms, pins]) {
       mesh.frustumCulled = false;
       mesh.count = n;
@@ -295,7 +296,7 @@ export class BallRowView {
       hole.position.set(caught.x, bottom + 0.002, caught.z);
       hole.rotation.x = -Math.PI / 2;
       hole.scale.setScalar(1.15);
-      group.add(hole, rod(V(caught.x, bottom - 0.012, caught.z), end, this.row.tubeRadius, brass, 12));
+      group.add(hole, rod(V(caught.x, bottom - 0.012, caught.z), end, this.row.tubeRadius, brass, 12, { exact: true }));
       this.catchRings.setMatrixAt(i, m.compose(V(caught.x, bottom + 0.004, caught.z), q.setFromUnitVectors(Z, into), one));
       return;
     }
@@ -327,7 +328,7 @@ export class BallRowView {
       24,
     );
     const rodLen = 0.24;
-    const rodGeo = new THREE.CylinderGeometry(0.011, 0.011, rodLen, 8);
+    const rodGeo = softCylinder(0.011, 0.011, rodLen, 8);
     rodGeo.translate(0, -rodLen / 2, 0);
     const instanced = (geometry, material) => {
       const mesh = new THREE.InstancedMesh(geometry, material, count);
@@ -338,13 +339,13 @@ export class BallRowView {
     };
     this.dishes = instanced(dishGeo, brass);
     this.rods = instanced(rodGeo, chrome);
-    this.holdRings = fx(new THREE.InstancedMesh(new THREE.TorusGeometry(0.03, 0.008, 6, 20), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), count));
+    this.holdRings = fx(new THREE.InstancedMesh(softTorus(0.03, 0.008, 6, 20), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), count));
     this.holdRings.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
     this.holdRings.frustumCulled = false;
     group.add(this.holdRings);
     const [, y0, z0] = row.stations[0].hit;
     const railY = y0 - b - 0.2;
-    const sleeveGeo = new THREE.CylinderGeometry(0.022, 0.026, 0.12, 12);
+    const sleeveGeo = softCylinder(0.022, 0.026, 0.12, 12);
     const m = new THREE.Matrix4();
     const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
     row.stations.forEach((st, i) => {
@@ -360,7 +361,7 @@ export class BallRowView {
     group.add(rod(V(x0, railY, z0), V(x1, railY, z0), 0.028, dark, 12));
     for (const x of [x0, x1]) {
       group.add(rod(V(x, 0, z0), V(x, railY, z0), 0.03, dark, 12));
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.04, 16), dark);
+      const foot = new THREE.Mesh(softCylinder(0.09, 0.11, 0.04, 16), dark);
       foot.position.set(x, 0.02, z0);
       group.add(foot);
     }

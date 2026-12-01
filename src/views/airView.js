@@ -6,6 +6,7 @@ import { TUBE_MANIFOLD_Y } from '../models/passes.js';
 import { sweepGeometry } from './trunksView.js';
 import { lathe, rod, V } from './parts.js';
 import { lowerBound } from '../core/util.js';
+import { softCylinder, softBox, softTorus } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
@@ -75,7 +76,7 @@ export class AirView {
       return mesh;
     };
     const pipe = (points, r, material, round = 0.35) => add(new THREE.Mesh(sweepGeometry(fillet(points, Math.min(round, 4 * r)), r, 14), material));
-    const flangeGeo = new THREE.CylinderGeometry(1, 1, 1, 18);
+    const flangeGeo = new THREE.CylinderGeometry(1, 1, 1, 18); // géométrie unité mise à l'échelle : un congé y serait déformé
     const flange = (p, dir, r, material = dark) => {
       const m = add(new THREE.Mesh(flangeGeo, material), false);
       m.position.copy(p);
@@ -93,7 +94,7 @@ export class AirView {
       for (const f of along) {
         const p = V(a[0] + ((b[0] - a[0]) * f) / L, a[1], a[2] + ((b[2] - a[2]) * f) / L);
         group.add(rod(p.clone().setY(p.y + r), p.clone().setY(top), 0.012, dark, 6));
-        const clamp = add(new THREE.Mesh(new THREE.TorusGeometry(r + 0.012, 0.012, 6, 16), dark), false);
+        const clamp = add(new THREE.Mesh(softTorus(r + 0.012, 0.012, 6, 16), dark), false);
         clamp.position.copy(p);
         clamp.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), V(b[0] - a[0], 0, b[2] - a[2]).normalize());
       }
@@ -121,7 +122,7 @@ export class AirView {
 
     // Consommateurs : branche, descente, cuve, conduite, bloc de soupapes.
     this.items = [];
-    const gaugeGeo = new THREE.CylinderGeometry(1, 1, 1, 24);
+    const gaugeGeo = new THREE.CylinderGeometry(1, 1, 1, 24); // géométrie unité mise à l'échelle : un congé y serait déformé
     const needleGeo = new THREE.BoxGeometry(0.008, 1, 0.006);
     needleGeo.translate(0, 0.5, 0);
     for (const c of air.consumers) {
@@ -131,11 +132,11 @@ export class AirView {
       flange(V(...P[0]).setY(P[0][1] - 0.25), UP, o.branchR);
       hangers(P[1], P[2], o.branchR);
       // Vanne à volant sur la prise, contre le mur.
-      const wheel = add(new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.018, 6, 20), red), false);
+      const wheel = add(new THREE.Mesh(softTorus(0.16, 0.018, 6, 20), red), false);
       wheel.position.set(P[0][0], (P[0][1] + P[1][1]) / 2, P[0][2] + 0.22);
       // Bague à la couleur de l'instrument servi, au pied de la descente.
       const bandMat = mat.glow(0xffffff, 0.6);
-      const band = add(new THREE.Mesh(new THREE.TorusGeometry(o.branchR + 0.01, 0.014, 6, 18), bandMat), false);
+      const band = add(new THREE.Mesh(softTorus(o.branchR + 0.01, 0.014, 6, 18), bandMat), false);
       band.name = 'bague';
       band.rotation.x = Math.PI / 2;
       band.position.set(P[3][0], P[3][1] + 0.35, P[3][2]);
@@ -161,7 +162,7 @@ export class AirView {
       body.position.set(tx, y0 + (c.kind === 'tower' ? 0 : 0.12), tz);
       add(body);
       for (const f of [0.22, 0.78]) {
-        const hoop = add(new THREE.Mesh(new THREE.TorusGeometry(R + 0.006, 0.012, 6, 28), brass), false);
+        const hoop = add(new THREE.Mesh(softTorus(R + 0.006, 0.012, 6, 28), brass), false);
         hoop.rotation.x = Math.PI / 2;
         hoop.position.set(tx, body.position.y + H * f, tz);
       }
@@ -197,7 +198,7 @@ export class AirView {
       if (c.kind === 'tower') {
         pipe([[tx, y0, tz], [0, TOWER_DECK, 0]], o.branchR, copper);
         // Moyeu au centre du plateau, et un rayon vers le pied de chaque canon.
-        const hub = add(new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, 0.14, 24), dark));
+        const hub = add(new THREE.Mesh(softCylinder(0.15, 0.17, 0.14, 24), dark));
         hub.position.set(0, TOWER_DECK + 0.07, 0);
         for (const [sx, sz] of c.spokes ?? []) {
           const r = Math.hypot(sx, sz);
@@ -242,12 +243,12 @@ export class AirView {
           // Bloc de soupapes plaqué contre la face de l'estrade, la conduite y entre.
           const dir = normal.clone().negate();
           const at = entry.clone().addScaledVector(normal, 0.13);
-          const block = add(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.32), dark));
+          const block = add(new THREE.Mesh(softBox(0.24, 0.2, 0.32), dark));
           block.position.copy(at);
           block.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
           const side = V(-dir.z, 0, dir.x);
           for (let k = -1; k <= 1; k++) {
-            const pin = add(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.1, 8), chrome), false);
+            const pin = add(new THREE.Mesh(softCylinder(0.018, 0.018, 0.1, 8), chrome), false);
             pin.name = 'soupape';
             pin.position.copy(at).addScaledVector(side, k * 0.09).setY(at.y + 0.12);
             pins.push({ mesh: pin, y: at.y + 0.12 });
@@ -285,13 +286,13 @@ export class AirView {
         ),
       );
       body.position.set(x, 0, z);
-      const rodMesh = add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.5, 12), chrome));
+      const rodMesh = add(new THREE.Mesh(softCylinder(0.05, 0.05, 0.5, 12), chrome));
       rodMesh.name = 'piston';
-      const wheel = add(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.07, 32), dark));
+      const wheel = add(new THREE.Mesh(softCylinder(0.42, 0.42, 0.07, 32), dark));
       wheel.name = 'volant';
       wheel.rotation.z = Math.PI / 2;
       wheel.position.set(x - k.side * 0.48, 0.55, z);
-      const spoke = add(new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.08, 0.8), steel), false);
+      const spoke = add(new THREE.Mesh(softBox(0.075, 0.08, 0.8), steel), false);
       spoke.name = 'rayon du volant';
       wheel.add(spoke);
       spoke.position.set(0, 0, 0);
@@ -301,7 +302,7 @@ export class AirView {
 
     // Ondes : une lueur par tir en route dans sa branche.
     // Onde : un anneau de lumière qui glisse sur la conduite (il la serre, sans la cacher).
-    this.waves = fx(new THREE.InstancedMesh(new THREE.TorusGeometry(1, 0.16, 6, 18), mat.light(0xffffff), 400));
+    this.waves = fx(new THREE.InstancedMesh(softTorus(1, 0.16, 6, 18), mat.light(0xffffff), 400));
     this.waves.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(400 * 3), 3);
     this.waves.frustumCulled = false;
     this.waves.count = 0;

@@ -4,7 +4,7 @@ import { BallPool } from './ballPool.js';
 import { mat } from '../render/materials.js';
 import { themedColor } from '../core/theme.js';
 import { lowerBound, upperBound, drain } from '../core/util.js';
-import { Kit, turn, cylinder, ring, rbox, nut, boltCircle, toX, toZ, between, rod, pillowBlock, spokedPulley, extrude, mirror, beltLoop } from './machineKit.js';
+import { Kit, turn, cylinder, ring, rbox, nut, boltCircle, toX, toZ, between, rod, pillowBlock, spokedPulley, extrude, mirror, beltLoop, softCylinder } from './machineKit.js';
 
 /** Tuyau balayé le long d'une polyligne (repères transportés de proche en proche, sans vrille). */
 export function sweepGeometry(points, radius, sides = 12) {
@@ -213,7 +213,7 @@ export class TrunksView {
       wood: named(mat.wood(0x7a4524), 'bois'),
       stone: named(new THREE.MeshStandardMaterial({ color: 0x8d877b, roughness: 0.95 }), 'meule'),
       belt: named(new THREE.MeshStandardMaterial({ map: this.beltTex, roughness: 0.78, metalness: 0 }), 'bande'),
-      leather: named(new THREE.MeshStandardMaterial({ map: this.leatherTex, roughness: 0.62, side: THREE.DoubleSide }), 'cuir'),
+      leather: named(new THREE.MeshPhysicalMaterial({ map: this.leatherTex, roughness: 0.62, side: THREE.DoubleSide, sheen: 0.5, sheenRoughness: 0.6, sheenColor: 0x9a7a5a }), 'cuir'),
       glass: named(mat.glass(), 'verre'),
     });
     const kit = (this.kit = new Kit());
@@ -557,7 +557,7 @@ export class TrunksView {
     const a0 = -0.2 * Math.PI;
     const a1 = 1.2 * Math.PI;
     // Coque : point d'angle a en (y = sin a, z = cos a) autour de l'axe ; ouverte vers le bas.
-    const guard = new THREE.CylinderGeometry(0.064, 0.064, 0.064, 28, 1, true, a0, a1 - a0);
+    const guard = softCylinder(0.064, 0.064, 0.064, 28, 1, true, a0, a1 - a0);
     kit.add(M.paint, guard.rotateZ(Math.PI / 2).translate(0, axis, 0), m);
     for (const s of [-1, 1]) {
       const cheek = new THREE.CircleGeometry(0.066, 28, Math.PI / 2 - a1 + Math.PI / 2, a1 - a0).rotateY(Math.PI / 2);
@@ -833,7 +833,7 @@ export class TrunksView {
       const R = 0.31;
       k.add(M.paint, toX(turn([[R - 0.04, -0.03], [R - 0.004, -0.03], [R, -0.026], [R, 0.026], [R - 0.004, 0.03], [R - 0.04, 0.03], [R - 0.046, 0.024], [R - 0.046, -0.024], [R - 0.04, -0.03]], { segments: 64 })).translate(u(0.16), 0, 0));
       for (let n = 0; n < 6; n++) {
-        const spoke = new THREE.CylinderGeometry(0.011, 0.018, R - 0.1, 12).toNonIndexed();
+        const spoke = softCylinder(0.011, 0.018, R - 0.1, 12).toNonIndexed();
         spoke.scale(1, 1, 0.6).translate(0, 0.055 + (R - 0.1) / 2, 0).rotateX((n / 6) * Math.PI * 2);
         spoke.computeVertexNormals();
         k.add(M.paint, spoke.translate(u(0.16), 0, 0));
