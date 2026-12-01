@@ -55,6 +55,19 @@ function cabinet(width, depth, height, bottom, radius) {
 }
 
 /**
+ * Dessus d'estrade : laque noire sous un vernis satiné, moins épais. Avec le vernis tendu des
+ * fûts (0,06, relevé à 0,12 pour les lampes), chaque projecteur posait sur ces grands plans une
+ * tache aveuglante, pire en lumière rasante ; à 0,2 et 0,7 d'épaisseur, le reflet reste lisible
+ * mais une dizaine de fois moins intense en son cœur.
+ */
+function deckTop() {
+  const m = mat.lacquer(0x14161c, 0.4);
+  m.clearcoat = 0.7;
+  m.clearcoatRoughness = 0.2;
+  return m;
+}
+
+/**
  * Socle : bloc laqué ceinturé d'un filet lumineux, plaque de facteur en laiton sur la
  * face avant (+z) quand il est assez haut. Occupe y ∈ [bottom, bottom + height].
  * @returns { group, led } led = matériau du filet, à faire pulser depuis la vue
@@ -72,7 +85,7 @@ export function plinth(width, depth, height, { bottom = 0, color = 0x49d8ff } = 
   const led = mat.glow(color, 0.3);
   const strip = new THREE.Mesh(new THREE.BoxGeometry(width + 0.012, 0.022, depth + 0.012), led);
   strip.position.y = bottom + height - Math.min(0.08, height * 0.3);
-  const top = roundedBox(width - 0.06, 0.03, depth - 0.06, 0.012, mat.lacquer(0x14161c, 0.4));
+  const top = roundedBox(width - 0.06, 0.03, depth - 0.06, 0.012, deckTop());
   top.position.y = bottom + height + 0.012;
   group.add(strip, top);
   return { group, led };
@@ -179,7 +192,7 @@ export function riserBlock(halfX, halfZ, h, style = 0, { avoid = [], openFront =
   const m = new THREE.Matrix4();
   [-1, 1].forEach((sx, i) => [-1, 1].forEach((sz, j) => screws.setMatrixAt(i * 2 + j, m.makeTranslation(sx * (halfX - 0.1), h + 0.004, sz * (halfZ - 0.1)))));
   group.add(screws);
-  const top = roundedBox(W - 0.08, 0.03, D - 0.08, 0.012, mat.lacquer(0x14161c, 0.4));
+  const top = roundedBox(W - 0.08, 0.03, D - 0.08, 0.012, deckTop());
   top.position.y = h - 0.013; // affleure (2 mm) : l'instrument se pose juste dessus
   top.receiveShadow = true;
   group.add(top);
