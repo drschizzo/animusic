@@ -5,7 +5,7 @@ import { BallPool, VELOCITY_STEP } from './ballPool.js';
 import { mat, twoSided, glassy } from '../render/materials.js';
 import { nodes, shared as uniforms } from '../render/gpu.js';
 import { lathe, ringOf, rod, roundedBox, V } from './parts.js';
-import { upperBound } from '../core/util.js';
+import { upperBound, springSum } from '../core/util.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { drumClipMic, clipMicMaterials } from './electronics.js';
 import { softCylinder, softBox, softTorus } from './machineKit.js';
@@ -393,6 +393,12 @@ export class DrumKitView {
         }
         this.group.add(drum);
         v.drum = drum;
+        // Mouvement secondaire : le fût encaisse la frappe et tangue sur son pied, autour du
+        // haut du pied (sous le fût) ; la grosse caisse, posée au sol, frémit d'avant en arrière.
+        v.base = new THREE.Vector3(x, y, z);
+        v.pivotDrop = kettle ? p.depth : p.kind === 'drum' ? p.depth : 0;
+        const a = p.armDir ? Math.atan2(p.armDir[1], p.armDir[0]) : 0;
+        v.rockAxis = [Math.cos(a), Math.sin(a)];
         v.headMat = headMat;
         // Micro pincé sur le cercle (caisse claire, toms), à 90° du bras ou du vol des billes,
         // du côté de la caméra, entre deux tirants ; son câble descend le long du pied, entre
@@ -408,8 +414,8 @@ export class DrumKitView {
           const floor = legs.sort((a, b) => Math.abs(Math.atan2(Math.sin(a - side), Math.cos(a - side))) - Math.abs(Math.atan2(Math.sin(b - side), Math.cos(b - side))))[0];
           this.clipMats ??= clipMicMaterials();
           const clip = drumClipMic(this.clipMats, { radius: R, depth: p.depth, height: y, angle: side, floorAngle: floor, kettle });
-          clip.position.set(x, y, z);
-          this.group.add(clip);
+          // Pincé sur le cercle : il suit le fût quand celui-ci tangue (voir update).
+          drum.add(clip);
         }
       } else if (p.kind === 'cymbal') {
         const pivot = new THREE.Group();
@@ -504,10 +510,11 @@ export class DrumKitView {
     horn.quaternion.setFromUnitVectors(UP, dirAt(0).negate());
     this.group.add(horn);
     const catchMat = mat.glow(0xffc46b, 0.2);
-    ringAt(0, R + 0.079, 0.01, catchMat).position.addScaledVector(dirAt(0), -0.012);
+    const catchRing = ringAt(0, R + 0.079, 0.01, catchMat);
+    catchRing.position.addScaledVector(dirAt(0), -0.012);
     // Bouche : collier d'acier et anneau lumineux.
     const nozzleMat = mat.glow(0xffc46b, 0.2);
-    ringAt(path.length - 0.004, R + 0.006, 0.012, nozzleMat);
+    const nozzleRing = ringAt(path.length - 0.004, R + 0.006, 0.012, nozzleMat);
     ringAt(path.length - 0.09, R + 0.004, 0.009, m.chrome);
     // Colliers réguliers sur les parties droites et hautes, et pieds boulonnés au sol.
     for (let s = hornDepth + 0.5; s < path.length - 0.6; s += 0.8) ringAt(s, R + 0.004, 0.008, m.chrome);
@@ -520,7 +527,31 @@ export class DrumKitView {
       bolts.position.set(x, 0, z);
       this.group.add(foot, bolts);
     }
-    return { nozzleMat, catchMat };
+    // Pièces qui réagissent (voir react) : les anneaux ont déjà leur propre matériau (un appel de
+    // rendu chacun), animer leur taille ne coûte rien ; le cornet, un appel de plus par élément.
+    return { nozzleMat, catchMat, catchRing, nozzleRing, horn, hornAxis: dirAt(0), hornRest: horn.position.clone() };
+  }
+
+  /**
+   * Mouvement secondaire d'une station : l'anneau de la bouche sursaute au tir ; quand la bille
+   * tombe dans le cornet, son anneau s'élargit et le pavillon « avale » (il gonfle un instant et
+   * plonge de quelques millimètres dans l'axe d'arrivée), puis tout revient en oscillant.
+   */
+  react(v, t) {
+    const st = v.piece.station;
+    const shots = v.piece.shots;
+    const pop = (offset, gain) => {
+      const i = upperBound(shots, t - offset, (s) => s.time) - 1;
+      if (i < 0) return 0;
+      const since = t - offset - shots[i].time;
+      return since < 0.4 ? gain * (0.4 + 0.6 * shots[i].velocity) * Math.exp(-since * 11) * Math.cos(since * 38) : 0;
+    };
+    const fire = pop(-st.flightIn, 0.3);
+    v.nozzleRing.scale.set(1 + fire, 1 + fire, 1);
+    const gulp = pop(st.flightOut, 0.3);
+    v.catchRing.scale.set(1 + gulp, 1 + gulp, 1);
+    v.horn.scale.set(1 + 0.4 * gulp, 1, 1 + 0.4 * gulp);
+    v.horn.position.copy(v.hornRest).addScaledVector(v.hornAxis, 0.012 * gulp);
   }
 
   /** Billes en vie à l'instant t, et éclat des bouches et des cornets. */
@@ -538,6 +569,7 @@ export class DrumKitView {
       };
       glow(v.nozzleMat, -st.flightIn);
       glow(v.catchMat, st.flightOut);
+      this.react(v, t);
     }
   }
 
@@ -669,6 +701,29 @@ export class DrumKitView {
     return { segments: [upper, fore] };
   }
 
+  /**
+   * Tangage d'un fût après ses frappes (ressort amorti, déterministe) : environ 3° pour une
+   * frappe forte, penché du côté frappé. Le pivot est le haut du pied ; le fût garde sa place
+   * au repos. La grosse caisse frémit le long de son axe (quelques millimètres).
+   */
+  rock(v, p, t) {
+    const d = v.drum;
+    if (p.kind === 'kick') {
+      d.position.copy(v.base);
+      d.position.z += springSum(p.hits, t, { omega: 30, zeta: 0.3, amp: (e) => 0.006 * e.velocity });
+      return;
+    }
+    const tilt = springSum(p.hits, t, { omega: 19, zeta: 0.16, amp: (e) => 0.06 * e.velocity });
+    // Penche du côté frappé : rotation autour de l'horizontale perpendiculaire au bras / au vol.
+    const [cx, cz] = v.rockAxis;
+    const rx = tilt * cx;
+    const rz = -tilt * cz;
+    d.rotation.set(rx, 0, rz);
+    // Rotation autour du haut du pied, `pivotDrop` sous l'origine du fût.
+    const h = v.pivotDrop;
+    d.position.set(v.base.x - h * Math.sin(rz), v.base.y - h + h * Math.cos(rx) * Math.cos(rz), v.base.z + h * Math.sin(rx));
+  }
+
   update(t) {
     if (this.pool) this.updateBalls(t);
     for (const v of this.views) {
@@ -680,6 +735,7 @@ export class DrumKitView {
         if (s1) s1.rotation.z = a[1] - a[0];
       }
 
+      if (v.rockAxis && p.hits.length) this.rock(v, p, t);
       const { pulse, since, track } = hitPulse(this.kit, p, t);
       const color = track >= 0 ? this.trackColors[track] : null;
       if (v.headMat) {

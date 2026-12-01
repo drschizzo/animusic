@@ -3,7 +3,7 @@ import { BallPool } from './ballPool.js';
 import { polyline, cupLift } from '../models/ballistics.js';
 import { mat, fx, twoSided } from '../render/materials.js';
 import { lathe, rod, roundedBox, V } from './parts.js';
-import { upperBound } from '../core/util.js';
+import { upperBound, springSum } from '../core/util.js';
 import { tone, themed } from '../core/theme.js';
 import { sweepGeometry } from './trunksView.js';
 import { buildMachines } from './circuitView.js';
@@ -114,6 +114,19 @@ export class BallRowView {
     if (row.remote) this.nozzleRings.visible = false;
     // Gouttière commune (claviers « piano droit ») au lieu des cornets.
     if (row.catchStyle === 'trough') this.buildTrough(group, { brass, dark });
+    // Buses et colliers de toute la rangée : deux maillages instanciés (voir updateNozzles).
+    this.nozzleRest = [];
+    this.catchRest = [];
+    if (!row.remote) {
+      this.nozzles = new THREE.InstancedMesh(nozzleGeo, steel, count);
+      this.collars = new THREE.InstancedMesh(collarGeo, chrome, count);
+      for (const mesh of [this.nozzles, this.collars]) {
+        mesh.castShadow = true;
+        mesh.frustumCulled = false;
+        mesh.userData.unfold = true; // pièces solides : l'export et le contrôle des collisions les déplient
+        group.add(mesh);
+      }
+    }
     row.stations.forEach((st, i) => {
       if (row.remote) {
         this.addHorn(st, i, group, { hornProfile, brass, bore, discGeo, m, q, one });
@@ -122,20 +135,15 @@ export class BallRowView {
       // Bouche de la buse : celle du tir, ou, avec renvoi, celle qui tire à la verticale vers la palette.
       const mouth = V(...(st.kick ? st.kick.from : st.mouth));
       const out = V(...st.feed.tangentAt(st.feed.length)); // sens de sortie de la bille
-      const nozzle = new THREE.Mesh(nozzleGeo, steel);
-      nozzle.position.copy(mouth);
-      nozzle.quaternion.setFromUnitVectors(UP, out);
-      nozzle.scale.y = st.feed.length / reach; // buse plus longue ou plus courte (frappe hors de la hauteur commune)
-      nozzle.castShadow = true;
-      const collar = new THREE.Mesh(collarGeo, chrome);
-      collar.position.copy(mouth).addScaledVector(out, -0.06);
-      collar.quaternion.setFromUnitVectors(Z, out);
+      // Buse et collier : instanciés, posés à chaque image (recul au tir, voir updateNozzles).
+      // La buse est plus longue ou plus courte selon la frappe (hors de la hauteur commune).
+      this.nozzleRest[i] = { mouth, out, up: new THREE.Quaternion().setFromUnitVectors(UP, out), z: new THREE.Quaternion().setFromUnitVectors(Z, out), sy: st.feed.length / reach };
       const back = new THREE.Mesh(discGeo, bore);
       back.position.copy(mouth).addScaledVector(out, -(st.hideIn + 0.06));
       back.quaternion.setFromUnitVectors(Z, out);
       this.nozzleRings.setMatrixAt(i, m.compose(mouth, q.setFromUnitVectors(Z, out), one));
 
-      group.add(nozzle, collar, back);
+      group.add(back);
       this.addHorn(st, i, group, { hornProfile, brass, bore, discGeo, m, q, one });
     });
 
@@ -297,7 +305,8 @@ export class BallRowView {
       hole.rotation.x = -Math.PI / 2;
       hole.scale.setScalar(1.15);
       group.add(hole, rod(V(caught.x, bottom - 0.012, caught.z), end, this.row.tubeRadius, brass, 12, { exact: true }));
-      this.catchRings.setMatrixAt(i, m.compose(V(caught.x, bottom + 0.004, caught.z), q.setFromUnitVectors(Z, into), one));
+      this.catchRest[i] = { p: V(caught.x, bottom + 0.004, caught.z), q: q.clone().setFromUnitVectors(Z, into) };
+      this.catchRings.setMatrixAt(i, m.compose(this.catchRest[i].p, this.catchRest[i].q, one));
       return;
     }
     const horn = lathe(hornProfile(st.drain.length), 28, brass);
@@ -306,7 +315,8 @@ export class BallRowView {
     const bottom = new THREE.Mesh(discGeo, bore);
     bottom.position.copy(caught).addScaledVector(into, st.hideOut + 0.06);
     bottom.quaternion.setFromUnitVectors(Z, into);
-    this.catchRings.setMatrixAt(i, m.compose(caught.clone().addScaledVector(into, -0.008), q.setFromUnitVectors(Z, into), one));
+    this.catchRest[i] = { p: caught.clone().addScaledVector(into, -0.008), q: q.clone().setFromUnitVectors(Z, into) };
+    this.catchRings.setMatrixAt(i, m.compose(this.catchRest[i].p, this.catchRest[i].q, one));
     group.add(horn, bottom);
   }
 
@@ -415,9 +425,63 @@ export class BallRowView {
     this.holdRings.instanceColor.needsUpdate = true;
   }
 
+  /**
+   * Mouvement secondaire des buses : au tir, la bouffée d'air gonfle la buse un instant et
+   * la fait reculer le long de son axe ; elle revient en oscillant (ressort amorti, un ou deux
+   * centimètres pour une note forte). Le recul rentre dans la rampe : rien ne dépasse.
+   */
+  updateNozzles(t) {
+    const m = (this._m ??= new THREE.Matrix4());
+    const s = this._sv ??= new THREE.Vector3();
+    const p = this._pv ??= new THREE.Vector3();
+    this.row.stations.forEach((st, i) => {
+      const rest = this.nozzleRest[i];
+      if (!rest) return;
+      const kT = st.kick ? st.kick.T : 0;
+      // Une note servie par un canon de passe ne passe pas par la buse.
+      st._fires ??= st.shots.filter((h) => !h.pass).map((h) => ({ time: h.time - st.flightIn - kT, velocity: h.velocity ?? 1 }));
+      const kick = springSum(st._fires, t, { omega: 34, zeta: 0.22, amp: (e) => 0.024 * (0.4 + 0.6 * e.velocity) });
+      const k = upperBound(st._fires, t, (e) => e.time) - 1;
+      const since = k >= 0 ? t - st._fires[k].time : Infinity;
+      const puff = since < 0.25 ? 0.22 * st._fires[k].velocity * Math.exp(-since * 22) : 0;
+      // Recul franc vers la rampe, rebond vers l'avant retenu (la bouche ne s'avance que de peu).
+      p.copy(rest.mouth).addScaledVector(rest.out, kick > 0 ? -kick : -0.35 * kick);
+      this.nozzles.setMatrixAt(i, m.compose(p, rest.up, s.set(1 + puff, rest.sy, 1 + puff)));
+      this.collars.setMatrixAt(i, m.compose(p.addScaledVector(rest.out, -0.06), rest.z, s.set(1 + puff, 1 + puff, 1)));
+      this.nozzleRings.setMatrixAt(i, m.compose(p.addScaledVector(rest.out, 0.06), rest.z, s.set(1 + puff * 0.6, 1 + puff * 0.6, 1)));
+    });
+    this.nozzles.instanceMatrix.needsUpdate = true;
+    this.collars.instanceMatrix.needsUpdate = true;
+    this.nozzleRings.instanceMatrix.needsUpdate = true;
+  }
+
+  /**
+   * Anneau du cornet : il sursaute quand la bille y tombe (il s'élargit d'un coup puis revient
+   * en oscillant). Instancié : rien ne coûte de plus que la pose des matrices.
+   */
+  updateCatchRings(t) {
+    const m = (this._m ??= new THREE.Matrix4());
+    const s = (this._sv ??= new THREE.Vector3());
+    const cups = this.row.kind === 'cups';
+    this.row.stations.forEach((st, i) => {
+      const rest = this.catchRest[i];
+      if (!rest) return;
+      // Même instant que l'éclat de l'anneau (voir update) : capture après le vol et la tenue.
+      const flightOut = (st.passHorn ?? st).flightOut;
+      const k = upperBound(st.shots, t, (h) => h.time + flightOut + (cups ? h.hold ?? 0 : 0)) - 1;
+      const h = st.shots[k];
+      const since = h ? t - (h.time + flightOut + (cups ? h.hold ?? 0 : 0)) : Infinity;
+      const pop = since < 0.4 ? 0.3 * (0.4 + 0.6 * (h.velocity ?? 1)) * Math.exp(-since * 11) * Math.cos(since * 38) : 0;
+      this.catchRings.setMatrixAt(i, m.compose(rest.p, rest.q, s.set(1 + pop, 1 + pop, 1 + pop * 0.5)));
+    });
+    this.catchRings.instanceMatrix.needsUpdate = true;
+  }
+
   update(t) {
     const row = this.row;
     this.machines?.update(t);
+    if (this.nozzles) this.updateNozzles(t);
+    this.updateCatchRings(t);
     if (this.dishes) this.updateCups(t);
     this.pool.drawStations(t, row.shots, row, this.trackColors);
     row.stations.forEach((st, i) => {
