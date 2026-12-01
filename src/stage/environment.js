@@ -158,7 +158,7 @@ class StageFloor {
 
   makeMaterial() {
     const material = base.standard({
-      color: 0x1d1a17, // plancher peint en noir, assez clair pour que les poursuites y dessinent leur flaque
+      color: theme().floor ?? FLOOR, // plancher peint en noir, assez clair pour que les poursuites y dessinent leur flaque
       roughness: 0.5,
       metalness: 0.0,
       roughnessMap: tex.blotch(),
@@ -196,6 +196,8 @@ const SHELL_SPAN = (210 * Math.PI) / 180; // ouverture de la conque, centrée su
 const SLAT_TIERS = 3;
 const SLAT_MAX = 420; // lattes par étage
 const PLINTH_H = 1;
+/** Plancher d'origine (brun très sombre) ; un thème peut le teinter (`floor`). */
+const FLOOR = 0x1d1a17;
 
 /**
  * Conque de scène : paroi courbe derrière l'orchestre, habillée de lattes de bois sur
@@ -594,6 +596,9 @@ export class Environment {
     this.key.color.setHex(t.keyLight ?? 0xffe8d0);
     for (const l of this.washes) l.color.setHex(t.wash ?? 0xffe2c4);
     this.shell.paint(t.shell);
+    // Le plancher couvre le tiers de l'image : il prend la famille du thème (un plancher brun
+    // sous un écrin bleu ramenait tout au gris).
+    this.floor.material.color.setHex(t.floor ?? FLOOR);
     this.rims[0].color.setHex(t.rimCool);
     this.rims[1].color.setHex(t.rimWarm);
     this.edgeMat.emissive.setHex(t.accents[0]);

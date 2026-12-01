@@ -105,6 +105,15 @@ const BEAM_STEPS = 10;
 // Virage des noirs des ambiances (theme.js), amplifié : à leur échelle d'origine (±0,01 en
 // valeurs perçues), il ne se voyait pas. Ombres bleutées ou violacées face à une face chaude.
 const SHADOW_TINT_GAIN = 2.5;
+/**
+ * Virage des noirs en ajout seul : les composantes négatives d'une ambiance (« moins de rouge »)
+ * deviennent un ajout des deux autres. Retranché, un canal tombait à zéro dans les ombres : sous
+ * Verre et cristal, l'image semblait privée de rouge, sous Laiton et ambre, de bleu.
+ */
+const shadowLift = (target, [r, g, b]) => {
+  const low = Math.min(r, g, b, 0);
+  return target.set(r - low, g - low, b - low).multiplyScalar(SHADOW_TINT_GAIN);
+};
 
 /**
  * Couleur de base vue par la lumière indirecte : un métal poli ne
@@ -161,7 +170,7 @@ export class PostFX {
       // Pied adouci (1,3 auparavant) : les ombres gardent leur couleur au lieu de s'écraser ;
       // le virage des noirs (amplifié, voir SHADOW_TINT_GAIN) les sépare des hautes lumières.
       toe: uniform(1.25),
-      shadowTint: uniform(new Vector3(-0.008, 0.003, 0.012).multiplyScalar(SHADOW_TINT_GAIN)),
+      shadowTint: uniform(shadowLift(new Vector3(), [-0.008, 0.003, 0.012])),
       highlightTint: uniform(new Vector3(1.03, 1.0, 0.955)),
       saturation: uniform(1.15),
       // HDR : pic des hautes lumières, en multiples du blanc SDR (1 : sortie SDR, inchangée).
@@ -651,7 +660,7 @@ export class PostFX {
   /** Étalonnage de la section : virage des noirs et des hautes lumières, saturation. */
   setGrade({ shadow, high, sat }) {
     const u = this.uniforms;
-    u.shadowTint.value.copy(shadow).multiplyScalar(SHADOW_TINT_GAIN);
+    shadowLift(u.shadowTint.value, shadow.toArray());
     u.highlightTint.value.copy(high);
     u.saturation.value = sat;
   }

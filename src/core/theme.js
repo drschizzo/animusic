@@ -21,7 +21,7 @@ const CURRENT_MOODS = [
 // Champs d'un thème : notes (couleurs des pistes), moods (ambiances de section : horizon a/b,
 // blanc des poursuites `key`, `accent`, étalonnage `grade`), haze, accents (lentilles des têtes),
 // rimCool/rimWarm (contre-jours), sky/fill, keyLight/wash (lumière principale et rampe de face, facultatifs), studio (boîtes à lumière vues dans les reflets),
-// shell (essence des lattes de la conque), recolor, wood, metals, et `light` : multiplicateurs
+// shell (essence des lattes de la conque), floor (plancher, facultatif), recolor, wood, metals, et `light` : multiplicateurs
 // de l'éclairage d'environnement (`env`), des boîtes à lumière vues dans les reflets (`studio`)
 // et des contre-jours (`rim`). Pour faire briller les métaux, renforcer `studio` (des reflets
 // nets) plutôt que `env` : l'environnement est neutre et blanchit tout, l'image se délave.
@@ -61,24 +61,29 @@ export const THEMES = {
     notes: ['#ffd25a', '#fff4d6', '#e8a830', '#8fd0b4', '#ffe9a0', '#c8962e', '#b8e0a0', '#f5c878'],
     moods: [
       // Miel : doré, poursuites crème.
-      { a: 0x3a2a0e, b: 0x221a10, key: 0xfff6e4, accent: 0xffd27a, grade: { shadow: [0.006, 0.005, -0.006], high: [1.04, 1.03, 0.9], sat: 1.16 } },
+      { a: 0x3a2a0e, b: 0x221a10, key: 0xfff6e4, accent: 0xffd27a, grade: { shadow: [-0.012, 0.007, 0.012], high: [1.03, 1.02, 0.95], sat: 1.16 } },
       // Champagne : le plus clair, nacré.
-      { a: 0x40341a, b: 0x262018, key: 0xfffaf0, accent: 0xfff0c8, grade: { shadow: [0.004, 0.004, -0.003], high: [1.03, 1.03, 0.95], sat: 1.08 } },
+      { a: 0x40341a, b: 0x262018, key: 0xfffaf0, accent: 0xfff0c8, grade: { shadow: [-0.01, 0.006, 0.01], high: [1.02, 1.02, 0.97], sat: 1.08 } },
       // Vert bouteille : la respiration, les émaux dans l'ombre, laiton en contre-jour.
-      { a: 0x0e2620, b: 0x1a1a10, key: 0xfff4e0, accent: 0x8fd0b4, grade: { shadow: [-0.002, 0.005, 0.001], high: [1.03, 1.02, 0.93], sat: 1.12 } },
+      { a: 0x0e2620, b: 0x1a1a10, key: 0xfff4e0, accent: 0x8fd0b4, grade: { shadow: [-0.012, 0.008, 0.008], high: [1.02, 1.01, 0.96], sat: 1.12 } },
       // Vieil or : plus sombre, plus dense.
-      { a: 0x2c200a, b: 0x16120c, key: 0xfff0d8, accent: 0xe8a830, grade: { shadow: [0.007, 0.005, -0.007], high: [1.05, 1.02, 0.88], sat: 1.2 } },
+      { a: 0x2c200a, b: 0x16120c, key: 0xfff0d8, accent: 0xe8a830, grade: { shadow: [-0.012, 0.007, 0.012], high: [1.03, 1.01, 0.94], sat: 1.2 } },
       // Or plein : le plus éclatant, pour les sections intenses.
-      { a: 0x4a3410, b: 0x2a2010, key: 0xfff8e8, accent: 0xffd25a, grade: { shadow: [0.008, 0.006, -0.008], high: [1.06, 1.04, 0.86], sat: 1.24 } },
+      { a: 0x4a3410, b: 0x2a2010, key: 0xfff8e8, accent: 0xffd25a, grade: { shadow: [-0.01, 0.006, 0.01], high: [1.04, 1.02, 0.93], sat: 1.24 } },
     ],
     shell: [0.22, 0.15, 0.07], // lattes de bois de miel, plus claires que le noyer
     light: { env: 1.05, studio: 1.35, rim: 1.15 },
     haze: 0x0c0a06,
     accents: [0xffd27a, 0xfff0c8, 0xe8b850, 0x8fd0b4],
-    rimCool: 0xfff2dc, // contre-jour crème : détache les laitons sans refroidir l'image
+    // Contre-jour et liseré bleu pâle : le froid que le laiton n'a pas. Les silhouettes dorées se
+    // détachent d'un filet bleuté, comme dans un film d'animation (crème, tout restait ambre).
+    rimCool: 0xd4e6ff,
     rimWarm: 0xffd27a,
-    sky: [0xe8d4a0, 0x16120a],
-    fill: 0xd8c8a0,
+    // Contrepoint froid : ombres et remplissage vert-de-gris, comme la patine du laiton. Sans lui,
+    // l'image n'était qu'ambre (aucun pixel froid mesuré) : les volumes ne se séparaient plus.
+    sky: [0xe8d4a0, 0x0e1a16],
+    fill: 0x8cc4b4,
+    floor: 0x1e1a16, // plancher brun sombre, à peine miel
     keyLight: 0xfff0d4,
     wash: 0xfff0d0,
     studio: { top: 0xfff6e4, sides: 0xffe4b0, back: 0xffd27a },
@@ -119,7 +124,7 @@ export const THEMES = {
     },
     metals: {
       chrome: 0x7a6650, // bronze sombre poli : structures, cadres, rails
-      steel: 0x5e5346, // acier bruni
+      steel: 0x5a5650, // acier bruni
       machined: 0xc8b890, // maillechort doré : petites pièces tournées
       brass: 0xf0c060, // laiton poli, plus jaune
       gold: 0xffe08a,
@@ -129,38 +134,52 @@ export const THEMES = {
   },
 
   /**
-   * Verre et cristal : un écrin froid et clair. Tous les métaux deviennent argentés (le laiton
+   * Verre et cristal : un écrin froid et clair, avec un contrepoint chaud franc (comme une
+   * lampe dans une nuit d'hiver de film d'animation) : poursuites d'un blanc chaud sur le sujet,
+   * lueurs ambrées de la machine en champagne, une lentille champagne. Tout bleu, l'image
+   * semblait privée de rouge. Tous les métaux deviennent argentés (le laiton
    * passe au nickel, l'or au platine), le bois est un frêne blond presque blanc, les émaux
    * des gris ardoise. Les néons sont des blancs de glace et des bleus pâles ; les notes, des
-   * bleus et des lilas de clartés très différentes, avec un seul contrepoint chaud (champagne).
+   * bleus et des lilas de clartés très différentes, et trois notes chaudes (abricot, corail, champagne).
    * Les ambiances restent dans la nuit bleue, de la plus profonde à l'aube pâle.
    */
   verre: {
     name: 'Verre et cristal',
-    notes: ['#ffffff', '#2fc8ff', '#a77dff', '#2f6dff', '#7ff4ff', '#3dffd8', '#6a4cff', '#ffc070'],
+    // Trois notes chaudes sur huit (abricot, corail, champagne), réparties un rang sur trois :
+    // quel que soit le morceau, des instruments chauds jouent parmi les froids.
+    notes: ['#ffffff', '#ffb27a', '#2fc8ff', '#a77dff', '#ff8a80', '#2f6dff', '#3dffd8', '#ffc070'],
     moods: [
       // Glacier : bleu profond et franc.
-      { a: 0x0a2a58, b: 0x0e1c48, key: 0xf2f8ff, accent: 0x3dc6ff, grade: { shadow: [-0.006, 0, 0.014], high: [0.99, 1.02, 1.07], sat: 1.22 } },
+      { a: 0x0a2a58, b: 0x0e1c48, key: 0xfff0dc, accent: 0x3dc6ff, grade: { shadow: [-0.006, 0, 0.014], high: [1, 1.01, 1.03], sat: 1.22 } },
       // Givre : le plus clair, turquoise.
-      { a: 0x0c3448, b: 0x14204a, key: 0xf6fcff, accent: 0x7ff4ff, grade: { shadow: [-0.006, 0.003, 0.01], high: [1, 1.03, 1.05], sat: 1.16 } },
+      { a: 0x0c3448, b: 0x14204a, key: 0xfff4e6, accent: 0x7ff4ff, grade: { shadow: [-0.006, 0.003, 0.01], high: [1, 1.01, 1.02], sat: 1.16 } },
       // Abysse : le plus sombre, bleu électrique.
-      { a: 0x06184a, b: 0x0c0a3a, key: 0xe8f0ff, accent: 0x2f6dff, grade: { shadow: [-0.007, -0.001, 0.016], high: [0.98, 1, 1.08], sat: 1.26 } },
+      { a: 0x06184a, b: 0x0c0a3a, key: 0xffecd6, accent: 0x2f6dff, grade: { shadow: [-0.007, -0.001, 0.016], high: [0.99, 1, 1.04], sat: 1.26 } },
       // Améthyste : la nuance violette.
-      { a: 0x1a144e, b: 0x200e40, key: 0xf4f0ff, accent: 0xa77dff, grade: { shadow: [0, -0.003, 0.014], high: [1.01, 0.99, 1.06], sat: 1.22 } },
+      { a: 0x1a144e, b: 0x200e40, key: 0xfff0e4, accent: 0xa77dff, grade: { shadow: [0, -0.003, 0.014], high: [1.01, 0.99, 1.03], sat: 1.22 } },
       // Champagne : la respiration chaude, sur fond bleu.
       { a: 0x142446, b: 0x2a1c22, key: 0xfff4e4, accent: 0xffc070, grade: { shadow: [0.002, 0, 0.006], high: [1.04, 1.01, 0.98], sat: 1.14 } },
     ],
     shell: [0.035, 0.05, 0.1], // lattes laquées bleu nuit
-    light: { env: 1.1, studio: 1.6, rim: 1.35 },
+    // Ambiance retenue (1,1 auparavant) : l'environnement neutre blanchissait l'argent et le
+    // cristal, l'image paraissait laiteuse. Les reflets nets (studio) restent.
+    light: { env: 0.9, studio: 1.6, rim: 1.35 },
     // Le verre se voit : plus opaque et plus réfléchissant (tuyaux d'orgue, tubes du réseau…),
     // et les lames de l'arche et les cloches tubulaires deviennent du cristal.
-    glass: { opacity: 0.3, env: 3.2 },
+    glass: { opacity: 0.3, env: 2.7 },
     // Peu opaque de face : une matière claire (bois cérusé) diffuse la lumière, plus opaque elle
     // paraît laiteuse au lieu de transparente.
     // Les tuyaux des billes de la batterie aussi : on y voit les billes circuler (buildCircuit).
-    crystal: { bars: { opacity: 0.16, env: 3.5 }, bells: { opacity: 0.16, env: 3.5 }, tubes: { opacity: 0.18, env: 3.5 } },
+    // Cristal teinté (bleu glacier, bleu pâle pour les cloches) : incolore, il prenait le blanc
+    // cérusé du bois et se lisait en gris laiteux.
+    crystal: { bars: { opacity: 0.16, env: 3, tint: 0x8ccaff }, bells: { opacity: 0.16, env: 3, tint: 0xb8e0ff }, tubes: { opacity: 0.18, env: 3.5 } },
     haze: 0x050a18,
-    accents: [0x3dc6ff, 0x7ff4ff, 0x2f6dff, 0xa77dff],
+    // Lumière principale chaude mais moins orangée que celle par défaut, rampe presque blanche,
+    // plancher ardoise : le froid vient des ambiances et du cristal, pas de tout l'image.
+    keyLight: 0xfff0e0,
+    wash: 0xf2f2f6,
+    floor: 0x181b22,
+    accents: [0x3dc6ff, 0xffc888, 0x2f6dff, 0xa77dff], // une lentille champagne parmi les bleus
     rimCool: 0xd6f0ff,
     rimWarm: 0x3dc6ff,
     sky: [0x7fa8ff, 0x0a1020],
@@ -173,10 +192,10 @@ export const THEMES = {
       0xff4fa3: 0xa77dff,
       0x8f7bff: 0x6a6cff,
       0x5cff8f: 0x3dffd8,
-      0xffc46b: 0x9fe8ff,
+      0xffc46b: 0xffcf8a, // lueurs ambrées → champagne : les seules notes chaudes de la machine
       0xff8a3d: 0x5ab8ff,
       0x3dff72: 0x3dffd8,
-      0xffbf3a: 0x9fe8ff,
+      0xffbf3a: 0xffd8a0,
       0x6b1420: 0x1a2a5a, // feutre rouge des claviers → bleu nuit
       // Laques, émaux et plastiques vifs → bleus profonds et argent.
       0x8a1d16: 0x1a2a5a,
@@ -196,9 +215,9 @@ export const THEMES = {
     },
     wood: { color: 0xe4ecf4, mix: 0.85 }, // bois cérusé, blanc bleuté
     metals: {
-      chrome: 0xeef4ff, // chrome bleuté
-      steel: 0xaab2c0, // aluminium
-      machined: 0xd6dce4,
+      chrome: 0xe4ecf8, // chrome à peine bleuté
+      steel: 0xa6b0c0, // aluminium
+      machined: 0xd0d8e4,
       brass: 0xd2d8e0, // nickel
       gold: 0xeef0f6, // platine
       copper: 0xc4c8d2,
@@ -231,6 +250,7 @@ export const THEMES = {
     shell: [0.035, 0.03, 0.045], // lattes laquées noires
     light: { env: 0.9, studio: 1.4, rim: 1.25 },
     haze: 0x07050e,
+    floor: 0x18141e, // plancher laqué prune
     accents: [0xff4fa3, 0x49d8ff, 0xb06bff, 0xff6ad5],
     rimCool: 0x49d8ff,
     rimWarm: 0xff4fa3,
@@ -298,8 +318,11 @@ export const THEMES = {
       { a: 0x1a2230, b: 0x200c08, key: 0xeef4ff, accent: 0xff8a50, grade: { shadow: [-0.005, 0, 0.012], high: [1.04, 1, 0.98], sat: 1.18 } },
     ],
     shell: [0.05, 0.04, 0.038], // lattes brûlées, presque noires
-    light: { env: 0.95, studio: 1.3, rim: 1.35 },
+    // Ambiance un peu relevée, émaux et fonte polie bleutés, plancher charbon chaud : le thème le
+    // plus sombre sortait gris neutre (mi-tons sans couleur), sans le contraste acier/braise annoncé.
+    light: { env: 1.1, studio: 1.3, rim: 1.35 },
     haze: 0x08080a,
+    floor: 0x1e1712,
     accents: [0xff5a1f, 0x9fbcd8, 0xffb03a, 0xe02c14],
     rimCool: 0x8fb0d8, // contre-jour d'acier : le froid qui fait ressortir les braises
     rimWarm: 0xff5a1f,
@@ -320,8 +343,8 @@ export const THEMES = {
       0xffbf3a: 0xffb03a,
       0x58d0a8: 0x9fbcd8,
       // Émaux verts → gris fonte.
-      0x24453a: 0x26282c,
-      0x1f3a32: 0x2a2c30,
+      0x24453a: 0x2a3038,
+      0x1f3a32: 0x2c323a,
       // Laques et plastiques vifs → tons de forge.
       0x2c5aa0: 0x3a4658,
       0x3a8448: 0x4a4e54,
@@ -335,7 +358,7 @@ export const THEMES = {
     },
     wood: { color: 0x241a16, mix: 0.7 }, // bois brûlé
     metals: {
-      chrome: 0x46484c, // fonte polie, gris froid
+      chrome: 0x4a505a, // fonte polie, gris d'acier froid
       steel: 0x34363a, // acier noirci
       machined: 0x8a8e94,
       brass: 0xc9704a, // le cuivre remplace le laiton
