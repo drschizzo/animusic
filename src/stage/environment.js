@@ -181,6 +181,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _p = new THREE.Vector3();
+const _c2 = new THREE.Color();
 const _s = new THREE.Vector3();
 const _d = new THREE.Vector3();
 
@@ -465,6 +466,10 @@ export class Environment {
     this.washes = [spot(this.theme.wash ?? 0xffe2c4, 0, 0.55, 1)];
     const fill = (this.fill = new THREE.DirectionalLight(this.theme.fill, 0.25));
     root.add(fill);
+    // Liseré des silhouettes, comme l'éclairagiste d'un film d'animation en pose un par plan :
+    // il suit la caméra (les contre-jours du gril ne jouent que pour les plans pris de face).
+    // Calculé dans les matières (nodes.rimLight), pas par une lampe (voir là-bas pourquoi).
+    this.kickColor = new THREE.Color(this.theme.rimCool);
     this.wide = 0;
     // Étalonnage de la section (fondu d'une section à l'autre), lu par la chaîne d'effets.
     this.grade = { shadow: new THREE.Vector3(...this.theme.moods[0].grade.shadow), high: new THREE.Vector3(...this.theme.moods[0].grade.high), sat: this.theme.moods[0].grade.sat };
@@ -778,6 +783,15 @@ export class Environment {
     this.scene.environmentIntensity = 0.8 * (this.theme.light?.env ?? 1) * (0.12 + 0.88 * lit.base);
     // Contre-jours : stables (un liseré qui clignote se lirait comme une panne), à peine animés.
     for (const l of this.rims) l.intensity = this.rimGain * (this.theme.light?.rim ?? 1) * (0.85 + 0.25 * energy + 0.15 * pulse) * lit.rims;
+    // Découpe : stable, un peu plus franche en plan serré (le liseré y fait le modelé) ; couleur
+    // froide du thème teintée par l'accent de la section, pour l'opposer à la face chaude.
+    if (mood) {
+      const moods = this.theme.moods;
+      this._tmpColor.setHex(moods[mood.from % moods.length].accent).lerp(_c2.setHex(moods[mood.index % moods.length].accent), mood.blend);
+      this.kickColor.setHex(this.theme.rimCool).lerp(this._tmpColor, 0.3);
+    }
+    const kick = this.kickGain * (this.theme.light?.rim ?? 1) * (1 - 0.4 * wide) * (0.9 + 0.2 * energy) * lit.rims;
+    nodes.rimLight.uColor.value.copy(this.kickColor).multiplyScalar(kick);
     for (const d of this.dusts) d.material.uniforms.uTime.value = wall;
     // Les grains prennent la lumière des faisceaux visibles, à proportion de leur éclat.
     const du = this.beamUniforms;
@@ -917,6 +931,8 @@ export class Environment {
    */
   followCamera(camera) {
     const w = this.wide;
+    // Liseré : la verticale du monde vue de la caméra (pour l'éteindre sur ce qui regarde en haut).
+    nodes.rimLight.uUp.value.set(0, 1, 0).transformDirection(camera.matrixWorldInverse);
     this.dusts.forEach((d, i) => {
       const u = d.material.uniforms;
       camera.getWorldDirection(u.uCenter.value).multiplyScalar(u.uBox.value * 0.4).add(camera.position);
@@ -942,6 +958,9 @@ export class Environment {
     this.followGain = 7;
     this.frontGain = 1;
     this.rimGain = 1.4;
+    // Le liseré ne vaut que sur un filet d'un ou deux pixels (Fresnel au cube × côté) : il lui
+    // faut un gain élevé pour s'y lire, sans rien éclairer d'autre (réglé à l'œil, plans de la démo).
+    this.kickGain = 16;
     this.washGain = 7;
     this.beamGain = level === 'low' ? 0 : 0.05;
     for (const d of this.dusts) d.visible = level !== 'low';

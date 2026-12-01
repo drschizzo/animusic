@@ -14,6 +14,7 @@ import {
   InstancedBufferAttribute,
   Sprite,
   Matrix4,
+  Vector3,
   Color,
   Vector2,
   AdditiveBlending,
@@ -83,6 +84,8 @@ import {
   diffuseColor,
   roughness,
   clearcoatRoughness,
+  diffuseContribution,
+  specularColor,
   screenCoordinate,
   materialReference,
 } from 'three/tsl';
@@ -141,11 +144,46 @@ function recipe(key, make) {
  * Taille apparente des lampes (voir materials.js) : rugosité minimale et part réduite pour
  * le reflet des lampes, et lui seul. Posé une fois sur tous les matériaux physiques.
  */
+/**
+ * Liseré (« rim light ») des films d'animation : un filet de lumière sur le pourtour de chaque
+ * silhouette, côté opposé à la caméra, qui la détache du fond quel que soit l'axe de prise de
+ * vue. Calculé dans le modèle d'éclairage de toutes les matières (Fresnel × côté de la
+ * découpe), et non par une vraie lampe : une lampe à contre-jour éclaire aussi le plancher
+ * vers la caméra et le voile de gris. Ici, les faces tournées vers le haut (plancher, dessus
+ * d'estrade) n'en reçoivent pas. Réglé par la scène (environment.js, followCamera).
+ */
+export const rimLight = {
+  uColor: uniform(new Color(0, 0, 0)), // couleur × intensité
+  uDir: uniform(new Vector3(0.75, 0.35, -0.56).normalize()), // côté de la découpe (à cour, un peu haut), repère de la caméra
+  uUp: uniform(new Vector3(0, 1, 0)), // verticale, repère de la caméra
+  uWidth: uniform(2), // exposant de Fresnel : plus il est bas, plus le liseré est large
+};
+
+const rimTerm = () => {
+  const n = normalView;
+  const fresnel = pow(n.dot(positionViewDirection).clamp(0, 1).oneMinus(), rimLight.uWidth);
+  const side = n.dot(rimLight.uDir).mul(0.85).add(0.15).clamp(0, 1);
+  const notFloor = smoothstep(0.55, 0.9, n.dot(rimLight.uUp)).oneMinus();
+  return rimLight.uColor.mul(fresnel.mul(side).mul(notFloor));
+};
+
 export function installLampModel(minRoughness, specular) {
   for (const Material of [MeshStandardNodeMaterial, MeshPhysicalNodeMaterial]) {
     const setup = Material.prototype.setupLightingModel;
     Material.prototype.setupLightingModel = function (builder) {
       const model = setup.call(this, builder);
+      // Liseré : diffus pour les matières peintes, spéculaire (teinté du métal) pour les métaux ;
+      // ajouté à la lumière indirecte, il passe sous l'occlusion ambiante (rien au fond des creux).
+      const indirectDiffuse = model.indirectDiffuse;
+      model.indirectDiffuse = function (b) {
+        indirectDiffuse.call(this, b);
+        b.context.reflectedLight.indirectDiffuse.addAssign(rimTerm().mul(diffuseContribution));
+      };
+      const indirectSpecular = model.indirectSpecular;
+      model.indirectSpecular = function (b) {
+        indirectSpecular.call(this, b);
+        b.context.reflectedLight.indirectSpecular.addAssign(rimTerm().mul(specularColor));
+      };
       const direct = model.direct;
       model.direct = function (input, stack) {
         const { reflectedLight } = input;
