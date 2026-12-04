@@ -285,3 +285,22 @@ test('la caméra ne se colle jamais à un tuyau vertical (descentes d\'air, colo
   }
   assert.ok(worst > DIRECTOR_DEFAULTS.pillarGap - 0.05, `objectif à ${worst.toFixed(2)} m d'un tuyau`);
 });
+
+test('un instrument qui joue pour la première fois est à l\'image', () => {
+  // Billes seules, puis les vents entrent à 15 s, la basse à 27 s, les cordes pincées à 33 s.
+  const balls = Array.from({ length: 160 }, (_, i) => ({ midi: 60 + (i % 12), time: i * 0.3, duration: 0.2, velocity: 0.8, track: 0 }));
+  const winds = Array.from({ length: 40 }, (_, i) => ({ midi: 72 + (i % 5), time: 15 + i * 0.8, duration: 0.6, velocity: 0.7, track: 1 }));
+  const bass = Array.from({ length: 40 }, (_, i) => ({ midi: 36 + (i % 4), time: 27 + i * 0.5, duration: 0.4, velocity: 0.7, track: 2 }));
+  const plucked = Array.from({ length: 30 }, (_, i) => ({ midi: 64 + (i % 7), time: 33 + i * 0.4, duration: 0.3, velocity: 0.7, track: 3 }));
+  const ens = buildEnsemble({ balls, winds, bass, plucked });
+  for (const seed of [0, 1, 2, 3]) {
+    const { shots } = planShots(ens, { seed });
+    ens.instruments.forEach((ins, k) => {
+      const f = ins.onsets[0];
+      if (f < 1) return;
+      const s = shots.find((x) => x.start <= f && x.end > f);
+      assert.ok(s.subject === k || s.partner === k, `${ins.kind} entre à ${f} s sur un plan ${s.type} (prise ${seed})`);
+      assert.ok(s.end >= f + 1, `le plan sur ${ins.kind} tient après sa première note`);
+    });
+  }
+});

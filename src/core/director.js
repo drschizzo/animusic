@@ -7,6 +7,8 @@
 // plus chantante), un instrument qui entre ou qui répond, un break de batterie. Quand
 // deux instruments se répondent, un plan les cadre ensemble (dialogue). Les plans durent
 // le temps d'une phrase : on coupe à la fin de la phrase plutôt qu'au milieu du geste.
+// Un instrument qui joue pour la première fois du morceau est toujours à l'image quand il joue
+// sa première note : le plan d'avant finit juste avant, aucun plan ne déborde dessus.
 //
 // Types de plans : large, rapproché, contre-plongée, travelling latéral, grue
 // (montée ou descente), entrée (l'instrument qui sort du sol est cadré avant sa
@@ -58,6 +60,11 @@ export const DIRECTOR_DEFAULTS = {
   // Ping-pong : revenir au sujet d'il y a deux plans (A, B, A) divise son score d'autant. Deux
   // instruments qui alternaient en plans semblables donnaient un montage en boucle.
   pingPong: 0.4,
+  // Première note d'un instrument dans le morceau : il est à l'image quand il la joue. Le plan
+  // d'avant finit un peu avant (coupe sur un temps), le nouveau tient après la note.
+  debutLead: 1, // (s) avance du plan sur la première note
+  debutHold: 2.2, // (s) au moins après la première note
+  debutWindow: 6, // (s) un instrument entré sans être montré reste prioritaire ce temps-là
   // Un instrument retrouvé moins de `revisit` s après son dernier plan cadré : le nouveau plan
   // change d'axe et de type par rapport à celui-là (pas seulement au plan précédent).
   revisit: 60,
@@ -940,6 +947,24 @@ export function planShots(ensemble, options = {}) {
   let recentAt = t0;
   let sinceWide = 0;
   let entry = 0;
+  // Premières notes : ceux qui ouvrent le morceau sont présentés par l'allumage et le plan
+  // d'ensemble ; les autres le sont par un plan sur eux quand ils jouent pour la première fois.
+  const introduced = first.map((f) => !(Number.isFinite(f) && f >= show.firstNote + 1));
+  // Coup de lumière : un plan d'ensemble sur la machine qui s'embrase. Si un ou deux instruments
+  // y entrent, on les cadre plutôt eux ; si c'est tout l'orchestre (trois et plus, ou la moitié), le plan
+  // d'ensemble est bref et on coupe vite sur les nouveaux venus.
+  const entering = (d) => first.filter((f, k) => !introduced[k] && f > d - 0.5 && f < d + 2).length;
+  const drops = show.drops.filter((d) => entering(d) === 0 || entering(d) >= Math.min(3, inst.length / 2));
+  const tutti = new Set(drops.filter((d) => entering(d) >= Math.min(3, inst.length / 2)));
+  /** Fin de plan juste avant une première note : sur un temps fort s'il y en a un (coupe franche). */
+  const beforeDebut = (f, t) => {
+    const target = f - o.debutLead;
+    const i = lowerBound(beats, target);
+    const near = [beats[i - 1], beats[i]].filter((b) => b !== undefined && b > t + 1.5 && b > f - 2 && b < f - 0.4);
+    return near.length ? { end: near.sort((a, b) => Math.abs(a - target) - Math.abs(b - target))[0], cut: true } : { end: Math.max(t + 1.5, target), cut: false };
+  };
+  /** Prochaine première note pas encore montrée dans ]a, b[, hors des instruments de skip. */
+  const nextDebut = (a, b, skip = []) => first.reduce((m, f, k) => (!introduced[k] && !skip.includes(k) && f > a && f < b && f < m ? f : m), Infinity);
   let cutPending = false; // le plan précédent s'est terminé sur un temps fort : coupe franche
   const lastFramed = inst.map(() => null); // dernier plan cadré de chaque instrument (axe, type)
   // Débuts de section (sauf le premier) : le montage suit la structure du morceau.
@@ -973,15 +998,21 @@ export function planShots(ensemble, options = {}) {
     let shot = null;
     while (entry < entries.length && entries[entry].time < t - 0.6) entry++;
     const e = entries[entry];
-    while (drop < show.drops.length && show.drops[drop] < t - 0.05) drop++;
+    while (drop < drops.length && drops[drop] < t - 0.05) drop++;
     if (t >= finaleAt - 0.05) {
       shot = reveal((w) => ({ dist: w.dist * 0.9, height: w.height }), (w) => ({ dist2: w.dist * 1.45, height2: w.height * 2 + 3 }));
       end = t1;
-    } else if (show.drops[drop] !== undefined && Math.abs(show.drops[drop] - t) < 0.05) {
+    } else if (drops[drop] !== undefined && Math.abs(drops[drop] - t) < 0.05) {
       // Coup de lumière : on coupe sur toute la machine qui s'embrase.
       shot = wide();
       shot.drop = true;
       sinceWide = 0;
+      if (tutti.has(drops[drop])) {
+        end = Math.min(end, t + 2.5);
+        const near = beats.filter((b) => b > t + 1.8 && b < t + 3.2);
+        if (near.length) end = near.sort((a, b) => Math.abs(a - t - 2.5) - Math.abs(b - t - 2.5))[0];
+        cutPending = true;
+      }
     } else if (e && e.time <= t + 0.6) {
       // Entrée en scène : l'instrument monte du sol, on le cadre jusqu'après sa première note.
       const ins = inst[e.k];
@@ -1025,6 +1056,12 @@ export function planShots(ensemble, options = {}) {
           cutPending = random() < o.cutChance;
         }
       }
+      // Première note d'un instrument tard dans le plan : le plan finit juste avant (sur un
+      // temps fort s'il y en a un), le suivant cadre celui qui entre.
+      const upcoming = nextDebut(t + o.debutLead + 1.5, end + o.debutLead);
+      if (Number.isFinite(upcoming)) ({ end, cut: cutPending } = beforeDebut(upcoming, t));
+      // Ceux qui jouent leur première note pendant ce plan (ou viennent de la jouer sans être montrés).
+      const newcomers = inst.map((_, k) => k).filter((k) => !introduced[k] && first[k] < end && first[k] > t - o.debutWindow);
       // Sujet : la voix qu'on écoute. Bonus d'entrée (premières notes) et de réponse
       // (début de phrase dans la première moitié du plan).
       const powers = inst.map((_, k) => power(k, t, end));
@@ -1034,6 +1071,8 @@ export function planShots(ensemble, options = {}) {
       recentAt = t;
       const solo = soloIn(t, end);
       const scores = inst.map((ins, k) => {
+        // Première note : celui qui entre passe devant tout le reste (le plus en vue s'ils sont plusieurs).
+        if (newcomers.includes(k)) return 1000 + salience(k, t, end) + (loudest > 0 && louds[k].length ? Math.sqrt(powers[k] / loudest) : 0.5);
         let score = salience(k, t, end);
         if (!score) return 0;
         if (first[k] >= t && first[k] < end) score += 2;
@@ -1070,6 +1109,9 @@ export function planShots(ensemble, options = {}) {
         }
       });
       const onSoloist = best >= 0 && solo?.k === best;
+      const debut = newcomers.includes(best);
+      // On reste sur lui un moment après sa première note.
+      if (debut && !imminent && !soloNext) end = Math.min(t1, Math.max(end, first[best] + o.debutHold));
       // Fin du solo pendant le plan : on la suit jusqu'à la dernière note.
       if (onSoloist && solo.end > t + o.minShot * 0.6 && solo.end < end + 1.5) {
         end = Math.min(t1, solo.end + 0.3);
@@ -1082,11 +1124,11 @@ export function planShots(ensemble, options = {}) {
 
       // Insert sur une machine : rare, court, jamais sur une entrée ni à l'approche d'une entrée.
       const insertOk =
-        machines.length && best >= 0 && !solo && !imminent && !(first[best] >= t && first[best] < end) && t - lastMachine >= o.machineGap && sinceMachine >= o.machineEvery && t > t0 + 12;
+        machines.length && best >= 0 && !solo && !imminent && !debut && !(first[best] >= t && first[best] < end) && t - lastMachine >= o.machineGap && sinceMachine >= o.machineEvery && t > t0 + 12;
       const ranked = scores.map((sc, k) => [sc, k]).filter(([sc]) => sc > 0).sort((a, b) => b[0] - a[0]).map(([, k]) => k);
       const insert = insertOk && random() < o.machineChance ? machineShot(ranked, o.machineMax) : null;
       // Pendant un solo, le plan d'ensemble attendra que la caméra quitte le soliste.
-      if (best < 0 || (sinceWide >= o.wideEvery && !onSoloist) || (sectionTurn && sinceWide >= o.sectionWide && !onSoloist) || (shots.length === 0 && inst.length > 1)) {
+      if (best < 0 || (!debut && ((sinceWide >= o.wideEvery && !onSoloist) || (sectionTurn && sinceWide >= o.sectionWide && !onSoloist) || (shots.length === 0 && inst.length > 1)))) {
         shot = wide();
         sinceWide = 0;
       } else if (insert) {
@@ -1104,9 +1146,20 @@ export function planShots(ensemble, options = {}) {
         const ball = best === ballsIndex && random() < o.followChance ? followBall(t) : -1;
         // Partenaire de dialogue : une autre voix mélodique presque aussi présente, qui alterne avec le sujet.
         let partner = -1;
-        if (MELODIC.has(inst[best].kind) && !onSoloist) {
+        if (debut) {
+          // Deux qui entrent ensemble, assez proches : un plan les présente tous les deux.
+          for (const k of newcomers) {
+            if (k === best || Math.abs(first[k] - first[best]) > 1) continue;
+            const [ca, cb] = [inst[best].focus.center, inst[k].focus.center];
+            if (Math.hypot(ca[0] - cb[0], ca[2] - cb[2]) > o.duoSpan) continue;
+            if (partner < 0 || scores[k] > scores[partner]) partner = k;
+          }
+        }
+        // Sinon, celui qui entre en répondant à une autre voix : un plan de dialogue.
+        if (partner < 0 && MELODIC.has(inst[best].kind) && !onSoloist) {
           scores.forEach((score, k) => {
-            if (k === best || !MELODIC.has(inst[k].kind) || score < 0.45 * bestScore) return;
+            // (Pour une entrée, le score du nouveau venu est hors d'échelle : il suffit que l'autre joue.)
+            if (k === best || !MELODIC.has(inst[k].kind) || score <= (debut ? 0 : 0.45 * bestScore)) return;
             // Assez proches pour tenir dans un même plan sans devenir un plan d'ensemble.
             const [ca, cb] = [inst[best].focus.center, inst[k].focus.center];
             if (Math.hypot(ca[0] - cb[0], ca[2] - cb[2]) > o.duoSpan) return;
@@ -1133,11 +1186,12 @@ export function planShots(ensemble, options = {}) {
           shot = (throughOk && random() < o.throughChance && through(best, t, end - t)) || framed(best, end - t, onSoloist, reference, Boolean(reference) && !again);
         }
         if (onSoloist) shot.solo = true;
+        if (debut) shot.debut = first[best];
         sinceWide++;
       }
     }
     // Un coup de lumière ou la finale imposent la fin du plan : coupe franche sur le temps fort.
-    const hit = show.drops.find((d) => d > t + 1.2 && d < end + 1);
+    const hit = drops.find((d) => d > t + 1.2 && d < end + 1);
     if (!shot.drop && shot.type !== 'reveal' && hit !== undefined) {
       end = hit;
       cutPending = true;
@@ -1146,12 +1200,19 @@ export function planShots(ensemble, options = {}) {
     // proche), et la section suivante s'ouvre sur un autre plan.
     sectionTurn = false;
     const turn = sectionStarts.find((b) => b > t + o.minShot * 0.6 && b < end + 1);
-    if (turn !== undefined && hit === undefined && !shot.drop && shot.type !== 'reveal' && !shot.entry && !shot.solo && shot.type !== 'machine') {
+    if (turn !== undefined && hit === undefined && !shot.drop && shot.type !== 'reveal' && !shot.entry && !shot.solo && shot.type !== 'machine' && !(turn < shot.debut + o.debutHold)) {
       const j = lowerBound(beats, turn);
       const near = [beats[j - 1], beats[j]].filter((b) => b !== undefined && Math.abs(b - turn) <= 0.5 && b > t + o.minShot * 0.6);
       end = Math.min(t1, near.length ? near.sort((a, b) => Math.abs(a - turn) - Math.abs(b - turn))[0] : turn);
       cutPending = true;
       sectionTurn = true;
+    }
+    // Plan allongé (tenue, fin de phrase, coup de lumière) ou coupé sur un changement de section :
+    // il finit avant la première note d'un autre instrument, pas dessus ni après.
+    if (shot.type !== 'reveal' && !shot.entry) {
+      const later = nextDebut(Math.max(t + 1.9, shot.debut ?? -Infinity), end + o.debutLead, [shot.subject, shot.partner]);
+      const before = Number.isFinite(later) && later - o.debutLead < end ? beforeDebut(later, t) : null;
+      if (before && before.end < end) ({ end, cut: cutPending } = before);
     }
     if (shot.type !== 'reveal' && end > finaleAt - 1.2) end = Math.max(Math.min(end, t + 1.2), finaleAt);
     // Vu de dos : un contrechamp bref.
@@ -1161,6 +1222,7 @@ export function planShots(ensemble, options = {}) {
     }
     repeat = shot.subject === lastSubject ? repeat + 1 : 0;
     for (const k of [shot.subject, shot.partner]) if (k >= 0) seen[k] = end;
+    for (const k of [shot.subject, shot.partner]) if (k >= 0 && first[k] < end) introduced[k] = true;
     if (shot.subject >= 0) {
       framedTime += end - t;
       shown[shot.subject] += (end - t) * (shot.partner >= 0 ? 0.6 : 1);
@@ -1188,7 +1250,7 @@ export function planShots(ensemble, options = {}) {
   // sursaut de montage : le plan précédent le garde.
   for (let i = shots.length - 1; i > 0; i--) {
     const [prev, cur] = [shots[i - 1], shots[i]];
-    if (cur.end - cur.start >= 2 || cur.entry || cur.type === 'machine' || prev.type === 'machine' || prev.type === 'follow') continue;
+    if (cur.end - cur.start >= 2 || cur.entry || cur.debut !== undefined || cur.type === 'machine' || prev.type === 'machine' || prev.type === 'follow') continue;
     if (prev.behind && cur.end - prev.start > o.backMax + 1) continue; // un plan de dos reste bref
     prev.end = cur.end;
     shots.splice(i, 1);

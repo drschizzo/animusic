@@ -887,7 +887,7 @@ function director() {
   const shots = [
     { a: 0, b: 6, kind: 'Large', why: 'Début du morceau. Un plan large présente la scène pendant que marimba, basse et batterie installent le morceau.' },
     { a: 6, b: 12, kind: 'Rapproché', why: 'Le marimba joue la mélodie : c’est la voix qu’on suit. Plan rapproché, le marimba placé sur un tiers de l’image, l’espace libre tourné vers le reste de l’orchestre.' },
-    { a: 12, b: 16, kind: 'Entrée', why: 'Le clavier commence à jouer. On coupe sur son premier temps fort pour le montrer.' },
+    { a: 12, b: 16, kind: 'Entrée', why: 'Le clavier joue pour la première fois du morceau : il passe avant tout le reste. Le plan précédent se termine juste avant sa première note, et la caméra reste sur lui un moment après.' },
     { a: 16, b: 23, kind: 'Dialogue', why: 'Le marimba et le clavier se répondent phrase par phrase. Ils sont voisins : un seul plan les cadre ensemble. Le cadrage précédent étant proche, la caméra s’y rend par un mouvement lent plutôt que par une coupe.' },
     { a: 23, b: 27, kind: 'Batterie', why: 'Les autres instruments se taisent et la batterie joue seule. Coupe franche sur le temps fort.' },
     { a: 27, b: 31, kind: 'Poursuite', why: 'Le marimba reprend seul, sur des notes espacées. La caméra suit une bille du tir à l’impact, filmée depuis l’arrière de la tourelle, dans l’axe du tir.' },
