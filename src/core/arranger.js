@@ -17,6 +17,7 @@ import { buildBells } from '../models/bells.js';
 import { buildLaserHarp } from '../models/laser.js';
 import { buildGlassHarmonica } from '../models/glass.js';
 import { buildChoir, vowelOf } from '../models/choir.js';
+import { buildTesla } from '../models/tesla.js';
 import { buildKeyboard, KEY_FORMS } from '../models/keys.js';
 import { buildBowed } from '../models/bowed.js';
 import { buildWinds, windStyle } from '../models/winds.js';
@@ -68,7 +69,7 @@ export function familyOf(p) {
   if (p <= 79) return 'winds'; // cuivres, anches, flûtes
   if (p <= 87) return 'laser'; // leads de synthé : un son électronique, un rayon
   if (p <= 95) return 'glass'; // nappes de synthé : un verre qui chante, tenu
-  if (p <= 103) return p === 98 ? 'bells' : 'pads'; // effets
+  if (p <= 103) return p === 98 ? 'bells' : 'tesla'; // effets : des arcs qui chantent (le cristal au carillon)
   if (p <= 107) return 'plucked'; // sitar, banjo, shamisen, koto
   if (p === 108) return 'bells'; // kalimba
   if (p === 110) return 'bowed'; // violon folk
@@ -96,7 +97,7 @@ export function classifyTrack(track) {
     return s.meanDuration > 0.18 ? 'bowed' : 'plucked'; // staccato : pincé
   }
   if (family === 'winds' || family === 'laser') return family;
-  if (lowLine && family !== 'pads' && family !== 'glass' && family !== 'choir') return 'bass';
+  if (lowLine && !HELD.has(family)) return 'bass';
   if (family) return family;
   // Programme inconnu : d'après les notes.
   if (held) return 'pads';
@@ -268,8 +269,8 @@ const mainTrack = (notes) => {
   return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? -1;
 };
 
-/** Voix tenues : au-delà du nombre de parties, elles peuvent se rejoindre (voir groupParts). */
-const HELD = new Set(['pads', 'glass', 'choir']);
+/** Voix tenues : au-delà du nombre de parties, elles peuvent se rejoindre (voir groupParts) ; une ligne grave n'en fait pas une basse. */
+const HELD = new Set(['pads', 'glass', 'choir', 'tesla']);
 
 /**
  * Regroupe les pistes en parties : une partie par piste, sauf la batterie (un seul kit)
@@ -296,7 +297,7 @@ export function groupParts(tracks, { maxParts = 10 } = {}) {
     part.tracks.push(i);
     part.notes.push(...t.notes.map((n) => ({ ...n, track: i })));
   });
-  // Faute de partie de même type, une voix tenue (harmonica, chœur) rejoint une autre voix
+  // Faute de partie de même type, une voix tenue (harmonica, chœur, bobines) rejoint une autre voix
   // tenue : l'orgue, ou à défaut la plus fournie ; elle en prend l'instrument.
   const kin = (p, q) => q !== p && (q.kind === p.kind || (HELD.has(p.kind) && HELD.has(q.kind)));
   while (parts.length > maxParts) {
@@ -425,6 +426,10 @@ const FACTORIES = {
     const model = buildChoir(notes, { variant: ctx.variant, vowel: vowelOf(ctx.program), controls: ctx.controlsFor(['mod']), player: playedBy(ctx, 'valves') });
     return { model, focusY: 1.5, ...rowSeat(model, 'choir'), camera: { distScale: 1.35, minHeight: 0.9, allowLow: false }, ...sustained(model, notes) };
   },
+  tesla: (notes, ctx) => {
+    const model = buildTesla(notes, { variant: ctx.variant, player: playedBy(ctx, 'switches') });
+    return { model, focusY: 1.4, ...rowSeat(model, 'tesla'), camera: { distScale: 1.4, minHeight: 0.9, allowLow: false }, ...sustained(model, notes) };
+  },
   bells: (notes, ctx) => {
     if (ctx.segments) return fused('plucked')(notes, ctx);
     const model = buildBells(notes, { player: playedBy(ctx, 'hammers') });
@@ -521,7 +526,7 @@ function fuseParts(list) {
  *              la plus basse au centre pour dégager la vue sur la rythmique ;
  *   gradin 1 : la section rythmique au centre, batterie puis basse à côté ;
  *   gradin 2 : les instruments hauts du fond (orgue, carillon).
- * Harmonica de verre et chœur ont leur rangée de coupelles derrière eux : au gradin du fond,
+ * Harmonica de verre, chœur et bobines Tesla ont leur rangée de coupelles derrière eux : au gradin du fond,
  * une batterie ne pourrait pas les jouer de loin (ses lobs arrivent par l'avant) et le tapis
  * qui les servirait traverserait leur estrade. Ils passent donc avant les autres voix du
  * premier gradin ; s'il déborde, ce sont celles à coupelles devant qui vont au fond.
@@ -540,6 +545,7 @@ export const SEATS = {
   pads: { tier: 2, order: 0, height: 3.9, depth: 1.0, extraW: 0.1 },
   bells: { tier: 2, order: 1, height: 4.2, depth: 2.4, extraW: 1.3 },
   choir: { tier: 0, order: 0.7, height: 2.3, depth: 1.5, extraW: 0.2 },
+  tesla: { tier: 0, order: 0.8, height: 2.3, depth: 1.2, extraW: 0.3 },
   keys: { tier: -1, order: 0, height: 2.4, depth: 2.1, extraW: 0.5 },
 };
 

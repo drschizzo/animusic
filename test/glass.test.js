@@ -11,7 +11,7 @@ test('harmonica de verre : les nappes de synthé (programmes 88–95) le jouent,
   const low = [0, 1, 2, 3].map((i) => ({ midi: 36 + i, time: i * 2, duration: 1.8, velocity: 0.6 }));
   assert.equal(classifyTrack({ program: 89, notes: low }), 'glass');
   assert.equal(classifyTrack({ program: 87, notes: long }), 'laser');
-  assert.equal(classifyTrack({ program: 96, notes: long }), 'pads');
+  assert.equal(classifyTrack({ program: 96, notes: long }), 'tesla');
 });
 
 test('harmonica de verre : bols emboîtés sans se toucher, grave à gauche, centré', () => {

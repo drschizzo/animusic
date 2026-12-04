@@ -246,7 +246,13 @@ intermédiaire visible :
   articulées en haut et en bas du bord. La soupape s'ouvre au dos du sommier (vergette de la
   coupelle, rangée derrière l'instrument), l'air écarte les lèvres et le fond du pavillon
   s'allume : grande ouverture pour « aah » (laiton), entrouverte pour « ooh » (cuivre).
-- **Placement** : harmonica et chœur ont leurs coupelles derrière eux ; une batterie ne peut pas
+- **Bobines Tesla** (effets de synthé, `tesla.js`) : une bobine par hauteur sur un banc de
+  condensateurs émaillé (une bouteille de Leyde devant chacune) : primaire en hélice de tube de
+  cuivre, secondaire entre deux flasques, tore de décharge et pointe. Une barre de terre passe
+  au-dessus de la rangée. La vergette ferme l'interrupteur à couteau de la bobine, au dos du
+  banc ; tant que dure la note, un arc (cœur blanc, halo de la couleur de la piste) zigzague de
+  la pointe à la barre, nouveau trente fois par seconde, sans quitter la colonne de sa bobine.
+- **Placement** : harmonica, chœur et bobines ont leurs coupelles derrière eux ; une batterie ne peut pas
   les jouer de loin, ils passent donc en tête du premier gradin. Au-delà de dix parties, une
   petite voix tenue rejoint une autre voix tenue (l'orgue d'abord) plutôt que de déborder.
 - **Cloches** : couronnes bombées et crochets, bague de frappe, double traverse à balustres et

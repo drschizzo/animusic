@@ -20,6 +20,7 @@ import { pipeState } from '../models/pipes.js';
 import { windState } from '../models/winds.js';
 import { glassState, fingerPose, leverLift } from '../models/glass.js';
 import { voiceState, lipAngle } from '../models/choir.js';
+import { coilState, arcPath } from '../models/tesla.js';
 
 const width = (m) => `largeur ${m.width.toFixed(1)} m`;
 
@@ -94,6 +95,13 @@ export const INSTRUMENTS = {
     export: 'choeur',
     probe: (m, t) => m.voices.flatMap((v) => [voiceState(m, v, t).level, voiceState(m, v, t).valve, lipAngle(m, v, t)]),
     summary: (m) => `${m.voices.length} voix (${m.vowel}), ${width(m)}`,
+  },
+  tesla: {
+    label: 'Bobines Tesla',
+    voice: 'pad',
+    export: 'bobines_tesla',
+    probe: (m, t) => m.coils.flatMap((c) => [coilState(m, c, t).level, coilState(m, c, t).valve, ...arcPath(m, c, t, 4).flat()]),
+    summary: (m) => `${m.coils.length} bobines, ${width(m)}`,
   },
   laser: {
     label: 'Harpe laser',
