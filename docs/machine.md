@@ -257,6 +257,14 @@ intermédiaire visible :
   distinctes (une buse par zone). Table d'acier en cuvette, bosses polies cerclées d'une
   rainure, sommets dans le plan frappé. Les billes montent frapper les zones par en dessous :
   buses, palettes et cornets restent sous les pans. Sans billes, une mailloche par zone.
+- **Kalimba** (programme 108, `kalimba.js`) : un lamellophone dressé face au public, caisse de
+  résonance cintrée (son arche suit le V des lames, panneau de façade incrusté) sur un pied à
+  traverse et jambes de force, rosace, barre de pression boulonnée devant les lames, chevalet
+  (tige de laiton sur sabot de bois) derrière. Bouts de lame arrondis, repère gravé sur les Do ;
+  sous la rosace, des grelots de mbira (anneaux sur une tige) frémissent à chaque note. Lames en V comme sur un vrai kalimba (la plus grave, la plus longue, au centre).
+  Toutes sont frappées par en dessous à la même hauteur, sous le bout de la plus courte : à des
+  hauteurs différentes, rebonds et cornets voisins se croisaient. La partie libre de la lame
+  vibre ensuite, amortie. Sans billes, une mailloche par lame.
 - **Placement** : harmonica, chœur et bobines ont leurs coupelles derrière eux ; une batterie ne peut pas
   les jouer de loin, ils passent donc en tête du premier gradin. Au-delà de dix parties, une
   petite voix tenue rejoint une autre voix tenue (l'orgue d'abord) plutôt que de déborder.

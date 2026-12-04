@@ -19,6 +19,7 @@ import { buildGlassHarmonica } from '../models/glass.js';
 import { buildChoir, vowelOf } from '../models/choir.js';
 import { buildTesla } from '../models/tesla.js';
 import { buildSteelpans } from '../models/steelpan.js';
+import { buildKalimba } from '../models/kalimba.js';
 import { buildKeyboard, KEY_FORMS } from '../models/keys.js';
 import { buildBowed } from '../models/bowed.js';
 import { buildWinds, windStyle } from '../models/winds.js';
@@ -72,7 +73,7 @@ export function familyOf(p) {
   if (p <= 95) return 'glass'; // nappes de synthé : un verre qui chante, tenu
   if (p <= 103) return p === 98 ? 'bells' : 'tesla'; // effets : des arcs qui chantent (le cristal au carillon)
   if (p <= 107) return 'plucked'; // sitar, banjo, shamisen, koto
-  if (p === 108) return 'bells'; // kalimba
+  if (p === 108) return 'kalimba'; // des lames d'acier pincées
   if (p === 110) return 'bowed'; // violon folk
   if (p <= 111) return 'winds'; // cornemuse, shehnai
   if (p === 112) return 'bells';
@@ -99,7 +100,7 @@ export function classifyTrack(track) {
     return s.meanDuration > 0.18 ? 'bowed' : 'plucked'; // staccato : pincé
   }
   if (family === 'winds' || family === 'laser') return family;
-  if (lowLine && !HELD.has(family) && family !== 'steelpan') return 'bass';
+  if (lowLine && !HELD.has(family) && family !== 'steelpan' && family !== 'kalimba') return 'bass';
   if (family) return family;
   // Programme inconnu : d'après les notes.
   if (held) return 'pads';
@@ -442,6 +443,16 @@ const FACTORIES = {
       ...timing(model, notes, { lead: 0.4, startLead: model.options.strikeTime * 2, after: 1.5 }),
     };
   },
+  kalimba: (notes, ctx) => {
+    const model = buildKalimba(notes, { variant: ctx.variant, player: playedBy(ctx, 'mallets') });
+    return {
+      model,
+      ...rowSeat(model, 'kalimba'),
+      focusY: 2.0,
+      camera: { distScale: 1.4, minHeight: 0.8, allowLow: false },
+      ...timing(model, notes, { lead: 0.4, startLead: model.options.strikeTime * 2, after: 1.5 }),
+    };
+  },
   bells: (notes, ctx) => {
     if (ctx.segments) return fused('plucked')(notes, ctx);
     const model = buildBells(notes, { player: playedBy(ctx, 'hammers') });
@@ -559,6 +570,7 @@ export const SEATS = {
   choir: { tier: 0, order: 0.7, height: 2.3, depth: 1.5, extraW: 0.2 },
   tesla: { tier: 0, order: 0.8, height: 2.3, depth: 1.2, extraW: 0.3 },
   steelpan: { tier: 2, order: 3, height: 2.9, depth: 1.4, extraW: 0.3 },
+  kalimba: { tier: 2, order: 4, height: 2.6, depth: 1.2, extraW: 0.3 },
   keys: { tier: -1, order: 0, height: 2.4, depth: 2.1, extraW: 0.5 },
 };
 

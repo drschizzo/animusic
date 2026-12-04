@@ -22,6 +22,7 @@ import { glassState, fingerPose, leverLift } from '../models/glass.js';
 import { voiceState, lipAngle } from '../models/choir.js';
 import { coilState, arcPath } from '../models/tesla.js';
 import { zoneState, malletAngle } from '../models/steelpan.js';
+import { tineAngle, tineState, malletAngle as tineMallet } from '../models/kalimba.js';
 
 const width = (m) => `largeur ${m.width.toFixed(1)} m`;
 
@@ -110,6 +111,13 @@ export const INSTRUMENTS = {
     export: 'steelpans',
     probe: (m, t) => m.zones.flatMap((z) => [zoneState(m, z, t).pulse, malletAngle(m, z, t)]),
     summary: (m) => `${m.zones.length} zones sur ${m.pans.length} pans, ${width(m)}`,
+  },
+  kalimba: {
+    label: 'Kalimba',
+    voice: 'mallet',
+    export: 'kalimba',
+    probe: (m, t) => m.tines.flatMap((x) => [tineAngle(m, x, t), tineState(m, x, t).pulse, tineMallet(m, x, t)]),
+    summary: (m) => `${m.tines.length} lames, ${width(m)}`,
   },
   laser: {
     label: 'Harpe laser',

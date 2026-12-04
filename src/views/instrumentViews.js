@@ -13,5 +13,6 @@ import { GlassView } from './glassView.js';
 import { ChoirView } from './choirView.js';
 import { TeslaView } from './teslaView.js';
 import { SteelpanView } from './steelpanView.js';
+import { KalimbaView } from './kalimbaView.js';
 
-export const VIEWS = { balls: BallsView, drums: DrumKitView, bass: StringsView, plucked: StringsView, pads: PipesView, bells: BellsView, laser: LaserView, bowed: BowedView, winds: WindsView, keys: KeysView, glass: GlassView, choir: ChoirView, tesla: TeslaView, steelpan: SteelpanView };
+export const VIEWS = { balls: BallsView, drums: DrumKitView, bass: StringsView, plucked: StringsView, pads: PipesView, bells: BellsView, laser: LaserView, bowed: BowedView, winds: WindsView, keys: KeysView, glass: GlassView, choir: ChoirView, tesla: TeslaView, steelpan: SteelpanView, kalimba: KalimbaView };

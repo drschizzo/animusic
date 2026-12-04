@@ -44,7 +44,7 @@ export const CIRCUIT_RECIPES = [
 ];
 
 // Décalage par type d'instrument : deux instruments voisins n'ont pas les mêmes machines.
-const KIND_OFFSET = { keys: 0, bass: 1, plucked: 2, winds: 3, laser: 4, pads: 5, bells: 2, glass: 1, choir: 3, tesla: 4, steelpan: 5 };
+const KIND_OFFSET = { keys: 0, bass: 1, plucked: 2, winds: 3, laser: 4, pads: 5, bells: 2, glass: 1, choir: 3, tesla: 4, steelpan: 5, kalimba: 0 };
 
 /** Combinaison d'une instance : son type et sa variante (voir l'arrangeur). */
 export function recipeFor(kind, variant = 0) {
