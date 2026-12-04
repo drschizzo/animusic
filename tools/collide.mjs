@@ -8,10 +8,15 @@
 //
 //   node tools/collide.mjs [fichier.mid ...]     (sans argument : morceau de démonstration)
 //
+// Chaque morceau, dans chaque style, est contrôlé dans son propre processus, plusieurs à la fois.
+//
 // Code de sortie 1 s'il reste une collision.
 
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { spawn } from 'node:child_process';
+import { availableParallelism } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 
 // Les matériaux dessinent leurs textures dans des canvas : un faux canvas suffit ici.
@@ -59,12 +64,13 @@ function collectMesh(o, matrix, label, grid, list) {
       const ids = [0, 1, 2].map((k) => (idx ? idx.getX(i + k) : i + k));
       [tri.a, tri.b, tri.c].forEach((v, k) => v.fromBufferAttribute(pos, ids[k]).applyMatrix4(matrix));
       const box = new THREE.Box3().setFromPoints([tri.a, tri.b, tri.c]);
-      const entry = { tri, name, mesh: o };
+      // Boîte du triangle à plat (rejet rapide dans sphereHit) ; `stamp` : déjà vu par l'appel en cours.
+      const entry = { tri, name, mesh: o, min: box.min.toArray(), max: box.max.toArray(), stamp: 0 };
       list.push(entry);
       for (let x = Math.floor(box.min.x / CELL); x <= Math.floor(box.max.x / CELL); x++)
         for (let y = Math.floor(box.min.y / CELL); y <= Math.floor(box.max.y / CELL); y++)
           for (let z = Math.floor(box.min.z / CELL); z <= Math.floor(box.max.z / CELL); z++) {
-            const key = `${x},${y},${z}`;
+            const key = cellKey(x, y, z);
             if (!grid.has(key)) grid.set(key, []);
             grid.get(key).push(entry);
           }
@@ -76,16 +82,28 @@ const fmt = (v) => `(${v.x.toFixed(1)}, ${v.y.toFixed(1)}, ${v.z.toFixed(1)})`;
 const _p = new THREE.Vector3();
 const _q = new THREE.Vector3();
 
+/** Clé numérique d'une case de la grille (cases de -512 à 511 sur chaque axe : ±256 m). */
+const cellKey = (x, y, z) => ((x + 512) * 1024 + (y + 512)) * 1024 + (z + 512);
+let stamp = 0;
+
 /** Triangle le plus profondément pénétré par la sphère (centre c, rayon r), ou null. */
 function sphereHit(grid, c, r, skip) {
   let worst = null;
-  const seen = new Set();
+  const call = ++stamp;
+  const r2 = r * r;
   for (let x = Math.floor((c.x - r) / CELL); x <= Math.floor((c.x + r) / CELL); x++)
     for (let y = Math.floor((c.y - r) / CELL); y <= Math.floor((c.y + r) / CELL); y++)
       for (let z = Math.floor((c.z - r) / CELL); z <= Math.floor((c.z + r) / CELL); z++) {
-        for (const e of grid.get(`${x},${y},${z}`) ?? []) {
-          if (seen.has(e) || skip?.(e)) continue;
-          seen.add(e);
+        const cell = grid.get(cellKey(x, y, z));
+        if (!cell) continue;
+        for (const e of cell) {
+          if (e.stamp === call) continue;
+          e.stamp = call;
+          // Rejet rapide : la sphère n'atteint pas la boîte du triangle.
+          const dx = Math.max(e.min[0] - c.x, 0, c.x - e.max[0]);
+          const dy = Math.max(e.min[1] - c.y, 0, c.y - e.max[1]);
+          const dz = Math.max(e.min[2] - c.z, 0, c.z - e.max[2]);
+          if (dx * dx + dy * dy + dz * dz >= r2 || skip?.(e)) continue;
           e.tri.closestPointToPoint(c, _q);
           const d = _q.distanceTo(c);
           if (d < r && (!worst || d < worst.d)) worst = { d, e, q: _q.clone() };
@@ -242,16 +260,24 @@ function check(name, song, style) {
             active.push([lifted.x, lifted.y, lifted.z, circuit.station.ballRadius, `${source.name} (tuyau ${label})`]);
           });
       });
-      for (let i = 0; i < active.length; i++)
-        for (let j = i + 1; j < active.length; j++) {
-          const [a, b] = [active[i], active[j]];
-          // Les billes de marimba qui se suivent dans la gouttière ne sont pas l'objet de ce contrôle.
-          if (a[4] === 'marimba' && b[4] === 'marimba') continue;
-          const d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) - a[3] - b[3];
-          if (d >= 0) continue;
+      // Les billes de marimba (en tête de liste) qui se suivent dans la gouttière ne sont pas
+      // l'objet de ce contrôle : une paire en compte au moins une autre.
+      const marimba = active.findIndex((x) => x[4] !== 'marimba');
+      const m = marimba < 0 ? active.length : marimba;
+      for (let i = 0; i < active.length; i++) {
+        const a = active[i];
+        for (let j = Math.max(i + 1, m); j < active.length; j++) {
+          const b = active[j];
+          const dx = a[0] - b[0];
+          const dy = a[1] - b[1];
+          const dz = a[2] - b[2];
+          const rr = a[3] + b[3];
+          if (dx * dx + dy * dy + dz * dz >= rr * rr) continue;
+          const d = Math.hypot(dx, dy, dz) - rr;
           touching++;
           if (!worst || d < worst.d) worst = { d, t, who: `${a[4]} ↔ ${b[4]}` };
         }
+      }
     }
     if (touching) problems.push(`billes qui se touchent : ${touching} échantillons, pire ${worst.who} à t=${worst.t.toFixed(2)} (${(-worst.d * 100).toFixed(1)} cm)`);
   }
@@ -469,13 +495,45 @@ function fullKitDemo() {
   return song;
 }
 
-const files = process.argv.slice(2);
-let total = 0;
-const songs = files.length
-  ? files.map((file) => {
-      const buf = readFileSync(file);
-      return [basename(file), () => parseMidi(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), basename(file))];
-    })
-  : [['démo', fullKitDemo]];
-for (const [name, load] of songs) for (const style of ['arms', 'balls']) total += check(name, load(), style);
-process.exitCode = total ? 1 : 0;
+const loadSong = (file) => {
+  if (!file) return ['démo', fullKitDemo()];
+  const buf = readFileSync(file);
+  return [basename(file), parseMidi(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), basename(file))];
+};
+
+const args = process.argv.slice(2);
+if (args[0] === '--job') {
+  // Un seul contrôle (morceau, style), lancé par le processus principal ci-dessous.
+  const [, file, style] = args;
+  const [name, song] = loadSong(file || null);
+  process.exitCode = check(name, song, style) ? 1 : 0;
+} else {
+  // Chaque (morceau, style) dans son propre processus, plusieurs à la fois ; les rapports
+  // s'affichent dans l'ordre de la ligne de commande.
+  const files = args.length ? args : [''];
+  const jobs = files.flatMap((file) => ['arms', 'balls'].map((style) => [file, style]));
+  const width = Math.max(1, Math.min(jobs.length, availableParallelism() - 1));
+  const outputs = jobs.map(() => null);
+  let next = 0;
+  let shown = 0;
+  let failed = 0;
+  const flush = () => {
+    while (shown < jobs.length && outputs[shown] !== null) process.stdout.write(outputs[shown++]);
+  };
+  const run = () =>
+    new Promise((done) => {
+      const k = next++;
+      if (k >= jobs.length) return done();
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--job', ...jobs[k]], { stdio: ['ignore', 'pipe', 'inherit'] });
+      let out = '';
+      child.stdout.on('data', (d) => (out += d));
+      child.on('close', (code) => {
+        if (code) failed++;
+        outputs[k] = out;
+        flush();
+        run().then(done);
+      });
+    });
+  await Promise.all(Array.from({ length: width }, run));
+  process.exitCode = failed ? 1 : 0;
+}
