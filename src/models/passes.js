@@ -1,5 +1,6 @@
-// Jeu à distance : les rangs du fond sont joués par des batteries de tubes plantées au sol,
-// qui leur tirent leurs billes en longs lobs par-dessus le premier rang (voir planPasses).
+// Jeu à distance : les rangs du fond sont joués par des batteries de tubes groupés en gerbes
+// (voir sheafPlan), qui leur tirent leurs billes en longs lobs par-dessus le premier rang
+// (voir planPasses).
 // Module pur (sans Three.js), en coordonnées de la scène.
 //
 // La cible (tube de cloche, corde) est un cylindre vertical : on choisit le point
@@ -138,8 +139,8 @@ export function solvePass({ pivot, axis, y, rho, caught, restitution, barrel }) 
 /** Vrai si le point p (scène) survole de trop près l'un des encombrements, ou frôle un tuyau du réseau. */
 function tooLow(p, obstacles) {
   if (obstacles.trunks && trunkDistance(obstacles.trunks, p) < 0.3) return true;
-  // Les tubes des batteries déjà plantées (tige, rotule et fût).
-  for (const [x, z, top] of obstacles.tubes ?? []) if (p[1] < top + 0.12 && Math.hypot(p[0] - x, p[2] - z) < 0.2) return true;
+  // Les tubes des batteries déjà plantées (rotule et fût ; tiges des gerbes, plus fines : rayon donné).
+  for (const [x, z, top, r = 0.2] of obstacles.tubes ?? []) if (p[1] < top + 0.12 && Math.hypot(p[0] - x, p[2] - z) < r) return true;
   // Le marimba : ses billes volent de la tourelle aux lames, sa gouttière et ses entonnoirs l'entourent.
   if (obstacles.dome && Math.hypot(p[0], p[2]) < obstacles.dome && p[1] < PASS_DEFAULTS.domeY) return true;
   for (const g of obstacles) {
@@ -405,55 +406,118 @@ export function* planPassSteps(ensemble, options = {}) {
     obstacles.tubes = tubes;
     obstacles.dome = dome;
     const oo = { ...o, barrel: o.tubeBarrel, hide: o.tubeBarrel / 2 };
-    // Tubes : chacun dans l'axe de sa cible (les lobs restent en plans parallèles), vers la
-    // distance zL devant la rangée, à un pas près en avant ou en arrière s'il bute sur un
-    // obstacle : une forêt en quinconce. Du plus loin (au plus près du marimba : les plus
-    // longs lobs) au plus près.
+    // Tubes : chacun dans l'axe de sa cible (les lobs restent en plans parallèles), groupés
+    // en gerbes de 3 à 5 (voir sheafPlan) : un mât par gerbe, dont les tiges s'écartent en
+    // quinconce. Les mâts suivent une ligne ondulée vers la distance zL devant la rangée,
+    // chaque gerbe à un pas près en avant ou en arrière si elle bute sur un obstacle. Du plus
+    // loin (au plus près du marimba : les plus longs lobs) au plus près.
+    const n = row.stations.length;
+    const H = o.tubeHeights;
+    const plan = sheafPlan(row.stations.map((st) => st.hit[0]), k);
     let found = null;
     for (let zL = o.maxRange; zL >= o.minRange && !found; zL -= o.tubeStep) {
       const zs = [];
       const spots = [];
-      for (const st of row.stations) {
+      const masts = [];
+      let ok = true;
+      for (const sh of plan) {
         const dz = o.tubeStagger.find((d) => {
-          const [x, , z] = frame.toWorld([st.hit[0], 0, zL + d]);
-          return zL + d >= o.minRange && freeAt(x, z);
+          const zc = zL + sh.wave + d;
+          if (zc + Math.min(...sh.dz) < o.minRange) return false;
+          const at = (x, z) => frame.toWorld([x, 0, z]);
+          const [mx, , mz] = at(sh.x, zc);
+          if (!freeAt(mx, mz)) return false;
+          return sh.members.every((i, j) => {
+            const [x, , z] = at(row.stations[i].hit[0], zc + sh.dz[j]);
+            const [hx, , hz] = at((row.stations[i].hit[0] + sh.x) / 2, zc + sh.dz[j] / 2);
+            return freeAt(x, z) && freeAt(hx, hz);
+          });
         });
-        if (dz === undefined) break;
-        const [x, , z] = frame.toWorld([st.hit[0], 0, zL + dz]);
-        zs.push(zL + dz);
-        spots.push([x, z]);
+        if (dz === undefined) {
+          o.debug?.('place gerbe');
+          ok = false;
+          break;
+        }
+        const zc = zL + sh.wave + dz;
+        const [mx, , mz] = frame.toWorld([sh.x, 0, zc]);
+        masts.push({ zc, foot: [mx, mz] });
+        sh.members.forEach((i, j) => {
+          const [x, , z] = frame.toWorld([row.stations[i].hit[0], 0, zc + sh.dz[j]]);
+          zs[i] = zc + sh.dz[j];
+          spots[i] = [x, z];
+        });
       }
-      if (spots.length < row.stations.length) continue;
-      // La rampe d'air qui relie leurs pieds passe aussi sur du sol libre.
-      const feet = row.stations.map((st, i) => frame.toWorld([st.hit[0], 0, zs[i] + TUBE_MANIFOLD_Z]));
+      if (!ok) continue;
+      // La rampe d'air qui relie les pieds des mâts passe aussi sur du sol libre.
+      const feet = plan.map((sh, k2) => frame.toWorld([sh.x, 0, masts[k2].zc + TUBE_MANIFOLD_Z]));
       const floorOk = feet.every((p, i) => {
         const q = feet[i - 1] ?? p;
         for (let f = 0; f <= 1; f += 0.1) if (!freeFloor(q[0] + (p[0] - q[0]) * f, q[2] + (p[2] - q[2]) * f)) return false;
         return true;
       });
-      if (!floorOk) continue;
+      if (!floorOk) {
+        o.debug?.('rampe au sol');
+        continue;
+      }
+      // Hauteur voulue : silhouette d'orgue du grave (le plus haut) à l'aigu, et dans chaque
+      // gerbe, les tubes du fond plus hauts que ceux de devant (leurs lobs passent au-dessus).
+      const want = row.stations.map((_, i) => H[H.length - 1] - ((H[H.length - 1] - H[0]) * i) / Math.max(1, n - 1));
+      plan.forEach((sh) => sh.members.forEach((i, j) => (want[i] = clamp(want[i] + (sh.dz[j] > 0.05 ? 0.3 : sh.dz[j] < -0.05 ? -0.2 : 0.1), H[0], H[H.length - 1]))));
+      const height = [...want];
+      // Tige de chaque tube, du mât à sa rotule (projetée au sol) : le lob d'un voisin passe à côté.
+      const stemPts = (i) => {
+        const sh = plan.find((s2) => s2.members.includes(i));
+        const [mx, mz] = masts[plan.indexOf(sh)].foot;
+        const [x, z] = spots[i];
+        const out = [];
+        for (let f = 0; f < 1; f += 0.15) out.push([mx + (x - mx) * f, mz + (z - mz) * f, f]);
+        return out;
+      };
+      const stems = row.stations.map((_, i) => stemPts(i));
+      // Hauteur d'une tige à la fraction f de son trajet au sol, du mât à la rotule (par excès, voir sheafStem).
+      const stemTop = (h, f) => Math.min(h, H[0] - 0.4 + (h - H[0] + 0.4) * (0.5 + 0.6 * f));
+      // Du plus proche de la cible au plus loin : un lob ne passe qu'au-dessus des tubes de devant, déjà posés.
+      const order = row.stations.map((_, i) => i).sort((a2, b2) => zs[a2] - zs[b2]);
       const stations = [];
-      for (const [i, target] of row.stations.entries()) {
+      for (const i of order) {
+        const target = row.stations[i];
+        const sh = plan.find((s2) => s2.members.includes(i));
+        const m = plan.indexOf(sh);
+        const dz0 = zs[i] - masts[m].zc;
         let st = null;
-        // Silhouette d'orgue : du grave (le plus haut) à l'aigu, la hauteur la plus proche qui convient.
-        const n = row.stations.length;
-        const H = o.tubeHeights;
-        const want = H[H.length - 1] - ((H[H.length - 1] - H[0]) * i) / Math.max(1, n - 1);
-        // Les autres tubes de la batterie (à leur plus haut) : le lob passe à côté d'eux aussi.
-        obstacles.tubes = tubes.concat(spots.filter((_, j) => j !== i).map(([x, z]) => [x, z, H[H.length - 1] + oo.barrel]));
-        for (const h of [...H].sort((a, b) => Math.abs(a - want) - Math.abs(b - want))) {
-          const pivot = [spots[i][0], h, spots[i][1]];
-          st = passStation(pivot, receiver, target, oo, obstacles, null, true);
-          if (st) st.pivot = pivot;
-          // Arrivée plus raide : un cornet plus proche sous la cible, si le lob le permet (et
-          // obligatoirement si celui de la buse ne reçoit pas ce rebond).
-          if (st) st = steeperStation(pivot, receiver, target, oo, obstacles, st);
+        // Recul prévu dans la gerbe, sinon de l'autre côté du mât, au ras du mât, à mi-chemin.
+        for (const dz of [dz0, -dz0, 0, dz0 / 2].filter((d, u, all) => all.indexOf(d) === u)) {
+          const [x, , z] = frame.toWorld([target.hit[0], 0, masts[m].zc + dz]);
+          const [hx, , hz] = frame.toWorld([(target.hit[0] + sh.x) / 2, 0, masts[m].zc + dz / 2]);
+          if (dz !== dz0 && (masts[m].zc + dz < o.minRange || !freeAt(x, z) || !freeAt(hx, hz))) continue;
+          spots[i] = [x, z];
+          zs[i] = masts[m].zc + dz;
+          stems[i] = stemPts(i);
+          obstacles.tubes = tubes.concat(
+            spots.flatMap(([sx, sz], j) => (j === i ? [] : [[sx, sz, height[j] + oo.barrel], ...stems[j].map(([px, pz, f]) => [px, pz, stemTop(height[j], f), 0.12])])),
+          );
+          for (const h of [...H].sort((a2, b2) => Math.abs(a2 - want[i]) - Math.abs(b2 - want[i]))) {
+            const pivot = [spots[i][0], h, spots[i][1]];
+            st = passStation(pivot, receiver, target, oo, obstacles, null, true);
+            if (st) st.pivot = pivot;
+            // Arrivée plus raide : un cornet plus proche sous la cible, si le lob le permet (et
+            // obligatoirement si celui de la buse ne reçoit pas ce rebond).
+            if (st) st = steeperStation(pivot, receiver, target, oo, obstacles, st);
+            if (st) {
+              height[i] = h;
+              break;
+            }
+          }
           if (st) break;
         }
-        if (!st) break;
-        stations.push(st);
+        if (!st) {
+          o.debug?.(`tube ${i} (${order.indexOf(i)}e)`);
+          break;
+        }
+        stations[i] = st;
       }
-      if (stations.length === row.stations.length) found = { zL, zs, spots, stations };
+      if (stations.filter(Boolean).length !== n) continue;
+      found = { zL, zs, spots, stations, masts };
     }
     yield;
     if (!found) continue;
@@ -533,19 +597,33 @@ export function* planPassSteps(ensemble, options = {}) {
     }
     row.shots.length = 0;
     remoteRow(row);
-    // Emprise de la batterie : les tubes, dans le repère de l'instrument ; une platine au pied
-    // de chacun, et la rampe d'air qui serpente de l'un à l'autre, côté marimba.
+    // Gerbes : pour chaque mât, son pied, la hauteur de son nœud et la tige de chaque tube,
+    // du nœud à la rotule (scène). Les tiges des tubes comptent pour les batteries suivantes.
+    const sheaves = plan.map((sh, m) => {
+      const { foot, zc } = found.masts[m];
+      const members = sh.members;
+      const low = Math.min(...members.map((i) => found.stations[i].pivot[1]));
+      const hubY = Math.max(0.45, low - 0.55);
+      const starts = sheafStarts(members.map((i) => [found.spots[i][0] - foot[0], found.spots[i][1] - foot[1]]));
+      const stems = members.map((i, j) => sheafStem(foot, hubY, found.stations[i].pivot, starts[j]));
+      for (const [j, stem] of stems.entries()) for (const q of stem) tubes.push([q[0], q[2], q[1], 0.12]);
+      tubes.push([...foot, hubY + SHEAF_HUB.height]);
+      return { foot, zc, hubY, launchers: members.map((i) => launchers[i]), stems };
+    });
+    // Emprise de la batterie : les gerbes, dans le repère de l'instrument ; une platine au pied
+    // de chaque mât, et la rampe d'air qui serpente de l'un à l'autre, côté marimba.
     const xs = row.stations.map((st) => st.hit[0]);
     const zMin = Math.min(...found.zs);
     const zMax = Math.max(...found.zs);
     const [cx, , cz] = frame.toWorld([(Math.min(...xs) + Math.max(...xs)) / 2, 0, (zMin + zMax) / 2]);
-    const manifold = xs.map((x, i) => {
-      const [mx, , mz] = frame.toWorld([x, 0, found.zs[i] + TUBE_MANIFOLD_Z]);
+    const manifold = plan.map((sh, m) => {
+      const [mx, , mz] = frame.toWorld([sh.x, 0, found.masts[m].zc + TUBE_MANIFOLD_Z]);
       return [mx, mz];
     });
     const yaw = recv.model.yaw ?? 0;
     const blocks = [
       ...found.spots.map(([x, z]) => ({ center: [x, z], yaw, halfW: o.tubeClear + 0.08, halfD: o.tubeClear + 0.08 })),
+      ...sheaves.map((s2) => ({ center: s2.foot, yaw, halfW: SHEAF_HUB.radius + 0.08, halfD: SHEAF_HUB.radius + 0.08 })),
       ...manifold.slice(1).map((b, i) => {
         const a = manifold[i];
         return { center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], yaw: Math.atan2(-(b[1] - a[1]), b[0] - a[0]), halfW: Math.hypot(b[0] - a[0], b[1] - a[1]) / 2 + 0.05, halfD: 0.08 };
@@ -561,6 +639,7 @@ export function* planPassSteps(ensemble, options = {}) {
       halfD: (zMax - zMin) / 2 + o.tubeClear + 0.1,
       zL: found.zL,
       manifold,
+      sheaves,
       blocks,
       launchTimes: launchers.flatMap((i) => cannons[i].launches.map((l) => l.time)).sort((a, b) => a - b),
       // En place dès le début, comme tout l'ensemble en style « billes » (voir sections.js) :
@@ -572,6 +651,86 @@ export function* planPassSteps(ensemble, options = {}) {
     recv.battery = batteries.length - 1;
   }
   return { options: o, cannons, batteries, dropped };
+}
+
+/** Nœud d'une gerbe : tambour au sommet du mât, d'où partent les tiges. */
+export const SHEAF_HUB = { radius: 0.17, height: 0.12, stem: 0.03, mast: 0.075, seat: 0.11 };
+const SHEAF_SIZES = [4, 3, 5, 4, 5, 3, 4];
+const SHEAF_DZ = [0.24, 0.3, 0.2, 0.27, 0.22];
+
+/**
+ * Gerbes d'une batterie : les cibles (abscisses `xs`, dans l'ordre) groupées par 3 à 5,
+ * tailles tirées d'une suite fixe décalée par `seed`. Pour chacune : ses membres, l'abscisse
+ * de son mât (au milieu), l'ondulation de la ligne des mâts (`wave`, m) et le recul de chaque
+ * tube par rapport au mât (`dz`) : en quinconce, celui du milieu d'une gerbe impaire droit
+ * au-dessus du nœud.
+ */
+export function sheafPlan(xs, seed = 0) {
+  const n = xs.length;
+  const out = [];
+  let i = 0;
+  let k = seed;
+  while (i < n) {
+    const left = n - i;
+    let size = SHEAF_SIZES[k % SHEAF_SIZES.length];
+    if (left <= 5) size = left;
+    else if (left - size < 3) size = left - 3;
+    const members = Array.from({ length: size }, (_, j) => i + j);
+    const mid = (size - 1) / 2;
+    const dz = members.map((_, j) => (j === mid ? 0 : ((j + (size % 2 ? 0 : k)) % 2 ? 1 : -1) * SHEAF_DZ[(j + k) % SHEAF_DZ.length]));
+    const x = (xs[members[0]] + xs[members[size - 1]]) / 2;
+    out.push({ members, x, dz, wave: 0.28 * Math.sin(1.9 * out.length + seed * 0.7) });
+    i += size;
+    k++;
+  }
+  return out;
+}
+
+/**
+ * Départs des tiges sur le dessus du nœud (décalages au sol depuis le mât) : une rotule droit
+ * au-dessus du mât part du centre ; les autres, régulièrement réparties sur un cercle, dans
+ * l'ordre angulaire de leurs rotules (les tiges ne se croisent pas).
+ */
+export function sheafStarts(offsets) {
+  const r = SHEAF_HUB.radius - SHEAF_HUB.stem - 0.035;
+  const out = offsets.map(() => [0, 0]);
+  const ring = offsets.map((o, j) => ({ j, a: Math.atan2(o[1], o[0]) })).filter(({ j }) => Math.hypot(...offsets[j]) > 0.05);
+  ring.sort((u, v) => u.a - v.a);
+  const m = ring.length;
+  if (!m) return out;
+  // Décalage de l'anneau : moyenne circulaire des écarts à la répartition régulière.
+  let sx = 0;
+  let sy = 0;
+  ring.forEach(({ a }, k) => {
+    sx += Math.cos(a - (2 * Math.PI * k) / m);
+    sy += Math.sin(a - (2 * Math.PI * k) / m);
+  });
+  const a0 = Math.atan2(sy, sx);
+  ring.forEach(({ j }, k) => (out[j] = [r * Math.cos(a0 + (2 * Math.PI * k) / m), r * Math.sin(a0 + (2 * Math.PI * k) / m)]));
+  return out;
+}
+
+/**
+ * Tige d'un tube de gerbe (scène) : sort du dessus du nœud au décalage `start` (voir
+ * sheafStarts), monte droit, s'incline vers la rotule et y arrive droite, sous elle.
+ */
+export function sheafStem(foot, hubY, pivot, start) {
+  const P0 = [foot[0] + start[0], hubY + SHEAF_HUB.height, foot[1] + start[1]];
+  const P3 = [pivot[0], pivot[1] - 0.07, pivot[2]];
+  const rise = P3[1] - P0[1];
+  const P1 = [P0[0], P0[1] + rise * 0.4, P0[2]];
+  const P2 = [P3[0], P3[1] - rise * 0.45, P3[2]];
+  const pts = [];
+  const N = 16;
+  for (let u = 0; u <= N; u++) {
+    const t = u / N;
+    const a = (1 - t) ** 3;
+    const b = 3 * (1 - t) ** 2 * t;
+    const c = 3 * (1 - t) * t * t;
+    const d = t ** 3;
+    pts.push([0, 1, 2].map((m) => a * P0[m] + b * P1[m] + c * P2[m] + d * P3[m]));
+  }
+  return pts;
 }
 
 /**

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { solvePass, frameOf, planPasses, batteryDeploy } from '../src/models/passes.js';
+import { solvePass, frameOf, planPasses, batteryDeploy, sheafPlan, SHEAF_HUB } from '../src/models/passes.js';
 import { ballistic, bounce, stationBall } from '../src/models/ballistics.js';
 import { buildEnsemble } from '../src/core/arranger.js';
 
@@ -129,5 +129,27 @@ test('batterie : les lobs arrivent plongeants (vers 50°), pas à plat', () => {
     if (!st) continue;
     const slope = Math.atan2(-st.vIn[1], Math.hypot(st.vIn[0], st.vIn[2]));
     assert.ok(slope > 0.8, `arrivée à ${((slope * 180) / Math.PI).toFixed(0)}°`);
+  }
+});
+
+test('gerbes : chaque tube sur une gerbe de 3 à 5, tiges sans contact, du nœud droit sous la rotule', () => {
+  for (const n of [1, 2, 7, 15, 52]) {
+    const plan = sheafPlan(Array.from({ length: n }, (_, i) => i * 0.17), 3);
+    assert.deepEqual(plan.flatMap((s) => s.members), Array.from({ length: n }, (_, i) => i));
+    if (n >= 3) assert.ok(plan.every((s) => s.members.length >= 3 && s.members.length <= 5), `${n} : ${plan.map((s) => s.members.length)}`);
+  }
+  const e = build();
+  const battery = e.passes.batteries[e.instruments.find((i) => i.kind === 'bass').battery];
+  assert.deepEqual(battery.sheaves.flatMap((s) => s.launchers).sort((a, b) => a - b), [...battery.launchers].sort((a, b) => a - b));
+  for (const sh of battery.sheaves) {
+    sh.stems.forEach((pts, j) => {
+      const pivot = e.passes.cannons[sh.launchers[j]].pivot;
+      close(pts[pts.length - 1], [pivot[0], pivot[1] - 0.07, pivot[2]], 1e-9);
+      assert.ok(Math.hypot(pts[0][0] - sh.foot[0], pts[0][2] - sh.foot[1]) < SHEAF_HUB.radius - SHEAF_HUB.stem, 'départ sur le nœud');
+      assert.ok(sh.hubY + SHEAF_HUB.height < pivot[1] - 0.3, 'nœud sous les rotules');
+    });
+    for (let a = 0; a < sh.stems.length; a++)
+      for (let b = a + 1; b < sh.stems.length; b++)
+        for (const p of sh.stems[a]) for (const q of sh.stems[b]) assert.ok(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 2 * SHEAF_HUB.stem + 0.01, 'tiges en contact');
   }
 });

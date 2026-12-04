@@ -65,6 +65,12 @@ Le reproche : l'instrument a déjà ses buses, les tubes du champ font la même 
 - Elle sort du sol **avec son instrument** (même entrée en scène), pas section par section.
 - Toute la couronne autour du marimba devient une **forêt de tubes** — 40 à 80 tubes selon le
   morceau — dont les lobs passent au-dessus du premier rang : c'est l'image de *Pipe Dream*.
+- **Pas de mur** : alignés au sol sur leurs propres tiges, 50 tubes à 17 cm d'écart faisaient
+  une palissade. Les tubes sont groupés en **gerbes** de 3 à 5 : un mât planté dans le
+  plancher, un nœud en tambour, et de là une tige courbe par tube, qui s'écarte puis se
+  redresse sous sa rotule. Dans une gerbe, les tubes sont en quinconce (le fond plus haut que
+  le devant, ses lobs passent au-dessus), et la ligne des mâts ondule. Un tube que sa place
+  prévue empêche d'atteindre sa cible passe de l'autre côté du mât, ou droit au-dessus.
 - **Les canons « voisins » disparaissent** : ils font aussi double emploi avec les buses.
 
 ### Les engrenages et cadrans : peu, et branchés sur quelque chose
@@ -136,7 +142,7 @@ Aucune pièce ne doit finir dans le vide :
 - la conduite d'une cuve entre dans la face réelle de l'estrade (bloc de soupapes plaqué contre
   elle) ; si l'estrade est sur pieds, elle monte le long de la face jusqu'à la tranche du
   plateau ; les claviers ont un socle bas pour la recevoir ;
-- celle d'une batterie rejoint la rampe d'air qui court au pied de ses tubes (un piquage par tube) ;
+- celle d'une batterie rejoint la rampe d'air qui court au pied de ses mâts (un piquage par gerbe) ;
 - celle du marimba descend au centre du plateau de la tourelle, d'où un rayon va au pied de
   chaque canon ;
 - les compresseurs soufflent par le flanc de leur culasse, et les conduites suspendues sont

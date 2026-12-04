@@ -3,7 +3,7 @@ import { launcherPose } from '../models/choreography.js';
 import { BallPool } from './ballPool.js';
 import { mat } from '../render/materials.js';
 import { lathe, roundedBox, rod, V } from './parts.js';
-import { batteryDeploy, TUBE_MANIFOLD_Y } from '../models/passes.js';
+import { batteryDeploy, TUBE_MANIFOLD_Y, SHEAF_HUB } from '../models/passes.js';
 import { fillet } from '../models/ballistics.js';
 import { sweepGeometry } from './trunksView.js';
 import { upperBound } from '../core/util.js';
@@ -12,9 +12,10 @@ import { softCylinder, softTorus } from './machineKit.js';
 const UP = new THREE.Vector3(0, 1, 0);
 
 /**
- * Batteries (voir passes.js) : devant chaque rang du fond, une ligne de tubes plantés dans
- * une trappe du plancher, un par cible de l'instrument, chacun pointé une fois pour toutes
- * sur sa cible. Les sommets descendent du grave à l'aigu, comme les tuyaux d'un orgue. La
+ * Batteries (voir passes.js) : devant chaque rang du fond, des gerbes de tubes, un tube par
+ * cible de l'instrument, chacun pointé une fois pour toutes sur sa cible : un mât planté dans
+ * une trappe du plancher, un nœud, et une tige courbe par tube jusqu'à sa rotule. Les sommets
+ * descendent du grave à l'aigu, comme les tuyaux d'un orgue. La
  * batterie sort du sol avec son instrument. À chaque tir, le fût recule et sa bague s'allume
  * dans la couleur de l'instrument ; la bille vole dans le repère de la scène.
  */
@@ -42,16 +43,17 @@ export class PassesView {
       const rimGeo = softTorus(1, 0.06, 6, 28);
       const yawQ = new THREE.Quaternion().setFromAxisAngle(UP, b.yaw);
       const local = (x, z) => new THREE.Vector3(x, 0, z).applyQuaternion(yawQ);
-      for (const tube of tubes) {
-        const r = tube.ballRadius + 0.13;
+      const sheaves = b.sheaves ?? tubes.map((c, i) => ({ foot: [c.pivot[0], c.pivot[2]], launchers: [b.launchers[i]], stems: null }));
+      for (const sh of sheaves) {
+        const r = SHEAF_HUB.radius + 0.06;
         const plate = new THREE.Mesh(plateGeo, dark);
         plate.scale.set(r, 0.05, r);
-        plate.position.set(tube.pivot[0], 0.025, tube.pivot[2]);
+        plate.position.set(sh.foot[0], 0.025, sh.foot[1]);
         plate.receiveShadow = true;
         const rim = new THREE.Mesh(rimGeo, stripMat);
         rim.scale.set(r - 0.01, r - 0.01, r - 0.01);
         rim.rotation.x = Math.PI / 2;
-        rim.position.set(tube.pivot[0], 0.052, tube.pivot[2]);
+        rim.position.set(sh.foot[0], 0.052, sh.foot[1]);
         hatch.add(plate, rim);
       }
       const M = (b.manifold ?? []).map(([x, z]) => new THREE.Vector3(x, TUBE_MANIFOLD_Y, z));
@@ -60,9 +62,9 @@ export class PassesView {
         hatch.add(new THREE.Mesh(sweepGeometry(pts, 0.035, 12), brass));
       }
       M.forEach((p, i) => {
-        const tube = tubes[i];
-        // Piquage : de la rampe au pied du tube.
-        const foot = new THREE.Vector3(tube.pivot[0], TUBE_MANIFOLD_Y, tube.pivot[2]).addScaledVector(local(0, 1), tube.ballRadius + 0.035);
+        const sh = sheaves[i];
+        // Piquage : de la rampe au pied du mât.
+        const foot = new THREE.Vector3(sh.foot[0], TUBE_MANIFOLD_Y, sh.foot[1]).addScaledVector(local(0, 1), SHEAF_HUB.mast + 0.01);
         hatch.add(rod(p, foot, 0.016, brass, 8));
       });
       for (const p of [M[0], M[M.length - 1]].filter(Boolean)) {
@@ -75,16 +77,94 @@ export class PassesView {
       const group = new THREE.Group();
       content.add(group);
       const sink = Math.max(...tubes.map((c) => c.pivot[1] + c.barrel)) + 0.3;
-      const views = tubes.map((c) => this.makeTube(c, group, { dark, steel, chrome, brass, bore }));
+      const kit = { dark, steel, chrome, brass, bore };
+      for (const sh of sheaves) if (sh.stems) this.makeSheaf(sh, group, kit, stripMat);
+      const views = tubes.map((c, i) => this.makeTube(c, group, kit, !sheaves.some((sh) => sh.stems && sh.launchers.includes(b.launchers[i]))));
       return { b, hatch, group, sink, stripMat, tubes: views };
     });
   }
 
-  /** Un tube : tige de la trappe à la rotule (bagues de laiton), rotule, fût fin pointé sur sa cible. */
-  makeTube(c, group, { dark, steel, chrome, brass, bore }) {
+  /**
+   * Une gerbe : mât planté dans sa platine (bagues de laiton à pas irrégulier), nœud en tambour
+   * cerclé d'un liseré à la couleur de l'instrument, et de son dessus une tige courbe par tube,
+   * qui s'écarte puis se redresse sous sa rotule.
+   */
+  makeSheaf(sh, group, { dark, brass, chrome }, stripMat) {
+    const [fx, fz] = sh.foot;
+    const R = SHEAF_HUB.mast;
+    const top = sh.hubY;
+    const mast = lathe(
+      [
+        [0, -0.1],
+        [R + 0.03, -0.1],
+        [R + 0.03, 0.1],
+        [R, 0.14],
+        [R, top - 0.04],
+        [R + 0.02, top],
+        [0, top],
+      ],
+      18,
+      dark,
+    );
+    mast.position.set(fx, 0, fz);
+    mast.castShadow = true;
+    group.add(mast);
+    const bandGeo = softTorus(R + 0.003, 0.008, 6, 18);
+    for (let y = 0.28 + 0.07 * ((fx * 7.3 + fz * 3.1) % 1 + 1), k = 0; y < top - 0.12; y += 0.2 + 0.09 * (k++ % 3)) {
+      const band = new THREE.Mesh(bandGeo, brass);
+      band.rotation.x = Math.PI / 2;
+      band.position.set(fx, y, fz);
+      group.add(band);
+    }
+    const { radius: Rh, height: Hh } = SHEAF_HUB;
+    const hub = lathe(
+      [
+        [0, 0],
+        [Rh - 0.03, 0],
+        [Rh, 0.03],
+        [Rh, Hh - 0.03],
+        [Rh - 0.03, Hh],
+        [0, Hh],
+      ],
+      28,
+      brass,
+    );
+    hub.position.set(fx, top, fz);
+    hub.castShadow = true;
+    group.add(hub);
+    const glow = new THREE.Mesh(softTorus(Rh + 0.004, 0.01, 6, 28), stripMat);
+    glow.rotation.x = Math.PI / 2;
+    glow.position.set(fx, top + Hh / 2, fz);
+    group.add(glow);
+    const collarGeo = softTorus(SHEAF_HUB.stem + 0.006, 0.01, 6, 14);
+    for (const pts of sh.stems) {
+      const stem = new THREE.Mesh(sweepGeometry(pts, SHEAF_HUB.stem, 12), dark);
+      stem.castShadow = true;
+      group.add(stem);
+      // Collerette de départ, sur le nœud, et bague sous la rotule.
+      for (const [p, q] of [[pts[0], pts[1]], [pts[pts.length - 3], pts[pts.length - 1]]]) {
+        const collar = new THREE.Mesh(collarGeo, chrome);
+        collar.position.set(...p);
+        collar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(q[0] - p[0], q[1] - p[1], q[2] - p[2]).normalize());
+        group.add(collar);
+      }
+    }
+  }
+
+  /** Un tube : tige de la trappe à la rotule (bagues de laiton) s'il n'est pas sur une gerbe, rotule, fût fin pointé sur sa cible. */
+  makeTube(c, group, { dark, steel, chrome, brass, bore }, standing = true) {
     const [px, py, pz] = c.pivot;
     const rb = c.ballRadius;
-    const rs = rb + 0.02; // tige
+    const rs = standing ? rb + 0.02 : SHEAF_HUB.stem + 0.012; // tige
+    if (standing) this.makeStem(c, group, { dark, brass }, rs);
+    const joint = new THREE.Mesh(new THREE.SphereGeometry(rs + 0.012, 16, 10), chrome);
+    joint.position.set(px, py, pz);
+    group.add(joint);
+    return this.makeBarrel(c, group, { steel, bore });
+  }
+
+  makeStem(c, group, { dark, brass }, rs) {
+    const [px, py, pz] = c.pivot;
     const stem = lathe(
       [
         [0, -0.1],
@@ -108,9 +188,11 @@ export class PassesView {
       band.position.set(px, y, pz);
       group.add(band);
     }
-    const joint = new THREE.Mesh(new THREE.SphereGeometry(rs + 0.012, 16, 10), chrome);
-    joint.position.set(px, py, pz);
-    group.add(joint);
+  }
+
+  makeBarrel(c, group, { steel, bore }) {
+    const [px, py, pz] = c.pivot;
+    const rb = c.ballRadius;
     // Fût : la bille y naît, cachée, et sort par la bouche.
     const L = c.barrel;
     const r = rb + 0.012;

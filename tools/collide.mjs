@@ -28,6 +28,7 @@ const { ballPosition, ballScale, activeBallRange } = await import('../src/models
 const { stationBall, circuitBalls } = await import('../src/models/ballistics.js');
 const { lowerBound, upperBound } = await import('../src/core/util.js');
 const { mountInstruments } = await import('../src/stage/scene.js');
+const { SHEAF_HUB } = await import('../src/models/passes.js');
 
 const CELL = 0.5;
 const tmpP = [0, 0, 0];
@@ -330,26 +331,36 @@ function check(name, song, style) {
       views.forEach((v, k) => probe(set, solids[k], `coulisses ↔ ${v.inst.kind}#${k}`));
     }
   }
-  // 2 ter. Tubes des batteries (dressés) contre chaque instrument : tige et rotule de chaque tube,
-  // points tous les 5 cm sur l'axe, rayon de la tige.
+  // 2 ter. Tubes des batteries (dressés) contre chaque instrument : tige et rotule de chaque tube
+  // (ou mât, nœud et tiges de sa gerbe), points tous les 5 cm sur l'axe, rayon de la pièce.
   if (mounted.passView) {
     for (const bv of mounted.passView.batteries) {
       bv.group.position.y = 0;
+      const probes = []; // [x, y, z, rayon, nom]
+      const onSheaf = new Set();
+      for (const sh of bv.b.sheaves ?? []) {
+        sh.launchers.forEach((i) => onSheaf.add(i));
+        for (let y = 0.1; y <= sh.hubY; y += 0.05) probes.push([sh.foot[0], y, sh.foot[1], SHEAF_HUB.mast, 'mât']);
+        probes.push([sh.foot[0], sh.hubY + SHEAF_HUB.height / 2, sh.foot[1], SHEAF_HUB.radius, 'nœud']);
+        for (const pts of sh.stems)
+          for (let k = 1; k < pts.length; k++) for (let f = 0; f < 1; f += 0.25) probes.push([0, 1, 2].map((m) => pts[k - 1][m] + (pts[k][m] - pts[k - 1][m]) * f).concat(SHEAF_HUB.stem, 'tige'));
+      }
       for (const tv of bv.tubes) {
+        if (onSheaf.has(tv.c.mount)) continue;
         const [px, py, pz] = tv.c.pivot;
-        const r = tv.c.ballRadius + 0.02;
-        const hitBy = new Set();
-        for (let y = 0.1; y <= py; y += 0.05) {
-          p.set(px, y, pz);
-          views.forEach((v, k) => {
-            if (hitBy.has(k) || !solids[k].box.containsPoint(p)) return;
-            const hit = sphereHit(solids[k].grid, p, r);
-            if (hit) {
-              hitBy.add(k);
-              problems.push(`tube de batterie ↔ ${v.inst.kind}#${k} : ${hit.e.name}, ex. ${fmt(p)}`);
-            }
-          });
-        }
+        for (let y = 0.1; y <= py; y += 0.05) probes.push([px, y, pz, tv.c.ballRadius + 0.02, 'tige']);
+      }
+      const hitBy = new Set();
+      for (const [x, y, z, r, what] of probes) {
+        p.set(x, y, z);
+        views.forEach((v, k) => {
+          if (hitBy.has(k) || !solids[k].box.containsPoint(p)) return;
+          const hit = sphereHit(solids[k].grid, p, r);
+          if (hit) {
+            hitBy.add(k);
+            problems.push(`batterie (${what}) ↔ ${v.inst.kind}#${k} : ${hit.e.name}, ex. ${fmt(p)}`);
+          }
+        });
       }
     }
   }
