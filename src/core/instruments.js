@@ -23,6 +23,7 @@ import { voiceState, lipAngle } from '../models/choir.js';
 import { coilState, arcPath } from '../models/tesla.js';
 import { zoneState, malletAngle } from '../models/steelpan.js';
 import { tineAngle, tineState, malletAngle as tineMallet } from '../models/kalimba.js';
+import { boxState, devicePose } from '../models/foley.js';
 
 const width = (m) => `largeur ${m.width.toFixed(1)} m`;
 
@@ -118,6 +119,13 @@ export const INSTRUMENTS = {
     export: 'kalimba',
     probe: (m, t) => m.tines.flatMap((x) => [tineAngle(m, x, t), tineState(m, x, t).pulse, tineMallet(m, x, t)]),
     summary: (m) => `${m.tines.length} lames, ${width(m)}`,
+  },
+  foley: {
+    label: 'Cabinet de bruitage',
+    voice: 'mallet',
+    export: 'bruitage',
+    probe: (m, t) => m.boxes.flatMap((b) => [boxState(m, b, t).level, ...Object.values(devicePose(m, b, t)).flat()]),
+    summary: (m) => `${m.boxes.length} casiers (${m.effect}), ${width(m)}`,
   },
   laser: {
     label: 'Harpe laser',

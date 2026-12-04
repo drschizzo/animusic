@@ -265,7 +265,13 @@ intermédiaire visible :
   Toutes sont frappées par en dessous à la même hauteur, sous le bout de la plus courte : à des
   hauteurs différentes, rebonds et cornets voisins se croisaient. La partie libre de la lame
   vibre ensuite, amortie. Sans billes, une mailloche par lame.
-- **Placement** : harmonica, chœur et bobines ont leurs coupelles derrière eux ; une batterie ne peut pas
+- **Cabinet de bruitage** (bruitages 120–127, `foley.js`) : un meuble de théâtre à casiers
+  ouverts, une ampoule au plafond de chacun (allumée tant que la machine joue), une soupape par
+  casier au dos. Dans chaque casier, la machine du programme : corde et bottleneck (120),
+  soufflet (121), tambour océan à perles (122), appeau en oiseau (123), sonnerie à deux timbres
+  (124), machine à vent (125), claquoirs (126), planche à claquer (127). Les mouvements suivent
+  le temps de jeu cumulé : la même image au même instant.
+- **Placement** : harmonica, chœur, bobines et cabinet de bruitage ont leurs coupelles derrière eux ; une batterie ne peut pas
   les jouer de loin, ils passent donc en tête du premier gradin. Au-delà de dix parties, une
   petite voix tenue rejoint une autre voix tenue (l'orgue d'abord) plutôt que de déborder.
 - **Cloches** : couronnes bombées et crochets, bague de frappe, double traverse à balustres et

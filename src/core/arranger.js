@@ -20,6 +20,7 @@ import { buildChoir, vowelOf } from '../models/choir.js';
 import { buildTesla } from '../models/tesla.js';
 import { buildSteelpans } from '../models/steelpan.js';
 import { buildKalimba } from '../models/kalimba.js';
+import { buildFoley, effectOf } from '../models/foley.js';
 import { buildKeyboard, KEY_FORMS } from '../models/keys.js';
 import { buildBowed } from '../models/bowed.js';
 import { buildWinds, windStyle } from '../models/winds.js';
@@ -78,7 +79,8 @@ export function familyOf(p) {
   if (p <= 111) return 'winds'; // cornemuse, shehnai
   if (p === 112) return 'bells';
   if (p <= 118) return 'steelpan'; // agogo, steel drums, woodblock, taiko, toms : des bosses d'acier frappées
-  return 'balls'; // cymbale inversée, effets sonores
+  if (p === 119) return 'balls'; // cymbale inversée
+  return 'foley'; // bruitages : les machines d'un bruiteur de théâtre
 }
 
 /**
@@ -100,7 +102,7 @@ export function classifyTrack(track) {
     return s.meanDuration > 0.18 ? 'bowed' : 'plucked'; // staccato : pincé
   }
   if (family === 'winds' || family === 'laser') return family;
-  if (lowLine && !HELD.has(family) && family !== 'steelpan' && family !== 'kalimba') return 'bass';
+  if (lowLine && !HELD.has(family) && !['steelpan', 'kalimba', 'foley'].includes(family)) return 'bass';
   if (family) return family;
   // Programme inconnu : d'après les notes.
   if (held) return 'pads';
@@ -453,6 +455,10 @@ const FACTORIES = {
       ...timing(model, notes, { lead: 0.4, startLead: model.options.strikeTime * 2, after: 1.5 }),
     };
   },
+  foley: (notes, ctx) => {
+    const model = buildFoley(notes, { variant: ctx.variant, effect: effectOf(ctx.program), player: playedBy(ctx, 'valves') });
+    return { model, focusY: 0.9, ...rowSeat(model, 'foley'), camera: { distScale: 1.3, minHeight: 0.9, allowLow: false }, ...sustained(model, notes) };
+  },
   bells: (notes, ctx) => {
     if (ctx.segments) return fused('plucked')(notes, ctx);
     const model = buildBells(notes, { player: playedBy(ctx, 'hammers') });
@@ -549,7 +555,7 @@ function fuseParts(list) {
  *              la plus basse au centre pour dégager la vue sur la rythmique ;
  *   gradin 1 : la section rythmique au centre, batterie puis basse à côté ;
  *   gradin 2 : les instruments hauts du fond (orgue, carillon).
- * Harmonica de verre, chœur et bobines Tesla ont leur rangée de coupelles derrière eux : au gradin du fond,
+ * Harmonica de verre, chœur, bobines Tesla et cabinet de bruitage ont leur rangée de coupelles derrière eux : au gradin du fond,
  * une batterie ne pourrait pas les jouer de loin (ses lobs arrivent par l'avant) et le tapis
  * qui les servirait traverserait leur estrade. Ils passent donc avant les autres voix du
  * premier gradin ; s'il déborde, ce sont celles à coupelles devant qui vont au fond.
@@ -569,6 +575,7 @@ export const SEATS = {
   bells: { tier: 2, order: 1, height: 4.2, depth: 2.4, extraW: 1.3 },
   choir: { tier: 0, order: 0.7, height: 2.3, depth: 1.5, extraW: 0.2 },
   tesla: { tier: 0, order: 0.8, height: 2.3, depth: 1.2, extraW: 0.3 },
+  foley: { tier: 0, order: 0.9, height: 1.3, depth: 1.2, extraW: 0.3 },
   steelpan: { tier: 2, order: 3, height: 2.9, depth: 1.4, extraW: 0.3 },
   kalimba: { tier: 2, order: 4, height: 2.6, depth: 1.2, extraW: 0.3 },
   keys: { tier: -1, order: 0, height: 2.4, depth: 2.1, extraW: 0.5 },
