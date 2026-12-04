@@ -230,9 +230,50 @@ intermédiaire visible :
 - **Vergettes** (coupelles des notes tenues) : la bille posée enfonce le poussoir de sa
   coupelle, qui tire une vergette jusqu'à l'organe qui sonne : la soupape de son tuyau sur le
   sommier (orgue), la soupape de sa nourrice (cors et anches), le déclencheur de son émetteur
-  (laser).
+  (laser), le levier du doigt de feutre (harmonica de verre, vergettes en éventail : ses lèvres
+  sont plus serrées que les coupelles).
 - **Orgue** : sommier de bois cerclé de laiton, soupapes qui s'ouvrent sur sa face, tuyaux à
   pied conique, bouche à lèvres dorées, coulisse d'accord, planche de maintien et corniche.
+- **Harmonica de verre** (nappes de synthé, `glass.js`) : l'armonica de Franklin. Bols de verre
+  emboîtés à lèvre dorée sur un axe qui tourne sans arrêt (moteur, courroie, poulie au bout
+  grave), dans une caisse de bois. Un levier par bol, articulé sur une barre à l'avant, porte un
+  doigt de feutre au-dessus de la lèvre ; la vergette tire son bout arrière, le feutre se pose
+  sur le verre (il s'écrase un peu sans jamais le traverser) et le bol s'allume tant qu'il
+  chante. L'instrument est bas : sa rangée de coupelles est derrière lui.
+- **Chœur de pavillons** (voix, `choir.js`) : deux rangs de gorges, comme un chœur sur ses
+  gradins (le second plus haut et en retrait). Chaque gorge monte d'une boîte d'anche posée sur
+  le sommier, se coude vers le public et s'évase en pavillon fermé par deux lèvres dorées,
+  articulées en haut et en bas du bord. La soupape s'ouvre au dos du sommier (vergette de la
+  coupelle, rangée derrière l'instrument), l'air écarte les lèvres et le fond du pavillon
+  s'allume : grande ouverture pour « aah » (laiton), entrouverte pour « ooh » (cuivre).
+- **Bobines Tesla** (effets de synthé, `tesla.js`) : une bobine par hauteur sur un banc de
+  condensateurs émaillé (une bouteille de Leyde devant chacune) : primaire en hélice de tube de
+  cuivre, secondaire entre deux flasques, tore de décharge et pointe. Une barre de terre passe
+  au-dessus de la rangée. La vergette ferme l'interrupteur à couteau de la bobine, au dos du
+  banc ; tant que dure la note, un arc (cœur blanc, halo de la couleur de la piste) zigzague de
+  la pointe à la barre, nouveau trente fois par seconde, sans quitter la colonne de sa bobine.
+- **Steelpans** (percussions 113–118, `steelpan.js`) : une ligne de pans suspendus face au
+  public à un portique, quatre zones de note au plus par pan, en zigzag, à des abscisses toutes
+  distinctes (une buse par zone). Table d'acier en cuvette, bosses polies cerclées d'une
+  rainure, sommets dans le plan frappé. Les billes montent frapper les zones par en dessous :
+  buses, palettes et cornets restent sous les pans. Sans billes, une mailloche par zone.
+- **Kalimba** (programme 108, `kalimba.js`) : un lamellophone dressé face au public, caisse de
+  résonance cintrée (son arche suit le V des lames, panneau de façade incrusté) sur un pied à
+  traverse et jambes de force, rosace, barre de pression boulonnée devant les lames, chevalet
+  (tige de laiton sur sabot de bois) derrière. Bouts de lame arrondis, repère gravé sur les Do ;
+  sous la rosace, des grelots de mbira (anneaux sur une tige) frémissent à chaque note. Lames en V comme sur un vrai kalimba (la plus grave, la plus longue, au centre).
+  Toutes sont frappées par en dessous à la même hauteur, sous le bout de la plus courte : à des
+  hauteurs différentes, rebonds et cornets voisins se croisaient. La partie libre de la lame
+  vibre ensuite, amortie. Sans billes, une mailloche par lame.
+- **Cabinet de bruitage** (bruitages 120–127, `foley.js`) : un meuble de théâtre à casiers
+  ouverts, une ampoule au plafond de chacun (allumée tant que la machine joue), une soupape par
+  casier au dos. Dans chaque casier, la machine du programme : corde et bottleneck (120),
+  soufflet (121), tambour océan à perles (122), appeau en oiseau (123), sonnerie à deux timbres
+  (124), machine à vent (125), claquoirs (126), planche à claquer (127). Les mouvements suivent
+  le temps de jeu cumulé : la même image au même instant.
+- **Placement** : harmonica, chœur, bobines et cabinet de bruitage ont leurs coupelles derrière eux ; une batterie ne peut pas
+  les jouer de loin, ils passent donc en tête du premier gradin. Au-delà de dix parties, une
+  petite voix tenue rejoint une autre voix tenue (l'orgue d'abord) plutôt que de déborder.
 - **Cloches** : couronnes bombées et crochets, bague de frappe, double traverse à balustres et
   fronton doré.
 - **Cordes debout** (billes) : table d'harmonie à ouïes cerclées sous le pied des cordes,

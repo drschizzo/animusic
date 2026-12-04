@@ -243,11 +243,15 @@ export function floorGrid(ensemble, o) {
         // Pieds de la gouttière, entonnoir et son trépied, tube de retour au sol, chargeur.
         for (let i = 0; i <= path.troughSteps - 3; i += Math.max(4, Math.round(path.troughSteps / 6))) disc(path.points[i][0], path.points[i][2], 0.08 + o.margin);
         disc(path.funnel.x, path.funnel.z, 0.8 + o.margin);
-        for (let i = path.tubeStart; i < path.points.length; i++) disc(path.points[i][0], path.points[i][2], 0.12 + o.margin);
+        // Tube de retour : son rayon, le demi-bâti d'un tapis, et de quoi couvrir un tracé qui
+        // coupe en biais entre deux centres de cases (à 0,12 m seulement, un tapis passé à
+        // 27 cm de l'axe accrochait le tube).
+        const tubeBlock = 0.2 + o.margin;
+        for (let i = path.tubeStart; i < path.points.length; i++) disc(path.points[i][0], path.points[i][2], tubeBlock);
         for (let k = path.tubeStart + 1; k < path.points.length; k++) {
           const [a, b] = [path.points[k - 1], path.points[k]];
           const n = Math.ceil(Math.hypot(b[0] - a[0], b[2] - a[2]) / (cell / 2));
-          for (let q = 0; q <= n; q++) disc(a[0] + ((b[0] - a[0]) * q) / n, a[2] + ((b[2] - a[2]) * q) / n, 0.12 + o.margin);
+          for (let q = 0; q <= n; q++) disc(a[0] + ((b[0] - a[0]) * q) / n, a[2] + ((b[2] - a[2]) * q) / n, tubeBlock);
         }
         disc(path.loader.x, path.loader.z, path.loader.radius + 0.1 + o.margin);
       }

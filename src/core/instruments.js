@@ -18,6 +18,12 @@ import { keyDepth, keyHammerAngle, tineVibration } from '../models/keys.js';
 import { carrierPose, stringVibration } from '../models/strings.js';
 import { pipeState } from '../models/pipes.js';
 import { windState } from '../models/winds.js';
+import { glassState, fingerPose, leverLift } from '../models/glass.js';
+import { voiceState, lipAngle } from '../models/choir.js';
+import { coilState, arcPath } from '../models/tesla.js';
+import { zoneState, malletAngle } from '../models/steelpan.js';
+import { tineAngle, tineState, malletAngle as tineMallet } from '../models/kalimba.js';
+import { boxState, devicePose } from '../models/foley.js';
 
 const width = (m) => `largeur ${m.width.toFixed(1)} m`;
 
@@ -78,6 +84,48 @@ export const INSTRUMENTS = {
     export: 'orgue',
     probe: (m, t) => m.pipes.flatMap((p) => Object.values(pipeState(m, p, t))),
     summary: (m) => `${m.pipes.length} tubes, ${width(m)}`,
+  },
+  glass: {
+    label: 'Harmonica de verre',
+    voice: 'pad',
+    export: 'harmonica_de_verre',
+    probe: (m, t) => m.bowls.flatMap((b, i) => [glassState(m, b, t).level, ...Object.values(fingerPose(m, b, leverLift(m, i, t)))]),
+    summary: (m) => `${m.bowls.length} bols, ${width(m)}`,
+  },
+  choir: {
+    label: 'Chœur de pavillons',
+    voice: 'pad',
+    export: 'choeur',
+    probe: (m, t) => m.voices.flatMap((v) => [voiceState(m, v, t).level, voiceState(m, v, t).valve, lipAngle(m, v, t)]),
+    summary: (m) => `${m.voices.length} voix (${m.vowel}), ${width(m)}`,
+  },
+  tesla: {
+    label: 'Bobines Tesla',
+    voice: 'pad',
+    export: 'bobines_tesla',
+    probe: (m, t) => m.coils.flatMap((c) => [coilState(m, c, t).level, coilState(m, c, t).valve, ...arcPath(m, c, t, 4).flat()]),
+    summary: (m) => `${m.coils.length} bobines, ${width(m)}`,
+  },
+  steelpan: {
+    label: 'Steelpans',
+    voice: 'mallet',
+    export: 'steelpans',
+    probe: (m, t) => m.zones.flatMap((z) => [zoneState(m, z, t).pulse, malletAngle(m, z, t)]),
+    summary: (m) => `${m.zones.length} zones sur ${m.pans.length} pans, ${width(m)}`,
+  },
+  kalimba: {
+    label: 'Kalimba',
+    voice: 'mallet',
+    export: 'kalimba',
+    probe: (m, t) => m.tines.flatMap((x) => [tineAngle(m, x, t), tineState(m, x, t).pulse, tineMallet(m, x, t)]),
+    summary: (m) => `${m.tines.length} lames, ${width(m)}`,
+  },
+  foley: {
+    label: 'Cabinet de bruitage',
+    voice: 'mallet',
+    export: 'bruitage',
+    probe: (m, t) => m.boxes.flatMap((b) => [boxState(m, b, t).level, ...Object.values(devicePose(m, b, t)).flat()]),
+    summary: (m) => `${m.boxes.length} casiers (${m.effect}), ${width(m)}`,
   },
   laser: {
     label: 'Harpe laser',
