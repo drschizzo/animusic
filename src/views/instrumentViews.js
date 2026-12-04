@@ -9,5 +9,6 @@ import { LaserView } from './laserView.js';
 import { KeysView } from './keysView.js';
 import { BowedView } from './bowedView.js';
 import { WindsView } from './windsView.js';
+import { GlassView } from './glassView.js';
 
-export const VIEWS = { balls: BallsView, drums: DrumKitView, bass: StringsView, plucked: StringsView, pads: PipesView, bells: BellsView, laser: LaserView, bowed: BowedView, winds: WindsView, keys: KeysView };
+export const VIEWS = { balls: BallsView, drums: DrumKitView, bass: StringsView, plucked: StringsView, pads: PipesView, bells: BellsView, laser: LaserView, bowed: BowedView, winds: WindsView, keys: KeysView, glass: GlassView };

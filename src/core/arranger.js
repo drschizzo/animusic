@@ -15,6 +15,7 @@ import { buildBassStrings, buildStringMix, STRING_FORMS } from '../models/string
 import { buildPipes } from '../models/pipes.js';
 import { buildBells } from '../models/bells.js';
 import { buildLaserHarp } from '../models/laser.js';
+import { buildGlassHarmonica } from '../models/glass.js';
 import { buildKeyboard, KEY_FORMS } from '../models/keys.js';
 import { buildBowed } from '../models/bowed.js';
 import { buildWinds, windStyle } from '../models/winds.js';
@@ -64,7 +65,7 @@ export function familyOf(p) {
   if (p <= 55) return 'pads'; // chœurs
   if (p <= 79) return 'winds'; // cuivres, anches, flûtes
   if (p <= 87) return 'laser'; // leads de synthé : un son électronique, un rayon
-  if (p <= 95) return 'pads'; // nappes de synthé
+  if (p <= 95) return 'glass'; // nappes de synthé : un verre qui chante, tenu
   if (p <= 103) return p === 98 ? 'bells' : 'pads'; // effets
   if (p <= 107) return 'plucked'; // sitar, banjo, shamisen, koto
   if (p === 108) return 'bells'; // kalimba
@@ -93,7 +94,7 @@ export function classifyTrack(track) {
     return s.meanDuration > 0.18 ? 'bowed' : 'plucked'; // staccato : pincé
   }
   if (family === 'winds' || family === 'laser') return family;
-  if (lowLine && family !== 'pads') return 'bass';
+  if (lowLine && family !== 'pads' && family !== 'glass') return 'bass';
   if (family) return family;
   // Programme inconnu : d'après les notes.
   if (held) return 'pads';
@@ -406,6 +407,10 @@ const FACTORIES = {
     const model = buildPipes(notes, { player: playedBy(ctx, 'valves') });
     return { model, focusY: 1.6, ...rowSeat(model, 'pads'), ...sustained(model, notes) };
   },
+  glass: (notes, ctx) => {
+    const model = buildGlassHarmonica(notes, { player: playedBy(ctx, 'fingers') });
+    return { model, focusY: 1.0, ...rowSeat(model, 'glass'), camera: { distScale: 1.3, minHeight: 0.9, allowLow: false }, ...sustained(model, notes) };
+  },
   bells: (notes, ctx) => {
     if (ctx.segments) return fused('plucked')(notes, ctx);
     const model = buildBells(notes, { player: playedBy(ctx, 'hammers') });
@@ -511,6 +516,7 @@ export const SEATS = {
   plucked: { tier: 0, order: 1, side: 1, height: 3.0, depth: 2.0, extraW: 0.6 },
   laser: { tier: 0, order: 2, height: 4.0, depth: 3.4, extraW: 1.3 },
   bowed: { tier: 0, order: 3, side: -1, height: 4.0, depth: 3.8, extraW: 0 },
+  glass: { tier: 0, order: 4, height: 1.5, depth: 1.3, extraW: 0.2 },
   drums: { tier: 1, order: 0, height: 2.9, depth: 4.4, width: 6.2 },
   bass: { tier: 1, order: 1, height: 3.8, depth: 2.0, extraW: 0.6 },
   pads: { tier: 2, order: 0, height: 3.9, depth: 1.0, extraW: 0.1 },

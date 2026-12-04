@@ -787,6 +787,24 @@ export const mat = {
       clearcoatRoughness: 0.03,
       envMapIntensity: theme().glass?.env ?? 2.2,
     })),
+  /**
+   * Verre de bols emboîtés (harmonica de verre) : vingt parois se superposent à l'image, presque
+   * toujours vues en biais ; le verre ordinaire, opaque en biais, en ferait un bloc laiteux.
+   * Une seule face, bien plus claire, bord à peine marqué.
+   */
+  bowlGlass: () =>
+    rimmed(P({
+      color: metal('glass', 0xbfd0ff),
+      roughness: 0.04,
+      metalness: 0,
+      transparent: true,
+      opacity: (theme().glass?.opacity ?? 0.16) / 4,
+      depthWrite: false,
+      side: THREE.FrontSide,
+      clearcoat: 1,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: theme().glass?.env ?? 2.2,
+    }), 0.18),
   /** Surface lumineuse (éteinte par défaut) : l'intensité est pilotée par la vue. */
   /** Fond noir d'un alésage (bouche de tube) : matière à nœuds, donc fusionnable avec ses semblables. */
   bore: () => S({ color: 0x000000, roughness: 1, metalness: 0 }),

@@ -230,9 +230,16 @@ intermédiaire visible :
 - **Vergettes** (coupelles des notes tenues) : la bille posée enfonce le poussoir de sa
   coupelle, qui tire une vergette jusqu'à l'organe qui sonne : la soupape de son tuyau sur le
   sommier (orgue), la soupape de sa nourrice (cors et anches), le déclencheur de son émetteur
-  (laser).
+  (laser), le levier du doigt de feutre (harmonica de verre, vergettes en éventail : ses lèvres
+  sont plus serrées que les coupelles).
 - **Orgue** : sommier de bois cerclé de laiton, soupapes qui s'ouvrent sur sa face, tuyaux à
   pied conique, bouche à lèvres dorées, coulisse d'accord, planche de maintien et corniche.
+- **Harmonica de verre** (nappes de synthé, `glass.js`) : l'armonica de Franklin. Bols de verre
+  emboîtés à lèvre dorée sur un axe qui tourne sans arrêt (moteur, courroie, poulie au bout
+  grave), dans une caisse de bois. Un levier par bol, articulé sur une barre à l'avant, porte un
+  doigt de feutre au-dessus de la lèvre ; la vergette tire son bout arrière, le feutre se pose
+  sur le verre (il s'écrase un peu sans jamais le traverser) et le bol s'allume tant qu'il
+  chante. L'instrument est bas : sa rangée de coupelles est derrière lui.
 - **Cloches** : couronnes bombées et crochets, bague de frappe, double traverse à balustres et
   fronton doré.
 - **Cordes debout** (billes) : table d'harmonie à ouïes cerclées sous le pied des cordes,

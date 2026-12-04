@@ -18,6 +18,7 @@ import { keyDepth, keyHammerAngle, tineVibration } from '../models/keys.js';
 import { carrierPose, stringVibration } from '../models/strings.js';
 import { pipeState } from '../models/pipes.js';
 import { windState } from '../models/winds.js';
+import { glassState, fingerPose, leverLift } from '../models/glass.js';
 
 const width = (m) => `largeur ${m.width.toFixed(1)} m`;
 
@@ -78,6 +79,13 @@ export const INSTRUMENTS = {
     export: 'orgue',
     probe: (m, t) => m.pipes.flatMap((p) => Object.values(pipeState(m, p, t))),
     summary: (m) => `${m.pipes.length} tubes, ${width(m)}`,
+  },
+  glass: {
+    label: 'Harmonica de verre',
+    voice: 'pad',
+    export: 'harmonica_de_verre',
+    probe: (m, t) => m.bowls.flatMap((b, i) => [glassState(m, b, t).level, ...Object.values(fingerPose(m, b, leverLift(m, i, t)))]),
+    summary: (m) => `${m.bowls.length} bols, ${width(m)}`,
   },
   laser: {
     label: 'Harpe laser',

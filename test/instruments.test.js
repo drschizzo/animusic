@@ -299,7 +299,7 @@ test('passe globale : les billes reçoivent toujours une partie fournie', () => 
   ]);
   assert.deepEqual(roles, ['balls', 'balls']);
   // Sans clavier ni cordes pincées, un riff de synthé en notes brèves.
-  assert.deepEqual(assignRoles([{ program: 81, notes: line(200, 0.25) }, { program: 89, notes: [60, 64, 67].map((midi) => ({ midi, time: 0, duration: 40, velocity: 0.5 })) }]), ['balls', 'pads']);
+  assert.deepEqual(assignRoles([{ program: 81, notes: line(200, 0.25) }, { program: 89, notes: [60, 64, 67].map((midi) => ({ midi, time: 0, duration: 40, velocity: 0.5 })) }]), ['balls', 'glass']);
   // Une marimba bien présente garde les billes pour elle.
   assert.deepEqual(assignRoles([{ program: 12, notes: line(300, 0.25) }, { program: 25, notes: line(300, 0.25) }]), ['balls', 'plucked']);
 });
