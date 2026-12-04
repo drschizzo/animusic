@@ -71,14 +71,21 @@ Le reproche : l'instrument a déjà ses buses, les tubes du champ font la même 
   redresse sous sa rotule. Dans une gerbe, les tubes sont en quinconce (le fond plus haut que
   le devant, ses lobs passent au-dessus), et la ligne des mâts ondule. Un tube que sa place
   prévue empêche d'atteindre sa cible passe de l'autre côté du mât, ou droit au-dessus.
-- **Passerelle suspendue** : une batterie sur deux (l'autre mécanisme en repli s'il ne
-  convient pas) est une poutre en treillis pendue au gril, à 4–5 m, parallèle à la rangée.
+- **Passerelle suspendue** : une batterie sur trois est une poutre en treillis pendue au gril, à 4–5 m, parallèle à la rangée.
   Sous elle, dans l'axe de chaque cible, un tube pend au bout d'une tige dont la longueur
   ondule (un mobile, pas une rangée) ; la tige descend derrière la rotule, un bras coudé l'y
   relie, si bien que le fût peut viser haut. Une colonne de service, à un bout, descend au
   plancher : le tapis et la conduite d'air y arrivent, c'est la seule emprise au sol. Les
   suspentes évitent le pont des projecteurs et les conduites d'air ; les branches d'air
   passent au-dessus de la poutre, leurs descentes à l'écart.
+- **Tourelles à barillet** : les cibles groupées par voisines (10, sinon 7, sinon 5), une
+  tourelle par groupe, plantée devant lui ; elle vise chaque note tour à tour (cap sur une
+  platine tournante, site sur une fourche) et tire par un fût unique ; derrière, le barillet
+  de six chambres tourne d'un cran à chaque coup. Le temps de se retourner dépend de l'angle
+  (une corde voisine : presque rien). Une tourelle ne tire qu'une bille à la fois : refusée
+  si plus de 3 % des notes de son groupe tombent ensemble (accords), un autre mécanisme
+  prend alors la batterie. Les mécanismes tournent d'une batterie à l'autre : passerelle,
+  barillet, gerbes ; les autres en repli.
 - **Les canons « voisins » disparaissent** : ils font aussi double emploi avec les buses.
 
 ### Les engrenages et cadrans : peu, et branchés sur quelque chose

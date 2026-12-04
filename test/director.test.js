@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildEnsemble } from '../src/core/arranger.js';
-import { planShots, cameraAt, pillarsOf, DIRECTOR_DEFAULTS } from '../src/core/director.js';
+import { planShots, cameraAt, pillarsOf, pipesOf, pipeDistance, DIRECTOR_DEFAULTS } from '../src/core/director.js';
 import { ballPosition } from '../src/models/choreography.js';
 
 // Billes pendant 0-20 s, puis un solo de batterie 20-30 s.
@@ -284,6 +284,28 @@ test('la caméra ne se colle jamais à un tuyau vertical (descentes d\'air, colo
     }
   }
   assert.ok(worst > DIRECTOR_DEFAULTS.pillarGap - 0.05, `objectif à ${worst.toFixed(2)} m d'un tuyau`);
+});
+
+test('la caméra ne se colle jamais à une conduite horizontale (branches d\'air au-dessus de la scène)', () => {
+  // Un travelling haut passait à 0,9 m d'une branche : elle barrait toute l'image.
+  const line = (base, track, n = 60, step = 0.3) => Array.from({ length: n }, (_, i) => ({ midi: base + (i % 7), time: i * step, duration: 0.25, velocity: 0.8, track }));
+  const e = buildEnsemble({ balls: line(60, 0), plucked: line(55, 1), bass: line(36, 2), keys: line(64, 3, 60, 0.4), winds: line(70, 4, 50, 0.45) }, [], [], { style: 'balls' });
+  const pipes = pipesOf(e);
+  assert.ok(pipes.length > 3, 'conduites recensées');
+  for (const seed of [0, 1, 2]) {
+    const plan = planShots(e, { seed });
+    let worst = Infinity;
+    let last = null;
+    for (let t = e.start; t <= e.end; t += 1 / 30) {
+      const p = cameraAt(plan, t).position;
+      for (const o of pipes) worst = Math.min(worst, pipeDistance(o, p));
+      // Sans saut d'un côté à l'autre d'une conduite (hors coupe franche).
+      const cut = plan.shots.some((s) => s.cut && Math.abs(t - s.start) < 0.05);
+      if (last && !cut) assert.ok(Math.abs(p[1] - last[1]) < 0.5, `saut vertical à ${t.toFixed(2)} s (prise ${seed})`);
+      last = p;
+    }
+    assert.ok(worst > 0.9 * DIRECTOR_DEFAULTS.pillarGap, `objectif à ${worst.toFixed(2)} m d'une conduite (prise ${seed})`);
+  }
 });
 
 test('un instrument qui joue pour la première fois est à l\'image', () => {

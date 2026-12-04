@@ -3,10 +3,12 @@ import { launcherPose } from '../models/choreography.js';
 import { BallPool } from './ballPool.js';
 import { mat } from '../render/materials.js';
 import { lathe, roundedBox, rod, V } from './parts.js';
-import { batteryDeploy, TUBE_MANIFOLD_Y, SHEAF_HUB, BRIDGE } from '../models/passes.js';
+import { batteryDeploy, TUBE_MANIFOLD_Y, SHEAF_HUB, BRIDGE, REVOLVER } from '../models/passes.js';
 import { fillet } from '../models/ballistics.js';
 import { sweepGeometry } from './trunksView.js';
 import { upperBound } from '../core/util.js';
+
+const easeOut = (x) => 1 - (1 - x) ** 3;
 import { softCylinder, softTorus } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -45,8 +47,8 @@ export class PassesView {
       const rimGeo = softTorus(1, 0.06, 6, 28);
       const yawQ = new THREE.Quaternion().setFromAxisAngle(UP, b.yaw);
       const local = (x, z) => new THREE.Vector3(x, 0, z).applyQuaternion(yawQ);
-      // Pieds au plancher : les mâts des gerbes, la colonne d'une passerelle, sinon chaque tube.
-      const sheaves = b.sheaves ?? (b.bridge ? [{ foot: b.bridge.column, launchers: [], stems: null }] : tubes.map((c, i) => ({ foot: [c.pivot[0], c.pivot[2]], launchers: [b.launchers[i]], stems: null })));
+      // Pieds au plancher : les mâts des gerbes, la colonne d'une passerelle, les socles des tourelles, sinon chaque tube.
+      const sheaves = b.sheaves ?? (b.bridge ? [{ foot: b.bridge.column, launchers: [], stems: null }] : b.turrets ? b.turrets.map((t) => ({ foot: t.foot, launchers: [t.launcher], stems: null })) : tubes.map((c, i) => ({ foot: [c.pivot[0], c.pivot[2]], launchers: [b.launchers[i]], stems: null })));
       for (const sh of sheaves) {
         const r = SHEAF_HUB.radius + 0.06;
         const plate = new THREE.Mesh(plateGeo, dark);
@@ -83,7 +85,7 @@ export class PassesView {
       const kit = { dark, steel, chrome, brass, bore };
       for (const sh of sheaves) if (sh.stems) this.makeSheaf(sh, group, kit, stripMat);
       if (b.bridge) this.makeBridge(b, tubes, group, kit, stripMat);
-      const views = tubes.map((c, i) => (b.bridge ? this.makeHanging(c, group, kit, b.bridge.y) : this.makeTube(c, group, kit, !sheaves.some((sh) => sh.stems && sh.launchers.includes(b.launchers[i])))));
+      const views = tubes.map((c, i) => (c.revolver ? this.makeTurret(c, group, kit) : b.bridge ? this.makeHanging(c, group, kit, b.bridge.y) : this.makeTube(c, group, kit, !sheaves.some((sh) => sh.stems && sh.launchers.includes(b.launchers[i])))));
       return { b, hatch, group, sink, stripMat, tubes: views };
     });
   }
@@ -281,6 +283,134 @@ export class PassesView {
     return view;
   }
 
+  /**
+   * Tourelle à barillet : socle planté dans sa platine, platine tournante et fourche (le cap),
+   * berceau sur tourillons (le site), fût unique sur l'axe de tir et, derrière lui, le barillet
+   * de chambres dont celle du haut s'aligne sur le fût ; il tourne d'un cran à chaque coup.
+   */
+  makeTurret(c, group, { dark, steel, chrome, brass, bore }) {
+    const [px, py, pz] = c.pivot;
+    const { yoke: Y0, rc, chambers } = REVOLVER.look;
+    const base = py - Y0;
+    const pedestal = lathe(
+      [
+        [0, -0.1],
+        [REVOLVER.base, -0.1],
+        [REVOLVER.base, 0.06],
+        [REVOLVER.base - 0.04, 0.1],
+        [0.12, 0.14],
+        [0.12, base - 0.08],
+        [0.17, base - 0.04],
+        [0.17, base],
+        [0, base],
+      ],
+      24,
+      dark,
+    );
+    pedestal.position.set(px, 0, pz);
+    pedestal.castShadow = true;
+    group.add(pedestal);
+    const bandGeo = softTorus(0.123, 0.009, 6, 20);
+    for (let y = 0.3, k = 0; y < base - 0.25; y += 0.28 + 0.08 * (k++ % 2)) {
+      const band = new THREE.Mesh(bandGeo, brass);
+      band.rotation.x = Math.PI / 2;
+      band.position.set(px, y, pz);
+      group.add(band);
+    }
+    // Cap : platine tournante et fourche.
+    const yaw = new THREE.Group();
+    yaw.position.set(px, base, pz);
+    group.add(yaw);
+    const table = lathe(
+      [
+        [0, 0],
+        [0.19, 0],
+        [0.2, 0.02],
+        [0.2, 0.05],
+        [0.17, 0.07],
+        [0, 0.07],
+      ],
+      28,
+      brass,
+    );
+    yaw.add(table);
+    const W = REVOLVER.look.fork;
+    for (const side of [-1, 1]) {
+      const arm = roundedBox(0.035, Y0 + 0.02, 0.13, 0.012, dark);
+      arm.position.set(side * W, 0.06 + (Y0 + 0.02) / 2, 0);
+      const cap = new THREE.Mesh(softCylinder(0.045, 0.045, 0.03, 16), chrome);
+      cap.rotation.z = Math.PI / 2;
+      cap.position.set(side * (W + 0.03), Y0, 0);
+      yaw.add(arm, cap);
+    }
+    // Site : berceau, l'axe des tourillons passe par la rotule (axe de tir).
+    const pitch = new THREE.Group();
+    pitch.position.set(0, Y0, 0);
+    yaw.add(pitch);
+    const axle = new THREE.Mesh(softCylinder(0.022, 0.022, 2 * W, 12), steel);
+    axle.rotation.z = Math.PI / 2;
+    pitch.add(axle);
+    const frame = roundedBox(0.15, 0.12, rc + 0.12, 0.02, dark);
+    frame.position.set(0, 0.0, rc / 2);
+    pitch.add(frame);
+    // Barillet : derrière le berceau, son axe sous l'axe de tir (+z local : vers le bas quand le fût est à l'horizontale).
+    const spin = new THREE.Group();
+    spin.position.set(0, -0.06, rc);
+    pitch.add(spin);
+    const R = rc + 0.05;
+    const drum = lathe(
+      [
+        [0.02, 0],
+        [R - 0.015, 0],
+        [R, -0.015],
+        [R, -0.2],
+        [R - 0.015, -0.215],
+        [0.02, -0.215],
+      ],
+      30,
+      steel,
+    );
+    spin.add(drum);
+    const capGeo = new THREE.CircleGeometry(c.ballRadius + 0.012, 14);
+    const rimGeo = softTorus(c.ballRadius + 0.014, 0.006, 6, 14);
+    for (let k = 0; k < chambers; k++) {
+      const a = (k / chambers) * Math.PI * 2;
+      const x = rc * Math.sin(a);
+      const z = -rc * Math.cos(a);
+      const hole = new THREE.Mesh(capGeo, bore);
+      hole.rotation.x = Math.PI / 2;
+      hole.position.set(x, -0.2155, z);
+      const rim = new THREE.Mesh(rimGeo, brass);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(x, -0.216, z);
+      spin.add(hole, rim);
+    }
+    const pin = new THREE.Mesh(softCylinder(0.03, 0.03, 0.26, 12), chrome);
+    pin.position.y = -0.1;
+    spin.add(pin);
+    // Fût : devant le berceau, sur l'axe de tir.
+    const view = this.makeBarrel(c, group, { steel, bore }, 0.06);
+    group.remove(view.barrel);
+    view.barrel.position.set(0, 0, 0);
+    view.barrel.quaternion.identity();
+    const slide = new THREE.Group();
+    slide.add(view.barrel);
+    pitch.add(slide);
+    return { ...view, turret: true, yaw, pitch, spin, slide, launchTimes: c.launches.map((l) => l.time) };
+  }
+
+  /** Cap et site de la tourelle pour la direction de tir `dir`, recul du fût, barillet tourné d'un cran par coup déjà tiré. */
+  poseTurret(tv, dir, recoil, t) {
+    const h = Math.hypot(dir[0], dir[2]);
+    tv.yaw.rotation.y = Math.atan2(dir[0], dir[2]);
+    tv.pitch.quaternion.setFromUnitVectors(UP, this._dir.set(0, dir[1], h).normalize());
+    tv.slide.position.y = -0.04 * recoil;
+    const k = upperBound(tv.launchTimes, t);
+    const since = k > 0 ? t - tv.launchTimes[k - 1] : 1;
+    const step = (2 * Math.PI) / REVOLVER.look.chambers;
+    tv.spin.rotation.y = (k - 1 + easeOut(Math.min(1, since / 0.07))) * step;
+  }
+
   /** Un tube : tige de la trappe à la rotule (bagues de laiton) s'il n'est pas sur une gerbe, rotule, fût fin pointé sur sa cible. */
   makeTube(c, group, { dark, steel, chrome, brass, bore }, standing = true) {
     const [px, py, pz] = c.pivot;
@@ -368,6 +498,13 @@ export class PassesView {
       if (v.group.visible)
         for (const tv of v.tubes) {
           const { dir, recoil } = launcherPose(this.aim, tv.launcher, t);
+          if (tv.turret) {
+            this.poseTurret(tv, dir, recoil, t);
+            tv.ringMat.emissive.copy(color);
+            tv.ringMat.emissiveIntensity = 0.15 + 5 * recoil;
+            busy = Math.max(busy, recoil);
+            continue;
+          }
           this._dir.set(dir[0], dir[1], dir[2]);
           tv.barrel.quaternion.setFromUnitVectors(UP, this._dir);
           tv.barrel.position.copy(tv.pivot).addScaledVector(this._dir, -(tv.recoil ?? 0.08) * recoil);

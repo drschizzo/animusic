@@ -407,6 +407,7 @@ export function* planPassSteps(ensemble, options = {}) {
     obstacles.tubes = tubes;
     obstacles.dome = dome;
     const oo = { ...o, barrel: o.tubeBarrel, hide: o.tubeBarrel / 2 };
+    const or = { ...o, barrel: REVOLVER.barrel, hide: REVOLVER.barrel / 2 };
     // Tubes : chacun dans l'axe de sa cible (les lobs restent en plans parallèles), groupés
     // en gerbes de 3 à 5 (voir sheafPlan) : un mât par gerbe, dont les tiges s'écartent en
     // quinconce. Les mâts suivent une ligne ondulée vers la distance zL devant la rangée,
@@ -611,6 +612,173 @@ export function* planPassSteps(ensemble, options = {}) {
         }
       return null;
     };
+    // Tourelles à barillet (voir REVOLVER) : les cibles groupées par voisines, une tourelle par
+    // groupe, plantée devant lui ; elle pivote et vise chaque note de son groupe tour à tour.
+    // Temps qu'il faut à une tourelle pour passer d'une visée à l'autre (rien pour la même cible).
+    const turnTime = (a2, b2) => REVOLVER.gap * Math.min(1, Math.acos(clamp(dot(a2.dir, b2.dir), -1, 1)) / REVOLVER.swing);
+    const searchRevolver = () => {
+      for (const per of REVOLVER.per) {
+        const found2 = searchTurrets(per);
+        if (found2) return found2;
+      }
+      return null;
+    };
+    const searchTurrets = (per) => {
+      const xs = row.stations.map((st) => st.hit[0]);
+      const groups = [];
+      const count = Math.ceil(n / per);
+      for (let g = 0; g < count; g++) groups.push(xs.map((_, i) => i).filter((i) => Math.floor((i * count) / n) === g));
+      const turrets = [];
+      const stations = [];
+      for (const [g, members] of groups.entries()) {
+        const xc = (xs[members[0]] + xs[members[members.length - 1]]) / 2;
+        let ok = null;
+        for (let zL = o.maxRange; zL >= o.minRange && !ok; zL -= 0.25)
+          for (const dx of [0, 0.4, -0.4, 0.8, -0.8]) {
+            const [fx, , fz] = frame.toWorld([xc + dx, 0, zL + (g % 2) * 0.35]);
+            if (![[0, 0], [0.16, 0], [-0.16, 0], [0, 0.16], [0, -0.16]].every(([a2, b2]) => freeAt(fx + a2, fz + b2))) continue;
+            if (turrets.some((t) => Math.hypot(t.foot[0] - fx, t.foot[1] - fz) < REVOLVER.apart)) continue;
+            // Ni sous les lobs des tourelles déjà posées (fût couché compris).
+            const under = (top) =>
+              turrets.some((t) => t.sts.some((st) => {
+                for (let u = 0; u < st.flightIn; u += 0.02) {
+                  const q = ballistic(st.mouth, st.v0, u);
+                  if (q[1] < top + 0.12 && Math.hypot(q[0] - fx, q[2] - fz) < REVOLVER.clear) return true;
+                }
+                return false;
+              }));
+            obstacles.tubes = tubes.concat(turrets.map((t) => [...t.foot, t.pivot[1] + REVOLVER.barrel, REVOLVER.clear]));
+            for (const h of REVOLVER.heights) {
+              if (under(h + REVOLVER.barrel)) continue;
+              const pivot = [fx, h, fz];
+              const sts = [];
+              for (const i of members) {
+                let st = passStation(pivot, receiver, row.stations[i], or, obstacles, null, true);
+                // Le fût ne plonge pas vers son pied.
+                if (st && st.dir[1] < -0.3) st = null;
+                if (st) st.pivot = pivot;
+                if (st) st = steeperStation(pivot, receiver, row.stations[i], or, obstacles, st);
+                if (!st) break;
+                sts.push(st);
+              }
+              if (sts.length === members.length) {
+                ok = { foot: [fx, fz], pivot, members, sts };
+                break;
+              }
+            }
+            if (ok) break;
+          }
+        obstacles.tubes = tubes;
+        if (!ok) {
+          o.debug?.(`barillet : groupe ${g}`);
+          return null;
+        }
+        turrets.push(ok);
+        ok.members.forEach((i, j) => (stations[i] = ok.sts[j]));
+        // Une tourelle ne tire qu'une note à la fois : pas pour un groupe qui joue des accords (quelques
+        // doubles cordes, au plus `loss` de ses notes, partent sans bille).
+        // (Deux notes de suite sur la même cible : la tourelle n'a pas à se retourner.)
+        const exits = row.shots
+          .filter((s2) => ok.members.includes(s2.index))
+          .map((s2) => ({ t: s2.time - stations[s2.index].before, i: s2.index }))
+          .sort((a2, b2) => a2.t - b2.t);
+        const clash = exits.filter((e, u) => u && e.t - exits[u - 1].t < turnTime(stations[exits[u - 1].i], stations[e.i])).length;
+        if (clash > REVOLVER.loss * exits.length) {
+          o.debug?.(`barillet : ${clash} notes trop serrées sur ${exits.length}`);
+          return null;
+        }
+      }
+      return { kind: 'revolver', zL: Math.max(...turrets.map((t) => frame.toLocal([t.foot[0], 0, t.foot[1]])[2])), stations, turrets, spots: stations.map((st) => [st.pivot[0], st.pivot[2]]) };
+    };
+    // Les tirs d'une tourelle : toutes les frappes de son groupe, dans l'ordre ; une frappe qui
+    // suit la précédente de trop près pour que la tourelle se retourne, ou dont la bille
+    // frôlerait une autre, n'est pas tirée.
+    const buildTurrets = (launchers) => {
+      for (const t of found.turrets) {
+        const own = row.shots.filter((s2) => t.members.includes(s2.index)).sort((a2, b2) => a2.time - b2.time);
+        const shots = [];
+        for (const s2 of own) {
+          const st = found.stations[s2.index];
+          const shot = { time: s2.time, track: s2.track, velocity: s2.velocity, station: st, index: s2.index, hold: s2.hold ?? 0 };
+          const last = shots[shots.length - 1];
+          if (last && shot.time - st.before - (last.time - last.station.before) < turnTime(last.station, st)) {
+            dropped++;
+            continue;
+          }
+          const prev = [...shots].reverse().find((x) => x.index === shot.index);
+          if (prev) {
+            while (!apart(st, prev, shot, o) && prev.hold > o.minHold) prev.hold = Math.max(o.minHold, prev.hold - 0.04);
+            if (!apart(st, prev, shot, o)) continue;
+          }
+          if (!clearOfOthers(shot)) {
+            dropped++;
+            continue;
+          }
+          shots.push(shot);
+          const b = Math.floor(shot.time);
+          (flying.get(b) ?? flying.set(b, []).get(b)).push(shot);
+        }
+        for (const i of t.members) {
+          const target = row.stations[i];
+          for (const shot of shots.filter((x) => x.index === i)) {
+            const h = target.shots.find((x) => x.time === shot.time);
+            if (h && h.hold !== undefined) h.hold = shot.hold;
+          }
+          for (const h of target.shots) h.pass = true;
+        }
+        const stations = [];
+        for (const i of t.members) stations[i] = found.stations[i];
+        launchers.push(cannons.length);
+        cannons.push({
+          sender: null,
+          receiver: k,
+          field: true,
+          revolver: true,
+          pivot: t.pivot,
+          mount: cannons.length,
+          baseY: 0,
+          restDir: t.sts[Math.floor(t.sts.length / 2)].dir,
+          barrel: REVOLVER.barrel,
+          ballRadius: row.ballRadius,
+          track: recv.mainTrack ?? recv.tracks?.[0] ?? 0,
+          stations,
+          // Visée calée dès que la bille paraît dans le fût.
+          launches: shots.map((x) => ({ time: x.time - x.station.before, dir: x.station.dir, velocity: x.velocity })),
+          shots,
+          before: Math.max(...t.sts.map((x) => x.before)),
+          after: Math.max(...t.sts.map((x) => x.after)) + Math.max(0, ...shots.map((x) => x.hold)),
+          maxBalls: Math.max(1, maxConcurrent(shots)),
+        });
+        tubes.push([...t.foot, t.pivot[1] + REVOLVER.barrel, REVOLVER.clear]);
+        for (const st of t.sts) for (let u = 0; u < st.flightIn; u += 0.02) lobs.push(ballistic(st.mouth, st.v0, u));
+      }
+    };
+    const revolverLayout = () => {
+      const feet = found.turrets.map((t) => t.foot);
+      const loc = feet.map(([x, z]) => frame.toLocal([x, 0, z]));
+      const [lx0, lx1] = [Math.min(...loc.map((q) => q[0])), Math.max(...loc.map((q) => q[0]))];
+      const [lz0, lz1] = [Math.min(...loc.map((q) => q[2])), Math.max(...loc.map((q) => q[2]))];
+      const [cx, , cz] = frame.toWorld([(lx0 + lx1) / 2, 0, (lz0 + lz1) / 2]);
+      const manifold = loc.map((q) => {
+        const [mx, , mz] = frame.toWorld([q[0], 0, q[2] + REVOLVER.base + 0.08]);
+        return [mx, mz];
+      });
+      return {
+        center: [cx, cz],
+        halfW: (lx1 - lx0) / 2 + REVOLVER.base + 0.1,
+        halfD: (lz1 - lz0) / 2 + REVOLVER.base + 0.1,
+        manifold,
+        turrets: found.turrets.map((t, j) => ({ foot: t.foot, pivot: t.pivot, launcher: launchers0[j] })),
+        blocks: [
+          ...feet.map((f) => ({ center: f, yaw, halfW: REVOLVER.base + 0.08, halfD: REVOLVER.base + 0.08 })),
+          ...manifold.slice(1).map((b, i) => {
+            const a = manifold[i];
+            return { center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], yaw: Math.atan2(-(b[1] - a[1]), b[0] - a[0]), halfW: Math.hypot(b[0] - a[0], b[1] - a[1]) / 2 + 0.05, halfD: 0.08 };
+          }),
+        ],
+      };
+    };
+    let launchers0 = [];
     // Emprise de la passerelle : au sol, la seule colonne ; en l'air, poutre, tiges et colonne,
     // pour les batteries suivantes, les conduites d'air et la caméra.
     const bridgeLayout = (launchers) => {
@@ -644,11 +812,12 @@ export function* planPassSteps(ensemble, options = {}) {
         solids,
       };
     };
-    // Mécanisme : en alternance d'une batterie à l'autre, l'autre en repli.
-    const kinds = batteries.length % 2 === 0 ? ['bridge', 'sheaf'] : ['sheaf', 'bridge'];
+    // Mécanisme : chacun son tour d'une batterie à l'autre, les autres en repli.
+    const all = ['bridge', 'revolver', 'sheaf'];
+    const kinds = all.map((_, j) => all[(batteries.length + j) % all.length]);
     let found = null;
     for (const kind of options.kinds ?? kinds) {
-      found = kind === 'sheaf' ? searchSheaves() : searchBridge();
+      found = { sheaf: searchSheaves, bridge: searchBridge, revolver: searchRevolver }[kind]();
       if (found) break;
     }
     yield;
@@ -669,7 +838,11 @@ export function* planPassSteps(ensemble, options = {}) {
 
     // L'instrument est désormais joué de loin : chaque frappe passe à son tube.
     const launchers = [];
-    for (const [i, st] of found.stations.entries()) {
+    if (found.kind === 'revolver') {
+      buildTurrets(launchers);
+      launchers0 = launchers;
+    }
+    for (const [i, st] of found.kind === 'revolver' ? [] : found.stations.entries()) {
       const target = row.stations[i];
       const own = row.shots.filter((s) => s.index === i);
       // Mêmes frappes que la buse remplacée, moins celles qui suivent la précédente de trop
@@ -771,7 +944,7 @@ export function* planPassSteps(ensemble, options = {}) {
       blocks,
     };
     };
-    const layout = found.kind === 'sheaf' ? sheafLayout() : bridgeLayout(launchers);
+    const layout = found.kind === 'sheaf' ? sheafLayout() : found.kind === 'bridge' ? bridgeLayout(launchers) : revolverLayout();
     batteries.push({
       receiver: k,
       track: recv.mainTrack ?? recv.tracks?.[0] ?? 0,
@@ -791,6 +964,17 @@ export function* planPassSteps(ensemble, options = {}) {
   }
   return { options: o, cannons, batteries, dropped };
 }
+
+/**
+ * Tourelle à barillet : cibles par tourelle au plus (essais successifs), hauteurs essayées de la rotule, fût,
+ * délai minimal entre deux tirs (la tourelle se retourne : délai entier pour un pivot
+ * de `swing` rad ou plus, en proportion en deçà), part des notes qu'elle peut
+ * sacrifier (au-delà, un autre mécanisme), écart entre deux tourelles et
+ * rayon gardé libre autour d'elles pour les lobs, rayon du socle au sol ; `look` : hauteur
+ * de la fourche (de la platine tournante à la rotule), axe du barillet sous l'axe de tir,
+ * chambres, demi-écart des bras de la fourche.
+ */
+export const REVOLVER = { per: [10, 7, 5], heights: [1.9, 2.3, 1.6, 2.7], barrel: 0.55, gap: 0.1, swing: 0.3, loss: 0.03, apart: 1.3, clear: 0.6, base: 0.24, look: { yoke: 0.48, rc: 0.09, chambers: 6, fork: 0.19 } };
 
 /**
  * Passerelle suspendue : hauteurs essayées du bas de la poutre, hauteur de la poutre, longueur

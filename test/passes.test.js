@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { solvePass, frameOf, planPasses, batteryDeploy, sheafPlan, SHEAF_HUB, BRIDGE } from '../src/models/passes.js';
+import { solvePass, frameOf, planPasses, batteryDeploy, sheafPlan, SHEAF_HUB, BRIDGE, REVOLVER } from '../src/models/passes.js';
 import { ballistic, bounce, stationBall } from '../src/models/ballistics.js';
 import { buildEnsemble } from '../src/core/arranger.js';
 
@@ -181,4 +181,27 @@ test('passerelle : les tubes pendent sous la poutre, au-dessus de tout, la colon
   assert.ok(all.length >= 110, `${all.length} notes jouées sur 120`);
   // Les conduites d'air passent au-dessus de la poutre.
   assert.ok(e.air.yTop > y + BRIDGE.depth, `branches à ${e.air.yTop}`);
+});
+
+test('barillet : une tourelle vise chaque note de son groupe depuis sa rotule, une bille à la fois', () => {
+  const e = build({ kinds: ['revolver'] });
+  const bass = e.instruments.find((i) => i.kind === 'bass');
+  const battery = e.passes.batteries[bass.battery];
+  assert.equal(battery.kind, 'revolver');
+  const row = bass.model.row;
+  const turrets = battery.launchers.map((ci) => e.passes.cannons[ci]);
+  assert.ok(turrets.length < row.stations.length, 'moins de tourelles que de cibles');
+  const covered = turrets.flatMap((c) => c.stations.map((st, i) => (st ? i : -1)).filter((i) => i >= 0));
+  assert.deepEqual(covered.sort((a, b) => a - b), row.stations.map((_, i) => i));
+  for (const c of turrets) {
+    for (const st of c.stations.filter(Boolean)) close(st.mouth, c.pivot.map((v, m) => v + st.dir[m] * REVOLVER.barrel), 1e-9);
+    // Visée calée quand la bille paraît dans le fût ; une seule à la fois dans le fût.
+    c.launches.forEach((l, j) => {
+      const shot = c.shots[j];
+      assert.ok(Math.abs(l.time - (shot.time - shot.station.before)) < 1e-9);
+      if (j) assert.ok(l.time >= c.launches[j - 1].time, 'tirs dans l\'ordre');
+    });
+  }
+  const all = turrets.flatMap((c) => c.shots);
+  assert.ok(all.length >= 110, `${all.length} notes jouées sur 120`);
 });

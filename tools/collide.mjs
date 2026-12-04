@@ -28,7 +28,7 @@ const { ballPosition, ballScale, activeBallRange } = await import('../src/models
 const { stationBall, circuitBalls } = await import('../src/models/ballistics.js');
 const { lowerBound, upperBound } = await import('../src/core/util.js');
 const { mountInstruments } = await import('../src/stage/scene.js');
-const { SHEAF_HUB, BRIDGE } = await import('../src/models/passes.js');
+const { SHEAF_HUB, BRIDGE, REVOLVER } = await import('../src/models/passes.js');
 
 const CELL = 0.5;
 const tmpP = [0, 0, 0];
@@ -353,6 +353,13 @@ function check(name, song, style) {
         for (let f = 0; f <= 1; f += 0.02) for (const y of [br.y, br.y + br.depth]) probes.push([ax + (bx - ax) * f, y, az + (bz - az) * f, BRIDGE.halfD + 0.03, 'poutre']);
       }
       for (const tv of bv.tubes) {
+        // Tourelle : socle, et la tête (fourche, berceau, barillet) dans une boule autour de la rotule.
+        if (tv.c.revolver) {
+          const [px, py, pz] = tv.c.pivot;
+          for (let y = 0.1; y <= py - REVOLVER.look.yoke; y += 0.05) probes.push([px, y, pz, 0.17, 'socle']);
+          probes.push([px, py, pz, 0.32, 'tête de tourelle']);
+          continue;
+        }
         if (br) {
           const [px, py, pz] = tv.c.pivot;
           const h = Math.hypot(tv.c.restDir[0], tv.c.restDir[2]) || 1;

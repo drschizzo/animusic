@@ -249,6 +249,90 @@ export function pillarsOf(ensemble) {
   return out;
 }
 
+/**
+ * Conduites horizontales du réseau d'air : le collecteur le long du mur, les branches qui
+ * filent au-dessus de la scène (un peigne, à la hauteur où passent les plans hauts), les
+ * conduites des compresseurs et celles des cuves au ras du sol. Chacune est un segment
+ * { type: 'pipe', a: [x, y, z], b, r }. Un tuyau peut traverser le champ, mais pas à
+ * quelques dizaines de centimètres de l'objectif, où il barre l'image.
+ */
+export function pipesOf(ensemble) {
+  const out = [];
+  const add = (a, b, r) => {
+    if (Math.hypot(b[0] - a[0], b[2] - a[2]) < 0.3) return; // vertical : un pilier
+    out.push({ type: 'pipe', a, b, r });
+  };
+  const air = ensemble.air;
+  if (!air) return out;
+  const ao = air.options ?? AIR_DEFAULTS;
+  for (const c of air.consumers ?? []) {
+    if (c.path) add(c.path[1], c.path[2], ao.branchR);
+    if (c.feed) add(c.feed[0], c.feed[1], ao.branchR);
+  }
+  for (const k of air.compressors ?? []) add(k.path[1], k.path[2], ao.branchR * 1.3);
+  // Collecteur : il suit la courbe du mur, en tronçons de 2 m.
+  if (air.span && air.headerY !== undefined && air.inner) {
+    const wall = (x) => [x, air.headerY, -Math.sqrt(Math.max(1, air.inner * air.inner - x * x))];
+    const [s0, s1] = [air.span[0] - 0.8, air.span[1] + 0.8];
+    const n = Math.max(1, Math.ceil((s1 - s0) / 2));
+    for (let i = 0; i < n; i++) add(wall(s0 + ((s1 - s0) * i) / n), wall(s0 + ((s1 - s0) * (i + 1)) / n), ao.headerR);
+  }
+  return out;
+}
+
+/** Point le plus proche de p sur l'axe d'une conduite (paramètre u dans [0, 1]). */
+function onPipe(o, p) {
+  const v = [o.b[0] - o.a[0], o.b[1] - o.a[1], o.b[2] - o.a[2]];
+  const u = clamp(((p[0] - o.a[0]) * v[0] + (p[1] - o.a[1]) * v[1] + (p[2] - o.a[2]) * v[2]) / (v[0] * v[0] + v[1] * v[1] + v[2] * v[2] || 1), 0, 1);
+  return [o.a[0] + u * v[0], o.a[1] + u * v[1], o.a[2] + u * v[2]];
+}
+
+/** Distance (m) de p à la paroi d'une conduite. */
+export function pipeDistance(o, p) {
+  const q = onPipe(o, p);
+  return Math.max(0, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) - o.r);
+}
+
+/**
+ * Écarte l'objectif des conduites horizontales, à la verticale : il passe au-dessus ou
+ * au-dessous de la conduite (du côté où il est déjà), à `gap` de sa paroi. Les branches
+ * forment un peigne à une même hauteur : un écart latéral pousserait d'une branche contre
+ * la suivante, un écart vertical les dégage toutes ensemble. Jamais sous `floor` (le
+ * plancher de survol des instruments) : à défaut, il passe au-dessus.
+ */
+export function clearOfPipes(pipes, p, gap, floor = -Infinity, side = 0) {
+  const y = p[1];
+  // Conduites horizontales : l'écart à l'aplomb ne dépend pas de la hauteur, donc le plus
+  // haut des dessus (`up`) et le plus bas des dessous (`down`) les dégagent toutes ensemble.
+  let up = -Infinity;
+  let down = Infinity;
+  let inside = false;
+  for (const o of pipes) {
+    const q = onPipe(o, p);
+    const h = Math.hypot(p[0] - q[0], p[2] - q[2]);
+    // Écart vertical requis : `need` à l'aplomb, nul à `wide` sur le côté, en parabole
+    // (plus étalée qu'un cercle : une caméra qui arrive de côté monte ou descend en douceur).
+    const need = o.r + gap;
+    const wide = need * 1.4;
+    if (h >= wide) continue;
+    const dy = need * (1 - (h / wide) ** 2);
+    up = Math.max(up, q[1] + dy);
+    down = Math.min(down, q[1] - dy);
+    if (Math.abs(y - q[1]) < dy) inside = true;
+  }
+  if (up === -Infinity) return p;
+  // `side` : côté fixé pour tout le plan. Une grue qui monte à travers le peigne reste
+  // dessous (ou dessus) tant qu'elle est à l'aplomb d'une branche, sans sauter d'un côté
+  // à l'autre en cours de route. Sans côté fixé : le plus proche, si la caméra est dans
+  // l'encombrement d'une conduite.
+  const canDown = down >= floor;
+  let out = y;
+  if (side < 0 && canDown) out = Math.min(y, down);
+  else if (side) out = Math.max(y, up);
+  else if (inside) out = canDown && y - down < up - y ? down : up;
+  return out === y ? p : [p[0], out, p[2]];
+}
+
 /** Distance (m) de l'objectif p à la paroi d'un tuyau vertical. */
 function pillarDistance(o, p) {
   const dy = p[1] < o.y0 ? o.y0 - p[1] : p[1] > o.y1 ? p[1] - o.y1 : 0;
@@ -314,7 +398,7 @@ const PILLAR_SIGHT = 4.5; // (m) un tuyau plus loin dans l'axe ne gêne plus
 export function minCameraHeight(obstacles, x, z, margin = 0.6) {
   let h = 0;
   for (const o of obstacles) {
-    if (o.type === 'pillar') continue;
+    if (o.type === 'pillar' || o.type === 'pipe') continue;
     // Rampe d'approche de 2,5 m : sur 1,5 m, une caméra qui glissait vers un instrument haut
     // montait de plusieurs mètres par seconde (un sursaut à l'image).
     const d = outside(o, x, z);
@@ -327,7 +411,10 @@ export function minCameraHeight(obstacles, x, z, margin = 0.6) {
 /** Le segment p → q passe-t-il à travers un obstacle (en ignorant les derniers 15 %) ? */
 function blocked(obstacles, p, q, skip) {
   const L = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
-  for (const o of obstacles) if (o.type === 'pillar' && pillarDistance(o, p) < PILLAR_GAP) return true;
+  for (const o of obstacles) {
+    if (o.type === 'pillar' && pillarDistance(o, p) < PILLAR_GAP) return true;
+    if (o.type === 'pipe' && pipeDistance(o, p) < PILLAR_GAP) return true;
+  }
   for (let k = 1; k <= 20; k++) {
     const u = (k / 20) * 0.85;
     const x = p[0] + (q[0] - p[0]) * u;
@@ -338,6 +425,10 @@ function blocked(obstacles, p, q, skip) {
       if (o.type === 'pillar') {
         // Un tuyau proche de l'objectif, dans l'axe, barre l'image ; loin, il passe.
         if (u * L < PILLAR_SIGHT && y > o.y0 && y < o.y1 && Math.hypot(x - o.x, z - o.z) < o.r + 0.2 + 0.1 * u * L) return true;
+        continue;
+      }
+      if (o.type === 'pipe') {
+        if (u * L < PILLAR_SIGHT && pipeDistance(o, [x, y, z]) < 0.2 + 0.1 * u * L) return true;
         continue;
       }
       if (y < o.top && outside(o, x, z) === 0) return true;
@@ -512,7 +603,7 @@ export function planShots(ensemble, options = {}) {
   const beats = strongBeats(ensemble);
   const ballsIndex = inst.findIndex((i) => i.kind === 'balls');
   const ballsModel = ballsIndex >= 0 ? inst[ballsIndex].model : null;
-  const obstacles = [...obstaclesOf(ensemble), ...pillarsOf(ensemble)];
+  const obstacles = [...obstaclesOf(ensemble), ...pillarsOf(ensemble), ...pipesOf(ensemble)];
   const own = inst.map((ins) => obstacles.find((ob) => ob.type === 'box' && ins.footprint && ob.cx === ins.footprint.center[0] && ob.cz === ins.footprint.center[1]));
   const stageR = ensemble.stageRadius ?? R + 6.2;
 
@@ -1357,6 +1448,49 @@ export function planShots(ensemble, options = {}) {
   }
   // Les coupes recalées sur un temps fort ont allongé ou raccourci des plans : le relevé suit.
   for (const shot of shots) if (shot.lift !== undefined) shot.lift = Math.max(shot.lift, liftOf(shot));
+  // Conduites horizontales (branches d'air au-dessus de la scène) : un plan dont la caméra
+  // passe à moins de `pillarGap` d'une conduite descend ou monte tout entier d'une même
+  // hauteur, la plus petite qui la dégage sur tout le trajet. Le mouvement reste le même ; la
+  // caméra n'est jamais repoussée en cours de plan (un saut d'un côté à l'autre du peigne).
+  const pipes = obstacles.filter((ob) => ob.type === 'pipe');
+  if (pipes.length)
+    for (const shot of shots) {
+      let samples;
+      const sample = () => {
+        samples = [];
+        for (let k = 0; k <= 32; k++) {
+          const p = shotPose(plan, shot, lerp(shot.start, shot.end, k / 32)).position;
+          samples.push([p, minCameraHeight(obstacles, p[0], p[2], o.clearance)]);
+        }
+      };
+      // Dégagé : hors de l'encombrement que la caméra respecte image par image (clearOfPipes).
+      const clear = (d) =>
+        samples.every(([p, floor]) => {
+          const q = [p[0], p[1] + d, p[2]];
+          return q[1] >= Math.min(p[1], floor) && clearOfPipes(pipes, q, o.pillarGap) === q;
+        });
+      sample();
+      if (clear(0)) continue;
+      const offset = () => {
+        for (let n = 1; n <= 20; n++) {
+          const d = [n * 0.2, -n * 0.2].find(clear);
+          if (d !== undefined) return d;
+        }
+      };
+      let d = offset();
+      // Grue : elle traverse la hauteur du peigne ; sa course se raccourcit par le haut
+      // jusqu'à rester dessous.
+      if (d === undefined && shot.height2 !== undefined) {
+        const top = shot.height2 > shot.height ? 'height2' : 'height';
+        const low = Math.min(shot.height, shot.height2);
+        while (d === undefined && shot[top] - 0.25 > low) {
+          shot[top] -= 0.25;
+          sample();
+          d = clear(0) ? 0 : offset();
+        }
+      }
+      if (d) shot.duck = d;
+    }
   // Caméras de la régie : une coupe passe à une autre caméra (autre opérateur, autre bougé),
   // un glissement garde la même. Après certaines coupes, l'opérateur rattrape son cadre.
   let camera = 0;
@@ -1538,7 +1672,7 @@ function shotPose(plan, shot, t, aspect = 16 / 9) {
     const [bx, , bz] = b.target;
     const l = Math.hypot(bx, bz) || 1;
     const back = ch.options.launcherRadius + 1.5;
-    const position = [(-bx / l) * back + (-bz / l) * shot.side * 1.3, 2.9 + (shot.lift ?? 0), (-bz / l) * back + (bx / l) * shot.side * 1.3];
+    const position = [(-bx / l) * back + (-bz / l) * shot.side * 1.3, 2.9 + (shot.lift ?? 0) + (shot.duck ?? 0), (-bz / l) * back + (bx / l) * shot.side * 1.3];
     return { position, target, aperture: 1, fov: LENS.follow };
   }
   if (shot.type === 'through') {
@@ -1547,7 +1681,7 @@ function shotPose(plan, shot, t, aspect = 16 / 9) {
     const dx = shot.target[0] - shot.position[0];
     const dz = shot.target[2] - shot.position[2];
     const l = Math.hypot(dx, dz) || 1;
-    const position = [shot.position[0] + (dz / l) * u2 * shot.travel, shot.position[1] + (shot.lift ?? 0), shot.position[2] - (dx / l) * u2 * shot.travel];
+    const position = [shot.position[0] + (dz / l) * u2 * shot.travel, shot.position[1] + (shot.lift ?? 0) + (shot.duck ?? 0), shot.position[2] - (dx / l) * u2 * shot.travel];
     return { position, target: shot.target, aperture: 0.9, fov: shot.fov };
   }
   const [cx, cy, cz] = shot.center;
@@ -1576,7 +1710,7 @@ function shotPose(plan, shot, t, aspect = 16 / 9) {
   }
   // Insert sur une machine : faible profondeur de champ, la machine se détache du décor.
   const aperture = shot.type === 'wide' || shot.type === 'reveal' ? 0.25 : shot.type === 'duo' ? 0.35 : shot.type === 'low' || shot.type === 'machine' ? 0.9 : 0.7;
-  const pose = { position: [px, cy + height + (shot.lift ?? 0), pz], target, aperture, fov: shot.fov ?? REFERENCE_FOV };
+  const pose = { position: [px, cy + height + (shot.lift ?? 0) + (shot.duck ?? 0), pz], target, aperture, fov: shot.fov ?? REFERENCE_FOV };
   if (!shot.frame) return pose;
   // Le décalage est une part de la largeur de l'image : sur une image moins large (fenêtre
   // carrée, téléphone), il diminue, jusqu'à recentrer un sujet qui remplirait le cadre.
@@ -1649,6 +1783,11 @@ export function cameraAt(plan, t, aspect = 16 / 9) {
     const [x, y, z] = pose.position;
     const floor = minCameraHeight(plan.obstacles, x, z, options.clearance);
     if (y < floor) pose = { ...pose, position: [x, floor, z] };
+    // Ni contre une conduite horizontale (les branches d'air au-dessus de la scène) : il
+    // passe au-dessus ou au-dessous.
+    const pipes = (plan.pipes ??= plan.obstacles.filter((ob) => ob.type === 'pipe'));
+    const lifted = clearOfPipes(pipes, pose.position, options.pillarGap ?? PILLAR_GAP, floor);
+    if (lifted !== pose.position) pose = { ...pose, position: lifted };
   }
   let focus = Math.hypot(...pose.position.map((v, k) => v - pose.target[k]));
   // Bascule de point : netteté sur l'autre instrument, puis glissement vers le sujet ; le
