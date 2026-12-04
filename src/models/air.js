@@ -173,6 +173,41 @@ export function planAir(ensemble, options = {}) {
     return Math.hypot(x, z) < wallR - 1.2;
   };
   const dropClear = (x, z) => flights.clearOf(x, z, Math.max(o.tankR, o.branchR), 0, yTop + 4, o.clear);
+  // Poutres des passerelles, échantillonnées tous les 30 cm : leurs suspentes montent au gril (voir
+  // passesView), à 45 cm au moins des conduites. Une branche (en plan : de x, au mur, à la cuve) ne
+  // longe pas une poutre au point de ne plus laisser de place à ses suspentes.
+  const beams = (ensemble.passes?.batteries ?? []).flatMap((b) => {
+    if (!b.bridge) return [];
+    const [[ax, az], [bx, bz]] = b.bridge.ends;
+    const n = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.3));
+    return [Array.from({ length: n + 1 }, (_, i) => [ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n])];
+  });
+  // Emprises au sol (estrades, batteries) : la conduite d'une cuve à son consommateur, au ras du
+  // sol, n'en traverse aucune autre que la sienne.
+  const rects = [...ensemble.instruments.map((i) => i.footprint), ...(ensemble.passes?.batteries ?? [])].filter((g) => g?.center);
+  const inRect = (g, x, z, m) => {
+    const c = Math.cos(g.yaw);
+    const s = Math.sin(g.yaw);
+    const dx = x - g.center[0];
+    const dz = z - g.center[1];
+    return Math.abs(c * dx - s * dz) < g.halfW + m && Math.abs(s * dx + c * dz) < g.halfD + m;
+  };
+  const feedClear = (g, x, z, depth) => {
+    const [ex, ez] = into(g, x, z, depth);
+    const n = Math.max(2, Math.ceil(Math.hypot(ex - x, ez - z) / 0.1));
+    const own = (r) => r === g || (r.center[0] === g.center[0] && r.center[1] === g.center[1]);
+    for (let i = 0; i <= n; i++) {
+      const [px, pz] = [x + ((ex - x) * i) / n, z + ((ez - z) * i) / n];
+      if (rects.some((r) => !own(r) && inRect(r, px, pz, 0.05))) return false;
+    }
+    return true;
+  };
+  const hangersFit = (x, z) => {
+    const inner = wallR - o.wallInset;
+    const z0 = -Math.sqrt(Math.max(1, inner * inner - x * x));
+    const near = ([px, pz]) => Math.abs(px - x) < 0.5 && pz > Math.min(z0, z) - 0.5 && pz < Math.max(z0, z) + 0.5;
+    return beams.every((pts) => pts.filter((q) => !near(q)).length >= pts.length / 2);
+  };
 
   for (const c of consumers) {
     if (c.kind === 'tower') {
@@ -200,8 +235,9 @@ export function planAir(ensemble, options = {}) {
       const D = g.halfD + d;
       spots = [[0, -D], [-W * 0.6, -D], [W * 0.6, -D], [-W, -D * 0.5], [W, -D * 0.5], [-W, 0], [W, 0], [-W, D * 0.5], [W, D * 0.5], [-W * 0.6, D], [W * 0.6, D], [0, D]];
     }
-    // En dernier recours, de plus en plus loin tout autour.
-    for (let ring = 0.6; ring <= 2.4; ring += 0.3)
+    // En dernier recours, de plus en plus loin tout autour : jusqu'à 6 m du bord pour une estrade
+    // cernée par ses voisines et par un gradin perché derrière elle.
+    for (let ring = 0.6; ring <= 6; ring += 0.3)
       for (let a = 0; a < 16; a++) {
         const t = (a / 16) * Math.PI * 2;
         spots.push([Math.cos(t) * (g.halfW + d + ring), Math.sin(t) * (g.halfD + d + ring)]);
@@ -209,7 +245,7 @@ export function planAir(ensemble, options = {}) {
     c.tank = null;
     for (const [lx, lz] of spots) {
       const [x, z] = atRect(g, lx, lz);
-      if (free(x, z) && dropClear(x, z)) {
+      if (free(x, z) && dropClear(x, z) && hangersFit(x, z) && feedClear(g, x, z, c.kind === 'battery' ? 0.1 : 0.25)) {
         c.tank = [x, z];
         break;
       }

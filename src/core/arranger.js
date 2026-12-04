@@ -282,11 +282,12 @@ const HELD = new Set(['pads', 'glass', 'choir', 'tesla']);
  * et les billes (un seul arc de lames, chaque piste y garde sa couleur). Les pistes
  * doublées (même rôle, même programme) partagent leur instrument. Au-delà de
  * `maxParts`, les plus petites parties rejoignent la plus grosse de même type (ou, pour une
- * voix tenue, une autre voix tenue).
+ * voix tenue, une autre voix tenue). 16, comme les canaux d'un fichier MIDI : chaque famille
+ * General MIDI d'un morceau a sa machine (les gradins en tiennent 16 sans en reporter derrière).
  * @param tracks pistes avec `role`, `program`, `notes`
  * @returns [{ kind, tracks: [indices], notes: [{…, track}] }]
  */
-export function groupParts(tracks, { maxParts = 10 } = {}) {
+export function groupParts(tracks, { maxParts = 16 } = {}) {
   const parts = [];
   const byKey = new Map();
   tracks.forEach((t, i) => {

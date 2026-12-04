@@ -5,7 +5,7 @@ import { mat } from '../render/materials.js';
 import { lathe, roundedBox, rod, V } from './parts.js';
 import { batteryDeploy, TUBE_MANIFOLD_Y, SHEAF_HUB, BRIDGE, REVOLVER, RAMP } from '../models/passes.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { fillet } from '../models/ballistics.js';
+import { fillet, stationBall } from '../models/ballistics.js';
 import { sweepGeometry } from './trunksView.js';
 import { upperBound } from '../core/util.js';
 
@@ -218,7 +218,7 @@ export class PassesView {
     // Suspentes : du milieu de chaque membrure haute au gril, aux points libres les plus proches
     // d'un pas régulier ; deux au moins.
     const top = this.overhead.ceiling ?? Y + 6;
-    const clear = (s) => this.hangerClear(at(s, 0, 0), b.bridge.column);
+    const clear = (s) => this.hangerClear(at(s, 0, 0), b.bridge.column, Y + depth);
     const want = [];
     const count = Math.max(2, Math.round(L / 2.4) + 1);
     for (let i = 0; i < count; i++) want.push(0.15 + ((L - 0.3) * i) / (count - 1));
@@ -239,9 +239,22 @@ export class PassesView {
     b.bridge.hangers = placed.map((s) => [at(s, 0, 0).x, at(s, 0, 0).z]);
   }
 
-  /** Vrai si une suspente verticale en (p.x, p.z) passe au large du pont des projecteurs et des conduites d'air. */
-  hangerClear(p, column) {
+  /**
+   * Vrai si une suspente verticale en (p.x, p.z), du haut de la poutre (`bottom`) au gril, passe
+   * au large du pont des projecteurs, des conduites d'air et des lobs des batteries.
+   */
+  hangerClear(p, column, bottom = -Infinity) {
     if (Math.hypot(p.x - column[0], p.z - column[1]) < 0.4) return false;
+    // Points des lobs (vol de la bouche du tube à la cible), relevés une fois pour toutes.
+    if (!this.lobPoints) {
+      this.lobPoints = [];
+      const q = [0, 0, 0];
+      for (const c of this.passes.cannons)
+        for (const st of new Set(c.shots.map((s) => s.station)))
+          for (let dt = -st.flightIn; dt <= 0; dt += 0.01) if (stationBall(st, dt, q)) this.lobPoints.push([q[0], q[1], q[2], st.ballRadius]);
+    }
+    // La suspente (et sa manille) au large de la bille, avec une marge.
+    for (const [x, y, z, r] of this.lobPoints) if (y > bottom - r && Math.hypot(x - p.x, z - p.z) < r + 0.06) return false;
     const { rig, air } = this.overhead;
     if (rig?.at)
       for (let i = 0; i < 180; i++) {

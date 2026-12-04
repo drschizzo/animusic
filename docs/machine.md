@@ -307,8 +307,9 @@ intermédiaire visible :
   (124), machine à vent (125), claquoirs (126), planche à claquer (127). Les mouvements suivent
   le temps de jeu cumulé : la même image au même instant.
 - **Placement** : harmonica, chœur, bobines et cabinet de bruitage ont leurs coupelles derrière eux ; une batterie ne peut pas
-  les jouer de loin, ils passent donc en tête du premier gradin. Au-delà de dix parties, une
-  petite voix tenue rejoint une autre voix tenue (l'orgue d'abord) plutôt que de déborder.
+  les jouer de loin, ils passent donc en tête du premier gradin. Au-delà de seize parties (les
+  canaux d'un fichier MIDI : chaque famille General MIDI a sa machine), une petite partie rejoint
+  la plus grosse de même type, ou une petite voix tenue une autre voix tenue (l'orgue d'abord).
 - **Cloches** : couronnes bombées et crochets, bague de frappe, double traverse à balustres et
   fronton doré.
 - **Cordes debout** (billes) : table d'harmonie à ouïes cerclées sous le pied des cordes,

@@ -249,6 +249,10 @@ test('une partie par piste : batterie et billes réunies, pistes doublées parta
   const capped = groupParts(many, { maxParts: 3 });
   assert.equal(capped.length, 3);
   assert.equal(capped.reduce((a, p) => a + p.notes.length, 0), many.reduce((a, t) => a + t.notes.length, 0));
+  // Un morceau qui touche toutes les familles General MIDI : chacune garde sa machine.
+  const kinds = ['keys', 'balls', 'bells', 'pads', 'plucked', 'bass', 'bowed', 'choir', 'winds', 'laser', 'glass', 'tesla', 'kalimba', 'steelpan', 'foley', 'drums'];
+  const families = groupParts(kinds.map((role, i) => ({ role, program: i * 8, notes: phraseAt(60, 4 + i) })));
+  assert.deepEqual(families.map((p) => p.kind).sort(), [...kinds].sort());
 });
 
 test('placement : chaque instance a sa place, sans chevauchement', () => {

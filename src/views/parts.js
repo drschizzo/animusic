@@ -133,11 +133,13 @@ export function riserBlock(halfX, halfZ, h, style = 0, { avoid = [], openFront =
     const steel = mat.steel();
     const nx = Math.max(1, Math.round(W / 1.2));
     const nz = Math.max(1, Math.round(D / 1.2));
-    const legs = [];
-    for (let i = 0; i <= nx; i++) for (const z of [-halfZ + 0.06, halfZ - 0.06]) legs.push([-halfX + 0.06 + ((W - 0.12) * i) / nx, z]);
-    for (let j = 1; j < nz; j++) for (const x of [-halfX + 0.06, halfX - 0.06]) legs.push([x, -halfZ + 0.06 + ((D - 0.12) * j) / nz]);
-    const top = h - 0.16;
     const legR = Math.max(0.028, 0.011 * h); // pieds plus forts sous une estrade haute
+    // Retrait des pieds : un pied épais (estrade haute) reste sous le plateau, sans en dépasser.
+    const e = Math.max(0.06, legR * CHUNK + 0.01);
+    const legs = [];
+    for (let i = 0; i <= nx; i++) for (const z of [-halfZ + e, halfZ - e]) legs.push([-halfX + e + ((W - 2 * e) * i) / nx, z]);
+    for (let j = 1; j < nz; j++) for (const x of [-halfX + e, halfX - e]) legs.push([x, -halfZ + e + ((D - 2 * e) * j) / nz]);
+    const top = h - 0.16;
     const clear = ([x, z]) => avoid.every(([ax, az]) => Math.hypot(ax - x, az - z) > 0.35);
     for (const [x, z] of legs.filter(clear)) {
       group.add(rod(V(x, 0, z), V(x, top, z), legR, steel, 10));
@@ -146,14 +148,14 @@ export function riserBlock(halfX, halfZ, h, style = 0, { avoid = [], openFront =
       group.add(foot);
     }
     // Contreventement : une croix dans chaque travée des grandes faces, une lisse basse sur les petites.
-    for (const z of openFront ? [-halfZ + 0.06] : [-halfZ + 0.06, halfZ - 0.06])
+    for (const z of openFront ? [-halfZ + e] : [-halfZ + e, halfZ - e])
       for (let i = 0; i < nx; i++) {
-        const x0 = -halfX + 0.06 + ((W - 0.12) * i) / nx;
-        const x1 = -halfX + 0.06 + ((W - 0.12) * (i + 1)) / nx;
+        const x0 = -halfX + e + ((W - 2 * e) * i) / nx;
+        const x1 = -halfX + e + ((W - 2 * e) * (i + 1)) / nx;
         group.add(rod(V(x0, 0.12, z), V(x1, top - 0.04, z), 0.012, steel, 6));
         group.add(rod(V(x0, top - 0.04, z), V(x1, 0.12, z), 0.012, steel, 6));
       }
-    for (const x of [-halfX + 0.06, halfX - 0.06]) group.add(rod(V(x, 0.15, -halfZ + 0.06), V(x, 0.15, halfZ - 0.06), 0.014, steel, 6));
+    for (const x of [-halfX + e, halfX - e]) group.add(rod(V(x, 0.15, -halfZ + e), V(x, 0.15, halfZ - e), 0.014, steel, 6));
   } else if (style === 2) {
     // Bois : plinthe noire en retrait, joues en planches, champ du plateau en bois.
     const kick = h >= 0.3 ? KICK : 0;

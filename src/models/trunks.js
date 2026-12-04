@@ -140,7 +140,14 @@ function ports(ensemble, o) {
       let liftLen = 0;
       [...path, p].forEach((q, i, all) => i && (liftLen += Math.hypot(q[0] - all[i - 1][0], q[1] - all[i - 1][1], q[2] - all[i - 1][2])));
       const through = Math.max(0, p[1] - Math.max(last[1], ins.riser - LIFT_UNDER + 0.06));
-      const riserHide = atStart ? [liftLen - through, liftLen + 0.12] : [riser.length - liftLen - 0.12, riser.length - liftLen + through];
+      // Au-dessus du pied, la colonne peut monter en pente douce (hélice) : la bille reste cachée
+      // tant qu'elle n'est pas sortie tout entière du plateau.
+      const R = row?.ballRadius ?? 0;
+      const from = atStart ? w : [...w].reverse();
+      let out = 0;
+      for (let i = 1; i < from.length && from[i - 1][1] - p[1] < R + 0.005; i++) out += Math.hypot(from[i][0] - from[i - 1][0], from[i][1] - from[i - 1][1], from[i][2] - from[i - 1][2]);
+      out = Math.max(0.12, out);
+      const riserHide = atStart ? [liftLen - through, liftLen + out] : [riser.length - liftLen - out, riser.length - liftLen + through];
       return { riser, riserHide, lift: { path: [...path, p] } };
     };
     if (row && g) {
