@@ -226,22 +226,28 @@ export function buildCupRow(targets, place, spacing, options = {}) {
     const n = unit(strike.v0);
     const m = unit(strike.vCatch);
     const k = o.kick > 0 && withKick(strike, o.kick, o.reach);
-    const station = buildStation(k ? k.strike : strike, { ballRadius, feed: k ? k.feed : [along(mouth, n, -o.reach), mouth], drain: [caught, along(caught, m, o.reach)], hide: o.hide });
-    Object.assign(station, { cup: true, cupTravel: o.cupTravel, out0, minGap: o.minGap, target });
+    let station = buildStation(k ? k.strike : strike, { ballRadius, feed: k ? k.feed : [along(mouth, n, -o.reach), mouth], drain: [caught, along(caught, m, o.reach)], hide: o.hide });
+    // Coupelle portée par l'instrument lui-même (`target.hit`, ex. le piston d'un cor) : même
+    // buse, même cornet, la palette monte ou descend et renvoie la bille jusque-là.
+    if (target.hit) station = onTarget(station, target.hit, lift, o, ballRadius);
+    Object.assign(station, { cup: true, cupTravel: o.cupTravel, out0: station.out0 ?? out0, minGap: o.minGap, target });
+    const exitMargin = Math.max(o.exitMargin, station.exitMargin ?? 0);
     // Une bille par note, tenue jusqu'à la fin de la note ou jusqu'à l'arrivée de la suivante.
     station.shots = [];
     for (const note of target.notes) {
       const last = station.shots[station.shots.length - 1];
-      if (last && note.start - last.time < o.minGap) continue;
-      if (last) last.hold = Math.max(o.minHold, Math.min(last.hold, note.start - last.time - o.exitMargin));
+      if (last && note.start - last.time < Math.max(o.minGap, exitMargin + o.minHold)) continue;
+      if (last) last.hold = Math.max(o.minHold, Math.min(last.hold, note.start - last.time - exitMargin));
       station.shots.push({ time: note.start, hold: Math.max(o.minHold, note.end - note.start), velocity: note.velocity, track: note.track });
     }
     return station;
   });
   const shots = stations.flatMap((station, index) => station.shots.map((h) => ({ ...h, station, index }))).sort((a, b) => a.time - b.time);
-  const first = stations[0];
+  // Le circuit (rampe, collecteur) est commun ; la palette la plus haute compte pour l'encombrement.
+  const first = stations.reduce((a, b) => (b.mouth[1] > a.mouth[1] ? b : a), stations[0]);
   return {
     kind: 'cups',
+    ownCups: targets.some((t) => t.hit),
     options: o,
     sign,
     ballRadius,
@@ -250,10 +256,84 @@ export function buildCupRow(targets, place, spacing, options = {}) {
     stations,
     shots,
     maxBalls: maxConcurrent(shots),
-    before: first.before,
-    after: first.after + Math.max(0, ...shots.map((s) => s.hold)),
+    before: Math.max(...stations.map((st) => st.before)),
+    after: Math.max(...stations.map((st) => st.after)) + Math.max(0, ...shots.map((s) => s.hold)),
     ...circuit(first, targets[0].x - o.margin, targets[targets.length - 1].x + o.margin, o.pipeRadius, o, ballRadius),
   };
+}
+
+/**
+ * Station dont la coupelle est sur l'instrument, au point `H` (centre de la bille posée) : la
+ * buse et le cornet de la station de référence `ref` ne bougent pas (rampe et collecteur
+ * communs) ; la palette glisse sur l'axe de la buse jusqu'à la hauteur d'où la parabole tombe
+ * dans la coupelle presque à la verticale ; à la fin de la note, la bille est éjectée en
+ * cloche jusqu'au cornet, où elle entre dans son axe. Garde `ref` si rien ne convient.
+ */
+function onTarget(ref, H, lift, o, ballRadius) {
+  const top = ref.kick ? ref.kick.from : null;
+  if (!top) return ref;
+  const R0 = ref.feed.points[0];
+  const C = ref.catch;
+  const m = unit(ref.vCatch);
+  const g = GRAVITY;
+  let best = null;
+  for (let rise = 0.12; rise <= 0.9; rise += 0.02)
+    for (let T = 0.3; T <= 0.9; T += 0.01) {
+      const D = [H[0], top[1] + rise, top[2]];
+      const v0 = [0, (H[1] - D[1] + 0.5 * g * T * T) / T, (H[2] - D[2]) / T];
+      const vIn = [0, v0[1] - g * T, v0[2]];
+      // Arrivée dans la coupelle : plongeante (au plus 30° de la verticale).
+      const slope = Math.atan2(Math.abs(vIn[2]), -vIn[1]);
+      if (vIn[1] >= 0 || slope > 0.52) continue;
+      // La palette doit vraiment dévier la bille (voir withKick).
+      const s = Math.hypot(v0[1], v0[2]);
+      if (Math.hypot(v0[1] - s, v0[2]) < 0.3 * s) continue;
+      const score = -Math.abs(slope - 0.35) - 0.4 * Math.abs(rise - o.kick) - 0.2 * T;
+      if (!best || score > best.score) best = { score, D, v0, vIn, T, rise };
+    }
+  if (!best) return ref;
+  // Éjection : la cloche la plus basse (la plus courte) qui entre encore dans le cornet près de
+  // son axe ; elle passe sous la bille suivante, qui arrive de haut.
+  const out0 = [H[0], H[1] + lift, H[2]];
+  let ej = null;
+  for (let t = 0.3; t <= 1.3; t += 0.005) {
+    const vOut = [0, (C[1] - out0[1] + 0.5 * g * t * t) / t, (C[2] - out0[2]) / t];
+    const vC = [0, vOut[1] - g * t, vOut[2]];
+    const cos = (vC[1] * m[1] + vC[2] * m[2]) / Math.hypot(vC[1], vC[2]);
+    if (vOut[1] > 0.5 && cos > Math.cos(0.35)) {
+      ej = { cos, t, vOut, vC };
+      break;
+    }
+    if (!ej || cos > ej.cos) ej = { cos, t, vOut, vC };
+  }
+  const strike = { hit: H, normal: [0, 1, 0], vIn: best.vIn, v0: best.v0, mouth: best.D, vOut: ej.vOut, catch: C, vCatch: ej.vC, flightIn: best.T, flightOut: ej.t, restitution: 0 };
+  const k = withKick(strike, best.rise, top[1] - R0[1]);
+  if (!k) return ref;
+  const station = buildStation(k.strike, { ballRadius, feed: k.feed, drain: ref.drain.points, hide: o.hide });
+  Object.assign(station, { out0, cupTravel: o.cupTravel });
+  station.exitMargin = exitClearance(station, o);
+  return station;
+}
+
+/**
+ * Délai minimal entre l'éjection d'une bille et l'arrivée de la suivante dans la même coupelle,
+ * pour que la bille qui repart ne heurte pas celle qui arrive (leurs paraboles se croisent).
+ */
+function exitClearance(st, o) {
+  const need = 2 * st.ballRadius * 1.08;
+  const a = [0, 0, 0];
+  const b = [0, 0, 0];
+  const hold = 1;
+  for (let e = 0.05; e < 1.5; e += 0.01) {
+    let ok = true;
+    // Bille A tenue de 0 à hold puis éjectée ; bille B arrive à hold + e.
+    for (let t = hold - 0.05; t < hold + e + 0.02 && ok; t += 1 / 480) {
+      if (!stationBall(st, t, a, hold) || !stationBall(st, t - hold - e, b, hold)) continue;
+      ok = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) >= need;
+    }
+    if (ok) return e;
+  }
+  return 1.5;
 }
 
 /**

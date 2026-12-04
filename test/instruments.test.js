@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildBassStrings, carrierPose, stringVibration } from '../src/models/strings.js';
 import { buildPipes, pipeState } from '../src/models/pipes.js';
 import { classifyTrack, assignRoles, buildEnsemble, groupParts } from '../src/core/arranger.js';
-import { buildWinds, windState } from '../src/models/winds.js';
+import { buildWinds, windState, bellClearance, pistonLift } from '../src/models/winds.js';
 import { buildBells, hammerAngle, bellState } from '../src/models/bells.js';
 import { buildLaserHarp, laserState, crystalState } from '../src/models/laser.js';
 import { buildKeyboard, keyDepth, keyHammerAngle, tineVibration } from '../src/models/keys.js';
@@ -278,6 +278,46 @@ test('placement : chaque instance a sa place, sans chevauchement', () => {
   // Style des vents d'après le timbre.
   assert.deepEqual(e.instruments.filter((i) => i.kind === 'winds').map((i) => i.model.style).sort(), ['brass', 'brass', 'flute']);
   assert.ok(e.instruments.every((i) => i.mainTrack >= 0 || i.kind === 'balls'));
+});
+
+test('vents : deux pavillons voisins ne se touchent jamais, même quand la rangée se resserre', () => {
+  for (const n of [1, 2, 8, 16, 20, 24, 32, 48])
+    for (const variant of [0, 1, 2])
+      for (const hybrid of [undefined, { cut: 48 + Math.floor(n / 2) }]) {
+        const notes = Array.from({ length: n }, (_, i) => ({ midi: 48 + i, time: i, duration: 0.5, velocity: 0.7, track: 0 }));
+        const m = buildWinds(notes, { variant, style: 'brass', player: 'balls', hybrid });
+        assert.ok(bellClearance(m) > 0.01, `${n} cors, variante ${variant}${hybrid ? ', mêlés' : ''} : jeu ${bellClearance(m)}`);
+        // Les pavillons ne rétrécissent qu'au besoin : pleine taille tant que la rangée est large.
+        if (n <= 12) assert.ok(m.pipes.every((p) => Math.abs(p.horn.rb - (0.17 - 0.07 * p.u)) < 1e-9));
+      }
+});
+
+test('vents aux billes : la palette renvoie la bille sur le piston du cor, qui s\'enfonce pendant la note', () => {
+  for (const [n, variant] of [[6, 0], [20, 1], [32, 2]]) {
+    const notes = Array.from({ length: n }, (_, i) => ({ midi: 48 + i, time: 1 + i * 0.5, duration: 0.8, velocity: 0.7, track: 0 }));
+    const m = buildWinds(notes, { variant, style: 'brass', player: 'balls' });
+    assert.ok(m.row.ownCups, 'pas de coupelles : les pistons les remplacent');
+    m.row.stations.forEach((st, i) => {
+      const p = m.pipes[i];
+      assert.deepEqual(st.hit, p.key.hit, 'la bille se pose sur le piston de son cor');
+      assert.ok(st.kick, 'renvoyée par une palette');
+      // Arrivée plongeante, éjection basse vers le cornet de la rangée.
+      assert.ok(Math.atan2(Math.abs(st.vIn[2]), -st.vIn[1]) < 0.53);
+      assert.ok(st.exitMargin < 0.16, `${n} cors, n° ${i} : ${st.exitMargin}`);
+      const t = notes[i].time + 0.4;
+      assert.ok(pistonLift(m, i, t) < -0.02, 'enfoncé sous le poids de la bille');
+      assert.equal(pistonLift(m, i, notes[i].time - 0.1), 0);
+    });
+    // Toutes les buses sortent de la même rampe, tous les cornets versent dans le même collecteur.
+    const ramps = new Set(m.row.stations.map((st) => st.feed.points[0].slice(1).map((x) => x.toFixed(6)).join()));
+    const drains = new Set(m.row.stations.map((st) => st.drain.points.at(-1).slice(1).map((x) => x.toFixed(6)).join()));
+    assert.equal(ramps.size, 1);
+    assert.equal(drains.size, 1);
+  }
+  // Notes répétées rapides sur une même hauteur : aucune perdue.
+  const rep = Array.from({ length: 12 }, (_, i) => ({ midi: 60 + (i % 2) * 3, time: 1 + i * 0.15, duration: 0.25, velocity: 0.7, track: 0 }));
+  const r = buildWinds(rep, { style: 'brass', player: 'balls' });
+  assert.equal(r.row.shots.length, 12);
 });
 
 test('vents : la soupape anticipe, le souffle dure autant que la note', () => {

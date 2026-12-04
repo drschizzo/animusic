@@ -148,7 +148,7 @@ export class BallRowView {
     });
 
     if (!row.remote && row.stations.some((st) => st.kick)) this.buildPaddles(group, { brass, dark, chrome });
-    if (row.kind === 'cups') this.buildCups(group, { brass, chrome, dark });
+    if (row.kind === 'cups' && !row.ownCups) this.buildCups(group, { brass, chrome, dark }); // ownCups : l'instrument porte ses cuvettes (pistons des cors)
     this.pool = new BallPool(group, row.ballRadius, row.maxBalls);
     this.balls = this.pool.balls;
     this.trails = this.pool.trails;

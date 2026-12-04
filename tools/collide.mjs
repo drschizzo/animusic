@@ -36,7 +36,8 @@ const tmpP = [0, 0, 0];
 function collectTriangles(root, label, grid, list) {
   root.updateMatrixWorld(true);
   root.traverse((o) => {
-    if (!o.isMesh || (o.isInstancedMesh && !o.userData.unfold) || o.userData.fx || o.userData.batched || !o.visible) return;
+    // `carrier` : cuvette qui porte la bille et bouge avec elle (piston des cors).
+    if (!o.isMesh || (o.isInstancedMesh && !o.userData.unfold) || o.userData.fx || o.userData.batched || o.userData.carrier || !o.visible) return;
     // Pièces instanciées solides (touches, marteaux…) : chaque instance compte comme une pièce.
     const matrices = o.isInstancedMesh
       ? Array.from({ length: o.count }, (_, i) => o.getMatrixAt(i, new THREE.Matrix4()).premultiply(o.matrixWorld))

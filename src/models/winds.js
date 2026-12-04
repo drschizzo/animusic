@@ -11,9 +11,10 @@
 // Coordonnées locales : x le long de la rangée, y vers le haut, z vers le public.
 
 import { recipeFor } from './circuits.js';
-import { lerp, controlAt, byPitch, pitchRow } from '../core/util.js';
+import { lerp, controlAt, byPitch, pitchRow, upperBound } from '../core/util.js';
+import { cupLift } from './ballistics.js';
 import { sustainState } from './pipes.js';
-import { buildCupRow } from './ballRow.js';
+import { buildCupRow, CUP_DEFAULTS } from './ballRow.js';
 
 export const WIND_DEFAULTS = {
   spacing: 0.34,
@@ -85,12 +86,164 @@ export function buildWinds(notes, options = {}) {
     controls: o.controls ?? {},
     onsets: sorted.map((x) => x.time),
   };
+  if (style !== 'flute') fitBells(model);
   if (o.player === 'balls') {
     o.anticipation = 0.03;
     const flute = model.style === 'flute';
-    model.row = buildCupRow(pipes, { y: o.cupY, z: flute ? o.cupFront : o.cupBack }, spacing, { sign: flute ? 1 : -1, mirror: o.mirror, recipe: recipeFor('winds', variant) });
+    // Cors et anches : la palette renvoie la bille droit sur le piston du cor, qui porte une
+    // cuvette ; son poids l'enfonce et le cor sonne tant qu'elle y reste. Flûtes : coupelles.
+    const ballRadius = Math.min(CUP_DEFAULTS.maxBall, spacing * 0.34);
+    const targets = flute ? pipes : pipes.map((p) => {
+      p.key = pistonPose(p.horn, ballRadius);
+      return { x: p.x, notes: p.notes, hit: p.key.hit };
+    });
+    model.row = buildCupRow(targets, { y: o.cupY, z: flute ? o.cupFront : o.cupBack }, spacing, { sign: flute ? 1 : -1, mirror: o.mirror, recipe: recipeFor('winds', variant) });
   }
   return model;
+}
+
+/** Hauteur du plateau du socle, d'où partent les tuyaux (windsView.js). */
+export const WIND_DECK = 0.14;
+const RIM = 0.012; // rayon du jonc roulé au bord du pavillon
+const QUIVER = 1.035; // le pavillon vibre pendant la note (windsView.js) : il gonfle d'autant
+const BELL_GAP = 0.02; // jeu minimal entre deux cors voisins
+const STAGGER = 0.26; // rangée serrée : hauteur de l'étage des cors impairs
+
+/**
+ * Pose d'un cor (ou d'une anche) : embouchure `base`, axe `dir` (unitaire, vers le pavillon),
+ * longueur L, tube de rayon r0 sur tubeLen, puis pavillon évasé jusqu'au rayon rb.
+ */
+function hornPose(model, p) {
+  const o = model.options;
+  const tilt = p.tilt ?? o.tilt ?? 0.25; // vents mêlés : les anches se dressent
+  const turn = (o.fan ?? 0) * (model.pipes.length > 1 ? 2 * p.u - 1 : 0);
+  return {
+    // Rangée serrée : un cor sur deux monte d'un étage (fitBells), pour que les pavillons voisins
+    // ne soient plus côte à côte.
+    base: [p.x, WIND_DECK + 0.5 + 0.25 * (1 - p.u) + (model.stagger ?? 0) * (p.index % 2), -0.3],
+    dir: [Math.cos(tilt) * Math.sin(turn), Math.sin(tilt), Math.cos(tilt) * Math.cos(turn)],
+    L: p.length,
+    tubeLen: p.length * 0.62,
+    r0: (0.034 - 0.01 * p.u) * 1.2, // tube un peu charnu : il porte le pavillon
+    rb: 0.17 - 0.07 * p.u,
+  };
+}
+
+/** Piston à billes (windsView.js) : fourreau, course de la tige, hauteur du dessus du chapeau. */
+export const PISTON = { sleeveDown: 0.08, sleeveUp: 0.03, sleeve: 1.3, capTop: 0.1025 };
+
+/**
+ * Piston d'un cor joué aux billes : dressé à la verticale sur le dessus du tube (la bille s'y
+ * pose), tenu par une patte. `stand` : bas du fourreau, au-dessus du tube ; `foot` : point
+ * d'attache de la patte sur le tube ; `hit` : centre de la bille posée dans la cuvette.
+ */
+function pistonPose(h, ballRadius) {
+  const s = h.tubeLen * 0.35;
+  const n = rotateUp(h.dir, [0, 0, -1]); // le dessus du tube (côté −z local du cor)
+  const at = (k) => [0, 1, 2].map((q) => h.base[q] + h.dir[q] * s + n[q] * k);
+  const stand = at(h.r0 * (1 + PISTON.sleeve) + 0.012); // le fourreau ne touche pas le tube, même dressé à côté (anches)
+  const axis = [stand[0], stand[1] + PISTON.sleeveDown, stand[2]]; // repos de la tige
+  return { foot: at(h.r0 * 0.6), stand, axis, hit: [axis[0], axis[1] + PISTON.capTop + ballRadius, axis[2]] };
+}
+
+/** Image de v par la rotation la plus courte qui amène (0, 1, 0) sur d (setFromUnitVectors de Three). */
+function rotateUp(d, v) {
+  const k0 = cross([0, 1, 0], d);
+  const sin = Math.hypot(...k0);
+  const cos = d[1];
+  if (sin < 1e-9) return cos > 0 ? [...v] : [v[0], -v[1], -v[2]];
+  const k = k0.map((x) => x / sin);
+  const kv = cross(k, v);
+  const kd = dot(k, v);
+  return [0, 1, 2].map((q) => v[q] * cos + kv[q] * sin + k[q] * kd * (1 - cos));
+}
+
+/** Rayon extérieur d'un cor à la distance s de l'embouchure le long de son axe (−1 : hors du cor). */
+function hornRadius(h, s) {
+  if (s < -0.04 || s > h.L + RIM) return -1;
+  if (s <= h.tubeLen) return h.r0 * 1.4; // embouchure et piston compris
+  const u = Math.min(1, (s - h.tubeLen) / (h.L - h.tubeLen));
+  return (h.r0 + (h.rb - h.r0) * u ** 3) * QUIVER + (s > h.L - 2 * RIM ? RIM : 0);
+}
+
+/** Plus petit jeu (m) entre la surface du cor a et l'enveloppe du cor b (négatif : ils se traversent). */
+function hornGap(a, b) {
+  let best = Infinity;
+  const p = [0, 0, 0];
+  // Repère orthonormé autour de l'axe de a.
+  const [dx, dy, dz] = a.dir;
+  const e1 = norm(cross(a.dir, Math.abs(dy) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
+  const e2 = cross(a.dir, e1);
+  for (let k = 0; k <= 16; k++) {
+    const s = a.tubeLen * 0.5 + (a.L + RIM - a.tubeLen * 0.5) * (k / 16);
+    const r = hornRadius(a, Math.min(s, a.L));
+    for (let j = 0; j < 32; j++) {
+      const ang = (2 * Math.PI * j) / 32;
+      const [c, si] = [Math.cos(ang) * r, Math.sin(ang) * r];
+      for (let q = 0; q < 3; q++) p[q] = a.base[q] + [dx, dy, dz][q] * s + e1[q] * c + e2[q] * si;
+      const rel = [p[0] - b.base[0], p[1] - b.base[1], p[2] - b.base[2]];
+      const sb = dot(rel, b.dir);
+      const rb = hornRadius(b, sb);
+      if (rb < 0) continue;
+      const d = Math.hypot(rel[0] - b.dir[0] * sb, rel[1] - b.dir[1] * sb, rel[2] - b.dir[2] * sb);
+      best = Math.min(best, d - rb);
+    }
+  }
+  return best;
+}
+
+/**
+ * Plus petit jeu (m) entre deux cors voisins de la rangée (pavillons vibrants et joncs compris).
+ * Infinity pour la flûte de Pan ou un tuyau seul.
+ */
+export function bellClearance(model) {
+  let best = Infinity;
+  const hs = model.pipes.map((p) => p.horn).filter(Boolean);
+  for (let i = 0; i < hs.length; i++)
+    for (let j = i + 1; j < Math.min(hs.length, i + 4); j++) best = Math.min(best, hornGap(hs[i], hs[j]), hornGap(hs[j], hs[i]));
+  return best;
+}
+
+/**
+ * Pose de chaque cor ; quand la rangée se resserre (beaucoup de hauteurs), les pavillons
+ * voisins se chevaucheraient : on rétrécit ceux qui se gênent, jusqu'au jeu minimal.
+ */
+function fitBells(model) {
+  for (const p of model.pipes) p.horn = hornPose(model, p);
+  if (bellClearance(model) < BELL_GAP) {
+    model.stagger = STAGGER;
+    for (const p of model.pipes) p.horn = hornPose(model, p);
+  }
+  const hs = model.pipes.map((p) => p.horn);
+  for (let pass = 0; pass < 80; pass++) {
+    let moved = false;
+    for (let i = 0; i < hs.length; i++)
+      for (let j = i + 1; j < Math.min(hs.length, i + 4); j++) {
+        const [a, b] = [hs[i], hs[j]];
+        if (Math.min(hornGap(a, b), hornGap(b, a)) >= BELL_GAP) continue;
+        for (const h of [a, b]) h.rb = Math.max(h.r0 * 1.3, h.rb * 0.96);
+        moved = true;
+      }
+    if (!moved) break;
+  }
+}
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => {
+  const l = Math.hypot(...a);
+  return a.map((x) => x / l);
+};
+
+/**
+ * Enfoncement du piston n° i à l'instant t (négatif : enfoncé), avec les billes : il suit la
+ * cuvette sous le poids de la bille (voir cupLift).
+ */
+export function pistonLift(model, i, t) {
+  const st = model.row?.stations[i];
+  if (!st?.target.hit) return 0;
+  const shot = st.shots[upperBound(st.shots, t, (s) => s.time) - 1];
+  return shot ? cupLift(st, t - shot.time, shot.hold) : 0;
 }
 
 /** État d'un tuyau : souffle (level 0..1), soupape (valve 0..1), piste, vibrato (modulation). */
