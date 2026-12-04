@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { solvePass, frameOf, planPasses, batteryDeploy, sheafPlan, SHEAF_HUB } from '../src/models/passes.js';
+import { solvePass, frameOf, planPasses, batteryDeploy, sheafPlan, SHEAF_HUB, BRIDGE } from '../src/models/passes.js';
 import { ballistic, bounce, stationBall } from '../src/models/ballistics.js';
 import { buildEnsemble } from '../src/core/arranger.js';
 
@@ -138,8 +138,9 @@ test('gerbes : chaque tube sur une gerbe de 3 à 5, tiges sans contact, du nœud
     assert.deepEqual(plan.flatMap((s) => s.members), Array.from({ length: n }, (_, i) => i));
     if (n >= 3) assert.ok(plan.every((s) => s.members.length >= 3 && s.members.length <= 5), `${n} : ${plan.map((s) => s.members.length)}`);
   }
-  const e = build();
+  const e = build({ kinds: ['sheaf'] });
   const battery = e.passes.batteries[e.instruments.find((i) => i.kind === 'bass').battery];
+  assert.equal(battery.kind, 'sheaf');
   assert.deepEqual(battery.sheaves.flatMap((s) => s.launchers).sort((a, b) => a - b), [...battery.launchers].sort((a, b) => a - b));
   for (const sh of battery.sheaves) {
     sh.stems.forEach((pts, j) => {
@@ -152,4 +153,32 @@ test('gerbes : chaque tube sur une gerbe de 3 à 5, tiges sans contact, du nœud
       for (let b = a + 1; b < sh.stems.length; b++)
         for (const p of sh.stems[a]) for (const q of sh.stems[b]) assert.ok(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 2 * SHEAF_HUB.stem + 0.01, 'tiges en contact');
   }
+});
+
+test('passerelle : les tubes pendent sous la poutre, au-dessus de tout, la colonne seule au sol', () => {
+  const e = build({ kinds: ['bridge'] });
+  const bass = e.instruments.find((i) => i.kind === 'bass');
+  const battery = e.passes.batteries[bass.battery];
+  assert.equal(battery.kind, 'bridge');
+  const { y, ends, column } = battery.bridge;
+  const [[ax, az], [bx, bz]] = ends;
+  const L = Math.hypot(bx - ax, bz - az);
+  for (const ci of battery.launchers) {
+    const c = e.passes.cannons[ci];
+    assert.ok(c.pivot[1] < y - 0.3 && c.pivot[1] > y - 0.12 - BRIDGE.drop[1] - 0.35, 'tube sous la poutre');
+    // La tige pend derrière la rotule, sous la poutre (à sa verticale).
+    const h = Math.hypot(c.restDir[0], c.restDir[2]);
+    const ex = c.pivot[0] - (c.restDir[0] / h) * BRIDGE.back;
+    const ez = c.pivot[2] - (c.restDir[2] / h) * BRIDGE.back;
+    const along = ((ex - ax) * (bx - ax) + (ez - az) * (bz - az)) / L;
+    const across = Math.abs((ex - ax) * (bz - az) - (ez - az) * (bx - ax)) / L;
+    assert.ok(along > 0 && along < L && across < 1e-6, 'tige sous la poutre');
+    assert.ok(c.restDir[1] < 0.95, 'fût jamais à la verticale');
+  }
+  assert.deepEqual(battery.blocks.map((b) => b.center), [column]);
+  // Les notes passent toutes, d'une seule bille.
+  const all = battery.launchers.flatMap((ci) => e.passes.cannons[ci].shots);
+  assert.ok(all.length >= 110, `${all.length} notes jouées sur 120`);
+  // Les conduites d'air passent au-dessus de la poutre.
+  assert.ok(e.air.yTop > y + BRIDGE.depth, `branches à ${e.air.yTop}`);
 });

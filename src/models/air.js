@@ -95,6 +95,9 @@ function flightIndex(ensemble) {
           stationBall(st, dt, p);
           add(p, st.ballRadius);
         }
+  // Pièces suspendues des passerelles (poutre, tiges, colonne) : les descentes les évitent,
+  // les branches passent au-dessus.
+  for (const b of ensemble.passes?.batteries ?? []) for (const [x, y, z, r] of b.solids ?? []) add([x, y, z], r);
   const tower = ensemble.instruments.find((i) => i.kind === 'balls')?.model;
   if (tower?.balls?.length) {
     // Les vols du marimba se ressemblent tous : un échantillon suffit.
@@ -186,7 +189,7 @@ export function planAir(ensemble, options = {}) {
     const d = o.tankR + 0.32;
     let spots;
     if (c.kind === 'battery') {
-      // Au bout de la ligne des tubes (d'un côté ou de l'autre), ou un peu en retrait.
+      // Au bout de la ligne des tubes (d'un côté ou de l'autre), ou un peu en retrait (passerelle : près de sa colonne).
       spots = [];
       for (let k = 0; k < 6; k++) for (const sx of [1, -1]) for (const lz of [0, -0.4, 0.4]) spots.push([sx * (g.halfW + d + k * 0.3), lz]);
       // Sinon devant la ligne, côté marimba : les lobs partent tous de l'autre côté.

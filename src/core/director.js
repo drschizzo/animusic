@@ -175,6 +175,11 @@ export function obstaclesOf(ensemble) {
   for (const b of ensemble.passes?.batteries ?? []) {
     const top = Math.max(...b.launchers.map((i) => ensemble.passes.cannons[i].pivot[1] + ensemble.passes.cannons[i].barrel));
     out.push({ type: 'box', cx: b.center[0], cz: b.center[1], c: Math.cos(b.yaw), s: Math.sin(b.yaw), hw: b.halfW, hd: b.halfD + 0.3, top });
+    // Passerelle : toute la poutre, et ce qui pend dessous.
+    if (b.bridge) {
+      const [[ax, az], [bx, bz]] = b.bridge.ends;
+      out.push({ type: 'box', cx: (ax + bx) / 2, cz: (az + bz) / 2, c: Math.cos(b.yaw), s: Math.sin(b.yaw), hw: Math.hypot(bx - ax, bz - az) / 2 + 0.3, hd: 0.7, top: b.bridge.y + b.bridge.depth + 0.3 });
+    }
   }
   // Machines à vapeur des salles des machines (agrandies : la caméra les contourne).
   for (const e of ensemble.trunks?.engines ?? []) {

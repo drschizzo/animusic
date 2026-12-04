@@ -71,6 +71,14 @@ Le reproche : l'instrument a déjà ses buses, les tubes du champ font la même 
   redresse sous sa rotule. Dans une gerbe, les tubes sont en quinconce (le fond plus haut que
   le devant, ses lobs passent au-dessus), et la ligne des mâts ondule. Un tube que sa place
   prévue empêche d'atteindre sa cible passe de l'autre côté du mât, ou droit au-dessus.
+- **Passerelle suspendue** : une batterie sur deux (l'autre mécanisme en repli s'il ne
+  convient pas) est une poutre en treillis pendue au gril, à 4–5 m, parallèle à la rangée.
+  Sous elle, dans l'axe de chaque cible, un tube pend au bout d'une tige dont la longueur
+  ondule (un mobile, pas une rangée) ; la tige descend derrière la rotule, un bras coudé l'y
+  relie, si bien que le fût peut viser haut. Une colonne de service, à un bout, descend au
+  plancher : le tapis et la conduite d'air y arrivent, c'est la seule emprise au sol. Les
+  suspentes évitent le pont des projecteurs et les conduites d'air ; les branches d'air
+  passent au-dessus de la poutre, leurs descentes à l'écart.
 - **Les canons « voisins » disparaissent** : ils font aussi double emploi avec les buses.
 
 ### Les engrenages et cadrans : peu, et branchés sur quelque chose

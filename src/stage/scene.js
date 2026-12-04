@@ -61,7 +61,7 @@ export function mountInstruments(ensemble, trackColors, content, options) {
 }
 
 /** Le même montage, par étapes (voir `sliced` dans util.js) : un instrument à la fois. */
-export function* mountSteps(ensemble, trackColors, content, { freeze = true, ceiling = null, battens = null } = {}) {
+export function* mountSteps(ensemble, trackColors, content, { freeze = true, ceiling = null, battens = null, rig = null } = {}) {
   const lifts = ensemble.instruments.map(() => {
     const lift = new THREE.Group();
     content.add(lift);
@@ -175,7 +175,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
       yield;
     }
   // Canons de passe : montés après la fusion (leurs fûts bougent), sur l'élévateur de l'instrument qui tire.
-  const passView = ensemble.passes?.cannons.length ? new PassesView(ensemble.passes, trackColors, lifts, content) : null;
+  const passView = ensemble.passes?.cannons.length ? new PassesView(ensemble.passes, trackColors, lifts, content, { ceiling, rig, air: ensemble.air }) : null;
   yield;
   // Réseau de tuyaux de verre qui relie les instruments à la tour : fixe, dans le repère de la scène.
   const trunkView = ensemble.trunks?.lines.length ? yield* TrunksView.steps(ensemble.trunks, trackColors, content) : null;
@@ -353,7 +353,7 @@ export class Stage {
     this.showPlan = planShow(ensemble, this.song);
     this.lights = showAt(this.showPlan, ensemble.start, {});
     onProgress(0, 'machines');
-    Object.assign(this, await sliced(mountSteps(ensemble, trackColors, this.content, { ceiling: this.environment.grilY, battens: this.environment.rigging.battens })));
+    Object.assign(this, await sliced(mountSteps(ensemble, trackColors, this.content, { ceiling: this.environment.grilY, battens: this.environment.rigging.battens, rig: { at: this.environment.rigging.at, cz: this.environment.rig.position.z } })));
     // En dernier, une fois toutes les pièces recolorées : la sonde de reflets refaite d'un coup
     // (fondue face par face, elle aurait gardé quelques secondes les reflets de l'ancien thème).
     onRetheme(() => {

@@ -3,7 +3,7 @@ import { launcherPose } from '../models/choreography.js';
 import { BallPool } from './ballPool.js';
 import { mat } from '../render/materials.js';
 import { lathe, roundedBox, rod, V } from './parts.js';
-import { batteryDeploy, TUBE_MANIFOLD_Y, SHEAF_HUB } from '../models/passes.js';
+import { batteryDeploy, TUBE_MANIFOLD_Y, SHEAF_HUB, BRIDGE } from '../models/passes.js';
 import { fillet } from '../models/ballistics.js';
 import { sweepGeometry } from './trunksView.js';
 import { upperBound } from '../core/util.js';
@@ -20,7 +20,9 @@ const UP = new THREE.Vector3(0, 1, 0);
  * dans la couleur de l'instrument ; la bille vole dans le repère de la scène.
  */
 export class PassesView {
-  constructor(passes, trackColors, lifts, content) {
+  /** @param options ceiling hauteur du gril ; rig pont des projecteurs ({ at, y, cz }) ; air réseau d'air (voir air.js) : les suspentes des passerelles les évitent. */
+  constructor(passes, trackColors, lifts, content, { ceiling = null, rig = null, air = null } = {}) {
+    this.overhead = { ceiling, rig, air };
     this.passes = passes;
     this.trackColors = trackColors;
     const dark = mat.gunmetal();
@@ -43,7 +45,8 @@ export class PassesView {
       const rimGeo = softTorus(1, 0.06, 6, 28);
       const yawQ = new THREE.Quaternion().setFromAxisAngle(UP, b.yaw);
       const local = (x, z) => new THREE.Vector3(x, 0, z).applyQuaternion(yawQ);
-      const sheaves = b.sheaves ?? tubes.map((c, i) => ({ foot: [c.pivot[0], c.pivot[2]], launchers: [b.launchers[i]], stems: null }));
+      // Pieds au plancher : les mâts des gerbes, la colonne d'une passerelle, sinon chaque tube.
+      const sheaves = b.sheaves ?? (b.bridge ? [{ foot: b.bridge.column, launchers: [], stems: null }] : tubes.map((c, i) => ({ foot: [c.pivot[0], c.pivot[2]], launchers: [b.launchers[i]], stems: null })));
       for (const sh of sheaves) {
         const r = SHEAF_HUB.radius + 0.06;
         const plate = new THREE.Mesh(plateGeo, dark);
@@ -79,7 +82,8 @@ export class PassesView {
       const sink = Math.max(...tubes.map((c) => c.pivot[1] + c.barrel)) + 0.3;
       const kit = { dark, steel, chrome, brass, bore };
       for (const sh of sheaves) if (sh.stems) this.makeSheaf(sh, group, kit, stripMat);
-      const views = tubes.map((c, i) => this.makeTube(c, group, kit, !sheaves.some((sh) => sh.stems && sh.launchers.includes(b.launchers[i]))));
+      if (b.bridge) this.makeBridge(b, tubes, group, kit, stripMat);
+      const views = tubes.map((c, i) => (b.bridge ? this.makeHanging(c, group, kit, b.bridge.y) : this.makeTube(c, group, kit, !sheaves.some((sh) => sh.stems && sh.launchers.includes(b.launchers[i])))));
       return { b, hatch, group, sink, stripMat, tubes: views };
     });
   }
@@ -151,6 +155,132 @@ export class PassesView {
     }
   }
 
+  /**
+   * Passerelle : poutre en treillis (deux faces en V entre membrures hautes et basses), pendue
+   * au gril par des suspentes qui évitent le pont des projecteurs et les conduites d'air ; à un
+   * bout, la colonne de service qui descend au plancher ; sous la poutre, un liseré à la
+   * couleur de l'instrument.
+   */
+  makeBridge(b, tubes, group, { dark, steel, brass }, stripMat) {
+    const { y: Y, depth } = b.bridge;
+    const [[ax, az], [bx, bz]] = b.bridge.ends;
+    const L = Math.hypot(bx - ax, bz - az);
+    const u = new THREE.Vector3((bx - ax) / L, 0, (bz - az) / L);
+    const w = new THREE.Vector3(-u.z, 0, u.x);
+    const hd = BRIDGE.halfD;
+    const at = (s, side, y) => new THREE.Vector3(ax, y, az).addScaledVector(u, s).addScaledVector(w, side * hd);
+    const ends = [-0.08, L + 0.08];
+    for (const side of [-1, 1])
+      for (const y of [Y, Y + depth]) group.add(rod(at(ends[0], side, y), at(ends[1], side, y), 0.022, dark, 10, { exact: true }));
+    const bay = L / Math.max(2, Math.round(L / 0.42));
+    for (let s = 0, k = 0; s <= L + 1e-6; s += bay, k++) {
+      for (const y of [Y, Y + depth]) group.add(rod(at(s, -1, y), at(s, 1, y), 0.012, steel, 8, { exact: true }));
+      if (s + bay > L + 1e-6) break;
+      // Faces en V : de la membrure basse à la haute, à mi-travée, et retour.
+      for (const side of [-1, 1]) {
+        group.add(rod(at(s, side, Y), at(s + bay / 2, side, Y + depth), 0.011, steel, 8, { exact: true }));
+        group.add(rod(at(s + bay / 2, side, Y + depth), at(s + bay, side, Y), 0.011, steel, 8, { exact: true }));
+      }
+    }
+    // Liseré : sous la poutre, d'un bout à l'autre.
+    group.add(rod(at(0, 0, Y - 0.018), at(L, 0, Y - 0.018), 0.01, stripMat, 8, { exact: true }));
+    // Colonne de service : du plancher au-dessous de la poutre, bagues de laiton, chapiteau.
+    const [cx, cz] = b.bridge.column;
+    const R = BRIDGE.columnR;
+    const col = lathe(
+      [
+        [0, -0.1],
+        [R + 0.035, -0.1],
+        [R + 0.035, 0.12],
+        [R, 0.16],
+        [R, Y - 0.1],
+        [R + 0.05, Y - 0.02],
+        [R + 0.05, Y],
+        [0, Y],
+      ],
+      20,
+      dark,
+    );
+    col.position.set(cx, 0, cz);
+    col.castShadow = true;
+    group.add(col);
+    const bandGeo = softTorus(R + 0.003, 0.009, 6, 20);
+    for (let y = 0.45, k = 0; y < Y - 0.3; y += 0.32 + 0.1 * (k++ % 3)) {
+      const band = new THREE.Mesh(bandGeo, brass);
+      band.rotation.x = Math.PI / 2;
+      band.position.set(cx, y, cz);
+      group.add(band);
+    }
+    // Suspentes : du milieu de chaque membrure haute au gril, aux points libres les plus proches
+    // d'un pas régulier ; deux au moins.
+    const top = this.overhead.ceiling ?? Y + 6;
+    const clear = (s) => this.hangerClear(at(s, 0, 0), b.bridge.column);
+    const want = [];
+    const count = Math.max(2, Math.round(L / 2.4) + 1);
+    for (let i = 0; i < count; i++) want.push(0.15 + ((L - 0.3) * i) / (count - 1));
+    const placed = [];
+    for (const s0 of want) {
+      const s = [0, 0.15, -0.15, 0.3, -0.3, 0.5, -0.5, 0.8, -0.8].map((d) => s0 + d).find((v) => v > 0.05 && v < L - 0.05 && clear(v) && placed.every((p) => Math.abs(p - v) > 0.6));
+      if (s !== undefined) placed.push(s);
+    }
+    const shackle = new THREE.SphereGeometry(0.03, 10, 8);
+    for (const s of placed)
+      for (const side of [-1, 1]) {
+        const p = at(s, side, Y + depth);
+        const knot = new THREE.Mesh(shackle, brass);
+        knot.position.copy(p);
+        group.add(knot);
+        group.add(rod(p, new THREE.Vector3(p.x, top, p.z), 0.007, steel, 6, { exact: true }));
+      }
+    b.bridge.hangers = placed.map((s) => [at(s, 0, 0).x, at(s, 0, 0).z]);
+  }
+
+  /** Vrai si une suspente verticale en (p.x, p.z) passe au large du pont des projecteurs et des conduites d'air. */
+  hangerClear(p, column) {
+    if (Math.hypot(p.x - column[0], p.z - column[1]) < 0.4) return false;
+    const { rig, air } = this.overhead;
+    if (rig?.at)
+      for (let i = 0; i < 180; i++) {
+        const q = rig.at((i / 180) * Math.PI * 2, 0, 0);
+        if (Math.hypot(q.x - p.x, q.z + rig.cz - p.z) < 0.75) return false;
+      }
+    for (const c of air?.consumers ?? []) {
+      const path = c.path ?? [];
+      for (let i = 1; i < path.length; i++) {
+        const [a, b] = [path[i - 1], path[i]];
+        const dx = b[0] - a[0];
+        const dz = b[2] - a[2];
+        const l2 = dx * dx + dz * dz;
+        const t = l2 ? Math.max(0, Math.min(1, ((p.x - a[0]) * dx + (p.z - a[2]) * dz) / l2)) : 0;
+        if (Math.hypot(a[0] + dx * t - p.x, a[2] + dz * t - p.z) < 0.45) return false;
+      }
+    }
+    for (const c of air?.compressors ?? []) for (const q of c.path ?? []) if (Math.hypot(q[0] - p.x, q[2] - p.z) < 0.45) return false;
+    return true;
+  }
+
+  /** Un tube de passerelle : tige pendue à la poutre, derrière la rotule, et bras coudé jusqu'à elle ; fût sans culasse (la rotule la cache). */
+  makeHanging(c, group, kit, Y) {
+    const { steel, chrome, brass } = kit;
+    const [px, py, pz] = c.pivot;
+    // Derrière : à l'opposé de la cible (le lob part dans le plan vertical de sa cible).
+    const back = new THREE.Vector3(-c.restDir[0], 0, -c.restDir[2]).normalize().multiplyScalar(BRIDGE.back);
+    const elbow = new THREE.Vector3(px + back.x, py, pz + back.z);
+    group.add(rod(new THREE.Vector3(elbow.x, Y, elbow.z), elbow, 0.016, steel, 10, { exact: true }));
+    group.add(rod(elbow, new THREE.Vector3(px, py, pz), 0.016, steel, 10, { exact: true }));
+    const knuckle = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 8), brass);
+    knuckle.position.copy(elbow);
+    const collar = new THREE.Mesh(softCylinder(0.03, 0.03, 0.05, 12), brass);
+    collar.position.set(elbow.x, Y - 0.025, elbow.z);
+    group.add(knuckle, collar);
+    const joint = new THREE.Mesh(new THREE.SphereGeometry(c.ballRadius + 0.04, 16, 10), chrome);
+    joint.position.set(px, py, pz);
+    group.add(joint);
+    const view = this.makeBarrel(c, group, kit, 0);
+    view.recoil = 0.03;
+    return view;
+  }
+
   /** Un tube : tige de la trappe à la rotule (bagues de laiton) s'il n'est pas sur une gerbe, rotule, fût fin pointé sur sa cible. */
   makeTube(c, group, { dark, steel, chrome, brass, bore }, standing = true) {
     const [px, py, pz] = c.pivot;
@@ -190,7 +320,7 @@ export class PassesView {
     }
   }
 
-  makeBarrel(c, group, { steel, bore }) {
+  makeBarrel(c, group, { steel, bore }, base = -0.06) {
     const [px, py, pz] = c.pivot;
     const rb = c.ballRadius;
     // Fût : la bille y naît, cachée, et sort par la bouche.
@@ -199,8 +329,8 @@ export class PassesView {
     const barrel = new THREE.Group();
     const tube = lathe(
       [
-        [0, -0.06],
-        [r + 0.02, -0.06],
+        [0, base],
+        [r + 0.02, base],
         [r + 0.02, 0.03],
         [r + 0.012, 0.06],
         [r + 0.012, L - 0.06],
@@ -240,7 +370,7 @@ export class PassesView {
           const { dir, recoil } = launcherPose(this.aim, tv.launcher, t);
           this._dir.set(dir[0], dir[1], dir[2]);
           tv.barrel.quaternion.setFromUnitVectors(UP, this._dir);
-          tv.barrel.position.copy(tv.pivot).addScaledVector(this._dir, -0.08 * recoil);
+          tv.barrel.position.copy(tv.pivot).addScaledVector(this._dir, -(tv.recoil ?? 0.08) * recoil);
           tv.ringMat.emissive.copy(color);
           tv.ringMat.emissiveIntensity = 0.15 + 5 * recoil;
           busy = Math.max(busy, recoil);

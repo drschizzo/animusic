@@ -139,8 +139,9 @@ export function solvePass({ pivot, axis, y, rho, caught, restitution, barrel }) 
 /** Vrai si le point p (scène) survole de trop près l'un des encombrements, ou frôle un tuyau du réseau. */
 function tooLow(p, obstacles) {
   if (obstacles.trunks && trunkDistance(obstacles.trunks, p) < 0.3) return true;
-  // Les tubes des batteries déjà plantées (rotule et fût ; tiges des gerbes, plus fines : rayon donné).
-  for (const [x, z, top, r = 0.2] of obstacles.tubes ?? []) if (p[1] < top + 0.12 && Math.hypot(p[0] - x, p[2] - z) < r) return true;
+  // Les tubes des batteries déjà plantées (rotule et fût ; tiges des gerbes, plus fines : rayon donné ;
+  // pièces suspendues de la passerelle : bas donné).
+  for (const [x, z, top, r = 0.2, bottom = -Infinity] of obstacles.tubes ?? []) if (p[1] < top + 0.12 && p[1] > bottom - 0.12 && Math.hypot(p[0] - x, p[2] - z) < r) return true;
   // Le marimba : ses billes volent de la tourelle aux lames, sa gouttière et ses entonnoirs l'entourent.
   if (obstacles.dome && Math.hypot(p[0], p[2]) < obstacles.dome && p[1] < PASS_DEFAULTS.domeY) return true;
   for (const g of obstacles) {
@@ -413,7 +414,9 @@ export function* planPassSteps(ensemble, options = {}) {
     // loin (au plus près du marimba : les plus longs lobs) au plus près.
     const n = row.stations.length;
     const H = o.tubeHeights;
+    const yaw = recv.model.yaw ?? 0;
     const plan = sheafPlan(row.stations.map((st) => st.hit[0]), k);
+    const searchSheaves = () => {
     let found = null;
     for (let zL = o.maxRange; zL >= o.minRange && !found; zL -= o.tubeStep) {
       const zs = [];
@@ -519,6 +522,135 @@ export function* planPassSteps(ensemble, options = {}) {
       if (stations.filter(Boolean).length !== n) continue;
       found = { zL, zs, spots, stations, masts };
     }
+    return found && { ...found, kind: 'sheaf', plan };
+    };
+    // Passerelle (voir BRIDGE) : une poutre en treillis pendue au gril au-dessus de la couronne,
+    // parallèle à la rangée, à la distance zB devant elle ; sous elle, dans l'axe de chaque
+    // cible, un tube pend au bout d'une tige dont la longueur ondule, et tire vers le bas. Une
+    // colonne de service, à un bout, descend au plancher : le tapis et l'air y arrivent.
+    const nearLob = (q, r) => lobs.some(([lx, ly, lz]) => Math.abs(ly - q[1]) < r && Math.hypot(lx - q[0], lz - q[2]) < r);
+    // Une pièce de la passerelle : hors du marimba, au-dessus des instruments, loin des lobs déjà tirés.
+    const structClear = (q) => Math.hypot(q[0], q[2]) >= dome - 0.4 && !tooLow(q, obstacles) && !nearLob(q, 0.35);
+    const searchBridge = () => {
+      const xs = row.stations.map((st) => st.hit[0]);
+      const x0 = Math.min(...xs) - BRIDGE.overhang;
+      const x1 = Math.max(...xs) + BRIDGE.overhang;
+      const wave = xs.map((_, i) => 0.5 + 0.5 * Math.sin((3.6 * i) / Math.max(1, n - 1) + k));
+      const want = wave.map((w) => BRIDGE.drop[0] + (BRIDGE.drop[1] - BRIDGE.drop[0]) * w);
+      for (let zB = o.maxRange; zB >= o.minRange; zB -= o.tubeStep)
+        for (const Y of BRIDGE.heights) {
+          obstacles.tubes = tubes;
+          const deck = [];
+          for (let x = x0; x <= x1 + 1e-9; x += 0.15) deck.push(frame.toWorld([x, 0, zB + BRIDGE.back]));
+          if (!deck.every(([x, , z]) => structClear([x, Y - 0.1, z]) && structClear([x, Y + BRIDGE.depth, z]))) continue;
+          let col = null;
+          for (const xL of [x1 + BRIDGE.column, x0 - BRIDGE.column]) {
+            const [x, , z] = frame.toWorld([xL, 0, zB + BRIDGE.back]);
+            if (!freeAt(x, z)) continue;
+            let ok = true;
+            for (let y = 0.3; y < Y && ok; y += 0.25) ok = structClear([x, y, z]);
+            if (ok) {
+              col = { xL, foot: [x, z] };
+              break;
+            }
+          }
+          if (!col) {
+            o.debug?.('colonne de passerelle');
+            continue;
+          }
+          const spots = xs.map((x) => {
+            const [wx, , wz] = frame.toWorld([x, 0, zB]);
+            return [wx, wz];
+          });
+          const fwd = frame.dirToWorld([0, 0, -0.3]); // vers la cible
+          const back = frame.dirToWorld([0, 0, BRIDGE.back]); // la tige pend derrière la rotule
+          const fixed = [
+            ...deck.map(([x, , z]) => [x, z, Y + BRIDGE.depth, 0.3, Y - 0.12]),
+            [...col.foot, Y + BRIDGE.depth, BRIDGE.columnR + 0.12],
+          ];
+          const stations = [];
+          const pivots = [];
+          for (const [i, target] of row.stations.entries()) {
+            let st = null;
+            const [sx, sz] = spots[i];
+            // La longueur de tige la plus proche de la vague qui convient (au pas de 5 cm : le profil reste continu).
+            const drops = Array.from({ length: Math.round((BRIDGE.drop[1] - BRIDGE.drop[0]) / 0.05) + 1 }, (_, u) => BRIDGE.drop[0] + u * 0.05);
+            drops.sort((a2, b2) => Math.abs(a2 - want[i]) - Math.abs(b2 - want[i]));
+            for (const d of drops) {
+              const pivot = [sx, Y - 0.12 - d, sz];
+              if (!structClear(pivot)) continue;
+              // Les autres tubes : leur tige, leur rotule et leur fût (vers la cible) ; la sienne aussi.
+              obstacles.tubes = tubes.concat(
+                fixed,
+                spots.flatMap(([x, z], j) => {
+                  const py = j === i ? pivot[1] : Y - 0.12 - want[j];
+                  if (j === i) return [[x + back[0], z + back[2], Y, 0.06, py]];
+                  return [
+                    [x + back[0], z + back[2], Y, 0.1, py - 0.15],
+                    [x, z, py + 0.15, 0.12, py - 0.15],
+                    [x + fwd[0], z + fwd[2], py + 0.25, 0.12, py - 0.25],
+                  ];
+                }),
+              );
+              st = passStation(pivot, receiver, target, oo, obstacles, null, true);
+              // Le fût vise la cible, jamais à la verticale (sa tige descend derrière lui, voir BRIDGE.back).
+              if (st && st.dir[1] > 0.94) st = null;
+              if (st) st.pivot = pivot;
+              if (st) st = steeperStation(pivot, receiver, target, oo, obstacles, st);
+              if (st) break;
+            }
+            if (!st) {
+              o.debug?.(`passerelle : tube ${i}`);
+              break;
+            }
+            stations.push(st);
+            pivots.push(st.pivot);
+          }
+          obstacles.tubes = tubes;
+          if (stations.length === n) return { kind: 'bridge', zL: zB, zs: xs.map(() => zB), spots, stations, Y, x0, x1, col };
+        }
+      return null;
+    };
+    // Emprise de la passerelle : au sol, la seule colonne ; en l'air, poutre, tiges et colonne,
+    // pour les batteries suivantes, les conduites d'air et la caméra.
+    const bridgeLayout = (launchers) => {
+      const { Y, x0, x1, col, zL: zB } = found;
+      const lo = Math.min(x0, col.xL);
+      const hi = Math.max(x1, col.xL);
+      const [ax, , az] = frame.toWorld([lo, 0, zB + BRIDGE.back]);
+      const [bx, , bz] = frame.toWorld([hi, 0, zB + BRIDGE.back]);
+      const back = frame.dirToWorld([0, 0, BRIDGE.back]);
+      const solids = [];
+      for (let x = lo; x <= hi + 1e-9; x += 0.2) {
+        const [wx, , wz] = frame.toWorld([x, 0, zB + BRIDGE.back]);
+        tubes.push([wx, wz, Y + BRIDGE.depth, 0.3, Y - 0.12]);
+        solids.push([wx, Y, wz, 0.3], [wx, Y + BRIDGE.depth, wz, 0.3]);
+      }
+      tubes.push([...col.foot, Y + BRIDGE.depth, BRIDGE.columnR + 0.12]);
+      for (let y = 0.3; y < Y; y += 0.4) solids.push([col.foot[0], y, col.foot[1], BRIDGE.columnR]);
+      for (const i of launchers) {
+        const c = cannons[i];
+        tubes.push([c.pivot[0] + back[0], c.pivot[2] + back[2], Y, 0.12, c.pivot[1] - 0.15], [c.pivot[0], c.pivot[2], c.pivot[1] + 0.15, 0.12, c.pivot[1] - 0.15]);
+        for (let y = c.pivot[1]; y < Y; y += 0.3) solids.push([c.pivot[0] + back[0], y, c.pivot[2] + back[2], 0.1]);
+        solids.push(c.pivot.map((v, m) => v + c.restDir[m] * c.barrel * 0.6).concat(0.12));
+      }
+      return {
+        center: col.foot,
+        halfW: BRIDGE.columnR + 0.15,
+        halfD: BRIDGE.columnR + 0.15,
+        manifold: [col.foot],
+        blocks: [{ center: col.foot, yaw, halfW: BRIDGE.columnR + 0.15, halfD: BRIDGE.columnR + 0.15 }],
+        bridge: { y: Y, depth: BRIDGE.depth, ends: [[ax, az], [bx, bz]], column: col.foot },
+        solids,
+      };
+    };
+    // Mécanisme : en alternance d'une batterie à l'autre, l'autre en repli.
+    const kinds = batteries.length % 2 === 0 ? ['bridge', 'sheaf'] : ['sheaf', 'bridge'];
+    let found = null;
+    for (const kind of options.kinds ?? kinds) {
+      found = kind === 'sheaf' ? searchSheaves() : searchBridge();
+      if (found) break;
+    }
     yield;
     if (!found) continue;
     for (const [i, steep] of found.stations.entries()) {
@@ -592,13 +724,15 @@ export function* planPassSteps(ensemble, options = {}) {
       };
       launchers.push(cannons.length);
       cannons.push(cannon);
-      tubes.push([...found.spots[i], st.pivot[1] + oo.barrel]);
+      if (found.kind === 'sheaf') tubes.push([...found.spots[i], st.pivot[1] + oo.barrel]);
       for (let u = 0; u < st.flightIn; u += 0.02) lobs.push(ballistic(st.mouth, st.v0, u));
     }
     row.shots.length = 0;
     remoteRow(row);
+    const sheafLayout = () => {
     // Gerbes : pour chaque mât, son pied, la hauteur de son nœud et la tige de chaque tube,
     // du nœud à la rotule (scène). Les tiges des tubes comptent pour les batteries suivantes.
+    const plan = found.plan;
     const sheaves = plan.map((sh, m) => {
       const { foot, zc } = found.masts[m];
       const members = sh.members;
@@ -620,7 +754,6 @@ export function* planPassSteps(ensemble, options = {}) {
       const [mx, , mz] = frame.toWorld([sh.x, 0, found.masts[m].zc + TUBE_MANIFOLD_Z]);
       return [mx, mz];
     });
-    const yaw = recv.model.yaw ?? 0;
     const blocks = [
       ...found.spots.map(([x, z]) => ({ center: [x, z], yaw, halfW: o.tubeClear + 0.08, halfD: o.tubeClear + 0.08 })),
       ...sheaves.map((s2) => ({ center: s2.foot, yaw, halfW: SHEAF_HUB.radius + 0.08, halfD: SHEAF_HUB.radius + 0.08 })),
@@ -629,18 +762,24 @@ export function* planPassSteps(ensemble, options = {}) {
         return { center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], yaw: Math.atan2(-(b[1] - a[1]), b[0] - a[0]), halfW: Math.hypot(b[0] - a[0], b[1] - a[1]) / 2 + 0.05, halfD: 0.08 };
       }),
     ];
+    return {
+      center: [cx, cz],
+      halfW: (Math.max(...xs) - Math.min(...xs)) / 2 + o.tubeClear + 0.1,
+      halfD: (zMax - zMin) / 2 + o.tubeClear + 0.1,
+      manifold,
+      sheaves,
+      blocks,
+    };
+    };
+    const layout = found.kind === 'sheaf' ? sheafLayout() : bridgeLayout(launchers);
     batteries.push({
       receiver: k,
       track: recv.mainTrack ?? recv.tracks?.[0] ?? 0,
       launchers,
-      center: [cx, cz],
+      kind: found.kind,
       yaw,
-      halfW: (Math.max(...xs) - Math.min(...xs)) / 2 + o.tubeClear + 0.1,
-      halfD: (zMax - zMin) / 2 + o.tubeClear + 0.1,
       zL: found.zL,
-      manifold,
-      sheaves,
-      blocks,
+      ...layout,
       launchTimes: launchers.flatMap((i) => cannons[i].launches.map((l) => l.time)).sort((a, b) => a - b),
       // En place dès le début, comme tout l'ensemble en style « billes » (voir sections.js) :
       // un instrument encore sous le sol laisserait ses tuyaux aboutir dans le vide.
@@ -652,6 +791,13 @@ export function* planPassSteps(ensemble, options = {}) {
   }
   return { options: o, cannons, batteries, dropped };
 }
+
+/**
+ * Passerelle suspendue : hauteurs essayées du bas de la poutre, hauteur de la poutre, longueur
+ * des tiges des tubes, débord de la poutre, colonne de service (écart au dernier tube, rayon),
+ * recul de la poutre et des tiges derrière les rotules (un bras coudé relie chaque tige à sa rotule).
+ */
+export const BRIDGE = { heights: [4.6, 5.1, 4.2, 3.9], depth: 0.34, halfD: 0.17, drop: [0.3, 1.5], overhang: 0.35, column: 0.55, columnR: 0.11, back: 0.16 };
 
 /** Nœud d'une gerbe : tambour au sommet du mât, d'où partent les tiges. */
 export const SHEAF_HUB = { radius: 0.17, height: 0.12, stem: 0.03, mast: 0.075, seat: 0.11 };
