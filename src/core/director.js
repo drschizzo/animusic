@@ -175,6 +175,11 @@ export function obstaclesOf(ensemble) {
   for (const b of ensemble.passes?.batteries ?? []) {
     const top = Math.max(...b.launchers.map((i) => ensemble.passes.cannons[i].pivot[1] + ensemble.passes.cannons[i].barrel));
     out.push({ type: 'box', cx: b.center[0], cz: b.center[1], c: Math.cos(b.yaw), s: Math.sin(b.yaw), hw: b.halfW, hd: b.halfD + 0.3, top });
+    // Tremplin : de ses lèvres à son rail, jusqu'en haut de l'ascenseur.
+    if (b.ramp) {
+      const g = b.ramp.box;
+      out.push({ type: 'box', cx: g.center[0], cz: g.center[1], c: Math.cos(g.yaw), s: Math.sin(g.yaw), hw: g.halfW, hd: g.halfD, top: g.top });
+    }
     // Passerelle : toute la poutre, et ce qui pend dessous.
     if (b.bridge) {
       const [[ax, az], [bx, bz]] = b.bridge.ends;

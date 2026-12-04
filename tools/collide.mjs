@@ -33,7 +33,7 @@ const { ballPosition, ballScale, activeBallRange } = await import('../src/models
 const { stationBall, circuitBalls } = await import('../src/models/ballistics.js');
 const { lowerBound, upperBound } = await import('../src/core/util.js');
 const { mountInstruments } = await import('../src/stage/scene.js');
-const { SHEAF_HUB, BRIDGE, REVOLVER } = await import('../src/models/passes.js');
+const { SHEAF_HUB, BRIDGE, REVOLVER, RAMP } = await import('../src/models/passes.js');
 
 const CELL = 0.5;
 const tmpP = [0, 0, 0];
@@ -377,6 +377,21 @@ function check(name, song, style) {
         for (let y = 0.1; y <= br.y; y += 0.05) probes.push([br.column[0], y, br.column[1], BRIDGE.columnR, 'colonne']);
         const [[ax, az], [bx, bz]] = br.ends;
         for (let f = 0; f <= 1; f += 0.02) for (const y of [br.y, br.y + br.depth]) probes.push([ax + (bx - ax) * f, y, az + (bz - az) * f, BRIDGE.halfD + 0.03, 'poutre']);
+      }
+      // Tremplin : ascenseur, mât, poteaux, poutre, quille et fils des pistes.
+      const rp = bv.b.ramp;
+      if (rp) {
+        const seg = (a, b, r, what, step = 0.05) => {
+          const L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+          for (let f = 0; f <= L; f += step) probes.push([0, 1, 2].map((m) => a[m] + ((b[m] - a[m]) * f) / Math.max(L, 1e-9)).concat(r, what));
+        };
+        const line = (pts, r, what) => pts.slice(1).forEach((b, i) => seg(pts[i], b, r, what));
+        line(rp.lift, rp.ballRadius + 0.02, 'ascenseur');
+        for (const pair of [rp.mast, rp.endPost, rp.beam]) seg(...pair, 0.045, 'charpente');
+        line(rp.keel, 0.03, 'quille');
+        for (const q of rp.posts) seg([q[0], 0.1, q[2]], q, 0.04, 'poteau');
+        for (const [a, b] of rp.struts) seg(a, b, 0.015, 'jambe de force');
+        for (const w of rp.wires) line(w, RAMP.wire, 'fil');
       }
       for (const tv of bv.tubes) {
         // Tourelle : socle, et la tête (fourche, berceau, barillet) dans une boule autour de la rotule.

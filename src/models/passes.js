@@ -12,8 +12,11 @@
 import { GRAVITY, ballistic, buildStation, maxConcurrent, stationBall, polyline } from './ballistics.js';
 import { analyzeSong } from '../core/sections.js';
 import { drain, clamp, smoothstep, easeBack } from '../core/util.js';
-import { trunkDistance, floorGrid, TRUNK_DEFAULTS } from './trunks.js';
+import { trunkWithin, floorGrid, TRUNK_DEFAULTS } from './trunks.js';
 import { remoteRow } from './ballRow.js';
+import { RAMP, rampBranch, rampLift, rampRails, resample, pathIndex, cutRails } from './rampGeometry.js';
+
+export { RAMP };
 
 /** Rampe d'air d'une batterie : à cette distance des tubes côté marimba, et à cette hauteur. */
 export const TUBE_MANIFOLD_Z = 0.16;
@@ -47,6 +50,7 @@ const add = (a, b, s = 1) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s]
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const len = (a) => Math.hypot(a[0], a[1], a[2]);
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (a) => {
   const l = len(a) || 1;
   return [a[0] / l, a[1] / l, a[2] / l];
@@ -136,12 +140,66 @@ export function solvePass({ pivot, axis, y, rho, caught, restitution, barrel }) 
  * le tir n'est pas propre : rebond trop rasant, entrée de biais dans le cornet, lob qui
  * frôle la rampe des buses ou le bord de l'estrade.
  */
+/**
+ * Tubes (voir tooLow) dont le disque peut contenir le point p : index au sol par cases de 1 m,
+ * reconstruit quand la liste change (les lobs essayés en font des millions de tests).
+ */
+const tubeIndex = new WeakMap();
+const NO_TUBES = [];
+function tubesNear(tubes, p) {
+  if (!tubes?.length) return NO_TUBES;
+  let entry = tubeIndex.get(tubes);
+  if (!entry || entry.n !== tubes.length) {
+    const cells = new Map();
+    for (const tube of tubes) {
+      const [x, z, , r = 0.2] = tube;
+      for (let i = Math.floor(x - r); i <= Math.floor(x + r); i++)
+        for (let k = Math.floor(z - r); k <= Math.floor(z + r); k++) {
+          const key = i * 4096 + k;
+          (cells.get(key) ?? cells.set(key, []).get(key)).push(tube);
+        }
+    }
+    entry = { n: tubes.length, cells };
+    tubeIndex.set(tubes, entry);
+  }
+  return entry.cells.get(Math.floor(p[0]) * 4096 + Math.floor(p[2])) ?? NO_TUBES;
+}
+
+/**
+ * Points [x, y, z] d'une liste qui tombent dans les cases de 1 m autour de (x, z) : tous ceux à
+ * moins de 1 m au sol, et d'autres. Index reconstruit quand la liste s'allonge.
+ */
+const pointIndex = new WeakMap();
+function pointsNear(points, x, z) {
+  if (!points.length) return NO_TUBES;
+  let entry = pointIndex.get(points);
+  if (!entry || entry.n !== points.length) {
+    const cells = new Map();
+    for (const q of points) {
+      const key = Math.floor(q[0]) * 4096 + Math.floor(q[2]);
+      (cells.get(key) ?? cells.set(key, []).get(key)).push(q);
+    }
+    entry = { n: points.length, cells, near: new Map() };
+    pointIndex.set(points, entry);
+  }
+  const ci = Math.floor(x);
+  const ck = Math.floor(z);
+  const key = ci * 4096 + ck;
+  let near = entry.near.get(key);
+  if (!near) {
+    near = [];
+    for (let i = ci - 1; i <= ci + 1; i++) for (let k = ck - 1; k <= ck + 1; k++) near.push(...(entry.cells.get(i * 4096 + k) ?? NO_TUBES));
+    entry.near.set(key, near);
+  }
+  return near;
+}
+
 /** Vrai si le point p (scène) survole de trop près l'un des encombrements, ou frôle un tuyau du réseau. */
 function tooLow(p, obstacles) {
-  if (obstacles.trunks && trunkDistance(obstacles.trunks, p) < 0.3) return true;
+  if (obstacles.trunks && trunkWithin(obstacles.trunks, p, 0.3)) return true;
   // Les tubes des batteries déjà plantées (rotule et fût ; tiges des gerbes, plus fines : rayon donné ;
   // pièces suspendues de la passerelle : bas donné).
-  for (const [x, z, top, r = 0.2, bottom = -Infinity] of obstacles.tubes ?? []) if (p[1] < top + 0.12 && p[1] > bottom - 0.12 && Math.hypot(p[0] - x, p[2] - z) < r) return true;
+  for (const [x, z, top, r = 0.2, bottom = -Infinity] of tubesNear(obstacles.tubes, p)) if (p[1] < top + 0.12 && p[1] > bottom - 0.12 && Math.hypot(p[0] - x, p[2] - z) < r) return true;
   // Le marimba : ses billes volent de la tourelle aux lames, sa gouttière et ses entonnoirs l'entourent.
   if (obstacles.dome && Math.hypot(p[0], p[2]) < obstacles.dome && p[1] < PASS_DEFAULTS.domeY) return true;
   for (const g of obstacles) {
@@ -339,6 +397,7 @@ export function* planPassSteps(ensemble, options = {}) {
   const cannons = [];
   const batteries = [];
   const tubes = []; // tubes déjà plantés : [x, z, haut du fût]
+  const boxes = []; // emprises des tremplins déjà posés (comme celles des instruments)
   const lobs = []; // points des lobs des batteries déjà plantées
   const grid = floorGrid(ensemble, TRUNK_DEFAULTS);
   // Colonnes de verre des machines des rangées (repère de la scène) : un lob ne les frôle pas.
@@ -391,9 +450,14 @@ export function* planPassSteps(ensemble, options = {}) {
     const n = Math.ceil(o.tubeClear / grid.cell);
     for (let i = ci - n; i <= ci + n; i++) for (let j = cj - n; j <= cj + n; j++) if (!grid.inside(i, j) || grid.blocked[grid.index(i, j)]) return false;
     if (tubes.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < o.tubeAway)) return false;
+    if (boxes.some((g) => {
+      const [dx, dz] = [x - g.center[0], z - g.center[1]];
+      const [c, sn] = [Math.cos(g.yaw), Math.sin(g.yaw)];
+      return Math.abs(c * dx - sn * dz) < g.halfW + o.tubeClear && Math.abs(sn * dx + c * dz) < g.halfD + o.tubeClear;
+    })) return false;
     // Ni sous les lobs des batteries déjà plantées (le tube, rotule et fût compris, monte à ~3,5 m).
     const top = o.tubeHeights[o.tubeHeights.length - 1] + o.tubeBarrel + 0.12;
-    return !lobs.some(([lx, ly, lz]) => ly < top && Math.hypot(lx - x, lz - z) < 0.2);
+    return !pointsNear(lobs, x, z).some(([lx, ly, lz]) => ly < top && Math.hypot(lx - x, lz - z) < 0.2);
   };
 
   for (const [k, recv] of inst.entries()) {
@@ -406,6 +470,7 @@ export function* planPassSteps(ensemble, options = {}) {
     obstacles.trunks = columns;
     obstacles.tubes = tubes;
     obstacles.dome = dome;
+    obstacles.push(...boxes);
     const oo = { ...o, barrel: o.tubeBarrel, hide: o.tubeBarrel / 2 };
     const or = { ...o, barrel: REVOLVER.barrel, hide: REVOLVER.barrel / 2 };
     // Tubes : chacun dans l'axe de sa cible (les lobs restent en plans parallèles), groupés
@@ -529,7 +594,7 @@ export function* planPassSteps(ensemble, options = {}) {
     // parallèle à la rangée, à la distance zB devant elle ; sous elle, dans l'axe de chaque
     // cible, un tube pend au bout d'une tige dont la longueur ondule, et tire vers le bas. Une
     // colonne de service, à un bout, descend au plancher : le tapis et l'air y arrivent.
-    const nearLob = (q, r) => lobs.some(([lx, ly, lz]) => Math.abs(ly - q[1]) < r && Math.hypot(lx - q[0], lz - q[2]) < r);
+    const nearLob = (q, r) => pointsNear(lobs, q[0], q[2]).some(([lx, ly, lz]) => Math.abs(ly - q[1]) < r && Math.hypot(lx - q[0], lz - q[2]) < r);
     // Une pièce de la passerelle : hors du marimba, au-dessus des instruments, loin des lobs déjà tirés.
     const structClear = (q) => Math.hypot(q[0], q[2]) >= dome - 0.4 && !tooLow(q, obstacles) && !nearLob(q, 0.35);
     const searchBridge = () => {
@@ -651,16 +716,24 @@ export function* planPassSteps(ensemble, options = {}) {
             for (const h of REVOLVER.heights) {
               if (under(h + REVOLVER.barrel)) continue;
               const pivot = [fx, h, fz];
+              // D'abord un tir possible vers chaque cible du groupe, puis seulement le cornet plus
+              // raide (une centaine de lobs essayés par cible) : un groupe qui échoue en route ne le paie pas.
               const sts = [];
               for (const i of members) {
-                let st = passStation(pivot, receiver, row.stations[i], or, obstacles, null, true);
+                const st = passStation(pivot, receiver, row.stations[i], or, obstacles, null, true);
                 // Le fût ne plonge pas vers son pied.
-                if (st && st.dir[1] < -0.3) st = null;
-                if (st) st.pivot = pivot;
-                if (st) st = steeperStation(pivot, receiver, row.stations[i], or, obstacles, st);
-                if (!st) break;
+                if (!st || st.dir[1] < -0.3) break;
+                st.pivot = pivot;
                 sts.push(st);
               }
+              if (sts.length === members.length)
+                for (const [j, i] of members.entries()) {
+                  sts[j] = steeperStation(pivot, receiver, row.stations[i], or, obstacles, sts[j]);
+                  if (!sts[j]) {
+                    sts.length = j;
+                    break;
+                  }
+                }
               if (sts.length === members.length) {
                 ok = { foot: [fx, fz], pivot, members, sts };
                 break;
@@ -778,6 +851,372 @@ export function* planPassSteps(ensemble, options = {}) {
         ],
       };
     };
+    // Tremplins (voir rampGeometry.js) : un ascenseur, un rail de distribution derrière la
+    // rangée, et pour chaque cible une piste qui plonge puis remonte en tremplin vers elle.
+    const orp = { ...o, barrel: RAMP.barrel, hide: RAMP.barrel / 2 };
+    const W = ([x, y, z]) => {
+      const w = frame.toWorld([x, 0, z]);
+      w[1] = y;
+      return w;
+    };
+    const dirLocal = (v) => {
+      const a = frame.toLocal([0, 0, 0]);
+      const b = frame.toLocal(v);
+      return [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    };
+    // Écart minimal entre deux billes entrant dans l'ascenseur (même vitesse sur le chemin commun).
+    const rampGap = (2 * row.ballRadius * o.clearance * 1.3) / RAMP.vTop;
+    const searchRamp = () => {
+      const xs = row.stations.map((st) => st.hit[0]);
+      const r = row.ballRadius;
+      const wave = xs.map((_, i) => 0.5 + 0.5 * Math.sin((4.1 * i) / Math.max(1, n - 1) + 1.7 * k));
+      const want = wave.map((w) => RAMP.lip[0] + (RAMP.lip[1] - RAMP.lip[0]) * w);
+      // Lèvre de la cible i à (y, z) : station, site et recul minimal du rail ; null si impossible.
+      // Mémorisée : les écarts d'une ligne recouvrent ceux de la suivante.
+      const memo = new Map();
+      const Hmax = Math.max(...RAMP.heights);
+      // `full` : avec le cornet plus raide (coûteux : seulement une fois la ligne trouvée).
+      const lipAt = (i, y, z, full) => {
+        const key = `${i} ${Math.round(y * 100)} ${Math.round(z * 100)} ${full}`;
+        if (memo.has(key)) return memo.get(key);
+        let res = null;
+        const pivot = W([xs[i], y, z]);
+        const raw = full ? lipAt(i, y, z, false) : null;
+        if (full ? raw : structClear(pivot)) {
+          let st = full ? raw.st : passStation(pivot, receiver, row.stations[i], orp, obstacles, null, true);
+          if (st) st.pivot = pivot;
+          if (st && full) st = steeperStation(pivot, receiver, row.stations[i], orp, obstacles, st);
+          if (st) {
+            const dL = dirLocal(st.dir);
+            const theta = Math.atan2(dL[1], -dL[2]);
+            // Vers la cible, pas de biais, pas à la verticale.
+            if (theta >= -0.3 && theta <= 1.45 && Math.abs(dL[0]) <= 0.1) res = { st, y, z, theta };
+          }
+        }
+        memo.set(key, res);
+        return res;
+      };
+      const ys = [];
+      for (let y = RAMP.lip[0] - 0.3; y <= Hmax - 1.2; y += 0.05) ys.push(y);
+      let order = xs.map((_, i) => i);
+      for (let zL = o.maxRange; zL >= o.minRange; zL -= 0.25) {
+        // Lèvres : à l'aplomb de chaque cible, à la hauteur de la vague qui convient, un peu en
+        // avant ou en arrière de la ligne s'il le faut (la ligne ondule aussi en plan). La lèvre
+        // qui a manqué à la ligne précédente est cherchée la première.
+        const lips = [];
+        const seek = (i, full) => {
+          const byY = [...ys].sort((a2, b2) => Math.abs(a2 - want[i]) - Math.abs(b2 - want[i]));
+          for (const dz of RAMP.stagger) for (const y of byY) if ((lips[i] = lipAt(i, y, zL + dz, full))) return true;
+          return false;
+        };
+        for (const i of order)
+          if (!seek(i, false)) {
+            o.debug?.(`tremplin : lèvre ${i}`);
+            order = [i, ...order.filter((j) => j !== i)];
+            break;
+          }
+        if (lips.filter(Boolean).length < n) continue;
+        // Rail, pieds et quille, pour cette ligne de lèvres.
+        const layout = (lips) => {
+          for (const H of RAMP.heights) {
+            // Le rail assez haut au-dessus de chaque lèvre pour sa descente.
+            let tall = true;
+            for (const [i, l] of lips.entries()) {
+              const geo = l.y <= H - 1.2 && rampBranch({ x: xs[i], s: 1, rho: 0, H, pivot: [l.y, l.z], theta: l.theta });
+              if (!geo) tall = false;
+              else l.zBase = geo.zNeed;
+            }
+            if (!tall) {
+              o.debug?.('tremplin : rail trop bas');
+              continue;
+            }
+            for (const [s, back] of [[1, 0.05], [-1, 0.05], [1, 0.45], [-1, 0.45], [1, 0.85], [-1, 0.85]]) {
+              const ord = xs.map((_, i) => i).sort((a2, b2) => s * (xs[a2] - xs[b2]));
+              // Virage à plat : moins large que l'écart à la cible d'amont.
+              const rho = [];
+              ord.forEach((i, j) => (rho[i] = j ? Math.min(RAMP.turn, 0.85 * Math.abs(xs[i] - xs[ord[j - 1]])) : RAMP.turn));
+              if (Math.min(...rho) < 0.07) continue;
+              // Le rail au plus près des pistes, ou un peu plus en arrière (paliers plus longs) pour trouver ses pieds.
+              const zTop = Math.max(...lips.map((l, i) => l.zBase + rho[i])) + back;
+              const first = ord[0];
+              const last = ord[n - 1];
+              // Pieds au plancher : l'ascenseur (au besoin un peu plus loin du premier aiguillage) et
+              // le poteau du bout du rail.
+              const floorAt = (x, z) => {
+                const w = W([x, 0, z]);
+                return freeAt(w[0], w[2]);
+              };
+              const xLift = [0, 0.35, 0.7, 1.05, 1.4, 1.75].map((d) => xs[first] - s * (rho[first] + RAMP.rhoLift + 0.04 + d)).find((x) => floorAt(x, zTop) && floorAt(x, zTop + 0.2));
+              const xEnd = [0.22, 0.5, 0.8, 1.1, 1.4].map((d) => xs[last] + s * d).find((x) => floorAt(x + s * 0.1, zTop + 0.2));
+              if (xLift === undefined || xEnd === undefined) {
+                o.debug?.('tremplin : pieds');
+                continue;
+              }
+              const lift = rampLift(xLift, zTop, H, s);
+              const branches = [];
+              for (const [i, l] of lips.entries()) branches[i] = rampBranch({ x: xs[i], s, rho: rho[i], zTop, H, pivot: [l.y, l.z], theta: l.theta });
+              if (branches.some((b2) => !b2)) continue;
+              // Quille : sous les points bas des tremplins, lissée ; jambes de force jusqu'à elle.
+              const byX = xs.map((_, i) => i).sort((a2, b2) => xs[a2] - xs[b2]);
+              const low = byX.map((i) => branches[i].bottom);
+              const ky = low.map((_, j) => Math.min(...low.slice(Math.max(0, j - 2), j + 3).map((b2) => b2[1])) - 0.2);
+              const kys = ky.map((_, j) => {
+                const w2 = ky.slice(Math.max(0, j - 2), j + 3);
+                return Math.min(ky[j], w2.reduce((a2, b2) => a2 + b2, 0) / w2.length);
+              });
+              const keel = low.map((b2, j) => [b2[0], kys[j], b2[2]]);
+              keel.unshift([keel[0][0] - 0.15, keel[0][1], keel[0][2]]);
+              keel.push([keel[keel.length - 1][0] + 0.15, keel[keel.length - 1][1], keel[keel.length - 1][2]]);
+              const posts = [];
+              for (const j0 of [0, keel.length - 1, Math.floor(keel.length / 2)]) {
+                for (let d = 0; d < 6; d++) {
+                  const j = j0 === 0 ? j0 + d : j0 === keel.length - 1 ? j0 - d : j0 + (d % 2 ? -1 : 1) * Math.ceil(d / 2);
+                  const q = keel[Math.max(0, Math.min(keel.length - 1, j))];
+                  const [fx, , fz] = W([q[0], 0, q[2]]);
+                  if (!freeAt(fx, fz)) continue;
+                  let ok = true;
+                  for (let y = 0.3; y < q[1] && ok; y += 0.25) ok = structClear([fx, y, fz]);
+                  if (ok) {
+                    posts.push(q);
+                    break;
+                  }
+                }
+              }
+              if (posts.length < 2 || keel.some((q) => q[1] < 0.35)) {
+                o.debug?.('tremplin : quille');
+                continue;
+              }
+              // Chemins de la bille (scène) : ascenseur, rail jusqu'à l'aiguillage, piste, lèvre.
+              const liftW = lift.map(W);
+              const main = [lift[lift.length - 1], [xEnd, H, zTop]];
+              const stations = [];
+              const paths = [];
+              for (const [i, l] of lips.entries()) {
+                const b2 = branches[i];
+                const local = [...lift, ...b2.pts];
+                const pts = local.map(W);
+                pts[pts.length - 1] = l.st.pivot;
+                pts.push(l.st.mouth);
+                const v0 = Math.hypot(...l.st.v0);
+                // Vitesse : celle du rail jusqu'au haut de la descente, puis la chute (sans dépasser la vitesse de tir) ; la molette fait le reste.
+                const drop = pts.findIndex((p, m) => m >= lift.length && p[1] < H - 1e-6);
+              const speeds = pts.map((p, m) => (m === pts.length - 1 ? v0 : m < drop ? RAMP.vTop : Math.min(0.95 * v0, Math.sqrt(RAMP.vTop * RAMP.vTop + 2 * GRAVITY * Math.max(0, H - p[1])))));
+                let L = 0;
+                for (let m = 1; m < pts.length; m++) L += Math.hypot(...sub(pts[m], pts[m - 1]));
+                const st = restation(l.st, pts, speeds, L - 0.25);
+                st.minGap = rampGap;
+                stations[i] = st;
+                paths.push(pts.slice(lift.length - 1));
+              }
+              if (!paths.every((pts) => resample(pts, 0.15).every((q) => structClear(q))) || !resample(liftW, 0.15).every((q) => structClear(q))) {
+                o.debug?.('tremplin : encombrement');
+                continue;
+              }
+              // Rail commun : au plus `loss` des notes trop serrées pour y passer.
+              const entries = row.shots.map((s2) => s2.time - stations[s2.index].before).sort((a2, b2) => a2 - b2);
+              const clash = entries.filter((e, u) => u && e - entries[u - 1] < rampGap).length;
+              if (clash > RAMP.loss * entries.length) {
+                o.debug?.(`tremplin : ${clash} notes trop serrées sur ${entries.length}`);
+                continue;
+              }
+              return { kind: 'ramp', zL, stations, spots: stations.map((st) => [st.pivot[0], st.pivot[2]]), zs: lips.map((l) => l.z), shape: { s, H, zTop, xLift, xEnd, lift, main, branches, keel, posts, rho, r } };
+            }
+          }
+          return null;
+        };
+        // D'abord avec les tirs bruts (le cornet plus raide est coûteux) ; si la ligne tient,
+        // chaque lèvre prend son cornet plus raide et l'on refait le tracé.
+        if (!layout(lips.map((l) => ({ ...l })))) continue;
+        let steep = true;
+        for (const i of order) {
+          const l = lips[i];
+          if ((lips[i] = lipAt(i, l.y, l.z, true)) || seek(i, true)) continue;
+          o.debug?.(`tremplin : cornet ${i}`);
+          steep = false;
+          break;
+        }
+        const done = steep && layout(lips.map((l) => ({ ...l })));
+        if (done) return done;
+      }
+      return null;
+    };
+    // Station refaite avec le trajet complet de la bille (ascenseur, rail, piste, lèvre).
+    const restation = (st, feed, speeds, hide) => {
+      const strike = {};
+      for (const key of ['hit', 'normal', 'vIn', 'v0', 'mouth', 'vOut', 'catch', 'vCatch', 'flightIn', 'flightOut', 'out0']) if (st[key] !== undefined) strike[key] = st[key];
+      const ns = buildStation(strike, { ballRadius: st.ballRadius, feed, drain: st.drain.points, hide, hideOut: st.hideOut, feedSpeeds: speeds });
+      for (const key of ['cup', 'cupTravel', 'dir', 'pivot', 'horn', 'hornOk']) if (st[key] !== undefined) ns[key] = st[key];
+      return ns;
+    };
+    // Les billes du tremplin : toutes les frappes de la rangée, dans l'ordre d'entrée dans
+    // l'ascenseur ; une bille qui suivrait la précédente de trop près sur le rail commun, ou en
+    // frôlerait une autre, n'est pas tirée. Un canon par cible (sa lèvre).
+    const buildRamp = (launchers) => {
+      const all2 = row.shots
+        .map((s2) => ({ time: s2.time, track: s2.track, velocity: s2.velocity, station: found.stations[s2.index], index: s2.index, hold: s2.hold ?? 0 }))
+        .sort((a2, b2) => a2.time - a2.station.before - (b2.time - b2.station.before));
+      const kept = [];
+      const lastOf = [];
+      for (const shot of all2) {
+        const st = shot.station;
+        const e = shot.time - st.before;
+        const prevE = kept.length ? kept[kept.length - 1].time - kept[kept.length - 1].station.before : -Infinity;
+        if (e - prevE < rampGap) {
+          dropped++;
+          continue;
+        }
+        const prev = lastOf[shot.index];
+        if (prev) {
+          while (!apart(st, prev, shot, o) && prev.hold > o.minHold) prev.hold = Math.max(o.minHold, prev.hold - 0.04);
+          if (!apart(st, prev, shot, o)) {
+            dropped++;
+            continue;
+          }
+        }
+        if (!kept.slice(-3).every((x) => x.index === shot.index || shotsApart(x, shot, o)) || !clearOfOthers(shot)) {
+          dropped++;
+          continue;
+        }
+        kept.push(shot);
+        lastOf[shot.index] = shot;
+        const b = Math.floor(shot.time);
+        (flying.get(b) ?? flying.set(b, []).get(b)).push(shot);
+      }
+      for (const [i, st] of found.stations.entries()) {
+        const target = row.stations[i];
+        const shots = kept.filter((x) => x.index === i).sort((a2, b2) => a2.time - b2.time);
+        for (const shot of shots) {
+          const h = target.shots.find((x) => x.time === shot.time);
+          if (h && h.hold !== undefined) h.hold = shot.hold;
+        }
+        for (const h of target.shots) h.pass = true;
+        const stations = [];
+        stations[i] = st;
+        launchers.push(cannons.length);
+        cannons.push({
+          sender: null,
+          receiver: k,
+          field: true,
+          ramp: true,
+          pivot: st.pivot,
+          mount: cannons.length,
+          baseY: 0,
+          restDir: st.dir,
+          barrel: RAMP.barrel,
+          ballRadius: row.ballRadius,
+          track: recv.mainTrack ?? recv.tracks?.[0] ?? 0,
+          stations,
+          launches: shots.map((x) => ({ time: x.time - st.flightIn, dir: st.dir, velocity: x.velocity })),
+          shots,
+          before: st.before,
+          after: st.after + Math.max(0, ...shots.map((x) => x.hold)),
+          maxBalls: Math.max(1, maxConcurrent(shots)),
+        });
+        for (let u = 0; u < st.flightIn; u += 0.02) lobs.push(ballistic(st.mouth, st.v0, u));
+      }
+    };
+    // Pièces du tremplin (scène), pour la vue, les contrôles et les batteries suivantes.
+    const rampLayout = (launchers) => {
+      const { s, H, zTop, xLift, xEnd, lift, branches, keel, posts, r } = found.shape;
+      const xs = row.stations.map((st) => st.hit[0]);
+      const ballPaths = found.stations.map((st) => st.feed.points);
+      const index = pathIndex(ballPaths.map((p) => resample(p, 0.03)));
+      const mainPts = resample([lift[lift.length - 1], [xEnd, H, zTop]].map(W), 0.02);
+      const rails = [rampRails(mainPts, r)];
+      // Pistes : de l'aiguillage (fin du rail commun) à la bouche.
+      for (const st of found.stations) rails.push(rampRails(resample(st.feed.points.slice(lift.length), 0.02), r));
+      const wires = cutRails(rails.flat(), index, r);
+      const lowW = found.stations.map((st, i) => W(branches[i].bottom));
+      const solids = [];
+      for (const pts of [...ballPaths.map((p) => p.slice(0, -1)), keel.map(W)]) for (const q of resample(pts, 0.3)) solids.push([...q, 0.15]);
+      for (const q of posts) for (let y = 0.3; y < q[1]; y += 0.4) solids.push([...W([q[0], y, q[2]]), 0.08]);
+      for (let y = 0.3; y < H; y += 0.4) solids.push([...W([xEnd + s * 0.1, y, zTop + 0.2]), 0.08], [...W([xLift, y, zTop + 0.1]), 0.15]);
+      // Emprise : de la ligne des lèvres (et de leurs bouches) au rail, d'un bout à l'autre.
+      const lx = [xLift, xEnd, ...xs];
+      const [lx0, lx1] = [Math.min(...lx) - 0.2, Math.max(...lx) + 0.2];
+      const lz = [zTop + 0.35, ...found.stations.map((st) => frame.toLocal(st.mouth)[2] - 0.1), ...keel.map((q) => q[2])];
+      const [lz0, lz1] = [Math.min(...lz), Math.max(...lz)];
+      const [cx, , cz] = frame.toWorld([(lx0 + lx1) / 2, 0, (lz0 + lz1) / 2]);
+      const box = { center: [cx, cz], yaw, halfW: (lx1 - lx0) / 2, halfD: (lz1 - lz0) / 2, top: H + 0.3 };
+      boxes.push(box);
+      const liftFoot = W([xLift, 0, zTop]);
+      const mastFoot = W([xLift, 0, zTop + 0.2]);
+      const endFoot = W([xEnd + s * 0.1, 0, zTop + 0.2]);
+      const feet = [[liftFoot[0], liftFoot[2]], [mastFoot[0], mastFoot[2]], [endFoot[0], endFoot[2]], ...posts.map((q) => {
+        const w = W([q[0], 0, q[2]]);
+        return [w[0], w[2]];
+      })];
+      return {
+        center: [cx, cz],
+        halfW: box.halfW,
+        halfD: box.halfD,
+        manifold: [feet[0]],
+        blocks: feet.map((f) => ({ center: f, yaw, halfW: 0.2, halfD: 0.2 })),
+        ramp: {
+          H,
+          side: s,
+          ballRadius: r,
+          box,
+          lift: lift.map(W),
+          main: [W(lift[lift.length - 1]), W([xEnd, H, zTop])],
+          // Mât de l'ascenseur et poteau du bout, poutre de l'un à l'autre derrière le rail, bras
+          // jusqu'au fil arrière du rail ; colliers du mât au tube de verre.
+          mast: [mastFoot, W([xLift, H + 0.12, zTop + 0.2])],
+          endPost: [endFoot, W([xEnd + s * 0.1, H + 0.12, zTop + 0.2])],
+          beam: [W([xLift, H + 0.12, zTop + 0.2]), W([xEnd + s * 0.1, H + 0.12, zTop + 0.2])],
+          arms: (() => {
+            const [wa, wb] = rails[0];
+            const back = frame.toLocal(wa[0])[2] > frame.toLocal(wb[0])[2] ? wa : wb;
+            const out = [];
+            for (let m = 5; m < back.length - 2; m += 22) {
+              const q = frame.toLocal(back[m]);
+              out.push([back[m], W([q[0], H + 0.12, zTop + 0.2])]);
+            }
+            return out;
+          })(),
+          clamps: (() => {
+            const out = [];
+            for (let y = 0.7; y < H - 0.5; y += 0.9) out.push([W([xLift, y, zTop + 0.2]), W([xLift, y, zTop + r + 0.02])]);
+            return out;
+          })(),
+          feet,
+          wires,
+          keel: keel.map(W),
+          posts: posts.map(W),
+          struts: lowW.map((b2, i) => {
+            const j = keel.findIndex((q) => Math.abs(q[0] - branches[i].bottom[0]) < 1e-9);
+            return [b2, keel.map(W)[j]];
+          }),
+          branches: found.stations.map((st, i) => {
+            const sw = W([branches[i].xsw, H, zTop]);
+            // Molette pinceuse : au-dessus de la bille sur la lèvre, axe en travers de la piste ;
+            // sa fourche descend de part et d'autre jusque sous la piste.
+            const d = st.dir;
+            const lat = unit(cross3(d, [0, 1, 0]));
+            const up = unit(cross3(lat, d));
+            const at = add(st.pivot, d, RAMP.barrel * 0.45);
+            const wheel = add(at, up, r + RAMP.wheel + 0.003);
+            const fork = [1, -1].map((side) => [add(wheel, lat, side * 0.062), add(add(at, up, -(r + 0.04)), lat, side * 0.062)]);
+            return {
+              launcher: launchers[i],
+              switch: sw,
+              along: frame.dirToWorld([s, 0, 0]),
+              front: frame.dirToWorld([0, 0, -1]),
+              lip: st.pivot,
+              mouth: st.mouth,
+              dir: d,
+              rho: found.shape.rho[i],
+              wheel,
+              axis: lat,
+              fork,
+              // Secondes avant la frappe où la bille passe l'aiguillage.
+              arrive: st.feed.timeTo[lift.length] + st.flightIn,
+            };
+          }),
+        },
+        solids,
+      };
+    };
     let launchers0 = [];
     // Emprise de la passerelle : au sol, la seule colonne ; en l'air, poutre, tiges et colonne,
     // pour les batteries suivantes, les conduites d'air et la caméra.
@@ -812,12 +1251,14 @@ export function* planPassSteps(ensemble, options = {}) {
         solids,
       };
     };
-    // Mécanisme : chacun son tour d'une batterie à l'autre, les autres en repli.
-    const all = ['bridge', 'revolver', 'sheaf'];
-    const kinds = all.map((_, j) => all[(batteries.length + j) % all.length]);
+    // Mécanisme : chacun son tour d'une batterie à l'autre, ceux que le morceau n'a pas encore
+    // d'abord ; les autres en repli.
+    const all = ['ramp', 'bridge', 'revolver', 'sheaf'];
+    const used = (kind) => batteries.filter((b) => b.kind === kind).length;
+    const kinds = all.map((_, j) => all[(batteries.length + j) % all.length]).sort((a, b) => used(a) - used(b));
     let found = null;
     for (const kind of options.kinds ?? kinds) {
-      found = { sheaf: searchSheaves, bridge: searchBridge, revolver: searchRevolver }[kind]();
+      found = { sheaf: searchSheaves, bridge: searchBridge, revolver: searchRevolver, ramp: searchRamp }[kind]();
       if (found) break;
     }
     yield;
@@ -842,7 +1283,8 @@ export function* planPassSteps(ensemble, options = {}) {
       buildTurrets(launchers);
       launchers0 = launchers;
     }
-    for (const [i, st] of found.kind === 'revolver' ? [] : found.stations.entries()) {
+    if (found.kind === 'ramp') buildRamp(launchers);
+    for (const [i, st] of found.kind === 'revolver' || found.kind === 'ramp' ? [] : found.stations.entries()) {
       const target = row.stations[i];
       const own = row.shots.filter((s) => s.index === i);
       // Mêmes frappes que la buse remplacée, moins celles qui suivent la précédente de trop
@@ -944,7 +1386,7 @@ export function* planPassSteps(ensemble, options = {}) {
       blocks,
     };
     };
-    const layout = found.kind === 'sheaf' ? sheafLayout() : found.kind === 'bridge' ? bridgeLayout(launchers) : revolverLayout();
+    const layout = found.kind === 'sheaf' ? sheafLayout() : found.kind === 'bridge' ? bridgeLayout(launchers) : found.kind === 'ramp' ? rampLayout(launchers) : revolverLayout();
     batteries.push({
       receiver: k,
       track: recv.mainTrack ?? recv.tracks?.[0] ?? 0,
@@ -1077,6 +1519,20 @@ export function batteryDeploy(battery, t) {
   if (t < s) return easeBack(clamp((t - (s - battery.rise)) / battery.rise, 0, 1), 0.6);
   if (t <= e) return 1;
   return 1 - smoothstep((t - e) / battery.fall);
+}
+
+/** Vrai si les billes de deux frappes `a` puis `b` (stations quelconques) ne se touchent jamais. */
+function shotsApart(a, b, o) {
+  const need = (a.station.ballRadius + b.station.ballRadius) * o.clearance;
+  const p = [0, 0, 0];
+  const q = [0, 0, 0];
+  const t0 = Math.max(a.time - a.station.before, b.time - b.station.before);
+  const t1 = Math.min(a.time + a.hold + a.station.after, b.time + b.hold + b.station.after);
+  for (let t = t0; t < t1; t += 1 / 240) {
+    if (!stationBall(a.station, t - a.time, p, a.hold) || !stationBall(b.station, t - b.time, q, b.hold)) continue;
+    if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < need) return false;
+  }
+  return true;
 }
 
 /** Vrai si les billes de deux frappes successives `a` puis `b` d'une même station ne se touchent jamais. */

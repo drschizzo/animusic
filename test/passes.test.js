@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { solvePass, frameOf, planPasses, batteryDeploy, sheafPlan, SHEAF_HUB, BRIDGE, REVOLVER } from '../src/models/passes.js';
+import { solvePass, frameOf, planPasses, batteryDeploy, sheafPlan, SHEAF_HUB, BRIDGE, REVOLVER, RAMP } from '../src/models/passes.js';
 import { ballistic, bounce, stationBall } from '../src/models/ballistics.js';
-import { buildEnsemble } from '../src/core/arranger.js';
+import { buildEnsemble, assignRoles, groupParts } from '../src/core/arranger.js';
+import { demoSong } from '../src/core/midi.js';
 
 const close = (a, b, eps = 1e-6) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < eps, `${a} ≉ ${b}`));
 
@@ -204,4 +205,55 @@ test('barillet : une tourelle vise chaque note de son groupe depuis sa rotule, u
   }
   const all = turrets.flatMap((c) => c.shots);
   assert.ok(all.length >= 110, `${all.length} notes jouées sur 120`);
+});
+
+test('tremplin : ascenseur et rail communs, une piste par cible, billes jamais serrées, fils à l\'écart', () => {
+  // Le morceau de démonstration : sa basse a la place d'un tremplin devant elle.
+  const song = demoSong();
+  const roles = assignRoles(song.tracks);
+  song.tracks.forEach((t, i) => (t.role = roles[i]));
+  const e = buildEnsemble(groupParts(song.tracks), song.tracks.map(() => ({})), song.tracks.map((t) => t.program ?? -1), { style: 'balls', passes: { kinds: ['ramp'] } });
+  const bass = e.instruments.find((i) => i.kind === 'bass');
+  const battery = e.passes.batteries[bass.battery];
+  assert.equal(battery.kind, 'ramp');
+  const row = bass.model.row;
+  const lips = battery.launchers.map((ci) => e.passes.cannons[ci]);
+  assert.equal(lips.length, row.stations.length, 'une lèvre par cible');
+  const R = battery.ramp;
+  const p = [0, 0, 0];
+  for (const [i, c] of lips.entries()) {
+    const st = c.stations[i];
+    // Même pied d'ascenseur pour toutes ; le trajet finit à la bouche, dans l'axe de tir.
+    close(st.feed.points[0], R.lift[0], 1e-9);
+    close(st.feed.points[st.feed.points.length - 1], st.mouth, 1e-9);
+    stationBall(st, -st.flightIn - 1e-6, p);
+    close(p, st.mouth, 1e-3);
+    // Dans l'ascenseur, la bille monte à la vitesse du rail.
+    const tLift = -st.before + 0.2;
+    assert.ok(stationBall(st, tLift, p), 'bille visible dans l\'ascenseur');
+    const q = [0, 0, 0];
+    stationBall(st, tLift + 0.1, q);
+    assert.ok(Math.abs((q[1] - p[1]) / 0.1 - RAMP.vTop) < 1e-6, 'vitesse dans l\'ascenseur');
+    // Au passage de l'aiguillage : sur le rail, à sa hauteur.
+    stationBall(st, -R.branches[i].arrive, p);
+    close(p, R.branches[i].switch, 1e-6);
+  }
+  // Ordre d'entrée dans l'ascenseur : jamais deux billes plus serrées que l'écart du rail commun.
+  const shots = lips.flatMap((c) => c.shots);
+  const entries = shots.map((s) => s.time - s.station.before).sort((x, y) => x - y);
+  const gap = (2 * row.ballRadius * 1.12 * 1.3) / RAMP.vTop;
+  entries.forEach((t, j) => j && assert.ok(t - entries[j - 1] >= gap - 1e-9, 'billes trop serrées'));
+  assert.ok(shots.length >= 0.97 * row.stations.reduce((n, st) => n + st.shots.length, 0), 'au plus 3 % de notes perdues');
+  // Aucun fil ne frôle le chemin d'une bille.
+  const paths = lips.map((c, i) => c.stations[i].feed.points);
+  const segDist = (x, a, b) => {
+    const ab = a.map((v, m) => b[m] - v);
+    const L2 = ab.reduce((s, v) => s + v * v, 0) || 1;
+    const f = Math.max(0, Math.min(1, ab.reduce((s, v, m) => s + v * (x[m] - a[m]), 0) / L2));
+    return Math.hypot(...x.map((v, m) => v - a[m] - ab[m] * f));
+  };
+  for (const w of R.wires)
+    for (const x of w.filter((_, k) => k % 3 === 0))
+      for (const pts of paths)
+        for (let k = 1; k < pts.length; k++) assert.ok(segDist(x, pts[k - 1], pts[k]) >= row.ballRadius + RAMP.wire, 'fil contre une bille');
 });

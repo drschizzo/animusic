@@ -1207,6 +1207,19 @@ function segmentsNear(trunks, p) {
   return index.get(Math.floor(p[0]) * 4096 + Math.floor(p[2])) ?? NO_SEGMENTS;
 }
 
+/** Vrai si p passe à moins de d (≤ 1 m) d'une colonne : trunkDistance(trunks, p) < d, sans chercher la plus proche. */
+export function trunkWithin(trunks, p, d) {
+  for (const { a, b, min: lo, max: hi } of segmentsNear(trunks, p)) {
+    if (p[0] < lo[0] - d || p[0] > hi[0] + d || p[1] < lo[1] - d || p[1] > hi[1] + d || p[2] < lo[2] - d || p[2] > hi[2] + d) continue;
+    const d0 = b[0] - a[0];
+    const d1 = b[1] - a[1];
+    const d2 = b[2] - a[2];
+    const u = Math.min(1, Math.max(0, ((p[0] - a[0]) * d0 + (p[1] - a[1]) * d1 + (p[2] - a[2]) * d2) / (d0 * d0 + d1 * d1 + d2 * d2 || 1)));
+    if (Math.hypot(p[0] - a[0] - d0 * u, p[1] - a[1] - d1 * u, p[2] - a[2] - d2 * u) < d) return true;
+  }
+  return false;
+}
+
 /** Distance d'un point aux colonnes de verre des instruments (au-delà de 1 m : simplement « loin »). */
 export function trunkDistance(trunks, p) {
   let min = Infinity;

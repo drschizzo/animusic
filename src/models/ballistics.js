@@ -137,6 +137,38 @@ export function planStrike({ hit, normal, vIn, flightIn, restitution, flightOut 
  * vitesse prévue. La trajectoire vers la cible ne change pas. Renvoie la frappe complétée de
  * `kick` { from, v, T, at, normal } et le bout du tuyau d'alimentation (vertical, sous la buse).
  */
+/** Temps (s) qu'il reste à la bille, à l'abscisse s d'un trajet horaire, pour atteindre la bouche. */
+function feedClockAt(path, s) {
+  const { cum, timeTo: T, speeds: v } = path;
+  let i = 0;
+  while (i < cum.length - 2 && cum[i + 1] < s) i++;
+  const L = cum[i + 1] - cum[i];
+  const u = L > 0 ? (s - cum[i]) / L : 0;
+  // Accélération constante sur le segment : temps écoulé depuis son début pour parcourir u·L.
+  const a = (v[i + 1] * v[i + 1] - v[i] * v[i]) / (2 * Math.max(1e-9, L));
+  const d = u * L;
+  const dt = Math.abs(a) < 1e-6 ? d / Math.max(0.05, v[i]) : (Math.sqrt(Math.max(0, v[i] * v[i] + 2 * a * d)) - v[i]) / a;
+  return T[i] - dt;
+}
+
+/** Point d'un trajet horaire où se trouve la bille `tau` s avant la bouche. */
+function feedPointAt(path, tau, out) {
+  const { cum, timeTo: T, speeds: v } = path;
+  if (tau >= T[0]) return path.pointAt(0, out);
+  let lo = 0;
+  let hi = T.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (T[mid] >= tau) lo = mid;
+    else hi = mid;
+  }
+  const L = cum[hi] - cum[lo];
+  const dt = T[lo] - tau; // depuis le début du segment
+  const a = (v[hi] * v[hi] - v[lo] * v[lo]) / (2 * Math.max(1e-9, L));
+  const d = Math.min(L, v[lo] * dt + 0.5 * a * dt * dt);
+  return path.pointAt(cum[lo] + Math.max(0, d), out);
+}
+
 export function withKick(strike, rise, reach) {
   const s = len(strike.v0);
   const vb = [0, s, 0];
@@ -149,13 +181,26 @@ export function withKick(strike, rise, reach) {
   return { strike: { ...strike, kick }, feed: [[from[0], from[1] - reach, from[2]], from] };
 }
 
-export function buildStation(strike, { ballRadius, feed, drain, hide = 0.3, hideOut = hide }) {
+/**
+ * `feedSpeeds` (facultatif) : vitesse de la bille à chaque point de `feed` (tremplins : lente
+ * dans l'ascenseur, accélérée par la descente) ; sans elle, la vitesse de sortie tout du long.
+ */
+export function buildStation(strike, { ballRadius, feed, drain, hide = 0.3, hideOut = hide, feedSpeeds = null }) {
   const feedPath = polyline(feed);
   const drainPath = polyline(drain);
   const speedIn = len(strike.kick ? strike.kick.v : strike.v0);
   const speedOut = len(strike.vCatch);
   const hideIn = Math.min(hide, feedPath.length);
   hideOut = Math.min(hideOut, drainPath.length);
+  // Horaire du trajet : temps restant jusqu'à la bouche à chaque point (accélération constante par segment).
+  let feedT = null;
+  if (feedSpeeds) {
+    feedT = new Array(feed.length).fill(0);
+    for (let i = feed.length - 2; i >= 0; i--) feedT[i] = feedT[i + 1] + (feedPath.cum[i + 1] - feedPath.cum[i]) / Math.max(0.05, (feedSpeeds[i] + feedSpeeds[i + 1]) / 2);
+    feedPath.timeTo = feedT;
+    feedPath.speeds = feedSpeeds;
+  }
+  const hideTime = feedT ? feedClockAt(feedPath, feedPath.length - hideIn) : hideIn / speedIn;
   const station = {
     ...strike,
     ballRadius,
@@ -166,7 +211,7 @@ export function buildStation(strike, { ballRadius, feed, drain, hide = 0.3, hide
     hideIn,
     hideOut,
     /** Vie d'une bille autour de l'instant de frappe : de −before à +after. */
-    before: strike.flightIn + (strike.kick?.T ?? 0) + hideIn / speedIn,
+    before: strike.flightIn + (strike.kick?.T ?? 0) + hideTime,
     after: strike.flightOut + hideOut / speedOut,
   };
   // Écart minimal entre deux frappes : coûteux, calculé à la première lecture (les passes
@@ -207,8 +252,9 @@ export function stationBall(station, dt, out = [0, 0, 0], hold = 0) {
   if (dt < -station.before || dt >= hold + station.after) return false;
   const kT = station.kick ? station.kick.T : 0;
   if (dt < -station.flightIn - kT) {
-    // Dans le tuyau : vitesse de sortie constante, le long de son axe.
-    station.feed.pointAt(station.feed.length - (-station.flightIn - kT - dt) * station.speedIn, out);
+    // Dans le tuyau : vitesse de sortie constante, le long de son axe (ou selon l'horaire du trajet).
+    if (station.feed.timeTo) feedPointAt(station.feed, -station.flightIn - kT - dt, out);
+    else station.feed.pointAt(station.feed.length - (-station.flightIn - kT - dt) * station.speedIn, out);
   } else if (dt < -station.flightIn) ballistic(station.kick.from, station.kick.v, dt + station.flightIn + kT, out); // vers la palette de renvoi
   else if (dt < 0) ballistic(station.mouth, station.v0, dt + station.flightIn, out);
   else if (dt < hold) {

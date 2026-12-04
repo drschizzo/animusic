@@ -3,7 +3,8 @@ import { launcherPose } from '../models/choreography.js';
 import { BallPool } from './ballPool.js';
 import { mat } from '../render/materials.js';
 import { lathe, roundedBox, rod, V } from './parts.js';
-import { batteryDeploy, TUBE_MANIFOLD_Y, SHEAF_HUB, BRIDGE, REVOLVER } from '../models/passes.js';
+import { batteryDeploy, TUBE_MANIFOLD_Y, SHEAF_HUB, BRIDGE, REVOLVER, RAMP } from '../models/passes.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fillet } from '../models/ballistics.js';
 import { sweepGeometry } from './trunksView.js';
 import { upperBound } from '../core/util.js';
@@ -48,7 +49,7 @@ export class PassesView {
       const yawQ = new THREE.Quaternion().setFromAxisAngle(UP, b.yaw);
       const local = (x, z) => new THREE.Vector3(x, 0, z).applyQuaternion(yawQ);
       // Pieds au plancher : les mâts des gerbes, la colonne d'une passerelle, les socles des tourelles, sinon chaque tube.
-      const sheaves = b.sheaves ?? (b.bridge ? [{ foot: b.bridge.column, launchers: [], stems: null }] : b.turrets ? b.turrets.map((t) => ({ foot: t.foot, launchers: [t.launcher], stems: null })) : tubes.map((c, i) => ({ foot: [c.pivot[0], c.pivot[2]], launchers: [b.launchers[i]], stems: null })));
+      const sheaves = b.sheaves ?? (b.ramp ? b.ramp.feet.map((foot) => ({ foot, launchers: [], stems: null })) : b.bridge ? [{ foot: b.bridge.column, launchers: [], stems: null }] : b.turrets ? b.turrets.map((t) => ({ foot: t.foot, launchers: [t.launcher], stems: null })) : tubes.map((c, i) => ({ foot: [c.pivot[0], c.pivot[2]], launchers: [b.launchers[i]], stems: null })));
       for (const sh of sheaves) {
         const r = SHEAF_HUB.radius + 0.06;
         const plate = new THREE.Mesh(plateGeo, dark);
@@ -81,10 +82,11 @@ export class PassesView {
       // Les tubes : leur groupe s'enfonce sous le plancher quand l'instrument n'est pas en scène.
       const group = new THREE.Group();
       content.add(group);
-      const sink = Math.max(...tubes.map((c) => c.pivot[1] + c.barrel)) + 0.3;
+      const sink = b.ramp ? b.ramp.H + 0.6 : Math.max(...tubes.map((c) => c.pivot[1] + c.barrel)) + 0.3;
       const kit = { dark, steel, chrome, brass, bore };
       for (const sh of sheaves) if (sh.stems) this.makeSheaf(sh, group, kit, stripMat);
       if (b.bridge) this.makeBridge(b, tubes, group, kit, stripMat);
+      if (b.ramp) return { b, hatch, group, sink, stripMat, tubes: [], ramp: this.makeRamp(b, tubes, group, kit, stripMat) };
       const views = tubes.map((c, i) => (c.revolver ? this.makeTurret(c, group, kit) : b.bridge ? this.makeHanging(c, group, kit, b.bridge.y) : this.makeTube(c, group, kit, !sheaves.some((sh) => sh.stems && sh.launchers.includes(b.launchers[i])))));
       return { b, hatch, group, sink, stripMat, tubes: views };
     });
@@ -399,6 +401,126 @@ export class PassesView {
     return { ...view, turret: true, yaw, pitch, spin, slide, launchTimes: c.launches.map((l) => l.time) };
   }
 
+  /**
+   * Tremplin (voir rampGeometry.js) : boîtier et tube de verre de l'ascenseur, mât et poteau
+   * qui portent la poutre du rail, fils des pistes, quille sous les points bas et jambes de
+   * force, molettes pinceuses sur les lèvres, aiguilles des aiguillages. Les pièces fixes de même
+   * matière sont fusionnées ; molettes et aiguilles, mobiles, sont instanciées.
+   */
+  makeRamp(b, tubes, group, { dark, chrome, brass }, stripMat) {
+    const R = b.ramp;
+    const r = R.ballRadius;
+    const rodGeo = (a, c, radius, seg = 8) => {
+      const A = new THREE.Vector3(...a);
+      const C = new THREE.Vector3(...c);
+      const g = softCylinder(radius, radius, A.distanceTo(C), seg, 1, false, 0, Math.PI * 2, { round: radius * 0.5 });
+      const m = new THREE.Matrix4().compose(A.clone().add(C).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(UP, C.clone().sub(A).normalize()), new THREE.Vector3(1, 1, 1));
+      return g.applyMatrix4(m);
+    };
+    const add = (geos, material, shadow = true) => {
+      const mesh = new THREE.Mesh(mergeGeometries(geos.map((g) => (g.index ? g.toNonIndexed() : g)).map((g) => {
+        for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+        if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((g.attributes.position.count) * 2), 2));
+        return g;
+      })), material);
+      mesh.castShadow = shadow;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      return mesh;
+    };
+    // Fils des pistes.
+    add(R.wires.map((pts) => sweepGeometry(pts, RAMP.wire, 6)), chrome);
+    // Ascenseur : boîtier au pied (percé pour le tube), tube de verre, bagues de laiton.
+    const foot = R.lift[0];
+    const housing = lathe([[r + 0.02, 0], [0.16, 0], [0.175, 0.03], [0.175, 0.37], [0.155, 0.4], [r + 0.02, 0.4]], 28, dark);
+    housing.position.set(foot[0], 0, foot[2]);
+    group.add(housing);
+    const glass = new THREE.Mesh(sweepGeometry(R.lift, r + 0.016, 18), mat.glass());
+    glass.renderOrder = 2;
+    group.add(glass);
+    const rings = [];
+    const struct = [];
+    // Bagues autour du tube (l'ascenseur monte droit à l'aplomb du pied), colliers jusqu'au mât.
+    for (const [m, g] of R.clamps) {
+      rings.push(softTorus(r + 0.024, 0.009, 6, 20).rotateX(Math.PI / 2).translate(foot[0], g[1], foot[2]));
+      struct.push(rodGeo(m, g, 0.012));
+    }
+    if (rings.length) add(rings, brass);
+    // Charpente : mât, poteau du bout, poutre, bras, colliers, quille, jambes de force, poteaux.
+    struct.push(rodGeo(...R.mast, 0.045, 12), rodGeo(...R.endPost, 0.04, 12), rodGeo(...R.beam, 0.04, 12));
+    for (const [a, c] of R.arms) struct.push(rodGeo(a, c, RAMP.wire));
+    struct.push(sweepGeometry(R.keel, 0.03, 10));
+    for (const q of R.posts) struct.push(rodGeo([q[0], 0, q[2]], q, 0.04, 12));
+    const off = (r + RAMP.wire + RAMP.play) * Math.SQRT1_2;
+    for (const [bot, keel] of R.struts) {
+      const lat = R.branches[0].along;
+      const hub = [bot[0], bot[1] - r - 0.035, bot[2]];
+      for (const side of [1, -1]) struct.push(rodGeo([bot[0] + side * lat[0] * off, bot[1] - off, bot[2] + side * lat[2] * off], hub, 0.006, 6));
+      struct.push(rodGeo(hub, keel, 0.014));
+    }
+    // Fourches des molettes : deux bras et une traverse sous la piste.
+    for (const br of R.branches) {
+      for (const [a, c] of br.fork) struct.push(rodGeo(a, c, 0.006, 6));
+      struct.push(rodGeo(br.fork[0][1], br.fork[1][1], 0.006, 6));
+    }
+    add(struct, dark);
+    // Liseré sous la poutre, à la couleur de l'instrument.
+    const [ba, bb] = R.beam;
+    group.add(new THREE.Mesh(sweepGeometry([[ba[0], ba[1] - 0.045, ba[2]], [bb[0], bb[1] - 0.045, bb[2]]], 0.012, 8), stripMat));
+    // Molettes (disque et bandage) et aiguilles, instanciées.
+    const n = R.branches.length;
+    const wheelGeo = mergeGeometries([softCylinder(RAMP.wheel - 0.01, RAMP.wheel - 0.01, 0.026, 20).toNonIndexed(), softTorus(RAMP.wheel - 0.01, 0.011, 6, 20).rotateX(Math.PI / 2).toNonIndexed()].map((g) => {
+      for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+      return g;
+    }));
+    const wheels = new THREE.InstancedMesh(wheelGeo, chrome, n);
+    const flaps = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 0.035, 0.012).translate(0.08, 0, 0), brass, n);
+    for (const m of [wheels, flaps]) {
+      m.castShadow = true;
+      m.traverse((o) => this.barrels.add(o));
+      group.add(m);
+    }
+    const lips = R.branches.map((br, i) => {
+      const c = tubes[i];
+      return {
+        br,
+        axis: new THREE.Quaternion().setFromUnitVectors(UP, new THREE.Vector3(...br.axis)),
+        pass: c.shots.map((s) => s.time - br.arrive),
+        yaw: Math.atan2(-br.along[2], br.along[0]),
+        side: Math.sign(br.along[0] * br.front[2] - br.along[2] * br.front[0]) || 1,
+      };
+    });
+    return { wheels, flaps, lips };
+  }
+
+  /** Molettes qui tournent ; aiguille de chaque piste ouverte au passage de sa bille. */
+  poseRamp(v, t) {
+    const m = this._m ??= new THREE.Matrix4();
+    const q = this._q ??= new THREE.Quaternion();
+    const spin = this._spin ??= new THREE.Quaternion();
+    const pos = this._pos ??= new THREE.Vector3();
+    const one = this._one ??= new THREE.Vector3(1, 1, 1);
+    const r = this.batteries.find((x) => x.ramp === v).b.ramp.ballRadius;
+    v.lips.forEach((lp, i) => {
+      spin.setFromAxisAngle(UP, t * 30 + i);
+      m.compose(pos.set(...lp.br.wheel), q.copy(lp.axis).multiply(spin), one);
+      v.wheels.setMatrixAt(i, m);
+      // Ouverte de 0,12 s avant le passage à 0,06 s après.
+      const k = upperBound(lp.pass, t + 0.12) - 1;
+      const dt = k >= 0 ? t - lp.pass[k] : 1;
+      const open = dt < -0.12 || dt > 0.12 ? 0 : dt < -0.06 ? (dt + 0.12) / 0.06 : dt < 0.06 ? 1 : 1 - (dt - 0.06) / 0.06;
+      const [sx, sy, sz] = lp.br.switch;
+      const back = r + 0.014;
+      // Charnière côté opposé à la piste ; l'aiguille pivote en travers du rail vers la piste.
+      pos.set(sx - lp.br.front[0] * back, sy, sz - lp.br.front[2] * back);
+      q.setFromAxisAngle(UP, lp.yaw + lp.side * 0.5 * easeOut(open));
+      m.compose(pos, q, one);
+      v.flaps.setMatrixAt(i, m);
+    });
+    v.wheels.instanceMatrix.needsUpdate = true;
+    v.flaps.instanceMatrix.needsUpdate = true;
+  }
+
   /** Cap et site de la tourelle pour la direction de tir `dir`, recul du fût, barillet tourné d'un cran par coup déjà tiré. */
   poseTurret(tv, dir, recoil, t) {
     const h = Math.hypot(dir[0], dir[2]);
@@ -495,6 +617,7 @@ export class PassesView {
       v.group.position.y = -(1 - up) * v.sink;
       const color = this.trackColors[v.b.track] ?? this.trackColors[0];
       let busy = 0;
+      if (v.ramp && v.group.visible) this.poseRamp(v.ramp, t);
       if (v.group.visible)
         for (const tv of v.tubes) {
           const { dir, recoil } = launcherPose(this.aim, tv.launcher, t);

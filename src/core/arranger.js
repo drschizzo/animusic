@@ -959,6 +959,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     it.origin = [x, 0, z];
     it.yaw = facing(it.origin, R * 0.8);
     it.riser = (style === 'balls' ? lastTier?.steep : lastTier?.riser) ?? 0;
+    it.overflow = true; // hors des gradins : signalé aux outils de contrôle
   });
   // Claviers : rangée au premier plan, devant la tourelle, au sol.
   const front = others.filter((it) => seatOf(it).tier < 0);
@@ -1025,6 +1026,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       footprint: { center: [o[0], o[2]], yaw: it.yaw, halfW: it.seatW / 2, halfD: it.seatD / 2, top: it.riser + seat.height },
       footSide: it.footSide,
       overhang: it.overhang,
+      overflow: it.overflow,
       front: it.yaw,
       camera: it.camera,
       start: it.start,

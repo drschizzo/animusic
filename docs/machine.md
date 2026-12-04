@@ -84,8 +84,22 @@ Le reproche : l'instrument a déjà ses buses, les tubes du champ font la même 
   de six chambres tourne d'un cran à chaque coup. Le temps de se retourner dépend de l'angle
   (une corde voisine : presque rien). Une tourelle ne tire qu'une bille à la fois : refusée
   si plus de 3 % des notes de son groupe tombent ensemble (accords), un autre mécanisme
-  prend alors la batterie. Les mécanismes tournent d'une batterie à l'autre : passerelle,
-  barillet, gerbes ; les autres en repli.
+  prend alors la batterie.
+- **Tremplins** (`rampGeometry.js`) : un ascenseur de verre monte les billes à 3,6–4,8 m, en
+  haut d'un rail de distribution qui longe la rangée, derrière ses pistes. Sous chaque cible,
+  une aiguille s'ouvre au passage de sa bille et la lâche dans sa piste : virage à plat, palier,
+  bosse, descente à 60°, puis remontée en tremplin vers la cible, où une molette pinceuse lui
+  donne sa vitesse de tir. Les pistes sont de deux fils sous la bille, coupés là où passe une
+  autre bille (aux aiguillages) ; une quille, sous les points bas, les porte sur trois poteaux.
+  Les lèvres ondulent en hauteur et un peu en plan. Toutes les billes partagent l'ascenseur et
+  le rail, à la même vitesse : une bille qui suivrait la précédente de trop près n'est pas
+  tirée (au plus 3 % des notes, sinon un autre mécanisme). La bille est visible tout du long :
+  le trajet de sa station a un horaire (lente dans l'ascenseur, accélérée par la chute).
+  Le tremplin ne tient que devant une rangée dégagée (ses lèvres sont à 1–3 m) : basses de la
+  démo et d'Africa, par exemple.
+
+  Les mécanismes tournent d'une batterie à l'autre (tremplin, passerelle, barillet, gerbes),
+  ceux que le morceau n'a pas encore d'abord ; les autres en repli.
 - **Les canons « voisins » disparaissent** : ils font aussi double emploi avec les buses.
 
 ### Les engrenages et cadrans : peu, et branchés sur quelque chose
