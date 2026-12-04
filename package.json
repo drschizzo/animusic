@@ -2,6 +2,7 @@
   "name": "animusic-proto",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
   "type": "module",
   "description": "Génère une scène animée façon Animusic à partir d'un fichier MIDI",
   "scripts": {

@@ -127,6 +127,11 @@ la fenêtre visible : un onglet en arrière-plan est bridé.
 tests et `collide`, construit le site et le publie sur GitHub Pages. Le test de fumée n'y tourne pas
 (trop lent sans GPU) : il faut le lancer à la main avant de pousser.
 
+## Licence
+
+Le code du projet est distribué sous licence MIT (voir `LICENSE`). Les ressources tierces gardent leur
+propre licence, détaillée ci-dessous.
+
 ## Licences des ressources
 
 - Banque de sons `public/soundfonts/MuseScore_General.sf3` : MuseScore General, dérivée de *Fluid (R3)
