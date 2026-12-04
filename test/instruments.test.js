@@ -294,7 +294,7 @@ test('passe globale : les billes reçoivent toujours une partie fournie', () => 
   const line = (n, step, pitches = 7) => Array.from({ length: n }, (_, i) => ({ midi: 60 + (i % pitches) * 2, time: i * step, duration: 0.2, velocity: 0.7 }));
   // Une caisse claire égarée sur un programme mélodique ne suffit pas : la guitare rejoint les billes.
   const roles = assignRoles([
-    { program: 114, notes: line(40, 2, 1) },
+    { program: 119, notes: line(40, 2, 1) },
     { program: 25, notes: line(300, 0.25) },
   ]);
   assert.deepEqual(roles, ['balls', 'balls']);

@@ -252,6 +252,11 @@ intermédiaire visible :
   au-dessus de la rangée. La vergette ferme l'interrupteur à couteau de la bobine, au dos du
   banc ; tant que dure la note, un arc (cœur blanc, halo de la couleur de la piste) zigzague de
   la pointe à la barre, nouveau trente fois par seconde, sans quitter la colonne de sa bobine.
+- **Steelpans** (percussions 113–118, `steelpan.js`) : une ligne de pans suspendus face au
+  public à un portique, quatre zones de note au plus par pan, en zigzag, à des abscisses toutes
+  distinctes (une buse par zone). Table d'acier en cuvette, bosses polies cerclées d'une
+  rainure, sommets dans le plan frappé. Les billes montent frapper les zones par en dessous :
+  buses, palettes et cornets restent sous les pans. Sans billes, une mailloche par zone.
 - **Placement** : harmonica, chœur et bobines ont leurs coupelles derrière eux ; une batterie ne peut pas
   les jouer de loin, ils passent donc en tête du premier gradin. Au-delà de dix parties, une
   petite voix tenue rejoint une autre voix tenue (l'orgue d'abord) plutôt que de déborder.
