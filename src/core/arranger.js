@@ -16,6 +16,7 @@ import { buildPipes } from '../models/pipes.js';
 import { buildBells } from '../models/bells.js';
 import { buildLaserHarp } from '../models/laser.js';
 import { buildGlassHarmonica } from '../models/glass.js';
+import { buildChoir, vowelOf } from '../models/choir.js';
 import { buildKeyboard, KEY_FORMS } from '../models/keys.js';
 import { buildBowed } from '../models/bowed.js';
 import { buildWinds, windStyle } from '../models/winds.js';
@@ -62,7 +63,8 @@ export function familyOf(p) {
   if (p <= 46) return 'plucked'; // pizzicato, harpe
   if (p === 47) return 'balls'; // timbales
   if (p <= 51) return 'bowed'; // ensembles de cordes (tranché par la polyphonie)
-  if (p <= 55) return 'pads'; // chœurs
+  if (p <= 54) return 'choir'; // chœurs, voix : des bouches qui s'ouvrent
+  if (p === 55) return 'pads'; // coup d'orchestre
   if (p <= 79) return 'winds'; // cuivres, anches, flûtes
   if (p <= 87) return 'laser'; // leads de synthé : un son électronique, un rayon
   if (p <= 95) return 'glass'; // nappes de synthé : un verre qui chante, tenu
@@ -94,7 +96,7 @@ export function classifyTrack(track) {
     return s.meanDuration > 0.18 ? 'bowed' : 'plucked'; // staccato : pincé
   }
   if (family === 'winds' || family === 'laser') return family;
-  if (lowLine && family !== 'pads' && family !== 'glass') return 'bass';
+  if (lowLine && family !== 'pads' && family !== 'glass' && family !== 'choir') return 'bass';
   if (family) return family;
   // Programme inconnu : d'après les notes.
   if (held) return 'pads';
@@ -266,11 +268,15 @@ const mainTrack = (notes) => {
   return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? -1;
 };
 
+/** Voix tenues : au-delà du nombre de parties, elles peuvent se rejoindre (voir groupParts). */
+const HELD = new Set(['pads', 'glass', 'choir']);
+
 /**
  * Regroupe les pistes en parties : une partie par piste, sauf la batterie (un seul kit)
  * et les billes (un seul arc de lames, chaque piste y garde sa couleur). Les pistes
  * doublées (même rôle, même programme) partagent leur instrument. Au-delà de
- * `maxParts`, les plus petites parties rejoignent la plus grosse de même type.
+ * `maxParts`, les plus petites parties rejoignent la plus grosse de même type (ou, pour une
+ * voix tenue, une autre voix tenue).
  * @param tracks pistes avec `role`, `program`, `notes`
  * @returns [{ kind, tracks: [indices], notes: [{…, track}] }]
  */
@@ -290,11 +296,15 @@ export function groupParts(tracks, { maxParts = 10 } = {}) {
     part.tracks.push(i);
     part.notes.push(...t.notes.map((n) => ({ ...n, track: i })));
   });
+  // Faute de partie de même type, une voix tenue (harmonica, chœur) rejoint une autre voix
+  // tenue : l'orgue, ou à défaut la plus fournie ; elle en prend l'instrument.
+  const kin = (p, q) => q !== p && (q.kind === p.kind || (HELD.has(p.kind) && HELD.has(q.kind)));
   while (parts.length > maxParts) {
-    const mergeable = parts.filter((p) => parts.some((q) => q !== p && q.kind === p.kind));
+    const mergeable = parts.filter((p) => parts.some((q) => kin(p, q)));
     if (!mergeable.length) break;
     const small = mergeable.sort((a, b) => a.notes.length - b.notes.length)[0];
-    const into = parts.filter((q) => q !== small && q.kind === small.kind).sort((a, b) => b.notes.length - a.notes.length)[0];
+    const rank = (q) => (q.kind === small.kind ? 2 : q.kind === 'pads' ? 1 : 0);
+    const into = parts.filter((q) => kin(small, q)).sort((a, b) => rank(b) - rank(a) || b.notes.length - a.notes.length)[0];
     into.tracks.push(...small.tracks);
     into.notes.push(...small.notes);
     parts.splice(parts.indexOf(small), 1);
@@ -411,6 +421,10 @@ const FACTORIES = {
     const model = buildGlassHarmonica(notes, { player: playedBy(ctx, 'fingers') });
     return { model, focusY: 1.0, ...rowSeat(model, 'glass'), camera: { distScale: 1.3, minHeight: 0.9, allowLow: false }, ...sustained(model, notes) };
   },
+  choir: (notes, ctx) => {
+    const model = buildChoir(notes, { variant: ctx.variant, vowel: vowelOf(ctx.program), controls: ctx.controlsFor(['mod']), player: playedBy(ctx, 'valves') });
+    return { model, focusY: 1.5, ...rowSeat(model, 'choir'), camera: { distScale: 1.35, minHeight: 0.9, allowLow: false }, ...sustained(model, notes) };
+  },
   bells: (notes, ctx) => {
     if (ctx.segments) return fused('plucked')(notes, ctx);
     const model = buildBells(notes, { player: playedBy(ctx, 'hammers') });
@@ -507,6 +521,10 @@ function fuseParts(list) {
  *              la plus basse au centre pour dégager la vue sur la rythmique ;
  *   gradin 1 : la section rythmique au centre, batterie puis basse à côté ;
  *   gradin 2 : les instruments hauts du fond (orgue, carillon).
+ * Harmonica de verre et chœur ont leur rangée de coupelles derrière eux : au gradin du fond,
+ * une batterie ne pourrait pas les jouer de loin (ses lobs arrivent par l'avant) et le tapis
+ * qui les servirait traverserait leur estrade. Ils passent donc avant les autres voix du
+ * premier gradin ; s'il déborde, ce sont celles à coupelles devant qui vont au fond.
  * `side` : côté préféré (−1 jardin, à gauche vu du public ; +1 cour), comme dans un
  * orchestre où les violons sont à gauche. `height` et `depth` : encombrement approché
  * (vérifié par tools/collide.mjs), utile au réalisateur pour ne jamais traverser un instrument.
@@ -516,11 +534,12 @@ export const SEATS = {
   plucked: { tier: 0, order: 1, side: 1, height: 3.0, depth: 2.0, extraW: 0.6 },
   laser: { tier: 0, order: 2, height: 4.0, depth: 3.4, extraW: 1.3 },
   bowed: { tier: 0, order: 3, side: -1, height: 4.0, depth: 3.8, extraW: 0 },
-  glass: { tier: 0, order: 4, height: 1.5, depth: 1.3, extraW: 0.2 },
+  glass: { tier: 0, order: 0.5, height: 1.5, depth: 1.3, extraW: 0.2 },
   drums: { tier: 1, order: 0, height: 2.9, depth: 4.4, width: 6.2 },
   bass: { tier: 1, order: 1, height: 3.8, depth: 2.0, extraW: 0.6 },
   pads: { tier: 2, order: 0, height: 3.9, depth: 1.0, extraW: 0.1 },
   bells: { tier: 2, order: 1, height: 4.2, depth: 2.4, extraW: 1.3 },
+  choir: { tier: 0, order: 0.7, height: 2.3, depth: 1.5, extraW: 0.2 },
   keys: { tier: -1, order: 0, height: 2.4, depth: 2.1, extraW: 0.5 },
 };
 

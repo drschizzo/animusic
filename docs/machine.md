@@ -240,6 +240,15 @@ intermédiaire visible :
   doigt de feutre au-dessus de la lèvre ; la vergette tire son bout arrière, le feutre se pose
   sur le verre (il s'écrase un peu sans jamais le traverser) et le bol s'allume tant qu'il
   chante. L'instrument est bas : sa rangée de coupelles est derrière lui.
+- **Chœur de pavillons** (voix, `choir.js`) : deux rangs de gorges, comme un chœur sur ses
+  gradins (le second plus haut et en retrait). Chaque gorge monte d'une boîte d'anche posée sur
+  le sommier, se coude vers le public et s'évase en pavillon fermé par deux lèvres dorées,
+  articulées en haut et en bas du bord. La soupape s'ouvre au dos du sommier (vergette de la
+  coupelle, rangée derrière l'instrument), l'air écarte les lèvres et le fond du pavillon
+  s'allume : grande ouverture pour « aah » (laiton), entrouverte pour « ooh » (cuivre).
+- **Placement** : harmonica et chœur ont leurs coupelles derrière eux ; une batterie ne peut pas
+  les jouer de loin, ils passent donc en tête du premier gradin. Au-delà de dix parties, une
+  petite voix tenue rejoint une autre voix tenue (l'orgue d'abord) plutôt que de déborder.
 - **Cloches** : couronnes bombées et crochets, bague de frappe, double traverse à balustres et
   fronton doré.
 - **Cordes debout** (billes) : table d'harmonie à ouïes cerclées sous le pied des cordes,

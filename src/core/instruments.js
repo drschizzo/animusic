@@ -19,6 +19,7 @@ import { carrierPose, stringVibration } from '../models/strings.js';
 import { pipeState } from '../models/pipes.js';
 import { windState } from '../models/winds.js';
 import { glassState, fingerPose, leverLift } from '../models/glass.js';
+import { voiceState, lipAngle } from '../models/choir.js';
 
 const width = (m) => `largeur ${m.width.toFixed(1)} m`;
 
@@ -86,6 +87,13 @@ export const INSTRUMENTS = {
     export: 'harmonica_de_verre',
     probe: (m, t) => m.bowls.flatMap((b, i) => [glassState(m, b, t).level, ...Object.values(fingerPose(m, b, leverLift(m, i, t)))]),
     summary: (m) => `${m.bowls.length} bols, ${width(m)}`,
+  },
+  choir: {
+    label: 'Chœur de pavillons',
+    voice: 'pad',
+    export: 'choeur',
+    probe: (m, t) => m.voices.flatMap((v) => [voiceState(m, v, t).level, voiceState(m, v, t).valve, lipAngle(m, v, t)]),
+    summary: (m) => `${m.voices.length} voix (${m.vowel}), ${width(m)}`,
   },
   laser: {
     label: 'Harpe laser',
