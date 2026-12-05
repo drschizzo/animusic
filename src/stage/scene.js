@@ -515,11 +515,13 @@ export class Stage {
 
   /** Revient au plan d'ensemble initial. */
   resetView() {
-    // Comme le plan d'ensemble du réalisateur : tout l'amphithéâtre, de face.
+    // Comme le plan d'ensemble du réalisateur : tout l'amphithéâtre, de face ; un peu en
+    // retrait et la visée relevée, pour que les ponts des robots-caméras, qui roulent
+    // au-dessus du gril, entrent par le haut du cadre.
     const S = this.ensemble?.stageRadius ?? 14.2;
-    this.setLens(BASE_FOV);
-    this.controls.target.set(0, 1.5, -S * 0.42);
-    this.camera.position.set(0, 1.5 + S * 0.42 + 3, S * 0.73 + 4);
+    this.setLens(50);
+    this.controls.target.set(0, 1.5 + S * 0.25, -S * 0.42);
+    this.camera.position.set(0, 1.5 + S * 0.42 + 1, S * 0.73 + 8);
   }
 
   /**

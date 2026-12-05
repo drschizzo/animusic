@@ -45,8 +45,8 @@ export const CREW_DEFAULTS = {
   gap: 1.0, // (m) écart voulu en z entre un pont et le mât sorti d’un robot plus haut (axe à axe)
   gapMin: 0.5, // (m) écart minimal, si `gap` est impossible
   bridgeD: 0.3, // (m) largeur (selon z) d'un pont et de son chariot
-  vTravel: 6, // (m/s) vitesse de croisière d'un pont ou d'un chariot
-  accel: 5, // (m/s²)
+  vTravel: 5, // (m/s) vitesse de croisière d’un pont ou d’un chariot (plus vite, on ne le voit plus aller)
+  accel: 3.5, // (m/s²) départs et arrêts progressifs
   vMast: 6, // (m/s) sortie et rentrée du mât
   unfold: 0.6, // (s) dépli du bras
   hold: 0.5, // (s) en place avant la coupe

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { mat, instanceGlow } from '../render/materials.js';
+import { mat, instanceGlow, fx } from '../render/materials.js';
 import { robotAt } from '../core/crew.js';
 
 const SECTIONS = 4; // tubes du mât télescopique, du plus gros (en haut) au plus fin
@@ -8,6 +8,13 @@ const OVERLAP = 0.35; // (m) recouvrement de deux tubes, même mât tout sorti
 const BOXES = 11; // pièces en boîte par robot (voir update)
 const TUBES = SECTIONS + 1; // tubes du mât et objectif
 const RAIL_OUT = 0.4; // (m) des bouts du pont à l'axe des chemins de roulement
+
+// Traînées : les chemins de roulement et le pont s'allument là où le pont et le chariot
+// viennent de passer, et s'éteignent en `TRAIL` secondes ; on voit d'où le robot arrive.
+const SEG = 0.6; // (m) longueur d'un segment lumineux
+const TRAIL = 3; // (s)
+const TRAVEL = new THREE.Color(1, 0.5, 0.12).multiplyScalar(7);
+const STRIP_IDLE = new THREE.Color(0.06, 0.075, 0.11);
 
 const ON_AIR = new THREE.Color(1, 0.06, 0.04);
 const READY = new THREE.Color(0.15, 1, 0.25);
@@ -83,6 +90,32 @@ export class CrewView {
     this.tally.name = 'voyants';
     this.tally.userData.unfold = false;
     for (const m of [this.boxes, this.tubes, this.tally]) this.group.add(m);
+
+    // Bandes lumineuses : sur la face intérieure de chaque chemin de roulement, de part et
+    // d'autre de chaque pont ; lampe sous chaque chariot et collier au bas de chaque mât.
+    // Un seul maillage instancié (un appel de rendu), couleur par instance.
+    this.railSegs = Math.ceil(len / SEG);
+    this.bridgeSegs = Math.ceil((2 * this.railX) / SEG);
+    const stripCount = R * (2 * this.railSegs + 2 * this.bridgeSegs + 2);
+    this.strips = fx(new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), stripCount));
+    this.strips.name = 'chemins lumineux';
+    this.strips.frustumCulled = false;
+    this.strips.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.strips.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(stripCount * 3), 3);
+    this.strips.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    this.group.add(this.strips);
+    this.z0 = z0;
+    for (let k = 0; k < R; k++)
+      for (let side = 0; side < 2; side++)
+        for (let i = 0; i < this.railSegs; i++) {
+          // Contre l'âme de la poutre, côté scène, entre les semelles.
+          const x = (side ? 1 : -1) * (this.railX - 0.0325);
+          _p.set(x, crew.levels[k] - 0.18, z0 + (i + 0.5) * SEG);
+          _s.set(0.025, 0.14, SEG * 0.8);
+          this.strips.setMatrixAt(this.railIndex(k, side, i), _m.compose(_p, _q.identity(), _s));
+        }
+    this._c = new THREE.Color();
+    this.glow = new Float32Array(Math.max(this.railSegs, this.bridgeSegs));
     // Longueur d'un tube : assez pour que, tous sortis, ils se recouvrent encore.
     const reach = Math.max(1, ...crew.robots.map((r) => r.mastTop - Math.min(...r.duties.flatMap((d) => [d.yb0, d.ybEnd]), r.parkY)));
     this.section = reach / SECTIONS + OVERLAP;
@@ -166,10 +199,92 @@ export class CrewView {
       const g = p.state === 3 ? 12 : 6;
       glow.setXYZ(k, c ? c.r * g : 0.02, c ? c.g * g : 0.02, c ? c.b * g : 0.02);
     }
+    this.trails(t);
     this.boxes.instanceMatrix.needsUpdate = true;
     this.tubes.instanceMatrix.needsUpdate = true;
     this.tally.instanceMatrix.needsUpdate = true;
     this.tally.geometry.attributes.instanceGlow.needsUpdate = true;
+  }
+
+  railIndex(k, side, i) {
+    return (k * 2 + side) * this.railSegs + i;
+  }
+
+  bridgeIndex(k, side, i) {
+    const R = this.crew.robots.length;
+    return R * 2 * this.railSegs + (k * 2 + side) * this.bridgeSegs + i;
+  }
+
+  lampIndex(k, i) {
+    const R = this.crew.robots.length;
+    return R * 2 * (this.railSegs + this.bridgeSegs) + k * 2 + i;
+  }
+
+  /**
+   * Traînées des robots en route (état 1 : chariot et pont qui roulent, mât remonté) : les
+   * segments des chemins de roulement sous le pont, et ceux du pont sous le chariot,
+   * s'allument à son passage et s'éteignent en TRAIL secondes. Lampe sous le chariot et
+   * collier au bas du mât : allumés en route et pendant la descente (prêt), éteints à l'antenne.
+   */
+  trails(t) {
+    const crew = this.crew;
+    const o = crew.options;
+    const S = this.strips;
+    const g = this.glow;
+    const n1 = (t - crew.tStart) / o.step;
+    const back = Math.ceil(TRAIL / o.step);
+    for (let k = 0; k < crew.robots.length; k++) {
+      const r = crew.robots[k];
+      const T = r.track;
+      const p = robotAt(crew, k, t);
+      // Chemins de roulement : z du pont.
+      g.fill(0);
+      const mark = (v, half, i0, count, w) => {
+        const a = Math.max(0, Math.floor((v - half - i0) / SEG));
+        const b = Math.min(count - 1, Math.floor((v + half - i0) / SEG));
+        for (let i = a; i <= b; i++) g[i] = Math.max(g[i], w);
+      };
+      const samples = (fn) => {
+        for (let j = 0; j <= back; j++) {
+          const n = Math.floor(n1) - j;
+          if (n < 0 || n >= crew.N) continue;
+          if (T[n * 8 + 7] !== 1) continue;
+          const age = t - (crew.tStart + n * o.step);
+          if (age < 0 || age > TRAIL) continue;
+          const w = (1 - age / TRAIL) ** 2;
+          fn(n * 8, w);
+        }
+      };
+      samples((a, w) => mark(T[a], 0.45, this.z0, this.railSegs, w));
+      for (let side = 0; side < 2; side++)
+        for (let i = 0; i < this.railSegs; i++) S.setColorAt(this.railIndex(k, side, i), this._c.copy(TRAVEL).multiplyScalar(g[i]).add(STRIP_IDLE));
+      // Pont : x du chariot ; les segments suivent le pont.
+      g.fill(0);
+      const x0 = -this.railX;
+      samples((a, w) => mark(T[a + 1], 0.3, x0, this.bridgeSegs, w));
+      for (let side = 0; side < 2; side++) {
+        const z = p.bridgeZ + (side ? 1 : -1) * (o.bridgeD / 2 + 0.005);
+        for (let i = 0; i < this.bridgeSegs; i++) {
+          const idx = this.bridgeIndex(k, side, i);
+          _p.set(x0 + (i + 0.5) * SEG, r.level - 0.3, z);
+          _s.set(SEG * 0.8, 0.14, 0.012);
+          S.setMatrixAt(idx, _m.compose(_p, _q.identity(), _s));
+          S.setColorAt(idx, this._c.copy(TRAVEL).multiplyScalar(g[i]).add(STRIP_IDLE));
+        }
+      }
+      // Lampe sous le chariot, collier au bas du mât.
+      const on = p.state === 1 ? 1 : p.state === 2 ? 0.6 : 0;
+      _p.set(p.trolleyX + 0.19, r.level - 0.79, p.bridgeZ);
+      _s.set(0.16, 0.03, 0.3);
+      S.setMatrixAt(this.lampIndex(k, 0), _m.compose(_p, _q.identity(), _s));
+      S.setColorAt(this.lampIndex(k, 0), this._c.copy(TRAVEL).multiplyScalar(on).add(STRIP_IDLE));
+      _p.set(p.trolleyX, p.elbowY + 0.13, p.bridgeZ);
+      _s.set(0.26, 0.05, 0.26);
+      S.setMatrixAt(this.lampIndex(k, 1), _m.compose(_p, _q.identity(), _s));
+      S.setColorAt(this.lampIndex(k, 1), this._c.copy(TRAVEL).multiplyScalar(on).add(STRIP_IDLE));
+    }
+    S.instanceMatrix.needsUpdate = true;
+    S.instanceColor.needsUpdate = true;
   }
 
   /** Boîte i : centre, dimensions, lacet, tangage (autour du centre décalé de `lift` en hauteur). */
