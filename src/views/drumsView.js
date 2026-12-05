@@ -784,7 +784,9 @@ export class DrumKitView {
         // La vibration se lit dans les reflets qui courent sur le bronze, pas dans une
         // lueur : une cymbale qui s'allume devient blanche.
         const lathe = v.glowMat.userData.lathe;
-        lathe.uShimmer.value.set(Math.min(1, pulse * 1.4), since * 55);
+        // Avant la première frappe, since vaut Infinity : sin(∞) = NaN dans le shader, et
+        // NaN × 0 aussi — la normale devenait NaN, la cymbale noire.
+        lathe.uShimmer.value.set(Math.min(1, pulse * 1.4), Number.isFinite(since) ? since * 55 : 0);
         if (color) v.glowMat.emissive.copy(color);
         v.glowMat.emissiveIntensity = pulse * 0.08;
       }
