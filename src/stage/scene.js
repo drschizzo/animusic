@@ -4,6 +4,7 @@ import { VIEWS } from '../views/instrumentViews.js';
 import { PassesView } from '../views/passesView.js';
 import { AirView } from '../views/airView.js';
 import { LiftView } from '../views/liftView.js';
+import { CrewView } from '../views/crewView.js';
 import { riserDuty } from '../models/trunks.js';
 import { TrunksView } from '../views/trunksView.js';
 import { Environment } from './environment.js';
@@ -333,7 +334,7 @@ export class Stage {
    * @param trackColors tableau de THREE.Color indexé par piste
    * @param onProgress(fraction, étape) avancement, de 0 à 1
    */
-  async build(ensemble, trackColors, onProgress = () => {}) {
+  async build(ensemble, trackColors, onProgress = () => {}, { crew = null } = {}) {
     this.clear();
     // Changement de thème à chaud (voir retheme) : d'abord les couleurs de piste, recolorées sur
     // place (les vues les lisent par référence), puis la salle ; les pièces s'inscrivent ensuite.
@@ -354,6 +355,8 @@ export class Stage {
     this.lights = showAt(this.showPlan, ensemble.start, {});
     onProgress(0, 'machines');
     Object.assign(this, await sliced(mountSteps(ensemble, trackColors, this.content, { ceiling: this.environment.grilY, battens: this.environment.rigging.battens, rig: { at: this.environment.rigging.at, cz: this.environment.rig.position.z } })));
+    // Robots-caméras du réalisateur (voir crew.js), montés avant le rodage (shaders prêts).
+    this.setCrew(crew);
     // En dernier, une fois toutes les pièces recolorées : la sonde de reflets refaite d'un coup
     // (fondue face par face, elle aurait gardé quelques secondes les reflets de l'ancien thème).
     onRetheme(() => {
@@ -479,6 +482,18 @@ export class Stage {
     this.render();
   }
 
+  /** Robots-caméras : remplace ceux qui sont en place (null : aucun). */
+  setCrew(crew) {
+    if (this.crewView) {
+      this.crewView.group.removeFromParent();
+      this.crewView.group.traverse((o) => {
+        o.geometry?.dispose();
+        if (o.material) [].concat(o.material).forEach((m) => m.dispose());
+      });
+    }
+    this.crewView = crew ? new CrewView(crew, this.content) : null;
+  }
+
   /** Place la caméra (pose calculée par le réalisateur) ; `fov` = champ vertical de l'objectif. */
   setCamera({ position, target, focus, aperture = 0.5, fov = BASE_FOV, featured = null }) {
     this.camera.position.set(...position);
@@ -507,8 +522,11 @@ export class Stage {
     this.camera.position.set(0, 1.5 + S * 0.42 + 3, S * 0.73 + 4);
   }
 
-  /** Pose tous les objets à l'instant musical t. */
-  update(t) {
+  /**
+   * Pose tous les objets à l'instant musical t. `onAir` : la pose du réalisateur quand
+   * l'image est la sienne (la tête du robot qui tourne le plan est cachée).
+   */
+  update(t, onAir = null) {
     this.time = t;
     // Sujets du plan précédent (setCamera, une image plus tôt) ; hors réalisateur, aucun.
     const featured = this.featured;
@@ -546,6 +564,7 @@ export class Stage {
     this.airView?.update(t);
     this.liftView?.update(t);
     this.trunkView?.update(t);
+    this.crewView?.update(t, onAir);
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();
     this.assignLamps();
     if (this.song) this.mood = sectionAt(this.song, t);

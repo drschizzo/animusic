@@ -34,6 +34,8 @@ const { stationBall, circuitBalls } = await import('../src/models/ballistics.js'
 const { lowerBound, upperBound } = await import('../src/core/util.js');
 const { mountInstruments } = await import('../src/stage/scene.js');
 const { SHEAF_HUB, BRIDGE, REVOLVER, RAMP } = await import('../src/models/passes.js');
+const { planShots } = await import('../src/core/director.js');
+const { planCrew, robotAt } = await import('../src/core/crew.js');
 
 const CELL = 0.5;
 const tmpP = [0, 0, 0];
@@ -228,6 +230,7 @@ function check(name, song, style) {
   }
 
   // 1 ter. Billes entre elles, à chaque 1/240 s du morceau.
+  let gather = null;
   {
     const ch = balls?.inst.model;
     const active = [];
@@ -235,7 +238,8 @@ function check(name, song, style) {
     const lifted = new THREE.Vector3();
     let touching = 0;
     let worst = null;
-    for (let t = ens.start - 1; t < ens.end + 1; t += 1 / 240) {
+    // Billes en jeu à l'instant t : [x, y, z, rayon, source].
+    gather = (t) => {
       active.length = 0;
       if (ch) {
         const [s, e] = activeBallRange(ch, t);
@@ -260,6 +264,10 @@ function check(name, song, style) {
             active.push([lifted.x, lifted.y, lifted.z, circuit.station.ballRadius, `${source.name} (tuyau ${label})`]);
           });
       });
+      return active;
+    };
+    for (let t = ens.start - 1; t < ens.end + 1; t += 1 / 240) {
+      gather(t);
       // Les billes de marimba (en tête de liste) qui se suivent dans la gouttière ne sont pas
       // l'objet de ce contrôle : une paire en compte au moins une autre.
       const marimba = active.findIndex((x) => x[4] !== 'marimba');
@@ -280,6 +288,44 @@ function check(name, song, style) {
       }
     }
     if (touching) problems.push(`billes qui se touchent : ${touching} échantillons, pire ${worst.who} à t=${worst.t.toFixed(2)} (${(-worst.d * 100).toFixed(1)} cm)`);
+  }
+
+  // 1 quater. Robots-caméras (crew.js) : aucune bille ne touche un mât, un bras ou une tête.
+  {
+    const plan = planShots(ens);
+    const crew = planCrew(ens, plan);
+    for (const i of crew.issues) problems.push(`robots-caméras : ${i.t.toFixed(1)} s, ${i.what}`);
+    const o = crew.options;
+    const hits = new Map();
+    const segDist = (p, a, b) => {
+      const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      const u = Math.max(0, Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / (ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2 || 1)));
+      return Math.hypot(p[0] - a[0] - u * ab[0], p[1] - a[1] - u * ab[1], p[2] - a[2] - u * ab[2]);
+    };
+    for (let t = ens.start - 1; t < ens.end + 1; t += 1 / 120) {
+      const balls = gather(t);
+      if (!balls.length) continue;
+      for (let k = 0; k < crew.robots.length; k++) {
+        const p = robotAt(crew, k, t);
+        const elbow = [p.trolleyX, p.elbowY, p.bridgeZ];
+        const parts = [
+          ['mât', elbow, [p.trolleyX, crew.robots[k].mastTop, p.bridgeZ], o.mastR],
+          ['bras', elbow, [p.head[0], p.elbowY, p.head[2]], o.armR + 0.04],
+          ['tête', [p.head[0], p.elbowY, p.head[2]], p.head, o.headR],
+        ];
+        for (const b of balls)
+          for (const [part, a, c, r] of parts) {
+            const d = segDist(b, a, c) - r - b[3];
+            if (d >= 0) continue;
+            const key = `robot ${k} ${part} ↔ ${b[4]}`;
+            const h = hits.get(key) ?? { n: 0, depth: 0, t };
+            h.n++;
+            h.depth = Math.max(h.depth, -d);
+            hits.set(key, h);
+          }
+      }
+    }
+    for (const [key, h] of hits) problems.push(`${key} : ${h.n} échantillons, pénétration ${(h.depth * 100).toFixed(1)} cm, ex. t=${h.t.toFixed(2)}`);
   }
 
   // 2. Instruments entre eux : une surface de l'un passe-t-elle par une surface de

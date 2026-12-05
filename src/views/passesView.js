@@ -3,9 +3,9 @@ import { launcherPose } from '../models/choreography.js';
 import { BallPool } from './ballPool.js';
 import { mat } from '../render/materials.js';
 import { lathe, roundedBox, rod, V } from './parts.js';
-import { batteryDeploy, TUBE_MANIFOLD_Y, SHEAF_HUB, BRIDGE, REVOLVER, RAMP } from '../models/passes.js';
+import { batteryDeploy, bridgeHangers, TUBE_MANIFOLD_Y, SHEAF_HUB, BRIDGE, REVOLVER, RAMP } from '../models/passes.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { fillet, stationBall } from '../models/ballistics.js';
+import { fillet } from '../models/ballistics.js';
 import { sweepGeometry } from './trunksView.js';
 import { upperBound } from '../core/util.js';
 
@@ -218,15 +218,9 @@ export class PassesView {
     // Suspentes : du milieu de chaque membrure haute au gril, aux points libres les plus proches
     // d'un pas régulier ; deux au moins.
     const top = this.overhead.ceiling ?? Y + 6;
-    const clear = (s) => this.hangerClear(at(s, 0, 0), b.bridge.column, Y + depth);
-    const want = [];
-    const count = Math.max(2, Math.round(L / 2.4) + 1);
-    for (let i = 0; i < count; i++) want.push(0.15 + ((L - 0.3) * i) / (count - 1));
-    const placed = [];
-    for (const s0 of want) {
-      const s = [0, 0.15, -0.15, 0.3, -0.3, 0.5, -0.5, 0.8, -0.8].map((d) => s0 + d).find((v) => v > 0.05 && v < L - 0.05 && clear(v) && placed.every((p) => Math.abs(p - v) > 0.6));
-      if (s !== undefined) placed.push(s);
-    }
+    const { rig, air } = this.overhead;
+    const rigAt = rig?.at ? (a) => [rig.at(a, 0, 0).x, rig.at(a, 0, 0).z + rig.cz] : null;
+    const placed = bridgeHangers(b, { rigAt, air, cannons: this.passes.cannons }).map((h) => h.s);
     const shackle = new THREE.SphereGeometry(0.03, 10, 8);
     for (const s of placed)
       for (const side of [-1, 1]) {
@@ -237,43 +231,6 @@ export class PassesView {
         group.add(rod(p, new THREE.Vector3(p.x, top, p.z), 0.007, steel, 6, { exact: true }));
       }
     b.bridge.hangers = placed.map((s) => [at(s, 0, 0).x, at(s, 0, 0).z]);
-  }
-
-  /**
-   * Vrai si une suspente verticale en (p.x, p.z), du haut de la poutre (`bottom`) au gril, passe
-   * au large du pont des projecteurs, des conduites d'air et des lobs des batteries.
-   */
-  hangerClear(p, column, bottom = -Infinity) {
-    if (Math.hypot(p.x - column[0], p.z - column[1]) < 0.4) return false;
-    // Points des lobs (vol de la bouche du tube à la cible), relevés une fois pour toutes.
-    if (!this.lobPoints) {
-      this.lobPoints = [];
-      const q = [0, 0, 0];
-      for (const c of this.passes.cannons)
-        for (const st of new Set(c.shots.map((s) => s.station)))
-          for (let dt = -st.flightIn; dt <= 0; dt += 0.01) if (stationBall(st, dt, q)) this.lobPoints.push([q[0], q[1], q[2], st.ballRadius]);
-    }
-    // La suspente (et sa manille) au large de la bille, avec une marge.
-    for (const [x, y, z, r] of this.lobPoints) if (y > bottom - r && Math.hypot(x - p.x, z - p.z) < r + 0.06) return false;
-    const { rig, air } = this.overhead;
-    if (rig?.at)
-      for (let i = 0; i < 180; i++) {
-        const q = rig.at((i / 180) * Math.PI * 2, 0, 0);
-        if (Math.hypot(q.x - p.x, q.z + rig.cz - p.z) < 0.75) return false;
-      }
-    for (const c of air?.consumers ?? []) {
-      const path = c.path ?? [];
-      for (let i = 1; i < path.length; i++) {
-        const [a, b] = [path[i - 1], path[i]];
-        const dx = b[0] - a[0];
-        const dz = b[2] - a[2];
-        const l2 = dx * dx + dz * dz;
-        const t = l2 ? Math.max(0, Math.min(1, ((p.x - a[0]) * dx + (p.z - a[2]) * dz) / l2)) : 0;
-        if (Math.hypot(a[0] + dx * t - p.x, a[2] + dz * t - p.z) < 0.45) return false;
-      }
-    }
-    for (const c of air?.compressors ?? []) for (const q of c.path ?? []) if (Math.hypot(q[0] - p.x, q[2] - p.z) < 0.45) return false;
-    return true;
   }
 
   /** Un tube de passerelle : tige pendue à la poutre, derrière la rotule, et bras coudé jusqu'à elle ; fût sans culasse (la rotule la cache). */

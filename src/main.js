@@ -7,6 +7,7 @@ import './style.css';
 import { ensembleSteps, assignRoles, groupParts } from './core/arranger.js';
 import { INSTRUMENTS, ROLES } from './core/instruments.js';
 import { planShots, cameraAt } from './core/director.js';
+import { planCrew } from './core/crew.js';
 import { showLead } from './core/show.js';
 import { THEMES, setTheme, retheme, noteColor } from './core/theme.js';
 import { parseMidi, demoSong } from './core/midi.js';
@@ -136,9 +137,13 @@ async function construct() {
     const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
     const built = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style: $('style').value }));
     loader.progress(0.15, 'machines');
-    await stage.build(built, trackColors(), (f, step) => loader.progress(0.15 + 0.85 * f, step));
+    // Plans du réalisateur, et les robots qui les tournent (montés avec la scène).
+    const plan = planShots(built);
+    await breathe();
+    const crew = planCrew(built, plan);
+    await stage.build(built, trackColors(), (f, step) => loader.progress(0.15 + 0.85 * f, step), { crew });
     ensemble = built;
-    shotPlan = planShots(ensemble);
+    shotPlan = plan;
     prepareSound(parts);
     const n = song.tracks.length;
     const m = ensemble.instruments.length;
@@ -584,8 +589,9 @@ function frame(now = performance.now()) {
   if (building || loader.shown) return;
   if (ensemble) {
     const t = player.currentTime() + displayLead(now);
-    stage.update(t);
-    if (camMode === 'director' && shotPlan) stage.setCamera(cameraAt(shotPlan, t, stage.camera.aspect));
+    const pose = camMode === 'director' && shotPlan ? cameraAt(shotPlan, t, stage.camera.aspect) : null;
+    stage.update(t, pose);
+    if (pose) stage.setCamera(pose);
     // Interface : la cible d'un saut pas encore entendu, sinon l'image ne fait que suivre
     // le son (la barre reviendrait un instant en arrière après chaque clic).
     const ui = player.pendingSeek() ?? t;
@@ -693,6 +699,7 @@ window.animusic = {
   /** Recalcule les plans du réalisateur avec d'autres réglages (essais, captures). */
   replan(options) {
     shotPlan = planShots(ensemble, options);
+    stage.setCrew(planCrew(ensemble, shotPlan));
     return shotPlan.shots.map(({ type, machine, start, end }) => ({ type, machine, start, end }));
   },
 };

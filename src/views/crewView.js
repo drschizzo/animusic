@@ -1,0 +1,183 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mat, instanceGlow } from '../render/materials.js';
+import { robotAt } from '../core/crew.js';
+
+const SECTIONS = 4; // tubes du mât télescopique, du plus gros (en haut) au plus fin
+const OVERLAP = 0.35; // (m) recouvrement de deux tubes, même mât tout sorti
+const BOXES = 11; // pièces en boîte par robot (voir update)
+const TUBES = SECTIONS + 1; // tubes du mât et objectif
+const RAIL_OUT = 0.4; // (m) des bouts du pont à l'axe des chemins de roulement
+
+const ON_AIR = new THREE.Color(1, 0.06, 0.04);
+const READY = new THREE.Color(0.15, 1, 0.25);
+
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler(0, 0, 0, 'YXZ');
+const _p = new THREE.Vector3();
+const _s = new THREE.Vector3();
+const _v = new THREE.Vector3();
+const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
+
+function instanced(geometry, material, count) {
+  const mesh = new THREE.InstancedMesh(geometry, material, count);
+  mesh.frustumCulled = false; // les instances bougent : la sphère englobante de la géométrie ne vaut rien
+  mesh.userData.unfold = true; // pièces solides (contrôle des collisions, export)
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  return mesh;
+}
+
+/**
+ * Robots-caméras (voir crew.js) : chemins de roulement étagés, et pour chaque robot son
+ * pont, son chariot, son mât télescopique, son bras et sa tête, avec le voyant rouge
+ * (à l'antenne) ou vert (prêt). Trois maillages instanciés (boîtes, tubes, voyants) et un
+ * maillage fixe pour la charpente : quatre appels de rendu, quel que soit le nombre de robots.
+ */
+export class CrewView {
+  constructor(crew, parent) {
+    this.crew = crew;
+    this.group = new THREE.Group();
+    this.group.name = 'robots-caméras';
+    parent.add(this.group);
+    const R = crew.robots.length;
+    const o = crew.options;
+    const { halfX, z0, z1 } = crew.rail;
+    this.railX = halfX + RAIL_OUT;
+
+    // Charpente fixe : deux rails par niveau, sur des poteaux qui montent dans le noir.
+    const railGeos = [];
+    const add = (w, h, d, x, y, z) => railGeos.push(new THREE.BoxGeometry(w, h, d).translate(x, y, z));
+    const top = crew.levels.at(-1) + 3;
+    const bottom = crew.levels[0] - 0.5;
+    const len = z1 - z0;
+    for (const sx of [-1, 1]) {
+      const x = sx * this.railX;
+      for (const y of crew.levels) {
+        // Poutre en I : semelles et âme.
+        add(0.26, 0.04, len, x, y - 0.02, (z0 + z1) / 2);
+        add(0.26, 0.04, len, x, y - 0.34, (z0 + z1) / 2);
+        add(0.04, 0.28, len, x, y - 0.18, (z0 + z1) / 2);
+      }
+      const posts = Math.max(2, Math.round(len / 6) + 1);
+      for (let i = 0; i < posts; i++) {
+        const z = z0 + (len * i) / (posts - 1);
+        add(0.2, top - bottom, 0.2, x + sx * 0.25, (top + bottom) / 2, z);
+        // Consoles sous chaque rail.
+        for (const y of crew.levels) add(0.42, 0.08, 0.16, x + sx * 0.08, y - 0.4, z);
+      }
+    }
+    const frame = new THREE.Mesh(mergeGeometries(railGeos), mat.gunmetal());
+    frame.name = 'chemins de roulement';
+    frame.receiveShadow = true;
+    this.group.add(frame);
+
+    // Pièces mobiles.
+    this.boxes = instanced(new THREE.BoxGeometry(1, 1, 1), mat.lacquer(0x2b2d33, 0.6), R * BOXES);
+    this.boxes.name = 'ponts, chariots, bras et têtes';
+    this.tubes = instanced(new THREE.CylinderGeometry(1, 1, 1, 20), mat.machined(), R * TUBES);
+    this.tubes.name = 'mâts et objectifs';
+    const tally = instanceGlow(mat.glow(0xffffff, 0));
+    this.tally = instanced(new THREE.SphereGeometry(1, 12, 8), tally, R);
+    this.tally.geometry.setAttribute('instanceGlow', new THREE.InstancedBufferAttribute(new Float32Array(R * 3), 3));
+    this.tally.name = 'voyants';
+    this.tally.userData.unfold = false;
+    for (const m of [this.boxes, this.tubes, this.tally]) this.group.add(m);
+    // Longueur d'un tube : assez pour que, tous sortis, ils se recouvrent encore.
+    const reach = Math.max(1, ...crew.robots.map((r) => r.mastTop - Math.min(...r.duties.flatMap((d) => [d.yb0, d.ybEnd]), r.parkY)));
+    this.section = reach / SECTIONS + OVERLAP;
+    this.update(crew.tStart);
+  }
+
+  /**
+   * Pose des robots à l'instant t. `onAir` : la pose du réalisateur, quand l'image est la
+   * sienne : la tête du robot à l'antenne est alors cachée (l'objectif est la caméra).
+   */
+  update(t, onAir = null) {
+    const crew = this.crew;
+    const o = crew.options;
+    for (let k = 0; k < crew.robots.length; k++) {
+      const r = crew.robots[k];
+      const p = robotAt(crew, k, t, onAir);
+      const hide = onAir && p.state === 3;
+      const b = k * BOXES;
+      const y = r.level;
+      // Pont, et ses deux sommiers sur les rails.
+      this.box(b, 0, y - 0.22, p.bridgeZ, 2 * this.railX, 0.4, o.bridgeD);
+      this.box(b + 1, -this.railX, y + 0.12, p.bridgeZ, 0.34, 0.24, 0.9);
+      this.box(b + 2, this.railX, y + 0.12, p.bridgeZ, 0.34, 0.24, 0.9);
+      // Chariot sous le pont.
+      this.box(b + 3, p.trolleyX, y - 0.6, p.bridgeZ, 0.6, 0.36, 0.5);
+      // Coude, bras, descente vers la tête.
+      const [ax, az] = p.arm;
+      const L = Math.hypot(ax, az);
+      this.box(b + 4, p.trolleyX, p.elbowY, p.bridgeZ, 0.2, 0.2, 0.2);
+      if (L > 0.05) this.box(b + 5, p.trolleyX + ax / 2, p.elbowY, p.bridgeZ + az / 2, 0.08, 0.08, L + 0.1, Math.atan2(ax, az));
+      else this.boxes.setMatrixAt(b + 5, _zero);
+      const [hx, hy, hz] = p.head;
+      if (hide) {
+        for (let i = 6; i < BOXES; i++) this.boxes.setMatrixAt(b + i, _zero);
+      } else {
+        this.box(b + 6, hx, (p.elbowY + hy + 0.2) / 2, hz, 0.06, Math.max(0.01, p.elbowY - hy - 0.2), 0.06);
+        // Fourche de panoramique (suit le lacet), corps de la caméra (lacet et tangage).
+        this.box(b + 7, hx, hy + 0.2, hz, 0.46, 0.05, 0.12, p.yaw);
+        this.box(b + 8, hx + Math.cos(p.yaw) * 0.21, hy + 0.06, hz - Math.sin(p.yaw) * 0.21, 0.04, 0.3, 0.12, p.yaw);
+        this.box(b + 9, hx - Math.cos(p.yaw) * 0.21, hy + 0.06, hz + Math.sin(p.yaw) * 0.21, 0.04, 0.3, 0.12, p.yaw);
+        this.box(b + 10, hx, hy, hz, 0.24, 0.26, 0.44, p.yaw, p.pitch, -0.05);
+      }
+      // Mât télescopique : du chariot au coude, tubes répartis, chacun un peu plus fin.
+      const T = k * TUBES;
+      const top = r.mastTop;
+      const len = Math.max(0, top - p.elbowY);
+      for (let i = 0; i < SECTIONS; i++) {
+        const y0 = top - (len * i) / SECTIONS;
+        const y1 = Math.max(p.elbowY, y0 - this.section);
+        const rad = o.mastR * (1 - i * 0.16);
+        if (y0 - y1 < 0.01) {
+          this.tubes.setMatrixAt(T + i, _zero);
+          continue;
+        }
+        _p.set(p.trolleyX, (y0 + y1) / 2, p.bridgeZ);
+        _s.set(rad, y0 - y1, rad);
+        this.tubes.setMatrixAt(T + i, _m.compose(_p, _q.identity(), _s));
+      }
+      // Objectif, dans l'axe de la caméra.
+      if (hide) this.tubes.setMatrixAt(T + SECTIONS, _zero);
+      else {
+        _e.set(-p.pitch + Math.PI / 2, p.yaw, 0, 'YXZ');
+        _q.setFromEuler(_e);
+        _v.set(0, 1, 0).applyQuaternion(_q);
+        _p.set(hx + _v.x * 0.28, hy + _v.y * 0.28 - 0.05, hz + _v.z * 0.28);
+        _s.set(0.075, 0.16, 0.075);
+        this.tubes.setMatrixAt(T + SECTIONS, _m.compose(_p, _q, _s));
+      }
+      // Voyant sur le corps : rouge à l'antenne, vert prêt.
+      if (hide) this.tally.setMatrixAt(k, _zero);
+      else {
+        _e.set(-p.pitch, p.yaw, 0, 'YXZ');
+        _q.setFromEuler(_e);
+        _v.set(0, 0.15, -0.12).applyQuaternion(_q);
+        _p.set(hx + _v.x, hy + _v.y - 0.05, hz + _v.z);
+        _s.setScalar(0.035);
+        this.tally.setMatrixAt(k, _m.compose(_p, _q.identity(), _s));
+      }
+      const glow = this.tally.geometry.attributes.instanceGlow;
+      const c = p.state === 3 ? ON_AIR : p.state === 2 ? READY : null;
+      const g = p.state === 3 ? 12 : 6;
+      glow.setXYZ(k, c ? c.r * g : 0.02, c ? c.g * g : 0.02, c ? c.b * g : 0.02);
+    }
+    this.boxes.instanceMatrix.needsUpdate = true;
+    this.tubes.instanceMatrix.needsUpdate = true;
+    this.tally.instanceMatrix.needsUpdate = true;
+    this.tally.geometry.attributes.instanceGlow.needsUpdate = true;
+  }
+
+  /** Boîte i : centre, dimensions, lacet, tangage (autour du centre décalé de `lift` en hauteur). */
+  box(i, x, y, z, w, h, d, yaw = 0, pitch = 0, lift = 0) {
+    _e.set(-pitch, yaw, 0, 'YXZ');
+    _q.setFromEuler(_e);
+    _p.set(x, y + lift, z);
+    _s.set(w, h, d);
+    this.boxes.setMatrixAt(i, _m.compose(_p, _q, _s));
+  }
+}

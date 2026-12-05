@@ -1426,6 +1426,70 @@ export const REVOLVER = { per: [10, 7, 5], heights: [1.9, 2.3, 1.6, 2.7], barrel
 export const BRIDGE = { heights: [4.6, 5.1, 4.2, 3.9], depth: 0.34, halfD: 0.17, drop: [0.3, 1.5], overhang: 0.35, column: 0.55, columnR: 0.11, back: 0.16 };
 
 /** Nœud d'une gerbe : tambour au sommet du mât, d'où partent les tiges. */
+/**
+ * Suspentes d'une passerelle : du milieu de chaque membrure haute au gril, aux points libres
+ * les plus proches d'un pas régulier ; deux au moins. Elles évitent la colonne de service, le
+ * pont des projecteurs (`rigAt(a)` : point [x, z] de son ellipse à l'angle a) et les conduites
+ * d'air. Utilisé par la vue (passesView.js) et par les robots-caméras (crew.js).
+ * @returns [{ s, center: [x, z], sides: [[x, z], [x, z]] }]
+ */
+/** Points des lobs des canons (vol de la bouche à la cible), relevés une fois par liste. */
+const lobPointCache = new WeakMap();
+function lobPointsOf(cannons) {
+  let pts = lobPointCache.get(cannons);
+  if (pts) return pts;
+  pts = [];
+  const q = [0, 0, 0];
+  for (const c of cannons)
+    for (const st of new Set(c.shots.map((s) => s.station)))
+      for (let dt = -st.flightIn; dt <= 0; dt += 0.01) if (stationBall(st, dt, q)) pts.push([q[0], q[1], q[2], st.ballRadius]);
+  lobPointCache.set(cannons, pts);
+  return pts;
+}
+
+export function bridgeHangers(b, { rigAt = null, air = null, cannons = null } = {}) {
+  const [[ax, az], [bx, bz]] = b.bridge.ends;
+  const lobs = cannons ? lobPointsOf(cannons) : [];
+  const bottom = b.bridge.y + b.bridge.depth;
+  const L = Math.hypot(bx - ax, bz - az);
+  const [ux, uz] = [(bx - ax) / L, (bz - az) / L];
+  const at = (s, side) => [ax + ux * s - uz * side * BRIDGE.halfD, az + uz * s + ux * side * BRIDGE.halfD];
+  const clear = (s) => {
+    const [x, z] = at(s, 0);
+    const col = b.bridge.column;
+    if (Math.hypot(x - col[0], z - col[1]) < 0.4) return false;
+    // La suspente (et sa manille) au large des billes qui volent au-dessus de la poutre, avec une marge.
+    for (const [lx, ly, lz, r] of lobs) if (ly > bottom - r && Math.hypot(lx - x, lz - z) < r + 0.06) return false;
+    if (rigAt)
+      for (let i = 0; i < 180; i++) {
+        const [qx, qz] = rigAt((i / 180) * Math.PI * 2);
+        if (Math.hypot(qx - x, qz - z) < 0.75) return false;
+      }
+    for (const c of air?.consumers ?? []) {
+      const path = c.path ?? [];
+      for (let i = 1; i < path.length; i++) {
+        const [a, q] = [path[i - 1], path[i]];
+        const dx = q[0] - a[0];
+        const dz = q[2] - a[2];
+        const l2 = dx * dx + dz * dz;
+        const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[2]) * dz) / l2)) : 0;
+        if (Math.hypot(a[0] + dx * t - x, a[2] + dz * t - z) < 0.45) return false;
+      }
+    }
+    for (const c of air?.compressors ?? []) for (const q of c.path ?? []) if (Math.hypot(q[0] - x, q[2] - z) < 0.45) return false;
+    return true;
+  };
+  const want = [];
+  const count = Math.max(2, Math.round(L / 2.4) + 1);
+  for (let i = 0; i < count; i++) want.push(0.15 + ((L - 0.3) * i) / (count - 1));
+  const placed = [];
+  for (const s0 of want) {
+    const s = [0, 0.15, -0.15, 0.3, -0.3, 0.5, -0.5, 0.8, -0.8].map((d) => s0 + d).find((v) => v > 0.05 && v < L - 0.05 && clear(v) && placed.every((p) => Math.abs(p - v) > 0.6));
+    if (s !== undefined) placed.push(s);
+  }
+  return placed.map((s) => ({ s, center: at(s, 0), sides: [at(s, -1), at(s, 1)] }));
+}
+
 export const SHEAF_HUB = { radius: 0.17, height: 0.12, stem: 0.03, mast: 0.075, seat: 0.11 };
 const SHEAF_SIZES = [4, 3, 5, 4, 5, 3, 4];
 const SHEAF_DZ = [0.24, 0.3, 0.2, 0.27, 0.22];

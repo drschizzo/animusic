@@ -1,6 +1,7 @@
 // Décor de la scène : conque de bois derrière l'orchestre, plancher satiné, gril et pont de projecteurs
 // à faisceaux, éclairage, carte d'environnement et poussières en suspension.
 
+import { riggingFor } from '../core/rigging.js';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -639,18 +640,16 @@ export class Environment {
 
     // Pont des projecteurs : une ellipse au-dessus de tout l'ensemble, têtes un peu en retrait
     // de son bord, de sorte que chaque instrument a des projecteurs au-dessus de lui ou devant.
-    const base = R * 0.95 + 2;
-    const cz = spread ? spread.cz : -R * 0.25;
-    const ax = spread ? Math.max(base * 0.7, spread.halfX * 0.8) : base;
-    const az = spread ? Math.max(base * 0.7, spread.halfZ * 0.8) : base;
     // Plus le pont est grand, plus il monte : les têtes du bord atteignent le milieu sans raser.
-    // Au-dessus des conduites d'air suspendues (style « billes », voir air.js).
-    const rigY = (this.rigY = Math.max(R * 0.55 + 6.5, Math.max(ax, az) * 0.45 + 5, (this.airTop ?? 0) + 1.3));
+    // Au-dessus des conduites d'air suspendues (style « billes », voir air.js). Conque à 5 m du
+    // bord du plateau ; gril au-dessus du pont et des plus hautes grues de la caméra. Les
+    // dimensions sont calculées par rigging.js (les robots-caméras en ont besoin hors rendu).
+    const layout = (this.layout = riggingFor({ R, stage: stageR, spread, airTop: this.airTop ?? 0, wallGap: this.wallGap ?? 5 }));
+    const { cz, ax, az } = layout;
+    const rigY = (this.rigY = layout.rigY);
     this.rig.position.set(0, rigY, cz);
-    // Conque à 5 m du bord du plateau ; gril au-dessus du pont et des plus hautes grues
-    // de la caméra (voir director.js : plan d'ensemble à 0,42 × rayon du plateau + 4,5).
-    const wallR = (this.wallRadius = stageR + (this.wallGap ?? 5));
-    const grilY = (this.grilY = Math.max(rigY + 4, stageR * 0.42 + 6));
+    const wallR = (this.wallRadius = layout.wallR);
+    const grilY = (this.grilY = layout.grilY);
     for (const d of this.dusts) d.material.uniforms.uCeiling.value = grilY - 1;
     this.shell.layout(wallR, grilY + 2.5);
     this.rigging.layout(ax, az, grilY, wallR);

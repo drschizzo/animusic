@@ -370,7 +370,7 @@ export function clearOfPillars(pillars, p, gap) {
 /**
  * Distance horizontale (m) d'un point à l'emprise d'un obstacle (0 dedans).
  */
-function outside(o, x, z) {
+export function outside(o, x, z) {
   if (o.type === 'box') {
     const dx = x - o.cx;
     const dz = z - o.cz;
