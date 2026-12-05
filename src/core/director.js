@@ -711,7 +711,7 @@ export function planShots(ensemble, options = {}) {
     let dist = (type === 'low' ? radius * 1.3 + 1.5 : type === 'dolly' ? framing * 0.9 : framing) * pullBack(type);
     const height = Math.max(cam.minHeight, radius * 0.45 + 0.8);
     const front = ins.front ?? 0;
-    const backOk = t - lastBack >= o.backGap;
+    const backOk = !cam.noBack && t - lastBack >= o.backGap;
     // Vu de dos à un moment du plan (rotation lente comprise).
     const behind = (a) => Math.abs(wrap(a - front)) + Math.abs(o.orbitSpeed * duration) > o.backAngle;
     let angle;
@@ -865,7 +865,7 @@ export function planShots(ensemble, options = {}) {
   const through = (k, t, duration) => {
     const { center } = inst[k].focus;
     const front = inst[k].front ?? 0;
-    const backOk = t - lastBack >= o.backGap;
+    const backOk = !inst[k].camera?.noBack && t - lastBack >= o.backGap;
     const found = [];
     for (const g of gear[k]) {
       const anchor = [g.x, g.y + g.top * 0.6, g.z];

@@ -500,7 +500,8 @@ const FACTORIES = {
       model,
       ...rowSeat(model, 'keys'),
       focusY: 1.1,
-      camera: { distScale: 1.2, minHeight: 2.2, allowLow: false },
+      // Caisse pleine : vu de dos, un panneau de bois remplit le cadre (noBack).
+      camera: { distScale: 1.2, minHeight: 2.2, allowLow: false, noBack: true },
       ...timing(model, notes, { lead: 0.4, startLead: model.options.strikeTime * 2, after: 1 }),
     };
   },
