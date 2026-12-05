@@ -68,7 +68,7 @@ export const TRUNK_DEFAULTS = {
   reach: 0.25, // la ligne plonge à cette distance du bord de l'estrade
   near: 1.2, // (m) une ligne arrivée plus loin de son pied est retracée, si possible, pour plonger à cette distance au plus
   wait: 3, // (s) avance des billes dans le réservoir d'une alimentation sur leur montée
-  budget: 8000, // (ms) temps de calcul au-delà duquel le tracé garde le meilleur essai
+  budget: 4000, // (ms) temps de calcul au-delà duquel le tracé garde le meilleur essai (un morceau dont une ligne n'arrive jamais l'épuise : le meilleur essai vient en général bien avant)
   hidden: 0.6, // durée (s) minimale du trajet sous le sol, entre le labyrinthe et l'estrade (sinon à la vitesse du tapis)
   drumHidden: 0.5,
 };
@@ -561,13 +561,51 @@ function* layoutSteps(ensemble, banks, sequence, o) {
   // de ce tour proche de son pied (voir la retouche après la pose).
   const zones = new Map();
   const nearZones = new Map();
+  // Cases accessibles depuis les départs (sans les autres lignes) : une estrade cernée par
+  // d'autres gradins n'a pas de tour libre ; on élargit alors son tour jusqu'à en atteindre
+  // un bord libre, et la bille file à couvert sous l'estrade voisine.
+  const open = new Uint8Array(n);
+  const flood = [];
+  for (const stub of stubs.values()) {
+    const [i, j] = stub[stub.length - 1];
+    for (const [di, dj] of STEPS) if (grid.inside(i + di, j + dj) && !grid.blocked[grid.index(i + di, j + dj)]) flood.push(grid.index(i + di, j + dj));
+  }
+  for (const k of flood) open[k] = 1;
+  while (flood.length) {
+    const k = flood.pop();
+    const i = k % grid.size;
+    const j = (k - i) / grid.size;
+    for (const [di, dj] of STEPS) {
+      const ni = i + di;
+      const nj = j + dj;
+      if (ni < 0 || nj < 0 || ni >= grid.size || nj >= grid.size) continue;
+      const q = nj * grid.size + ni;
+      if (!open[q] && !grid.blocked[q]) (open[q] = 1), flood.push(q);
+    }
+  }
+  const reachable = (zone) => [...zone].some((k) => open[k]);
   for (const l of todo) {
-    const full = zoneOf(grid, l.zone ?? ensemble.instruments[l.instrument].footprint, o);
+    const rect = l.zone ?? ensemble.instruments[l.instrument].footprint;
+    let full = zoneOf(grid, rect, o);
+    for (let band = 4; rect && !reachable(full) && band <= 64; band *= 2) full = zoneOf(grid, rect, o, band);
     zones.set(l, full);
     const dive = l.dive ? grid.toCell(l.dive[0], l.dive[1]) : null;
     const near = new Set();
     if (dive) for (const k of full) if (Math.hypot((k % grid.size) - grid.half - dive[0], Math.floor(k / grid.size) - grid.half - dive[1]) * grid.cell <= o.near) near.add(k);
     nearZones.set(l, near);
+    // Pied cerné loin à l'intérieur d'un massif d'estrades : la case visée est la plus proche
+    // du pied sur le bord accessible de son tour élargi.
+    if (!goals.get(l)) {
+      let to = null;
+      for (const k of full) {
+        if (!open[k]) continue;
+        const i = (k % grid.size) - grid.half;
+        const j = Math.floor(k / grid.size) - grid.half;
+        const d = Math.hypot(i * grid.cell - l.foot[0], j * grid.cell - l.foot[1]);
+        if (!to || d < to.d) to = { i, j, d };
+      }
+      goals.set(l, to);
+    }
   }
   const reaches = (l, r, zone) => {
     const to = goals.get(l);
@@ -747,7 +785,7 @@ function placeEngine(grid, iMin, iMax, j0, o, prefer = 1) {
  * Sans place, un seul banc derrière la tourelle, comme une salle des machines centrale.
  * @returns [{ lines, i0, j0, side }] (i0, j0 : case du milieu de la rangée des départs)
  */
-function placeBanks(ensemble, all, o, shift = 0) {
+function placeBanks(ensemble, all, o, shift = 0, spread = 0) {
   const grid = floorGrid(ensemble, o);
   const cell = o.cell;
   const R = ensemble.radius ?? 6;
@@ -772,6 +810,10 @@ function placeBanks(ensemble, all, o, shift = 0) {
     const span = Math.round((lines.length - 1) * o.pitch); // largeur de la rangée, en cases
     const engine = Math.ceil((0.2 + 0.7 * S) / cell); // machine, au bout extérieur
     const ahead = Math.ceil((o.engineAhead + 1.2 * S) / cell);
+    // `spread` : place libre devant les départs, en rangs par ligne du banc. Un banc posé juste sous
+    // une estrade n'a qu'un rang pour que ses lignes s'écartent ; celles du milieu y sont emmurées
+    // par leurs voisines.
+    const fan = Math.ceil(lines.length * spread);
     let found = null;
     // Au plus près du bout de l'arc d'abord (d), à la hauteur la plus favorable ensuite (z) : un
     // banc en avant du bout de l'arc, dans le fer à cheval, vaut mieux qu'un banc rejeté au-dehors.
@@ -783,7 +825,7 @@ function placeBanks(ensemble, all, o, shift = 0) {
         const j0 = Math.round(z / cell);
         const iIn = i0 - side * (Math.ceil(span / 2) + 1);
         const iOut = i0 + side * (Math.ceil(span / 2) + 1 + engine);
-        if (free(iIn, iOut, j0 - o.lead - 1, j0 + 3) && free(i0 + side * Math.ceil(span / 2), iOut, j0, j0 + ahead)) found = { lines, i0, j0, side };
+        if (free(iIn, iOut, j0 - o.lead - 1 - fan, j0 + 3) && free(i0 + side * Math.ceil(span / 2), iOut, j0, j0 + ahead)) found = { lines, i0, j0, side };
       }
     if (!found) {
       o.debug?.(`banc ${side < 0 ? 'gauche' : 'droit'} : pas de place, salle des machines centrale`);
@@ -866,12 +908,13 @@ export function* planTrunkSteps(ensemble, options = {}) {
   // les coups, on garde le meilleur tracé.
   const byFoot = (b) => [...b.lines].sort((p, q) => Math.atan2(p.foot[0] - b.i0 * o.cell, -(p.foot[1] - b.j0 * o.cell)) - Math.atan2(q.foot[0] - b.i0 * o.cell, -(q.foot[1] - b.j0 * o.cell))); // foot = [x, z]
   // Répartitions candidates entre les deux bancs : au milieu, puis l'instrument du milieu passé
-  // d'un banc à l'autre (un passage entre estrades saturé d'un côté se libère ainsi).
+  // d'un banc à l'autre (un passage entre estrades saturé d'un côté se libère ainsi). Chacune
+  // aussi avec des bancs dégagés devant leurs départs (`spread`, voir placeBanks).
   const orders = [];
   const seen = new Set();
-  for (const shift of [0, 1, -1]) {
-    const banks = placeBanks(ensemble, all, o, shift);
-    const key = banks.map((b) => b.lines.map((l) => all.indexOf(l)).sort((x, y) => x - y).join(',')).join('|');
+  for (const [shift, spread] of [[0, 0], [0, 1], [1, 0], [1, 1], [-1, 0], [-1, 1]]) {
+    const banks = placeBanks(ensemble, all, o, shift, spread);
+    const key = banks.map((b) => `${b.i0},${b.j0}:` + b.lines.map((l) => all.indexOf(l)).sort((x, y) => x - y).join(',')).join('|');
     if (seen.has(key)) continue;
     seen.add(key);
     orders.push(banks.map((b) => ({ ...b, order: departureOrder(ensemble, b.lines, o, b.i0, b.j0) })), banks.map((b) => ({ ...b, order: byFoot(b) })));
@@ -1276,32 +1319,41 @@ export function lastPainted(trunks, line, t) {
 /**
  * Tronçons des colonnes qui passent à moins de 1 m (sur chaque axe) de p : index au sol par
  * cases de 1 m, construit à la première demande (les passes en font des centaines de milliers).
+ * Pour les recherches à courte portée (d ≤ 0,35 m, celles des lobs), un index plus fin : cases
+ * de 25 cm, tronçons à moins de 35 cm.
  */
 const NO_SEGMENTS = [];
-function segmentsNear(trunks, p) {
-  let index = trunks.segmentIndex;
+const FINE = { cell: 0.25, pad: 0.35 };
+const COARSE = { cell: 1, pad: 1 };
+function segmentsNear(trunks, p, d = 1) {
+  const grid = d <= FINE.pad ? FINE : COARSE;
+  const name = grid === FINE ? 'segmentIndexFine' : 'segmentIndex';
+  let index = trunks[name];
   if (!index) {
     index = new Map();
     for (const seg of trunks.segments)
-      for (let i = Math.floor(seg.min[0] - 1); i <= Math.floor(seg.max[0] + 1); i++)
-        for (let k = Math.floor(seg.min[2] - 1); k <= Math.floor(seg.max[2] + 1); k++) {
-          const key = i * 4096 + k;
+      for (let i = Math.floor((seg.min[0] - grid.pad) / grid.cell); i <= Math.floor((seg.max[0] + grid.pad) / grid.cell); i++)
+        for (let k = Math.floor((seg.min[2] - grid.pad) / grid.cell); k <= Math.floor((seg.max[2] + grid.pad) / grid.cell); k++) {
+          const key = i * 65536 + k;
           (index.get(key) ?? index.set(key, []).get(key)).push(seg);
         }
-    Object.defineProperty(trunks, 'segmentIndex', { value: index, enumerable: false });
+    Object.defineProperty(trunks, name, { value: index, enumerable: false });
   }
-  return index.get(Math.floor(p[0]) * 4096 + Math.floor(p[2])) ?? NO_SEGMENTS;
+  return index.get(Math.floor(p[0] / grid.cell) * 65536 + Math.floor(p[2] / grid.cell)) ?? NO_SEGMENTS;
 }
 
 /** Vrai si p passe à moins de d (≤ 1 m) d'une colonne : trunkDistance(trunks, p) < d, sans chercher la plus proche. */
 export function trunkWithin(trunks, p, d) {
-  for (const { a, b, min: lo, max: hi } of segmentsNear(trunks, p)) {
+  for (const { a, b, min: lo, max: hi } of segmentsNear(trunks, p, d)) {
     if (p[0] < lo[0] - d || p[0] > hi[0] + d || p[1] < lo[1] - d || p[1] > hi[1] + d || p[2] < lo[2] - d || p[2] > hi[2] + d) continue;
     const d0 = b[0] - a[0];
     const d1 = b[1] - a[1];
     const d2 = b[2] - a[2];
     const u = Math.min(1, Math.max(0, ((p[0] - a[0]) * d0 + (p[1] - a[1]) * d1 + (p[2] - a[2]) * d2) / (d0 * d0 + d1 * d1 + d2 * d2 || 1)));
-    if (Math.hypot(p[0] - a[0] - d0 * u, p[1] - a[1] - d1 * u, p[2] - a[2] - d2 * u) < d) return true;
+    const e0 = p[0] - a[0] - d0 * u;
+    const e1 = p[1] - a[1] - d1 * u;
+    const e2 = p[2] - a[2] - d2 * u;
+    if (e0 * e0 + e1 * e1 + e2 * e2 < d * d) return true; // (sans Math.hypot, lent : appelé à chaque point des lobs essayés)
   }
   return false;
 }

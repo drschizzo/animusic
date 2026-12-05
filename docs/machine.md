@@ -170,7 +170,7 @@ Les quatre étapes sont en place :
 3. **Resserrage** (`src/core/arranger.js`, `src/models/choreography.js`) : mur à 1 m du bord
    de la scène, arc de lames de 5 m de rayon au moins (au lieu de 6 : tout le fer à cheval se
    rapproche), allées de 0,45 m, écarts de 0,3 m, débord d'estrade de 0,3 m, couronne de
-   1,5 m (les tubes des batteries ne se plantent jamais sur la gouttière du marimba) ; le collecteur passe 0,5 m au-dessus du plus haut instrument. Le tracé du réseau a droit à 8 s pour que toutes les lignes arrivent.
+   1,5 m (les tubes des batteries ne se plantent jamais sur la gouttière du marimba) ; le collecteur passe 0,5 m au-dessus du plus haut instrument. Le tracé du réseau a droit à 4 s pour que toutes les lignes arrivent (au chargement suivant du même morceau, l’essai gagnant est rejoué d’abord). Une estrade cernée par d’autres gradins voit son tour élargi jusqu’à un bord libre : sa ligne y plonge et la bille file à couvert sous l’estrade voisine.
 4. **Élévateurs** (`src/views/circuitView.js`, `riserDuty` dans `src/models/trunks.js`) : vis,
    roues et couronne du moteur ne tournent que pendant qu'une bille passe dans la machine.
 

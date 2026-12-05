@@ -200,15 +200,18 @@ function tooLow(p, obstacles) {
   if (obstacles.trunks && trunkWithin(obstacles.trunks, p, 0.3)) return true;
   // Les tubes des batteries déjà plantées (rotule et fût ; tiges des gerbes, plus fines : rayon donné ;
   // pièces suspendues de la passerelle : bas donné).
-  for (const [x, z, top, r = 0.2, bottom = -Infinity] of tubesNear(obstacles.tubes, p)) if (p[1] < top + 0.12 && p[1] > bottom - 0.12 && Math.hypot(p[0] - x, p[2] - z) < r) return true;
+  for (const [x, z, top, r = 0.2, bottom = -Infinity] of tubesNear(obstacles.tubes, p)) if (p[1] < top + 0.12 && p[1] > bottom - 0.12 && (p[0] - x) ** 2 + (p[2] - z) ** 2 < r * r) return true;
   // Le marimba : ses billes volent de la tourelle aux lames, sa gouttière et ses entonnoirs l'entourent.
-  if (obstacles.dome && Math.hypot(p[0], p[2]) < obstacles.dome && p[1] < PASS_DEFAULTS.domeY) return true;
+  if (obstacles.dome && p[0] * p[0] + p[2] * p[2] < obstacles.dome * obstacles.dome && p[1] < PASS_DEFAULTS.domeY) return true;
   for (const g of obstacles) {
+    if (p[1] >= g.top + 0.4) continue; // la plupart des points d'un lob passent au-dessus
     const ox = p[0] - g.center[0];
     const oz = p[2] - g.center[1];
+    const reach = g.halfW + g.halfD + 0.6;
+    if (ox > reach || ox < -reach || oz > reach || oz < -reach) continue;
     const gc = Math.cos(g.yaw);
     const gs = Math.sin(g.yaw);
-    if (p[1] < g.top + 0.4 && Math.abs(gc * ox - gs * oz) < g.halfW + 0.3 && Math.abs(gs * ox + gc * oz) < g.halfD + 0.3) return true;
+    if (Math.abs(gc * ox - gs * oz) < g.halfW + 0.3 && Math.abs(gs * ox + gc * oz) < g.halfD + 0.3) return true;
   }
   return false;
 }
@@ -269,7 +272,7 @@ function cupPassStation(pivot, receiver, target, o, obstacles) {
       p[1] = hit[1] - vIn[1] * s - 0.5 * GRAVITY * s * s;
       p[2] = hit[2] - vIn[2] * s;
       const q = f.toLocal(p);
-      if (tooLow(p, obstacles) || underDeck(p, receiver.inst) || (obstacles.dome && overRow(q, row, target.hit[0])) || Math.hypot(q[1] - ramp[1], q[2] - ramp[2]) < 0.26 || Math.hypot(q[1] - nozzle[1], q[2] - nozzle[2]) < 0.19) ok = false;
+      if (tooLow(p, obstacles) || underDeck(p, receiver.inst) || (obstacles.dome && overRow(q, row, target.hit[0])) || (q[1] - ramp[1]) ** 2 + (q[2] - ramp[2]) ** 2 < 0.26 ** 2 || (q[1] - nozzle[1]) ** 2 + (q[2] - nozzle[2]) ** 2 < 0.19 ** 2) ok = false;
     }
     if (ok && (!best || Math.abs(slope - 0.78) < Math.abs(best.slope - 0.78))) best = { T, v0, mouth, vIn, dir, slope };
   }
@@ -328,7 +331,7 @@ function passStation(pivot, receiver, target, o, obstacles = [], horn = null, lo
     if (tooLow(p, obstacles) || underDeck(p, receiver.inst)) return o.debug?.('survol') ?? null;
     if (q[2] < 0) return o.debug?.('derrière') ?? null;
     if (obstacles.dome && overRow(q, row, local[0])) return o.debug?.('au-dessus de la rangée') ?? null;
-    if (q[2] < ramp[2] + 0.7 && (Math.hypot(q[1] - ramp[1], q[2] - ramp[2]) < 0.26 || Math.hypot(q[1] - nozzle[1], q[2] - nozzle[2]) < 0.19)) return o.debug?.('rampe') ?? null;
+    if (q[2] < ramp[2] + 0.7 && ((q[1] - ramp[1]) ** 2 + (q[2] - ramp[2]) ** 2 < 0.26 ** 2 || (q[1] - nozzle[1]) ** 2 + (q[2] - nozzle[2]) ** 2 < 0.19 ** 2)) return o.debug?.('rampe') ?? null;
     if (q[2] < row.extent.maxZ + 0.9 && q[1] < 0.5) return o.debug?.(`bord ${q[2].toFixed(2)} ${q[1].toFixed(2)}`) ?? null;
   }
   const station = buildStation(strike, { ballRadius: row.ballRadius, feed: [pivot, strike.mouth], drain: drainLocal.map(f.toWorld), hide: o.hide, hideOut: target.hideOut });
@@ -421,10 +424,35 @@ export function* planPassSteps(ensemble, options = {}) {
   let dropped = 0;
   const p = [0, 0, 0];
   const q = [0, 0, 0];
+  // Boîte englobante de la trajectoire d'une bille (échantillonnée finement, avec une marge pour
+  // ce qui passe entre deux échantillons) : un tri rapide avant la comparaison point par point.
+  const boxOf = (shot) => {
+    const st = shot.station;
+    const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (let dt = -st.before; dt < st.after + (shot.hold ?? 0); dt += 1 / 480) {
+      if (!stationBall(st, dt, p, shot.hold)) continue;
+      for (let c = 0; c < 3; c++) (b[c] = Math.min(b[c], p[c])), (b[c + 3] = Math.max(b[c + 3], p[c]));
+    }
+    for (let c = 0; c < 3; c++) (b[c] -= 0.1), (b[c + 3] += 0.1);
+    return b;
+  };
+  const boxes3 = new WeakMap(); // trajectoires des billes déjà posées (elles ne changent plus)
   const clearOfOthers = (shot) => {
     const st = shot.station;
     const others = [];
-    for (let b = Math.floor(shot.time - 4); b <= Math.floor(shot.time + 4); b++) for (const x of flying.get(b) ?? []) others.push(x);
+    let mine = null;
+    const t0 = shot.time - st.before;
+    const t1 = shot.time + st.after + (shot.hold ?? 0);
+    for (let b = Math.floor(shot.time - 4); b <= Math.floor(shot.time + 4); b++)
+      for (const x of flying.get(b) ?? []) {
+        if (x.time + x.station.after + (x.hold ?? 0) <= t0 || x.time - x.station.before >= t1) continue;
+        let xb = boxes3.get(x);
+        if (!xb) boxes3.set(x, (xb = boxOf(x)));
+        mine ??= boxOf(shot);
+        const gap = (st.ballRadius + x.station.ballRadius) * o.clearance;
+        if (xb[0] > mine[3] + gap || xb[3] < mine[0] - gap || xb[1] > mine[4] + gap || xb[4] < mine[1] - gap || xb[2] > mine[5] + gap || xb[5] < mine[2] - gap) continue;
+        others.push(x);
+      }
     if (!others.length) return true;
     for (let dt = -st.before; dt < st.after + shot.hold; dt += 1 / 120) {
       if (!stationBall(st, dt, p, shot.hold)) continue;
