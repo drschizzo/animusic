@@ -185,6 +185,19 @@ Aucune pièce ne doit finir dans le vide :
 - les compresseurs soufflent par le flanc de leur culasse, et les conduites suspendues sont
   accrochées aux perches du gril, à leur croisement.
 
+### Plongée des tapis
+
+Un tapis plonge dans le plancher au pied de l'estrade de son instrument ; la bille reparaît au
+pied de sa colonne de verre, sur le plateau. Pour que le lien se lise :
+- après le tracé, chaque ligne arrivée loin du pied de sa colonne est retracée, entre les lignes
+  déjà posées, pour plonger à 1,2 m au plus du droit de ce pied (`near`, `dive` dans
+  trunks.js) ; le nouveau tracé n'est gardé que s'il arrive (aucune ligne n'est perdue) ;
+- le passage à couvert dure ce que met la bille à la vitesse du tapis (0,6 s au moins), et non
+  plus 1,2 s quelle que soit la distance ;
+- une rangée de **feux de passage**, encastrés au plancher puis sur le plateau de l'estrade,
+  relie la plongée au pied de la colonne ; chaque feu s'allume à la couleur de la piste quand la
+  bille passe dessous.
+
 ### Gradins superposés
 
 Derrière un gradin occupé, l'estrade avance de 45 % de la profondeur de celui-ci : un massif

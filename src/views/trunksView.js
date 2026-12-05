@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { lineBalls, gateOpening, lastPainted, engineLoad, stackBalls, airPressure } from '../models/trunks.js';
 import { BallPool } from './ballPool.js';
-import { mat } from '../render/materials.js';
+import { mat, fx } from '../render/materials.js';
 import { themedColor } from '../core/theme.js';
 import { lowerBound, upperBound, drain } from '../core/util.js';
 import { Kit, turn, cylinder, ring, rbox, nut, boltCircle, toX, toZ, between, rod, pillowBlock, spokedPulley, extrude, mirror, beltLoop, softCylinder } from './machineKit.js';
@@ -121,6 +121,31 @@ const leatherTexture = () =>
     return [Math.round(122 * k), Math.round(78 * k), Math.round(46 * k)];
   });
 
+/** Part du segment [a, b] (au sol) où il entre dans l'emprise orientée g (1 s'il n'y entre pas). */
+function entryOf(g, a, b) {
+  const c = Math.cos(g.yaw);
+  const s = Math.sin(g.yaw);
+  const loc = (p) => [c * (p[0] - g.center[0]) - s * (p[2] - g.center[1]), s * (p[0] - g.center[0]) + c * (p[2] - g.center[1])];
+  const [p, q] = [loc(a), loc(b)];
+  let lo = 0;
+  let hi = 1;
+  for (const [k, h] of [[0, g.halfW], [1, g.halfD]]) {
+    const d = q[k] - p[k];
+    if (Math.abs(d) < 1e-9) {
+      if (Math.abs(p[k]) > h) return 1;
+      continue;
+    }
+    let [t0, t1] = [(-h - p[k]) / d, (h - p[k]) / d];
+    if (t0 > t1) [t0, t1] = [t1, t0];
+    lo = Math.max(lo, t0);
+    hi = Math.min(hi, t1);
+  }
+  return lo <= hi ? lo : 1;
+}
+
+/** Pas des feux de passage (m), et leur veilleuse. */
+const STUD_STEP = 0.25;
+const STUD_IDLE = new THREE.Color(0.03, 0.03, 0.035);
 const SPARKS = 14; // étincelles par passage sous une meule
 const SPARK_COLOR = new THREE.Color(4, 1.6, 0.35);
 
@@ -466,6 +491,37 @@ export class TrunksView {
       sparks.userData.fx = true;
       sparks.count = 0;
       g.add(sparks);
+    }
+    // Feux de passage : entre la plongée d'une ligne et le pied de sa colonne, une rangée de
+    // petits feux encastrés dans le plancher ; chacun s'allume quand la bille passe dessous, à
+    // couvert, à la couleur de sa piste : on suit la bille du tapis à sa colonne.
+    const studs = [];
+    for (const view of this.lines) {
+      const { line } = view;
+      if (!line.riser) continue;
+      const m = line.maze.points;
+      const r = line.riser.points;
+      const [a, b] = line.kind === 'feed' ? [m[m.length - 1], r[0]] : [m[0], r[r.length - 1]];
+      const L = Math.hypot(b[0] - a[0], b[2] - a[2]);
+      if (L < 0.3) continue;
+      // Au plancher jusqu'au bord de l'estrade, puis sur son plateau jusqu'au pied de la colonne
+      // (la bille traverse le massif : les feux la suivent par-dessus).
+      const enter = line.rect && b[1] > 0.1 ? entryOf(line.rect, a, b) : 1;
+      const first = studs.length;
+      for (let d = 0.2; d < L - 0.05; d += STUD_STEP) studs.push([a[0] + ((b[0] - a[0]) * d) / L, d / L >= enter ? b[1] + 0.001 : 0, a[2] + ((b[2] - a[2]) * d) / L, d / L]);
+      view.studs = { first, count: studs.length - first, L };
+    }
+    if (studs.length) {
+      const lights = (this.studs = fx(new THREE.InstancedMesh(cylinder(0.016, 0.004, 0, 12).translate(0, 0.002, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), studs.length)));
+      lights.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(studs.length * 3), 3);
+      lights.name = 'feux de passage';
+      studs.forEach(([x, y, z], i) => lights.setMatrixAt(i, this._m.makeTranslation(x, y, z)));
+      this.studAt = studs.map((q) => q[3]);
+      g.add(lights);
+      const bezels = new THREE.InstancedMesh(ring(0.022, 0.016, 0.005, 0, 16).translate(0, 0.0025, 0), mat.brass(), studs.length);
+      studs.forEach(([x, y, z], i) => bezels.setMatrixAt(i, this._m.makeTranslation(x, y, z)));
+      bezels.name = 'bagues des feux de passage';
+      g.add(bezels);
     }
     // Le réseau est posé au ras du sol : son ombre portée ne se voit pas (l'occlusion ambiante
     // le pose déjà), mais il pesait près d'un million de triangles dans chaque carte d'ombres.
@@ -1205,6 +1261,31 @@ export class TrunksView {
         rc.bubbles.setMatrixAt(k, this._m);
       }
       rc.bubbles.instanceMatrix.needsUpdate = true;
+    }
+    if (this.studs) {
+      const S = this.studs;
+      for (let i = 0; i < S.count; i++) S.setColorAt(i, STUD_IDLE);
+      for (const view of this.lines) {
+        const { line, studs } = view;
+        if (!studs) continue;
+        // Billes à couvert : entre le bout du tapis et la colonne (alimentation : avant leur
+        // entrée en colonne ; retour : après leur sortie).
+        const span = line.riserSpan + line.hidden + tr.options.wait + 1;
+        const lo = lowerBound(line.balls, t - span, (b) => b.time);
+        for (let k = lo; k < line.balls.length && line.balls[k].time < t + span; k++) {
+          const b = line.balls[k];
+          const start = line.kind === 'feed' ? b.enter - line.hidden : b.time + line.riserSpan;
+          let f = (t - start) / line.hidden;
+          if (f < -0.1 || f > 1.1) continue;
+          if (line.kind !== 'feed') f = 1 - f; // le retour va de la colonne au tapis
+          const color = this.trackColors[b.track] ?? this.trackColors[0];
+          for (let i = 0; i < studs.count; i++) {
+            const w = Math.max(0, 1 - (Math.abs(this.studAt[studs.first + i] - f) * studs.L) / (2 * STUD_STEP));
+            if (w > 0) S.setColorAt(studs.first + i, this._c.copy(color).multiplyScalar(3 * w).add(STUD_IDLE));
+          }
+        }
+      }
+      S.instanceColor.needsUpdate = true;
     }
     for (const view of this.lines) {
       const { line, pool } = view;

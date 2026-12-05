@@ -66,9 +66,10 @@ export const TRUNK_DEFAULTS = {
   greed: 1.5, // majoration de l'estimation de l'A* pendant la négociation
   stepCost: 0.7, // poids de la distance restante (inférieur au coût minimal d'une case)
   reach: 0.25, // la ligne plonge à cette distance du bord de l'estrade
+  near: 1.2, // (m) une ligne arrivée plus loin de son pied est retracée, si possible, pour plonger à cette distance au plus
   wait: 3, // (s) avance des billes dans le réservoir d'une alimentation sur leur montée
   budget: 8000, // (ms) temps de calcul au-delà duquel le tracé garde le meilleur essai
-  hidden: 1.2, // durée (s) du trajet sous le sol, entre le labyrinthe et l'estrade
+  hidden: 0.6, // durée (s) minimale du trajet sous le sol, entre le labyrinthe et l'estrade (sinon à la vitesse du tapis)
   drumHidden: 0.5,
 };
 
@@ -99,6 +100,12 @@ function ports(ensemble, o) {
       // avant donne sur l'allée qui le sépare du gradin de devant, trop étroite pour un faisceau.
       const lz = (ins.footSide ?? (z >= 0 ? 1 : -1)) * (g.halfD + o.reach);
       return [g.center[0] + c * lx + s * lz, g.center[1] - s * lx + c * lz];
+    };
+    // Pied d'une ligne au droit du bas de sa colonne (point de la scène) : la bille plonge là où
+    // elle reparaît, au lieu de traverser l'estrade à couvert.
+    const footAt = (p) => {
+      const [x, , z] = f.toLocal(p);
+      return footOf(x, z);
     };
     // Estrade haute (gradin superposé) : la colonne d'une ligne se prolonge jusqu'au sol par un
     // monte-billes de verre, dans l'aplomb de son pied, sous le plateau (sur la partie qui
@@ -156,7 +163,7 @@ function ports(ensemble, o) {
       const W1 = row.backAt ?? W0;
       const along = (s) => Math.abs(s.station.hit[0] - W0) / o.speed;
       const alongBack = (s) => Math.abs(s.station.hit[0] - W1) / o.speed;
-      const base = { instrument: k, ballRadius: row.ballRadius };
+      const base = { instrument: k, ballRadius: row.ballRadius, rect: g };
       // Les deux lignes plongent côte à côte près du bout de la rampe, du côté de l'alimentation ;
       // sous l'estrade, la bille rejoint à couvert le pied de sa machine (l'élévateur
       // d'alimentation, ou, pour le retour, l'autre bout de la rangée). Leurs départs restent
@@ -171,18 +178,20 @@ function ports(ensemble, o) {
         const shots = () => tubes.flatMap((c) => c.shots);
         const rect = { center: battery.center, yaw: battery.yaw, halfW: battery.halfW, halfD: battery.halfD };
         out.push({ ...base, kind: 'feed', foot: battery.center, zone: rect, reservoir: null, riser: null, shots: () => shots().map((s) => ({ time: s.time - s.station.before - o.drumHidden, track: s.track })) });
-        out.push({ ...base, kind: 'back', foot: footOf(W0 - d * 0.25, row.loop[0][2]), ...lifted(row.risers.back, false), shots: () => shots().map((s) => ({ time: s.time + (s.hold ?? 0) + s.station.after + alongBack(s) + 0.03, track: s.track })) });
+        const back = lifted(row.risers.back, false);
+        out.push({ ...base, kind: 'back', foot: footOf(W0 - d * 0.25, row.loop[0][2]), dive: footAt(back.riser.points[back.riser.points.length - 1]), ...back, shots: () => shots().map((s) => ({ time: s.time + (s.hold ?? 0) + s.station.after + alongBack(s) + 0.03, track: s.track })) });
         return;
       }
-      const zf = row.risers.feed[0][2];
-      const [feedFoot, backFoot] = [[W0 - d * 0.5, 0, zf], [W0 - d * 0.25, 0, row.loop[0][2]]];
-      // Arrivée : à temps pour parcourir la rampe jusqu'à la buse ; départ : une fois le collecteur parcouru.
-      const [ff, bf] = [footOf(feedFoot[0], feedFoot[2]), footOf(backFoot[0], backFoot[2])];
       // Réservoir de l'alimentation (voir circuits.js) : colonne où les billes attendent leur montée.
       const res = row.machines?.feed.reservoir;
       const reservoir = res && { at: f.toWorld(res.at), height: res.height, pitch: 2.04 * row.ballRadius, capacity: Math.max(1, Math.floor((res.height - 0.08) / (2.04 * row.ballRadius))) };
-      out.push({ ...base, kind: 'feed', foot: ff, reservoir, ...lifted(row.risers.feed, true), shots: () => row.shots.map((s) => ({ time: s.time - s.station.before - along(s) - 0.03, track: s.track })) });
-      out.push({ ...base, kind: 'back', foot: bf, ...lifted(row.risers.back, false), shots: () => row.shots.map((s) => ({ time: s.time + (s.hold ?? 0) + s.station.after + alongBack(s) + 0.03, track: s.track })) });
+      // Pied visé par le tracé : les deux lignes côte à côte près du bout de la rampe (leurs départs
+      // restent voisins) ; `dive` : au droit du bas de la colonne, où la retouche les amène si elle peut.
+      const zf = row.risers.feed[0][2];
+      const feed = lifted(row.risers.feed, true);
+      const back = lifted(row.risers.back, false);
+      out.push({ ...base, kind: 'feed', foot: footOf(W0 - d * 0.5, zf), dive: footAt(feed.riser.points[0]), reservoir, ...feed, shots: () => row.shots.map((s) => ({ time: s.time - s.station.before - along(s) - 0.03, track: s.track })) });
+      out.push({ ...base, kind: 'back', foot: footOf(W0 - d * 0.25, row.loop[0][2]), dive: footAt(back.riser.points[back.riser.points.length - 1]), ...back, shots: () => row.shots.map((s) => ({ time: s.time + (s.hold ?? 0) + s.station.after + alongBack(s) + 0.03, track: s.track })) });
     } else if (ins.kind === 'drums' && ins.model.player === 'balls' && g) {
       // Batterie : une seule ligne pour tout le kit (les tuyaux des fûts reposent déjà sur l'estrade),
       // où passent les billes de tous les fûts.
@@ -540,9 +549,23 @@ function* layoutSteps(ensemble, banks, sequence, o) {
     if (to) taken.add(grid.index(to.i, to.j));
     goals.set(l, to);
   }
-  // Arrivées acceptées de chaque ligne : tout le tour de son estrade (voir zoneOf).
+  // Arrivées acceptées de chaque ligne : tout le tour de son estrade (voir zoneOf), et la part
+  // de ce tour proche de son pied (voir la retouche après la pose).
   const zones = new Map();
-  for (const l of todo) zones.set(l, zoneOf(grid, l.zone ?? ensemble.instruments[l.instrument].footprint, o));
+  const nearZones = new Map();
+  for (const l of todo) {
+    const full = zoneOf(grid, l.zone ?? ensemble.instruments[l.instrument].footprint, o);
+    zones.set(l, full);
+    const dive = l.dive ? grid.toCell(l.dive[0], l.dive[1]) : null;
+    const near = new Set();
+    if (dive) for (const k of full) if (Math.hypot((k % grid.size) - grid.half - dive[0], Math.floor(k / grid.size) - grid.half - dive[1]) * grid.cell <= o.near) near.add(k);
+    nearZones.set(l, near);
+  }
+  const reaches = (l, r, zone) => {
+    const to = goals.get(l);
+    const end = r?.[r.length - 1];
+    return !!end && ((end[0] === to.i && end[1] === to.j) || zone.has(at(end)));
+  };
   const tipOf = (l) => {
     const stub = stubs.get(l);
     return { i: stub[stub.length - 1][0], j: stub[stub.length - 1][1] };
@@ -599,9 +622,32 @@ function* layoutSteps(ensemble, banks, sequence, o) {
     const ok = (end[0] === to.i && end[1] === to.j) || zones.get(l).has(at(end));
     if (ok) arrived++;
     length += rest.length;
-    lines.push({ ...l, port: l, cells: [...stub.slice(0, -1), ...rest], arrived: ok });
+    lines.push({ ...l, port: l, cells: [...stub.slice(0, -1), ...rest], rest, arrived: ok });
     yield;
   }
+  // Retouche : une ligne arrivée loin du pied de sa colonne (la bille passerait à couvert sous
+  // l'estrade sur des mètres) est retracée entre les autres jusqu'aux abords du pied ; le nouveau
+  // tracé n'est gardé que s'il y arrive.
+  for (const line of lines) {
+    const l = line.port;
+    const near = nearZones.get(l);
+    if (!line.arrived || !l.dive || !near.size) continue;
+    const end = line.rest[line.rest.length - 1];
+    if (near.has(at(end))) continue;
+    const own = line.rest.slice(1);
+    for (const [i, j] of own) grid.blocked[at([i, j])] = pipes[at([i, j])] = 0;
+    const [di, dj] = grid.toCell(l.dive[0], l.dive[1]);
+    const r = route(grid, tipOf(l), { i: di, j: dj }, 3, pipes, o, null, near);
+    const last = r?.[r.length - 1];
+    if (last && near.has(at(last)) && r.slice(1).every((c) => !grid.blocked[at(c)])) {
+      mark(r);
+      length += r.length - line.rest.length;
+      line.rest = r;
+      line.cells = [...stubs.get(l).slice(0, -1), ...r];
+    } else mark(line.rest);
+    yield;
+  }
+  for (const line of lines) delete line.rest;
   return { lines, grid, pipes, engines, banks, score: arrived * 1e6 - length };
 }
 
@@ -909,7 +955,13 @@ export function scheduleTrunks(trunks) {
     else for (let i = 1; i < balls.length; i++) balls[i].time = Math.max(balls[i].time, balls[i - 1].time + gap);
     line.balls = balls;
     line.riserSpan = line.riser ? line.riser.length / o.riserSpeed : 0;
-    line.hidden = line.riser ? o.hidden : 0; // sous le sol, entre le bout du tapis et la colonne
+    // Sous le sol, entre le bout du tapis et la colonne : à la vitesse du tapis, d'un bout à l'autre.
+    if (line.riser) {
+      const m = line.maze.points;
+      const r = line.riser.points;
+      const [a, b] = line.kind === 'feed' ? [m[m.length - 1], r[0]] : [m[0], r[r.length - 1]];
+      line.hidden = Math.max(o.hidden, Math.hypot(a[0] - b[0], a[2] - b[2]) / o.speed);
+    } else line.hidden = 0;
     line.mazeSpan = line.maze.length / o.speed;
     line.gateAt = Math.max(0.2, line.maze.length - o.gateSetback);
     line.paintAt = Math.min(o.paintAt, line.gateAt / 2);
