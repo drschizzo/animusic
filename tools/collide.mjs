@@ -33,7 +33,7 @@ const { ballPosition, ballScale, activeBallRange } = await import('../src/models
 const { stationBall, circuitBalls } = await import('../src/models/ballistics.js');
 const { lowerBound, upperBound } = await import('../src/core/util.js');
 const { mountInstruments } = await import('../src/stage/scene.js');
-const { SHEAF_HUB, BRIDGE, REVOLVER, RAMP } = await import('../src/models/passes.js');
+const { SHEAF_HUB, BRIDGE, REVOLVER, RAMP, RELAY } = await import('../src/models/passes.js');
 const { planShots } = await import('../src/core/director.js');
 const { planCrew, robotAt } = await import('../src/core/crew.js');
 
@@ -119,7 +119,7 @@ function check(name, song, style) {
   song.tracks.forEach((t, i) => (t.role = roles[i]));
   const parts = groupParts(song.tracks);
   const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod }));
-  const ens = buildEnsemble(parts, controls, song.tracks.map((t) => t.program ?? -1), { style });
+  const ens = buildEnsemble(parts, controls, song.tracks.map((t) => t.program ?? -1), { style, ...(process.env.KINDS ? { passes: { kinds: process.env.KINDS.split(',') } } : {}) });
   const colors = song.tracks.map(() => new THREE.Color(1, 1, 1));
   const scene = new THREE.Group();
   const mounted = mountInstruments(ens, colors, scene, { freeze: !process.env.NO_FREEZE });
@@ -438,6 +438,22 @@ function check(name, song, style) {
         for (const q of rp.posts) seg([q[0], 0.1, q[2]], q, 0.04, 'poteau');
         for (const [a, b] of rp.struts) seg(a, b, 0.015, 'jambe de force');
         for (const w of rp.wires) line(w, RAMP.wire, 'fil');
+      }
+      // Relais : potence, bras, jambe de force, moyeu, rayons, tiges et palettes de chaque lustre.
+      for (const c of bv.b.relay?.chandeliers ?? []) {
+        const seg = (a, b, r, what, step = 0.04) => {
+          const L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+          for (let f = 0; f <= L; f += step) probes.push([0, 1, 2].map((m) => a[m] + ((b[m] - a[m]) * f) / Math.max(L, 1e-9)).concat(r, what));
+        };
+        seg(c.gallows, c.armTop, 0.065, 'potence');
+        seg(c.armTop, c.hubTop, 0.035, 'bras');
+        seg(...c.brace, 0.018, 'jambe de force');
+        seg(c.hub, c.hubTop, RELAY.hubR, 'moyeu');
+        for (const pd of c.paddles) {
+          seg(c.hub, pd.spoke, 0.012, 'rayon');
+          seg(pd.spoke, pd.plate.hook, 0.008, 'tige');
+          probes.push([...pd.plate.center, RELAY.paddle, 'palette']);
+        }
       }
       for (const tv of bv.tubes) {
         // Tourelle : socle, et la tête (fourche, berceau, barillet) dans une boule autour de la rotule.

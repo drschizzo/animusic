@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { launcherPose } from '../models/choreography.js';
 import { BallPool } from './ballPool.js';
-import { mat } from '../render/materials.js';
+import { mat, fx } from '../render/materials.js';
 import { lathe, roundedBox, rod, V } from './parts.js';
-import { batteryDeploy, bridgeHangers, TUBE_MANIFOLD_Y, SHEAF_HUB, BRIDGE, REVOLVER, RAMP } from '../models/passes.js';
+import { batteryDeploy, bridgeHangers, TUBE_MANIFOLD_Y, SHEAF_HUB, BRIDGE, REVOLVER, RAMP, RELAY } from '../models/passes.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fillet } from '../models/ballistics.js';
 import { sweepGeometry } from './trunksView.js';
@@ -13,6 +13,32 @@ const easeOut = (x) => 1 - (1 - x) ** 3;
 import { softCylinder, softTorus } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
+
+/** Géométrie d'une tige de a à c (scène), prête à fusionner. */
+function rodGeo(a, c, radius, seg = 8) {
+  const A = new THREE.Vector3(...a);
+  const C = new THREE.Vector3(...c);
+  const g = softCylinder(radius, radius, A.distanceTo(C), seg, 1, false, 0, Math.PI * 2, { round: radius * 0.5 });
+  const m = new THREE.Matrix4().compose(A.clone().add(C).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(UP, C.clone().sub(A).normalize()), new THREE.Vector3(1, 1, 1));
+  return g.applyMatrix4(m);
+}
+
+/** Un maillage de toutes ces géométries fusionnées (un seul appel de rendu). */
+function merged(geos, material, shadow = true) {
+  const mesh = new THREE.Mesh(
+    mergeGeometries(
+      geos.map((g) => (g.index ? g.toNonIndexed() : g)).map((g) => {
+        for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+        if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+        return g;
+      }),
+    ),
+    material,
+  );
+  mesh.castShadow = shadow;
+  mesh.receiveShadow = true;
+  return mesh;
+}
 
 /**
  * Batteries (voir passes.js) : devant chaque rang du fond, des gerbes de tubes, un tube par
@@ -87,8 +113,9 @@ export class PassesView {
       for (const sh of sheaves) if (sh.stems) this.makeSheaf(sh, group, kit, stripMat);
       if (b.bridge) this.makeBridge(b, tubes, group, kit, stripMat);
       if (b.ramp) return { b, hatch, group, sink, stripMat, tubes: [], ramp: this.makeRamp(b, tubes, group, kit, stripMat) };
+      const relay = b.relay ? this.makeRelay(b, group, kit, stripMat) : null;
       const views = tubes.map((c, i) => (c.revolver ? this.makeTurret(c, group, kit) : b.bridge ? this.makeHanging(c, group, kit, b.bridge.y) : this.makeTube(c, group, kit, !sheaves.some((sh) => sh.stems && sh.launchers.includes(b.launchers[i])))));
-      return { b, hatch, group, sink, stripMat, tubes: views };
+      return { b, hatch, group, sink: b.relay ? Math.max(...b.relay.chandeliers.map((c) => c.top)) + 0.3 : sink, stripMat, tubes: views, relay };
     });
   }
 
@@ -380,24 +407,7 @@ export class PassesView {
   makeRamp(b, tubes, group, { dark, chrome, brass }, stripMat) {
     const R = b.ramp;
     const r = R.ballRadius;
-    const rodGeo = (a, c, radius, seg = 8) => {
-      const A = new THREE.Vector3(...a);
-      const C = new THREE.Vector3(...c);
-      const g = softCylinder(radius, radius, A.distanceTo(C), seg, 1, false, 0, Math.PI * 2, { round: radius * 0.5 });
-      const m = new THREE.Matrix4().compose(A.clone().add(C).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(UP, C.clone().sub(A).normalize()), new THREE.Vector3(1, 1, 1));
-      return g.applyMatrix4(m);
-    };
-    const add = (geos, material, shadow = true) => {
-      const mesh = new THREE.Mesh(mergeGeometries(geos.map((g) => (g.index ? g.toNonIndexed() : g)).map((g) => {
-        for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
-        if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((g.attributes.position.count) * 2), 2));
-        return g;
-      })), material);
-      mesh.castShadow = shadow;
-      mesh.receiveShadow = true;
-      group.add(mesh);
-      return mesh;
-    };
+    const add = (geos, material, shadow = true) => group.add(merged(geos, material, shadow));
     // Fils des pistes.
     add(R.wires.map((pts) => sweepGeometry(pts, RAMP.wire, 6)), chrome);
     // Ascenseur : boîtier au pied (percé pour le tube), tube de verre, bagues de laiton.
@@ -461,6 +471,78 @@ export class PassesView {
       };
     });
     return { wheels, flaps, lips };
+  }
+
+  /**
+   * Relais en vol (voir relay.js) : potence plantée derrière la tourelle, bras et jambe de force,
+   * moyeu de laiton cerclé d'un liseré ; de lui, un rayon par palette, et une tige qui descend à
+   * l'attache de la palette. Les palettes, disques chromés tournés vers la trajectoire, ont un
+   * liseré qui s'allume à la couleur de la piste quand la bille les frappe.
+   */
+  makeRelay(b, group, { dark, steel, brass, chrome }, stripMat) {
+    const struct = [];
+    const fine = [];
+    const gold = [];
+    const rings = [];
+    const all = [];
+    for (const c of b.relay.chandeliers) {
+      const [gx, , gz] = c.gallows;
+      const top = c.armTop[1];
+      // Potence : embase, fût, chapiteau.
+      struct.push(lathe([[0, 0], [0.11, 0], [0.11, 0.05], [0.06, 0.09], [0.05, 0.14], [0.05, top - 0.03], [0.065, top], [0.065, top + 0.05], [0, top + 0.05]], 18).geometry.translate(gx, 0, gz));
+      for (let y = 0.55, k = 0; y < top - 0.4; y += 0.5 + 0.13 * (k++ % 3)) gold.push(softTorus(0.053, 0.008, 6, 18).rotateX(Math.PI / 2).translate(gx, y, gz));
+      struct.push(rodGeo(c.armTop, c.hubTop, 0.035, 12), rodGeo(...c.brace, 0.018, 8));
+      // Moyeu : tambour sous le bras.
+      const [hx, hy, hz] = c.hub;
+      const H = c.hubTop[1] - hy;
+      const R = RELAY.hubR;
+      gold.push(lathe([[0, -0.04], [0.03, -0.04], [R - 0.02, 0], [R, 0.02], [R, H - 0.02], [R - 0.02, H], [0, H]], 24).geometry.translate(hx, hy, hz));
+      rings.push(softTorus(R + 0.004, 0.009, 6, 24).rotateX(Math.PI / 2).translate(hx, hy + H * 0.55, hz));
+      for (const p of c.paddles) {
+        fine.push(rodGeo([hx, hy + 0.03, hz], p.spoke, 0.012, 8), rodGeo(p.spoke, p.plate.hook, 0.008, 6));
+        gold.push(new THREE.SphereGeometry(0.02, 10, 8).translate(...p.spoke));
+        // Attache : du bout de la tige au dos de la plaque.
+        const back = p.plate.center.map((v, m) => v + p.plate.upIn[m] * (RELAY.paddle - 0.012) - p.normal[m] * (RELAY.plate / 2));
+        fine.push(rodGeo(p.plate.hook, back, 0.008, 6));
+        all.push(p);
+      }
+    }
+    group.add(merged(struct, dark), merged(fine, steel), merged(gold, brass), merged(rings, stripMat, false));
+    // Palettes : disque et liseré, instanciés.
+    const n = all.length;
+    const plates = new THREE.InstancedMesh(softCylinder(RELAY.paddle, RELAY.paddle, RELAY.plate, 28), chrome, n);
+    const rims = fx(new THREE.InstancedMesh(softTorus(RELAY.paddle, 0.006, 6, 28).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), n));
+    rims.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
+    const m = new THREE.Matrix4();
+    const one = new THREE.Vector3(1, 1, 1);
+    all.forEach((p, i) => {
+      m.compose(new THREE.Vector3(...p.plate.center), new THREE.Quaternion().setFromUnitVectors(UP, new THREE.Vector3(...p.normal)), one);
+      plates.setMatrixAt(i, m);
+      rims.setMatrixAt(i, m);
+    });
+    plates.castShadow = true;
+    group.add(plates, rims);
+    const cannon = (ci) => this.passes.cannons[b.relay.chandeliers[ci].launcher];
+    // Instants de frappe de chaque palette.
+    const hits = b.relay.chandeliers.flatMap((c, ci) =>
+      c.paddles.map((p) => {
+        const shots = cannon(ci).shots.filter((s) => s.index === p.index);
+        return { times: shots.map((s) => s.time - s.station.flightIn), shots };
+      }),
+    );
+    return { rims, hits, c: new THREE.Color(), idle: new THREE.Color(0.05, 0.05, 0.06) };
+  }
+
+  /** Liseré de chaque palette : vif au choc, puis s'éteint. */
+  poseRelay(v, t) {
+    v.hits.forEach((h, i) => {
+      const k = upperBound(h.times, t) - 1;
+      const dt = k >= 0 ? t - h.times[k] : Infinity;
+      if (dt < 1) v.c.copy(this.trackColors[h.shots[k].track] ?? this.trackColors[0]).multiplyScalar(5 * Math.exp(-dt * 7) * (0.4 + 0.6 * h.shots[k].velocity)).add(v.idle);
+      else v.c.copy(v.idle);
+      v.rims.setColorAt(i, v.c);
+    });
+    v.rims.instanceColor.needsUpdate = true;
   }
 
   /** Molettes qui tournent ; aiguille de chaque piste ouverte au passage de sa bille. */
@@ -588,6 +670,7 @@ export class PassesView {
       const color = this.trackColors[v.b.track] ?? this.trackColors[0];
       let busy = 0;
       if (v.ramp && v.group.visible) this.poseRamp(v.ramp, t);
+      if (v.relay && v.group.visible) this.poseRelay(v.relay, t);
       if (v.group.visible)
         for (const tv of v.tubes) {
           const { dir, recoil } = launcherPose(this.aim, tv.launcher, t);

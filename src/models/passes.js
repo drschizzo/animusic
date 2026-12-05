@@ -14,9 +14,10 @@ import { analyzeSong } from '../core/sections.js';
 import { drain, clamp, smoothstep, easeBack } from '../core/util.js';
 import { trunkWithin, floorGrid, TRUNK_DEFAULTS } from './trunks.js';
 import { remoteRow } from './ballRow.js';
+import { RELAY, relayKick, paddlePlate, segDist } from './relay.js';
 import { RAMP, rampBranch, rampLift, rampRails, resample, pathIndex, cutRails } from './rampGeometry.js';
 
-export { RAMP };
+export { RAMP, RELAY };
 
 /** Rampe d'air d'une batterie : à cette distance des tubes côté marimba, et à cette hauteur. */
 export const TUBE_MANIFOLD_Z = 0.16;
@@ -1217,6 +1218,188 @@ export function* planPassSteps(ensemble, options = {}) {
         solids,
       };
     };
+    // Relais en vol (voir relay.js) : par groupe de cibles voisines, une tourelle au sol tire
+    // chaque bille presque à la verticale vers une palette du lustre suspendu au-dessus d'elle ;
+    // la palette la renvoie vers sa cible. Le lustre pend au bras d'une potence plantée derrière.
+    const orl = { ...o, barrel: 0, hide: 0 };
+    // Station complète : la montée (fût → palette) puis le lob de la palette à la cible.
+    const relayStation = (st, kick, pivot) => {
+      const strike = {};
+      for (const key of ['hit', 'normal', 'vIn', 'v0', 'mouth', 'vOut', 'catch', 'vCatch', 'flightIn', 'flightOut', 'out0']) if (st[key] !== undefined) strike[key] = st[key];
+      strike.kick = { from: kick.from, v: kick.v, T: kick.T, at: kick.at, normal: kick.normal };
+      const ns = buildStation(strike, { ballRadius: st.ballRadius, feed: [pivot, kick.from], drain: st.drain.points, hide: REVOLVER.barrel / 2, hideOut: st.hideOut });
+      for (const key of ['cup', 'cupTravel', 'horn', 'hornOk']) if (st[key] !== undefined) ns[key] = st[key];
+      ns.dir = kick.dir;
+      ns.pivot = pivot;
+      ns.paddle = paddlePlate(kick.at, kick.normal, st.ballRadius);
+      return ns;
+    };
+    // Points de la montée et du début du lob d'une station de relais.
+    const relayPath = (st) => {
+      const pts = [];
+      for (let u = 0; u <= st.kick.T; u += 0.01) pts.push(ballistic(st.kick.from, st.kick.v, u));
+      for (let u = 0.01; u < Math.min(st.flightIn, 0.8); u += 0.01) pts.push(ballistic(st.mouth, st.v0, u));
+      return pts;
+    };
+    // Pièces d'un lustre : segments [a, b, rayon] (potence, bras, rayons, tiges) et plaques des palettes.
+    const chandelierParts = (c) => {
+      // Jambe de force : de la potence au milieu du bras.
+      const knee = [c.armTop[0], c.armTop[1] - 0.32, c.armTop[2]];
+      const mid = c.armTop.map((v, m) => (v + c.hubTop[m]) / 2);
+      const segs = [[c.gallows, c.armTop, 0.05], [c.armTop, c.hubTop, 0.035], [c.hubTop, c.hub, RELAY.hubR], [knee, mid, 0.018]];
+      for (const p of c.paddles) segs.push([c.hub, p.spoke, 0.012], [p.spoke, p.plate.hook, 0.008]);
+      return { segs, plates: c.paddles.map((p) => p.plate.center) };
+    };
+    // Vrai si les points `pts` d'une bille de rayon r passent au large des pièces (sauf la plaque `own`).
+    const clearOfParts = (pts, parts, r, own = null) => {
+      for (const q of pts) {
+        for (const [a, b, rr] of parts.segs) if (segDist(q, a, b) < r + rr + RELAY.clear) return false;
+        for (const c of parts.plates) if (c !== own && Math.hypot(q[0] - c[0], q[1] - c[1], q[2] - c[2]) < r + RELAY.paddle + RELAY.clear) return false;
+      }
+      return true;
+    };
+    const searchRelay = () => {
+      for (const per of RELAY.per) {
+        const found2 = searchChandeliers(per);
+        if (found2) return found2;
+      }
+      return null;
+    };
+    const searchChandeliers = (per) => {
+      const xs = row.stations.map((st) => st.hit[0]);
+      const r = row.ballRadius;
+      const groups = [];
+      const count = Math.ceil(n / per);
+      for (let g = 0; g < count; g++) groups.push(xs.map((_, i) => i).filter((i) => Math.floor((i * count) / n) === g));
+      const turrets = [];
+      const stations = [];
+      const allParts = { segs: [], plates: [] };
+      for (const [g, members] of groups.entries()) {
+        const xc = (xs[members[0]] + xs[members[members.length - 1]]) / 2;
+        const m = members.length;
+        let ok = null;
+        // Le lustre (moyeu en zH, potence derrière lui) ; la tourelle en avant, côté cible : la
+        // bille monte en arrière vers sa palette, qui la renvoie franchement vers l'avant.
+        for (let zL = o.maxRange; zL >= o.minRange && !ok; zL -= 0.25)
+          for (const dx of [0, 0.4, -0.4, 0.8, -0.8]) {
+            const zH = zL + (g % 2) * 0.35;
+            const xH = xc + dx;
+            const [gx, , gz] = W([xH, 0, zH + RELAY.gallows]);
+            if (!freeAt(gx, gz)) continue;
+            const [hx, , hz] = W([xH, 0, zH]);
+            if (turrets.some((t) => Math.hypot(t.chandelier.hub[0] - hx, t.chandelier.hub[2] - hz) < 2.2)) continue;
+            for (const Hc of RELAY.hubHeights) {
+              // La potence et son bras, libres de tout.
+              let free = true;
+              for (let y = 0.3; y < Hc + 0.2 && free; y += 0.25) free = structClear([gx, y, gz]);
+              if (!free || !structClear(W([xH, Hc, zH])) || !structClear(W([xH, Hc + 0.2, zH + RELAY.gallows / 2]))) continue;
+              for (const rho of RELAY.rings) {
+                // Palettes : en couronne face à la rangée, dans l'ordre des cibles ; leur chute ondule.
+                const spots = members.map((i, j) => {
+                  const phi = -RELAY.arc / 2 + (RELAY.arc * (j + 0.5)) / m;
+                  const d = RELAY.drop[0] + (RELAY.drop[1] - RELAY.drop[0]) * (0.5 + 0.5 * Math.sin(2.3 * j + g + k));
+                  return W([xH + rho * Math.sin(phi), Hc - d, zH - rho * Math.cos(phi)]);
+                });
+                if (!spots.every((sp) => structClear(sp))) continue;
+                // D'abord un tir brut depuis chaque palette, puis le cornet plus raide.
+                const lobsOf = [];
+                for (const [j, i] of members.entries()) {
+                  const st = passStation(spots[j], receiver, row.stations[i], orl, obstacles, null, true);
+                  if (!st) break;
+                  st.pivot = spots[j];
+                  lobsOf.push(st);
+                }
+                if (lobsOf.length < m) continue;
+                // Tourelle et dégagements, d'abord avec les lobs bruts (le cornet plus raide est coûteux),
+                // puis avec les lobs définitifs.
+                const place = (lobs2) => {
+                  for (const lead of RELAY.lead) {
+                    const [fx, , fz] = W([xH, 0, zH - lead]);
+                    if (![[0, 0], [0.16, 0], [-0.16, 0], [0, 0.16], [0, -0.16]].every(([a2, b2]) => freeAt(fx + a2, fz + b2))) continue;
+                    for (const th of RELAY.turretHeights) {
+                      const pivot = [fx, th, fz];
+                      if (!structClear([fx, th + 0.3, fz])) continue;
+                      const sts = [];
+                      for (const st of lobs2) {
+                        const kick = relayKick(pivot, REVOLVER.barrel, st.mouth, st.v0);
+                        // La tourelle tire vers le haut.
+                        if (!kick || kick.dir[1] < 0.3) break;
+                        sts.push(relayStation(st, kick, pivot));
+                      }
+                      if (sts.length < m) continue;
+                      const c = {
+                        gallows: [gx, 0.1, gz],
+                        armTop: [gx, Hc + 0.2, gz],
+                        hubTop: [hx, Hc + 0.2, hz],
+                        hub: [hx, Hc, hz],
+                        // Tige verticale de l'attache de la palette (derrière sa plaque) au rayon du lustre.
+                        paddles: sts.map((st) => ({ spoke: [st.paddle.hook[0], Hc, st.paddle.hook[2]], plate: st.paddle, at: st.kick.at, normal: st.kick.normal })),
+                      };
+                      const parts = chandelierParts(c);
+                      const both = { segs: [...parts.segs, ...allParts.segs], plates: [...parts.plates, ...allParts.plates] };
+                      // La montée et le lob de chaque bille au large des pièces (la sienne exceptée),
+                      // et les billes des lustres déjà posés au large de celui-ci.
+                      if (!sts.every((st) => clearOfParts(relayPath(st), both, r, st.paddle.center))) continue;
+                      if (!turrets.every((t) => t.sts.every((st) => clearOfParts(relayPath(st), parts, r)))) continue;
+                      return { foot: [fx, fz], pivot, members, sts, chandelier: c, parts };
+                    }
+                  }
+                  return null;
+                };
+                if (!place(lobsOf)) continue;
+                for (const [j, i] of members.entries()) if (!(lobsOf[j] = steeperStation(spots[j], receiver, row.stations[i], orl, obstacles, lobsOf[j]))) break;
+                if (!lobsOf.every(Boolean)) continue;
+                ok = place(lobsOf);
+                if (ok) break;
+              }
+              if (ok) break;
+            }
+            if (ok) break;
+          }
+        if (!ok) {
+          o.debug?.(`relais : groupe ${g}`);
+          return null;
+        }
+        turrets.push(ok);
+        allParts.segs.push(...ok.parts.segs);
+        allParts.plates.push(...ok.parts.plates);
+        ok.members.forEach((i, j) => (stations[i] = ok.sts[j]));
+        const exits = row.shots
+          .filter((s2) => ok.members.includes(s2.index))
+          .map((s2) => ({ t: s2.time - stations[s2.index].before, i: s2.index }))
+          .sort((a2, b2) => a2.t - b2.t);
+        const clash = exits.filter((e, u) => u && e.t - exits[u - 1].t < turnTime(stations[exits[u - 1].i], stations[e.i])).length;
+        if (clash > REVOLVER.loss * exits.length) {
+          o.debug?.(`relais : ${clash} notes trop serrées sur ${exits.length}`);
+          return null;
+        }
+      }
+      return { kind: 'relay', zL: Math.max(...turrets.map((t) => frame.toLocal([t.foot[0], 0, t.foot[1]])[2])), stations, turrets, spots: stations.map((st) => [st.pivot[0], st.pivot[2]]) };
+    };
+    // Emprise : les tourelles et les potences au sol ; en l'air, les lustres (pour les batteries
+    // suivantes, les conduites d'air et la caméra).
+    const relayLayout = () => {
+      const base = revolverLayout();
+      const solids = [];
+      const chandeliers = found.turrets.map((t) => {
+        const c = t.chandelier;
+        for (const [a, b, rr] of t.parts.segs) for (let f = 0; f <= 1; f += 0.1) solids.push([...a.map((v, m) => v + (b[m] - v) * f), rr + 0.1]);
+        for (const p of t.parts.plates) solids.push([...p, RELAY.paddle + 0.1]);
+        for (const st of t.sts) for (let u = 0; u <= st.kick.T; u += 0.03) solids.push([...ballistic(st.kick.from, st.kick.v, u), st.ballRadius]);
+        // Pour les batteries suivantes : le lustre (rayons et palettes) et la potence.
+        const lowest = Math.min(...c.paddles.map((p) => p.plate.center[1]));
+        const reach = Math.max(...c.paddles.map((p) => Math.hypot(p.plate.center[0] - c.hub[0], p.plate.center[2] - c.hub[2])));
+        tubes.push([c.hub[0], c.hub[2], c.hubTop[1] + 0.1, reach + 0.2, lowest - 0.15], [c.gallows[0], c.gallows[2], c.armTop[1] + 0.1, 0.15]);
+        for (const st of t.sts) for (let u = 0; u <= st.kick.T; u += 0.02) lobs.push(ballistic(st.kick.from, st.kick.v, u));
+        return { ...c, paddles: c.paddles.map((p, j) => ({ ...p, index: t.members[j] })), brace: t.parts.segs[3].slice(0, 2), launcher: base.turrets[found.turrets.indexOf(t)].launcher, top: c.hubTop[1] + 0.1, reach };
+      });
+      return {
+        ...base,
+        blocks: [...base.blocks, ...chandeliers.map((c) => ({ center: [c.gallows[0], c.gallows[2]], yaw, halfW: 0.18, halfD: 0.18 }))],
+        relay: { chandeliers, ballRadius: row.ballRadius },
+        solids,
+      };
+    };
     let launchers0 = [];
     // Emprise de la passerelle : au sol, la seule colonne ; en l'air, poutre, tiges et colonne,
     // pour les batteries suivantes, les conduites d'air et la caméra.
@@ -1253,12 +1436,12 @@ export function* planPassSteps(ensemble, options = {}) {
     };
     // Mécanisme : chacun son tour d'une batterie à l'autre, ceux que le morceau n'a pas encore
     // d'abord ; les autres en repli.
-    const all = ['ramp', 'bridge', 'revolver', 'sheaf'];
+    const all = ['ramp', 'bridge', 'relay', 'revolver', 'sheaf'];
     const used = (kind) => batteries.filter((b) => b.kind === kind).length;
     const kinds = all.map((_, j) => all[(batteries.length + j) % all.length]).sort((a, b) => used(a) - used(b));
     let found = null;
     for (const kind of options.kinds ?? kinds) {
-      found = { sheaf: searchSheaves, bridge: searchBridge, revolver: searchRevolver, ramp: searchRamp }[kind]();
+      found = { sheaf: searchSheaves, bridge: searchBridge, revolver: searchRevolver, ramp: searchRamp, relay: searchRelay }[kind]();
       if (found) break;
     }
     yield;
@@ -1279,12 +1462,12 @@ export function* planPassSteps(ensemble, options = {}) {
 
     // L'instrument est désormais joué de loin : chaque frappe passe à son tube.
     const launchers = [];
-    if (found.kind === 'revolver') {
+    if (found.kind === 'revolver' || found.kind === 'relay') {
       buildTurrets(launchers);
       launchers0 = launchers;
     }
     if (found.kind === 'ramp') buildRamp(launchers);
-    for (const [i, st] of found.kind === 'revolver' || found.kind === 'ramp' ? [] : found.stations.entries()) {
+    for (const [i, st] of found.kind === 'revolver' || found.kind === 'relay' || found.kind === 'ramp' ? [] : found.stations.entries()) {
       const target = row.stations[i];
       const own = row.shots.filter((s) => s.index === i);
       // Mêmes frappes que la buse remplacée, moins celles qui suivent la précédente de trop
@@ -1386,7 +1569,7 @@ export function* planPassSteps(ensemble, options = {}) {
       blocks,
     };
     };
-    const layout = found.kind === 'sheaf' ? sheafLayout() : found.kind === 'bridge' ? bridgeLayout(launchers) : found.kind === 'ramp' ? rampLayout(launchers) : revolverLayout();
+    const layout = found.kind === 'sheaf' ? sheafLayout() : found.kind === 'bridge' ? bridgeLayout(launchers) : found.kind === 'ramp' ? rampLayout(launchers) : found.kind === 'relay' ? relayLayout() : revolverLayout();
     batteries.push({
       receiver: k,
       track: recv.mainTrack ?? recv.tracks?.[0] ?? 0,

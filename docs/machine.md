@@ -97,8 +97,16 @@ Le reproche : l'instrument a déjà ses buses, les tubes du champ font la même 
   le trajet de sa station a un horaire (lente dans l'ascenseur, accélérée par la chute).
   Le tremplin ne tient que devant une rangée dégagée (ses lèvres sont à 1–3 m) : basses de la
   démo et d'Africa, par exemple.
+- **Relais en vol** (`relay.js`) : les cibles groupées par voisines (8, sinon 6, sinon 4) ;
+  pour chaque groupe, un lustre pend au bras d'une potence, son moyeu à 3,8–5 m, et de lui une
+  palette par cible, en couronne face à la rangée, à des hauteurs qui ondulent. Devant le
+  lustre, une tourelle à barillet tire chaque bille presque à la verticale vers sa palette, qui
+  la renvoie (choc élastique : même vitesse, loi de la réflexion) vers sa cible ; le liseré de
+  la palette s'allume au choc. Un seul relais par trajectoire. La montée et le lob évitent
+  toutes les autres pièces (rayons, tiges, palettes) des lustres de la batterie. Mêmes règles
+  de cadence que le barillet.
 
-  Les mécanismes tournent d'une batterie à l'autre (tremplin, passerelle, barillet, gerbes),
+  Les mécanismes tournent d'une batterie à l'autre (tremplin, passerelle, relais, barillet, gerbes),
   ceux que le morceau n'a pas encore d'abord ; les autres en repli.
 - **Les canons « voisins » disparaissent** : ils font aussi double emploi avec les buses.
 

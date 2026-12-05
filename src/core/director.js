@@ -180,6 +180,11 @@ export function obstaclesOf(ensemble) {
       const g = b.ramp.box;
       out.push({ type: 'box', cx: g.center[0], cz: g.center[1], c: Math.cos(g.yaw), s: Math.sin(g.yaw), hw: g.halfW, hd: g.halfD, top: g.top });
     }
+    // Relais : chaque lustre et sa potence, du plancher au bras.
+    for (const c of b.relay?.chandeliers ?? []) {
+      out.push({ type: 'disc', cx: c.hub[0], cz: c.hub[2], r: c.reach + 0.2, top: c.top });
+      out.push({ type: 'disc', cx: c.gallows[0], cz: c.gallows[2], r: 0.2, top: c.top });
+    }
     // Passerelle : toute la poutre, et ce qui pend dessous.
     if (b.bridge) {
       const [[ax, az], [bx, bz]] = b.bridge.ends;

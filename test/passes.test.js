@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { solvePass, frameOf, planPasses, batteryDeploy, sheafPlan, SHEAF_HUB, BRIDGE, REVOLVER, RAMP } from '../src/models/passes.js';
-import { ballistic, bounce, stationBall } from '../src/models/ballistics.js';
+import { solvePass, frameOf, planPasses, batteryDeploy, sheafPlan, SHEAF_HUB, BRIDGE, REVOLVER, RAMP, RELAY } from '../src/models/passes.js';
+import { ballistic, bounce, stationBall, GRAVITY } from '../src/models/ballistics.js';
 import { buildEnsemble, assignRoles, groupParts } from '../src/core/arranger.js';
 import { demoSong } from '../src/core/midi.js';
 
@@ -256,4 +256,45 @@ test('tremplin : ascenseur et rail communs, une piste par cible, billes jamais s
     for (const x of w.filter((_, k) => k % 3 === 0))
       for (const pts of paths)
         for (let k = 1; k < pts.length; k++) assert.ok(segDist(x, pts[k - 1], pts[k]) >= row.ballRadius + RAMP.wire, 'fil contre une bille');
+});
+
+test('relais : la tourelle tire vers la palette, qui renvoie la bille vers sa cible (choc élastique)', () => {
+  const song = demoSong();
+  const roles = assignRoles(song.tracks);
+  song.tracks.forEach((t, i) => (t.role = roles[i]));
+  const e = buildEnsemble(groupParts(song.tracks), song.tracks.map(() => ({})), song.tracks.map((t) => t.program ?? -1), { style: 'balls', passes: { kinds: ['relay'] } });
+  const bass = e.instruments.find((i) => i.kind === 'bass');
+  const battery = e.passes.batteries[bass.battery];
+  assert.equal(battery.kind, 'relay');
+  const row = bass.model.row;
+  const r = row.ballRadius;
+  const seen = new Set();
+  const p = [0, 0, 0];
+  for (const c of battery.relay.chandeliers) {
+    const cannon = e.passes.cannons[c.launcher];
+    assert.ok(cannon.revolver, 'une tourelle par lustre');
+    for (const pd of c.paddles) {
+      seen.add(pd.index);
+      const st = cannon.stations[pd.index];
+      // La bille sort du fût de la tourelle, dans son axe, et monte.
+      close(st.kick.from, cannon.pivot.map((v, m) => v + st.dir[m] * REVOLVER.barrel), 1e-6);
+      assert.ok(st.kick.v[1] > 0);
+      // Elle touche la palette au point de renvoi, tangente à la plaque.
+      stationBall(st, -st.flightIn - 1e-6, p);
+      close(p, pd.at, 1e-3);
+      const n = pd.normal;
+      const d = pd.at.map((v, m) => v - pd.plate.center[m]);
+      assert.ok(Math.abs(d[0] * n[0] + d[1] * n[1] + d[2] * n[2] - (r + 0.003 + RELAY.plate / 2)) < 1e-9, 'bille contre la plaque');
+      // Loi de la réflexion, vitesse conservée.
+      const vIn = [st.kick.v[0], st.kick.v[1] - GRAVITY * st.kick.T, st.kick.v[2]];
+      const vn = vIn[0] * n[0] + vIn[1] * n[1] + vIn[2] * n[2];
+      assert.ok(vn < 0, 'la bille arrive sur la face de la palette');
+      close(vIn.map((v, m) => v - 2 * vn * n[m]), st.v0, 1e-4);
+      // La palette pend sous son rayon.
+      assert.ok(pd.spoke[1] > pd.plate.hook[1]);
+    }
+  }
+  assert.equal(seen.size, row.stations.length, 'une palette par cible');
+  const shots = battery.launchers.flatMap((ci) => e.passes.cannons[ci].shots);
+  assert.ok(shots.length >= 0.97 * row.stations.reduce((n, st) => n + st.shots.length, 0), 'au plus 3 % de notes perdues');
 });
