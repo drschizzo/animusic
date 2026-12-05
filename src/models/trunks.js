@@ -201,7 +201,7 @@ export function floorGrid(ensemble, o) {
   // Batteries de tubes (voir passes.js) : posées avant le réseau, il les contourne.
   // Une platine par tube et la rampe d'air qui les relie (voir passes.js).
   const batteries = (ensemble.passes?.batteries ?? []).flatMap((b) => (b.blocks ?? [b]).map((g) => ({ footprint: { center: g.center, yaw: g.yaw, halfW: g.halfW, halfD: g.halfD } })));
-  // Cuves d'air et leurs conduites (voir air.js) : posées avant le réseau, il les contourne aussi.
+  // Blocs de soupapes du réseau d'air (voir air.js) : posés avant le réseau, il les contourne aussi.
   const tanks = (ensemble.air?.consumers ?? []).filter((c) => c.block).map((c) => ({ footprint: c.block }));
   const seated = [...ensemble.instruments, ...(ensemble.props ?? []).map((footprint) => ({ footprint })), ...batteries, ...tanks];
   const reach = Math.max(8, ...seated.filter((i) => i.footprint).map((i) => Math.hypot(...i.footprint.center) + Math.hypot(i.footprint.halfW, i.footprint.halfD) + 1.5));

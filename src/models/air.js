@@ -2,44 +2,43 @@
 //
 // Toute bille est tirée par une bouffée d'air. L'air vient des compresseurs des salles des
 // machines (entraînés par les machines à vapeur), monte au mur du fond et remplit le
-// collecteur, une grosse conduite qui court le long du mur, tout en haut. De là, une branche
-// par consommateur part du mur, file au-dessus de la scène (plus haut que tout instrument et
-// que toute trajectoire de bille), et descend à la verticale jusqu'à sa cuve, posée au sol
-// à côté de lui. Une courte conduite relie la cuve au bloc de soupapes du consommateur :
-//   instrument joué de près : la rampe de ses buses (par l'estrade) ;
-//   rang du fond : sa batterie de tubes ;
-//   marimba : la tourelle (la cuve est suspendue au-dessus d'elle) ;
-//   batterie (kit) : ses fûts.
-// Chaque tir consomme de l'air : le manomètre de la cuve baisse, et une onde part du
-// collecteur et descend la branche jusqu'à la cuve, qu'elle remplit en arrivant. Les
-// compresseurs pompent d'autant plus vite que la machine tire beaucoup.
+// collecteur, une grosse conduite qui court le long du mur, tout en haut. Trois cuves de zone
+// (jardin, centre, cour) sont posées au pied du mur, derrière le bord du plateau, chacune sous
+// sa descente du collecteur. De chaque cuve, une conduite file sous le plancher (une rainure
+// vitrée, au ras du sol) jusqu'à chaque consommateur de sa zone :
+//   instrument joué de près : un bloc de soupapes plaqué contre son estrade ;
+//   rang du fond : la rampe d'air de sa batterie ;
+//   marimba : le moyeu au centre de la tourelle ;
+//   batterie (kit) : un bloc de soupapes contre son estrade.
+// Chaque tir consomme de l'air : le manomètre du bloc baisse, une onde part de la cuve et file
+// sous le plancher jusqu'au bloc, qu'elle remplit en arrivant ; une autre descend du
+// collecteur dans la cuve. Les compresseurs pompent d'autant plus vite que la machine tire
+// beaucoup.
 //
-// Les branches sont parallèles (un peigne, dans l'axe de la scène) ; deux branches qui se
-// croiseraient passent à des hauteurs différentes. Les cuves sont posées avant le tracé du
-// réseau de tapis, qui les contourne ; leur descente ne frôle aucune trajectoire de bille.
+// Rien ne pend au-dessus de la scène hors les conduites des compresseurs : les cuves sont hors
+// du plateau, les conduites au ras du sol ; seuls les blocs de soupapes (contre les estrades)
+// sont posés avant le tracé du réseau de tapis, qui les contourne.
 
-import { floorGrid, TRUNK_DEFAULTS } from './trunks.js';
 import { stationBall } from './ballistics.js';
 import { ballPosition } from './choreography.js';
 import { lowerBound } from '../core/util.js';
 
 export const AIR_DEFAULTS = {
   wallGap: 1.0, // (m) du bord de la scène au mur du fond (la conque)
-  wallInset: 0.45, // (m) le collecteur et les montées courent à cette distance devant le mur
+  wallInset: 0.45, // (m) le collecteur, ses descentes et les cuves sont à cette distance devant le mur
   headerR: 0.15, // rayon du collecteur
-  branchR: 0.075, // rayon d'une branche et de sa descente
-  tankR: 0.24, // cuve : rayon…
-  tankH: 0.95, // … et hauteur
-  feedY: 0.32, // hauteur de la conduite cuve → consommateur
-  above: 0.5, // (m) les branches passent à cette hauteur au-dessus du plus haut obstacle
-  levelStep: 0.3, // (m) écart de hauteur entre deux niveaux de branches
-  apart: 0.5, // (m) deux branches plus proches (en plan) ne sont pas au même niveau
+  branchR: 0.075, // rayon d'une descente et des conduites des compresseurs
+  zones: [-0.85, 0, 0.85], // (rad) angle des cuves de zone autour du centre, vu de l'avant (0 : au fond)
+  tankR: 0.36, // cuve de zone : rayon…
+  tankH: 1.7, // … et hauteur
+  slotW: 0.07, // largeur de la rainure vitrée d'une conduite sous le plancher
+  valveOut: 0.13, // (m) le bloc de soupapes dépasse de la face de l'estrade de tant
+  above: 0.5, // (m) le collecteur passe à cette hauteur au-dessus du plus haut obstacle
   clear: 0.22, // (m) marge entre une descente et une trajectoire de bille
   speed: 9, // (m/s) vitesse de l'onde dans les conduites
-  draw: 0.12, // baisse de pression d'un tir (part de la pleine pression)
+  draw: 0.12, // baisse de pression d'un tir au bloc de soupapes (part de la pleine pression)
+  zoneDraw: 0.03, // … et dans la cuve de zone, partagée
   refill: 3, // (1/s) remontée de la pression une fois l'onde arrivée
-  towerTankY: 3.6, // (m) bas de la cuve suspendue au-dessus de la tourelle
-  towerFeedY: 1.6, // (m) la conduite descend dans la tourelle jusqu'à cette hauteur
 };
 
 /**
@@ -120,176 +119,109 @@ function flightIndex(ensemble) {
   return { top, clearOf };
 }
 
-/** Passage repère d'une emprise ({ center, yaw }) → scène. */
-const atRect = (g, lx, lz) => {
-  const c = Math.cos(g.yaw);
-  const s = Math.sin(g.yaw);
-  return [g.center[0] + c * lx + s * lz, g.center[1] - s * lx + c * lz];
-};
-
-/** Point de l'emprise le plus proche de (x, z), un peu à l'intérieur (la conduite y entre). */
-function into(g, x, z, depth = 0.25) {
+/**
+ * Point du bord d'une emprise orientée le plus proche de (x, z) (qui est dehors), et la normale
+ * sortante de ce bord : [x, z, nx, nz].
+ */
+export function nearestOnRect(g, x, z) {
   const c = Math.cos(g.yaw);
   const s = Math.sin(g.yaw);
   const dx = x - g.center[0];
   const dz = z - g.center[1];
-  let lx = c * dx - s * dz;
-  let lz = s * dx + c * dz;
-  // Sur le bord le plus proche, enfoncé de `depth`.
-  const ex = g.halfW - Math.abs(lx);
-  const ez = g.halfD - Math.abs(lz);
-  if (ex < ez) lx = Math.sign(lx) * (g.halfW - depth);
-  else lz = Math.sign(lz) * (g.halfD - depth);
-  lx = Math.max(-g.halfW + depth, Math.min(g.halfW - depth, lx));
-  lz = Math.max(-g.halfD + depth, Math.min(g.halfD - depth, lz));
-  return atRect(g, lx, lz);
+  let lx = Math.max(-g.halfW, Math.min(g.halfW, c * dx - s * dz));
+  let lz = Math.max(-g.halfD, Math.min(g.halfD, s * dx + c * dz));
+  let nx = 0;
+  let nz = 0;
+  const ox = Math.abs(c * dx - s * dz) - g.halfW;
+  const oz = Math.abs(s * dx + c * dz) - g.halfD;
+  if (ox > oz) {
+    lx = Math.sign(c * dx - s * dz) * g.halfW;
+    nx = Math.sign(lx);
+  } else {
+    lz = Math.sign(s * dx + c * dz) * g.halfD;
+    nz = Math.sign(lz);
+  }
+  return [g.center[0] + c * lx + s * lz, g.center[1] - s * lx + c * lz, c * nx + s * nz, -s * nx + c * nz];
 }
 
+/** Point du segment [a, b] le plus proche de p (au sol). */
+export function nearestOnSegment(a, b, p) {
+  const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
+  const L2 = dx * dx + dz * dz || 1;
+  const f = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / L2));
+  return [a[0] + dx * f, a[1] + dz * f];
+}
+
+const lengthOf = (path) => path.reduce((a, p, i) => (i ? a + Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1], p[2] - path[i - 1][2]) : 0), 0);
+
 /**
- * Pose les cuves (à appeler avant le tracé du réseau de tapis, qui les contournera) et trace
- * les branches.
- * @returns { options, consumers: [{ …, tank: [x, z] | null, level, y, path, feed }], header, wallR, yTop }
+ * Pose les cuves de zone et trace les conduites sous le plancher ; les blocs de soupapes (à
+ * appeler avant le tracé du réseau de tapis, qui les contournera).
+ * @returns { options, zones: [{ tank: [x, z], drop, shots, length }], consumers: [{ …, zone, entry, normal, path, length, block }], header… }
  */
 export function planAir(ensemble, options = {}) {
   const o = { ...AIR_DEFAULTS, ...options };
   const wallR = ensemble.stageRadius + o.wallGap;
+  const inner = wallR - o.wallInset;
   const consumers = consumersOf(ensemble);
   const flights = flightIndex(ensemble);
   const tops = ensemble.instruments.map((i) => i.footprint?.top ?? 0);
-  const yTop = Math.max(flights.top, ...tops, o.towerTankY + o.tankH) + o.above;
-  const grid = floorGrid(ensemble, TRUNK_DEFAULTS);
-  const tanks = [];
-  const free = (x, z) => {
-    const r = o.tankR + 0.18;
-    const [ci, cj] = grid.toCell(x, z);
-    const n = Math.ceil(r / grid.cell);
-    for (let i = ci - n; i <= ci + n; i++)
-      for (let j = cj - n; j <= cj + n; j++) {
-        if (Math.hypot(i * grid.cell - x, j * grid.cell - z) > r) continue;
-        if (!grid.inside(i, j) || grid.blocked[grid.index(i, j)]) return false;
-      }
-    if (tanks.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 2 * o.tankR + 0.45)) return false;
-    // Devant le mur, avec la place de sa branche.
-    return Math.hypot(x, z) < wallR - 1.2;
-  };
-  const dropClear = (x, z) => flights.clearOf(x, z, Math.max(o.tankR, o.branchR), 0, yTop + 4, o.clear);
-  // Poutres des passerelles, échantillonnées tous les 30 cm : leurs suspentes montent au gril (voir
-  // passesView), à 45 cm au moins des conduites. Une branche (en plan : de x, au mur, à la cuve) ne
-  // longe pas une poutre au point de ne plus laisser de place à ses suspentes.
-  const beams = (ensemble.passes?.batteries ?? []).flatMap((b) => {
-    if (!b.bridge) return [];
-    const [[ax, az], [bx, bz]] = b.bridge.ends;
-    const n = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.3));
-    return [Array.from({ length: n + 1 }, (_, i) => [ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n])];
-  });
-  // Emprises au sol (estrades, batteries) : la conduite d'une cuve à son consommateur, au ras du
-  // sol, n'en traverse aucune autre que la sienne.
-  const rects = [...ensemble.instruments.map((i) => i.footprint), ...(ensemble.passes?.batteries ?? [])].filter((g) => g?.center);
-  const inRect = (g, x, z, m) => {
-    const c = Math.cos(g.yaw);
-    const s = Math.sin(g.yaw);
-    const dx = x - g.center[0];
-    const dz = z - g.center[1];
-    return Math.abs(c * dx - s * dz) < g.halfW + m && Math.abs(s * dx + c * dz) < g.halfD + m;
-  };
-  const feedClear = (g, x, z, depth) => {
-    const [ex, ez] = into(g, x, z, depth);
-    const n = Math.max(2, Math.ceil(Math.hypot(ex - x, ez - z) / 0.1));
-    const own = (r) => r === g || (r.center[0] === g.center[0] && r.center[1] === g.center[1]);
-    for (let i = 0; i <= n; i++) {
-      const [px, pz] = [x + ((ex - x) * i) / n, z + ((ez - z) * i) / n];
-      if (rects.some((r) => !own(r) && inRect(r, px, pz, 0.05))) return false;
-    }
-    return true;
-  };
-  const hangersFit = (x, z) => {
-    const inner = wallR - o.wallInset;
-    const z0 = -Math.sqrt(Math.max(1, inner * inner - x * x));
-    const near = ([px, pz]) => Math.abs(px - x) < 0.5 && pz > Math.min(z0, z) - 0.5 && pz < Math.max(z0, z) + 0.5;
-    return beams.every((pts) => pts.filter((q) => !near(q)).length >= pts.length / 2);
-  };
-
-  for (const c of consumers) {
-    if (c.kind === 'tower') {
-      // Suspendue au-dessus de la tourelle, assez haut pour que les billes du marimba passent dessous.
-      let y = o.towerTankY;
-      while (y < yTop - o.tankH - 0.3 && !flights.clearOf(0, 0, o.tankR, y - 0.05, y + o.tankH + 0.05, o.clear)) y += 0.2;
-      if (!flights.clearOf(0, 0, o.branchR, o.towerFeedY, y, o.clear)) continue;
-      c.tank = [0, 0];
-      c.tankY = y;
-      c.feed = [[0, y, 0], [0, o.towerFeedY, 0]];
-      continue;
-    }
-    const g = c.rect;
-    const d = o.tankR + 0.32;
-    let spots;
-    if (c.kind === 'battery') {
-      // Au bout de la ligne des tubes (d'un côté ou de l'autre), ou un peu en retrait (passerelle : près de sa colonne).
-      spots = [];
-      for (let k = 0; k < 6; k++) for (const sx of [1, -1]) for (const lz of [0, -0.4, 0.4]) spots.push([sx * (g.halfW + d + k * 0.3), lz]);
-      // Sinon devant la ligne, côté marimba : les lobs partent tous de l'autre côté.
-      for (const lz of [g.halfD + d, g.halfD + d + 0.3, g.halfD + d + 0.6]) for (let lx = -g.halfW; lx <= g.halfW; lx += 0.5) spots.push([lx, lz]);
-    } else {
-      // Autour de l'estrade : derrière d'abord (le moins vu), puis les côtés, puis devant.
-      const W = g.halfW + d;
-      const D = g.halfD + d;
-      spots = [[0, -D], [-W * 0.6, -D], [W * 0.6, -D], [-W, -D * 0.5], [W, -D * 0.5], [-W, 0], [W, 0], [-W, D * 0.5], [W, D * 0.5], [-W * 0.6, D], [W * 0.6, D], [0, D]];
-    }
-    // En dernier recours, de plus en plus loin tout autour : jusqu'à 6 m du bord pour une estrade
-    // cernée par ses voisines et par un gradin perché derrière elle.
-    for (let ring = 0.6; ring <= 6; ring += 0.3)
-      for (let a = 0; a < 16; a++) {
-        const t = (a / 16) * Math.PI * 2;
-        spots.push([Math.cos(t) * (g.halfW + d + ring), Math.sin(t) * (g.halfD + d + ring)]);
-      }
-    c.tank = null;
-    for (const [lx, lz] of spots) {
-      const [x, z] = atRect(g, lx, lz);
-      if (free(x, z) && dropClear(x, z) && hangersFit(x, z) && feedClear(g, x, z, c.kind === 'battery' ? 0.1 : 0.25)) {
-        c.tank = [x, z];
+  const yTop = Math.max(flights.top, ...tops) + o.above;
+  const headerY = yTop + 0.3;
+  // Cuves de zone : au pied du mur, sous le collecteur ; décalées si une trajectoire frôle leur descente.
+  const zones = o.zones.map((a0) => {
+    let a = a0;
+    for (const d of [0, 0.06, -0.06, 0.12, -0.12, 0.18, -0.18]) {
+      const x = inner * Math.sin(a0 + d);
+      const z = -inner * Math.cos(a0 + d);
+      if (flights.clearOf(x, z, o.tankR, 0, headerY, o.clear)) {
+        a = a0 + d;
         break;
       }
     }
-    if (!c.tank) continue;
-    tanks.push(c.tank);
-    c.tankY = 0;
-    // Conduite cuve → consommateur, à hauteur de soupapes : jusque dans l'estrade (ou la trappe de la batterie).
-    const [ex, ez] = into(g, c.tank[0], c.tank[1], c.kind === 'battery' ? 0.1 : 0.25);
-    c.feed = [[c.tank[0], o.feedY, c.tank[1]], [ex, o.feedY, ez]];
-    // Emprise au sol de la cuve et de sa conduite : le réseau de tapis la contourne.
-    const L = Math.hypot(ex - c.tank[0], ez - c.tank[1]);
-    c.block = { center: [(ex + c.tank[0]) / 2, (ez + c.tank[1]) / 2], yaw: Math.atan2(-(ez - c.tank[1]), ex - c.tank[0]), halfW: L / 2 + o.tankR, halfD: o.tankR + 0.04 };
+    const tank = [inner * Math.sin(a), -inner * Math.cos(a)];
+    const drop = [[tank[0], headerY, tank[1]], [tank[0], o.tankH + 0.12, tank[1]]];
+    return { angle: a, tank, drop, length: lengthOf(drop), shots: [], draw: o.zoneDraw, consumers: [] };
+  });
+  for (const c of consumers) {
+    // Zone : la cuve la plus proche en angle (le marimba, au centre : la cuve du fond).
+    const at = c.kind === 'tower' ? [0, 0] : c.rect.center;
+    const a = c.kind === 'tower' ? 0 : Math.atan2(at[0], -at[1]);
+    c.zone = zones.reduce((best, z, k) => (Math.abs(z.angle - a) < Math.abs(zones[best].angle - a) ? k : best), 0);
+    const zone = zones[c.zone];
+    const [tx, tz] = zone.tank;
+    if (c.kind === 'tower') {
+      c.entry = [0, 0];
+      c.normal = [tx, tz].map((v) => v / Math.hypot(tx, tz));
+    } else if (c.kind === 'battery') {
+      // Le point de la rampe d'air de la batterie le plus proche de la cuve.
+      const M = ensemble.passes.batteries[c.battery].manifold ?? [c.rect.center];
+      let best = M[0];
+      for (let i = 1; i < M.length; i++) {
+        const q = nearestOnSegment(M[i - 1], M[i], zone.tank);
+        if (Math.hypot(q[0] - tx, q[1] - tz) < Math.hypot(best[0] - tx, best[1] - tz)) best = q;
+      }
+      c.entry = best;
+      const d = Math.hypot(tx - best[0], tz - best[1]) || 1;
+      c.normal = [(tx - best[0]) / d, (tz - best[1]) / d];
+    } else {
+      // Bloc de soupapes contre la face de l'estrade tournée vers la cuve.
+      const [ex, ez, nx, nz] = nearestOnRect(c.rect, tx, tz);
+      c.entry = [ex, ez];
+      c.normal = [nx, nz];
+      const out = o.valveOut + 0.05;
+      c.block = { center: [ex + (nx * out) / 2, ez + (nz * out) / 2], yaw: Math.atan2(-nz, nx), halfW: out / 2 + 0.04, halfD: 0.2 };
+    }
+    // Conduite sous le plancher : de la cuve au pied du bloc (ou au raccord de la rampe, au moyeu).
+    const foot = c.kind === 'row' || c.kind === 'kit' ? [c.entry[0] + c.normal[0] * o.valveOut, c.entry[1] + c.normal[1] * o.valveOut] : c.entry;
+    c.path = [[tx, 0, tz], [foot[0], 0, foot[1]]];
+    c.length = lengthOf(c.path);
+    zone.consumers.push(c);
+    zone.shots.push(...c.shots);
   }
-
-  // Branches : un peigne parallèle à l'axe de la scène, du mur du fond jusqu'au-dessus de la cuve.
-  const served = consumers.filter((c) => c.tank);
-  const inner = wallR - o.wallInset;
-  for (const c of served) c.wallZ = -Math.sqrt(Math.max(1, inner * inner - c.tank[0] * c.tank[0]));
-  // Niveaux : deux branches voisines en plan, dont les tronçons se chevauchent, passent l'une au-dessus de l'autre.
-  const byLength = [...served].sort((a, b) => b.tank[1] - b.wallZ - (a.tank[1] - a.wallZ));
-  for (const c of byLength) {
-    let level = 0;
-    const clash = (other) => other.level === level && Math.abs(other.tank[0] - c.tank[0]) < o.apart;
-    while (served.some((other) => other !== c && other.level !== undefined && clash(other))) level++;
-    c.level = level;
-  }
-  const levels = Math.max(0, ...served.map((c) => c.level)) + 1;
-  const headerY = yTop + levels * o.levelStep + 0.3;
-  for (const c of served) {
-    c.y = yTop + c.level * o.levelStep;
-    const [x, z] = c.tank;
-    const top = c.kind === 'tower' ? c.tankY + o.tankH : o.tankH;
-    // De la prise sur le collecteur, en descendant le long du mur, puis au-dessus de la scène, puis à la verticale.
-    c.path = [
-      [x, headerY, c.wallZ],
-      [x, c.y, c.wallZ],
-      [x, c.y, z],
-      [x, top, z],
-    ];
-    c.length = c.path.reduce((a, p, i) => (i ? a + Math.hypot(p[0] - c.path[i - 1][0], p[1] - c.path[i - 1][1], p[2] - c.path[i - 1][2]) : 0), 0);
-  }
-  const xs = served.map((c) => c.tank[0]);
-  return { options: o, consumers, wallR, inner, yTop, headerY, span: xs.length ? [Math.min(...xs), Math.max(...xs)] : [0, 0], compressors: [] };
+  for (const z of zones) z.shots.sort((a, b) => a - b);
+  const xs = zones.map((z) => z.tank[0]);
+  return { options: o, zones, consumers, wallR, inner, yTop, headerY, span: [Math.min(...xs), Math.max(...xs)], compressors: [] };
 }
 
 /**
@@ -335,23 +267,23 @@ export function addCompressors(air, trunks, ensemble = null) {
 }
 
 /**
- * Pression dans la cuve d'un consommateur à l'instant t (1 = pleine) : chaque tir en prend
- * `draw` ; l'onde de remplissage part du collecteur au tir et, arrivée à la cuve, la
- * pression remonte. Les tirs des 3 dernières secondes comptent.
+ * Pression au bloc d'un consommateur (ou dans une cuve de zone) à l'instant t (1 = pleine) :
+ * chaque tir en prend `draw` ; l'onde de remplissage part au tir et, arrivée, la pression
+ * remonte. Les tirs des 3 dernières secondes comptent.
  */
 export function tankPressure(c, t, o = AIR_DEFAULTS) {
   const arrive = (c.length ?? 0) / o.speed;
   let p = 1;
   for (let i = lowerBound(c.shots, t - 3 - arrive); i < c.shots.length && c.shots[i] <= t; i++) {
     const dt = t - c.shots[i];
-    p -= o.draw * (dt < arrive ? 1 : Math.exp(-(dt - arrive) * o.refill));
+    p -= (c.draw ?? o.draw) * (dt < arrive ? 1 : Math.exp(-(dt - arrive) * o.refill));
   }
   return Math.max(0.15, p);
 }
 
 /**
- * Ondes en route dans la branche d'un consommateur à l'instant t : emit(f) avec f la part du
- * trajet parcourue (0 au collecteur, 1 à la cuve).
+ * Ondes en route dans la conduite d'un consommateur (ou la descente d'une cuve de zone) à
+ * l'instant t : emit(f) avec f la part du trajet parcourue (0 au départ, 1 à l'arrivée).
  */
 export function airWaves(c, t, o = AIR_DEFAULTS, emit) {
   const arrive = (c.length ?? 0) / o.speed;

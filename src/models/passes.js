@@ -1648,8 +1648,8 @@ export function bridgeHangers(b, { rigAt = null, air = null, cannons = null } = 
         const [qx, qz] = rigAt((i / 180) * Math.PI * 2);
         if (Math.hypot(qx - x, qz - z) < 0.75) return false;
       }
-    for (const c of air?.consumers ?? []) {
-      const path = c.path ?? [];
+    for (const c of air?.zones ?? []) {
+      const path = c.drop ?? [];
       for (let i = 1; i < path.length; i++) {
         const [a, q] = [path[i - 1], path[i]];
         const dx = q[0] - a[0];

@@ -14,10 +14,12 @@ La machine fait circuler trois choses. Tout ce qu'on voit appartient à l'un de 
 ```
                  ┌──────────────── MUR MACHINE (derrière le fer à cheval) ─────────────────┐
                  │   collecteur d'AIR (grosse conduite)  ◄── compresseurs ◄── vapeur       │
-                 └────┬──────────┬──────────┬──────────┬─────────────────────────────────┘
-                      │ descente │          │          │   (une par instrument, en l'air)
-                      ▼          ▼          ▼          ▼
-   SALLE DES     cuve + manomètre de chaque instrument ──► soupapes ──► TIRS
+                 └────┬────────────────────┬────────────────────┬─────────────────────┘
+                      │ descente           │                    │   (une par zone)
+                      ▼                    ▼                    ▼
+                 cuve de jardin       cuve du centre       cuve de cour   (au pied du mur)
+                      └── rainures sous le plancher ──► soupapes + manomètre ──► TIRS
+   SALLE DES                                                             │
    MACHINES                                                              │
    (vapeur)  ──► arbres ──► tapis (BILLES) ──► élévateur ou batterie ────┘
       ▲                                                                  │ frappe
@@ -30,8 +32,8 @@ La machine fait circuler trois choses. Tout ce qu'on voit appartient à l'un de 
    décapées et reviennent dans la réserve. *Ce circuit existe déjà et il est juste.*
 2. **L'air comprimé (l'énergie du tir).** Toute bille est tirée par une bouffée d'air. L'air
    vient des compresseurs entraînés par les machines à vapeur, remplit un gros collecteur le
-   long du mur du fond, descend vers chaque instrument par **sa** conduite, remplit **sa**
-   cuve, et chaque tir en consomme un peu. *Aujourd'hui, seule la tourelle du marimba « puise
+   long du mur du fond, descend dans trois cuves de zone au pied du mur, file sous le plancher
+   jusqu'au bloc de soupapes de chaque instrument, et chaque tir en consomme un peu. *Aujourd'hui, seule la tourelle du marimba « puise
    dans le réservoir d'air » ; le reste n'a pas de source d'énergie visible.*
 3. **Le mouvement (la mécanique).** Les machines à vapeur font tourner des arbres ; les arbres,
    par courroies et engrenages, entraînent ce qui bouge en continu : tapis, vis d'Archimède des
@@ -115,11 +117,10 @@ Le reproche : l'instrument a déjà ses buses, les tubes du champ font la même 
 On retire la bande de mécanismes posée sur les faces des estrades. À la place, sur chaque
 instrument, **trois organes et pas plus**, chacun relié à ce qu'il sert :
 
-- **La cuve d'air et son manomètre**, au bout de la descente d'air de l'instrument : l'aiguille
-  baisse d'un cran à chaque tir (l'air consommé) et remonte quand la descente refoule de l'air.
-  Les notes rapides la font chuter ; un silence la laisse remonter.
-- **Le bloc de soupapes** entre la cuve et la rampe (ou la batterie) : une petite soupape par
-  note, qui claque à chaque tir. C'est le lien visible entre l'air et la bille.
+- **Le bloc de soupapes et son manomètre**, contre l'estrade, au bout de la rainure d'air qui
+  vient de la cuve de zone : une petite soupape claque à chaque tir, l'aiguille baisse d'un cran
+  (l'air consommé) et remonte quand l'onde arrive. Les notes rapides la font chuter ; un silence
+  la laisse remonter. C'est le lien visible entre l'air et la bille.
 - **Le moteur de l'élévateur** au pied de la vis d'Archimède : un engrenage conique entraîné
   par un petit arbre, qui tourne seulement quand l'élévateur monte des billes.
 
@@ -130,15 +131,16 @@ On retire les conduites tracées au hasard. Le mur porte **le réseau d'air**, e
 - deux **colonnes montantes**, depuis les compresseurs des salles des machines, de chaque côté ;
 - un **collecteur** horizontal (grosse conduite, avec brides et purges) qui court le long du
   mur et rejoint les deux colonnes ;
-- une **descente par instrument** : elle part du collecteur, avec sa vanne et son manomètre,
-  puis **traverse en l'air** jusqu'à la cuve de son instrument, portée par des potences. À
-  chaque tir, une onde lumineuse court dans sa descente, du collecteur vers l'instrument :
-  c'est l'air qui part remplir la cuve.
+- **trois descentes**, une par zone (jardin, centre, cour), chacune avec sa vanne, dans une
+  grosse cuve à manomètre posée au pied du mur, derrière le bord du plateau. De chaque cuve,
+  une **rainure vitrée** bordée de laiton file au ras du plancher jusqu'à chaque instrument de
+  sa zone. À chaque tir, une lueur de la couleur de l'instrument file dans la rainure, de la
+  cuve vers l'instrument, et une onde descend du collecteur dans la cuve. (Jusqu'au 05/12/2026,
+  chaque instrument avait sa cuve et sa branche suspendue au gril : trop de colonnes, et autant
+  d'obstacles pour le placement.)
 - Les colonnes de verre du milieu deviennent inutiles (l'onde dans chaque descente joue leur
   rôle, et au bon endroit) : on les retire.
 
-Les conduites aériennes remplissent aussi l'espace au-dessus des allées, ce qui contribue à la
-densité.
 
 ## 3. La densité
 
@@ -161,27 +163,25 @@ Les quatre étapes sont en place :
    sa rangée, du plus loin (lobs les plus longs) au plus près ; s'il n'y en a pas où toutes les
    cibles sont atteignables, il garde ses buses. Les tubes montent du grave à l'aigu.
 2. **Réseau d'air** (`src/models/air.js`, `src/views/airView.js`) : écart avec le plan, les
-   cuves sont **au sol**, à côté de leur consommateur (et non sur l'estrade) : c'est le seul
-   endroit où une descente verticale ne croise aucun lob. Les branches forment un peigne
-   parallèle à l'axe de la scène, suspendu au gril, plus haut que tout instrument et toute
-   trajectoire ; deux branches voisines passent à des hauteurs différentes. La cuve du
-   marimba est suspendue au-dessus de la tourelle.
+   trois cuves de zone au pied du mur, hors du plateau (une descente chacune, décalée si une
+   trajectoire la frôle) ; chaque consommateur va à la cuve la plus proche en angle, par une
+   rainure droite au ras du plancher. Seuls les blocs de soupapes, contre les estrades, sont des
+   obstacles au sol (le réseau de tapis les contourne).
 3. **Resserrage** (`src/core/arranger.js`, `src/models/choreography.js`) : mur à 1 m du bord
    de la scène, arc de lames de 5 m de rayon au moins (au lieu de 6 : tout le fer à cheval se
    rapproche), allées de 0,45 m, écarts de 0,3 m, débord d'estrade de 0,3 m, couronne de
-   1,5 m (les tubes des batteries ne se plantent jamais sur la gouttière du marimba) ; les branches d'air passent 0,5 m au-dessus du plus haut instrument. Le tracé du réseau a droit à 8 s pour que toutes les lignes arrivent.
+   1,5 m (les tubes des batteries ne se plantent jamais sur la gouttière du marimba) ; le collecteur passe 0,5 m au-dessus du plus haut instrument. Le tracé du réseau a droit à 8 s pour que toutes les lignes arrivent.
 4. **Élévateurs** (`src/views/circuitView.js`, `riserDuty` dans `src/models/trunks.js`) : vis,
    roues et couronne du moteur ne tournent que pendant qu'une bille passe dans la machine.
 
 ### Raccords
 
 Aucune pièce ne doit finir dans le vide :
-- la conduite d'une cuve entre dans la face réelle de l'estrade (bloc de soupapes plaqué contre
-  elle) ; si l'estrade est sur pieds, elle monte le long de la face jusqu'à la tranche du
-  plateau ; les claviers ont un socle bas pour la recevoir ;
-- celle d'une batterie rejoint la rampe d'air qui court au pied de ses mâts (un piquage par gerbe) ;
-- celle du marimba descend au centre du plateau de la tourelle, d'où un rayon va au pied de
-  chaque canon ;
+- la rainure d'un instrument finit au pied de son bloc de soupapes, plaqué contre la face réelle
+  de l'estrade tournée vers la cuve ; une courte colonne monte du plancher au bloc ;
+- celle d'une batterie finit sous un piquage qui monte à la rampe d'air au pied de ses mâts ;
+- celle du marimba passe sous le plateau de la tourelle jusqu'au moyeu central, d'où un rayon
+  va au pied de chaque canon ;
 - les compresseurs soufflent par le flanc de leur culasse, et les conduites suspendues sont
   accrochées aux perches du gril, à leur croisement.
 
@@ -337,7 +337,7 @@ batterie : un tube n'est retenu que si l'un des cornets essayés reçoit le rebo
 
 ### Caméra et tuyaux verticaux
 
-Les descentes d'air, cuves, montées des compresseurs, colonnes de verre et monte-billes sont
+Les descentes d'air, cuves de zone, montées des compresseurs, colonnes de verre et monte-billes sont
 des obstacles de la caméra (`pillarsOf` dans `director.js`). Trop fins pour être survolés
 comme une estrade, ils sont contournés : un plan dont l'objectif serait à moins de 1,5 m
 d'un tuyau, ou dont un tuyau proche barrerait l'axe, est écarté ; à la lecture, l'objectif

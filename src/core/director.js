@@ -230,15 +230,10 @@ export function pillarsOf(ensemble) {
   const air = ensemble.air;
   if (air) {
     const ao = air.options ?? AIR_DEFAULTS;
-    for (const c of air.consumers ?? []) {
-      if (!c.path) continue;
-      // Descente le long du mur, puis descente sur la cuve.
-      add(c.path[0], c.path[1], ao.branchR);
-      add(c.path[2], c.path[3], ao.branchR);
-      if (c.tank) {
-        const y0 = c.kind === 'tower' ? c.tankY ?? 0 : 0;
-        out.push({ type: 'pillar', x: c.tank[0], z: c.tank[1], r: ao.tankR, y0, y1: y0 + ao.tankH });
-      }
+    // Cuves de zone, au pied du mur, et leur descente du collecteur.
+    for (const z of air.zones ?? []) {
+      add(z.drop[0], z.drop[1], ao.branchR);
+      out.push({ type: 'pillar', x: z.tank[0], z: z.tank[1], r: ao.tankR, y0: 0, y1: ao.tankH + 0.12 });
     }
     for (const k of air.compressors ?? []) add(k.path[0], k.path[1], ao.branchR * 1.3);
   }
@@ -260,9 +255,8 @@ export function pillarsOf(ensemble) {
 }
 
 /**
- * Conduites horizontales du réseau d'air : le collecteur le long du mur, les branches qui
- * filent au-dessus de la scène (un peigne, à la hauteur où passent les plans hauts), les
- * conduites des compresseurs et celles des cuves au ras du sol. Chacune est un segment
+ * Conduites horizontales du réseau d'air : le collecteur le long du mur et les conduites des
+ * compresseurs (celles des cuves de zone filent sous le plancher). Chacune est un segment
  * { type: 'pipe', a: [x, y, z], b, r }. Un tuyau peut traverser le champ, mais pas à
  * quelques dizaines de centimètres de l'objectif, où il barre l'image.
  */
@@ -275,10 +269,6 @@ export function pipesOf(ensemble) {
   const air = ensemble.air;
   if (!air) return out;
   const ao = air.options ?? AIR_DEFAULTS;
-  for (const c of air.consumers ?? []) {
-    if (c.path) add(c.path[1], c.path[2], ao.branchR);
-    if (c.feed) add(c.feed[0], c.feed[1], ao.branchR);
-  }
   for (const k of air.compressors ?? []) add(k.path[1], k.path[2], ao.branchR * 1.3);
   // Collecteur : il suit la courbe du mur, en tronçons de 2 m.
   if (air.span && air.headerY !== undefined && air.inner) {
