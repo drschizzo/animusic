@@ -118,6 +118,15 @@ function refresh(apply) {
   });
 }
 
+/**
+ * Mémoire du réseau de tapis (voir planTrunkSteps) : l'essai de tracé gagnant de chaque scène,
+ * d'une visite à l'autre. Un morceau déjà ouvert se recharge sans refaire toute la recherche.
+ */
+const trunkMemo = {
+  get: (key) => JSON.parse(load(`trunks.${key}`) ?? 'null'),
+  set: (key, value) => save(`trunks.${key}`, JSON.stringify(value)),
+};
+
 async function construct() {
   // Une partie musicale = un instrument (voir groupParts).
   const parts = groupParts(song.tracks);
@@ -135,7 +144,7 @@ async function construct() {
     await breathe();
     // Expression (pédale de sustain, pitch bend, modulation) de chaque piste.
     const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
-    const built = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style: $('style').value }));
+    const built = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style: $('style').value, passes: { trunkOptions: { memo: trunkMemo } } }));
     loader.progress(0.15, 'machines');
     // Plans du réalisateur, et les robots qui les tournent (montés avec la scène).
     const plan = planShots(built);

@@ -461,6 +461,14 @@ function route(grid, from, to, heading, pipes, o, jam = null, zone = null) {
   return cells.reverse();
 }
 
+/** Empreinte d'une scène pour la mémoire des tracés : plateau, départs et pieds des lignes. */
+function signature(ensemble, all, orders) {
+  const text = JSON.stringify([ensemble.stageRadius.toFixed(3), orders, all.map((l) => [l.instrument, l.kind, l.foot.map((v) => v.toFixed(3))])]);
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+  return h.toString(36) + all.length;
+}
+
 /** Tracé d'une ligne : ses tronçons droits, de la tourelle au pied de l'estrade, à hauteur de la bande. */
 function trace(cells, grid, o) {
   // Seuls les coins comptent : les cases alignées forment un tronçon droit.
@@ -872,32 +880,51 @@ export function* planTrunkSteps(ensemble, options = {}) {
   // Réglages de négociation essayés tour à tour : le résultat en dépend beaucoup, et aucun ne
   // l'emporte sur tous les morceaux. On s'arrête dès que toutes les lignes arrivent (ou qu'il en
   // manque au plus `missing`), ou passé le budget de temps.
+  const tunings = [{}, { greed: 1.2 }, { pressureGrowth: 1.3, negotiate: 40, patience: 8 }];
+  const candidates = tunings.flatMap((tuning, ti) => orders.map((order, oi) => ({ tuning, order, ti, oi })));
+  // Mémoire (`o.memo`, voir main.js) : l'essai gagnant d'un précédent chargement de la même
+  // scène est rejoué en premier ; s'il fait aussi bien, la recherche s'arrête là. Sans elle,
+  // un morceau dont une ligne n'arrive jamais épuise le budget à chaque chargement.
+  const key = o.memo && signature(ensemble, all, orders.length);
+  let hint = null;
+  try {
+    hint = key ? o.memo.get(key) : null;
+  } catch {
+    hint = null;
+  }
+  const first = hint && candidates.findIndex((c) => c.ti === hint.ti && c.oi === hint.oi);
+  if (first > 0) candidates.unshift(...candidates.splice(first, 1));
+  let winner = null;
+  const arrivedOf = (attempt) => attempt.lines.filter((l) => l.arrived).length;
   const started = performance.now();
   const missing = o.missing ?? 0;
-  const enough = () => best && (best.lines.filter((l) => l.arrived).length >= all.length - missing || performance.now() - started > o.budget);
-  for (const tuning of [{}, { greed: 1.2 }, { pressureGrowth: 1.3, negotiate: 40, patience: 8 }]) {
+  const enough = () => best && (arrivedOf(best) >= all.length - missing || (hint && arrivedOf(best) >= hint.arrived) || performance.now() - started > o.budget);
+  for (const { tuning, order, ti, oi } of candidates) {
     if (enough()) break;
-    for (const order of orders) {
-      if (enough()) break;
-      // Un tuyau posé ne se franchit pas : l'ordre du tracé décide de qui passe. Tant qu'une ligne n'arrive pas au pied de son estrade, on
-      // recommence en la traçant avant les autres, et on garde le meilleur essai.
-      // Premier essai, des bords vers le centre : la ligne la plus à droite tourne la première, sa
-      // voisine la contourne par l'extérieur, et ainsi de suite (idem à gauche).
-      const bankOf = (l) => order.find((b) => b.order.includes(l)).order;
-      const edge = (l) => Math.min(bankOf(l).indexOf(l), bankOf(l).length - 1 - bankOf(l).indexOf(l));
-      let sequence = [...all].sort((a, b) => edge(a) - edge(b) || far(b) - far(a));
-      for (let round = 0; round < o.rounds; round++) {
-        const attempt = yield* layoutSteps(ensemble, order, sequence, { ...o, ...tuning, ...options });
-        if (!best || attempt.score > best.score) best = attempt;
-        const done = new Set(attempt.lines.filter((l) => l.arrived).map((l) => l.port));
-        if (done.size === all.length) break;
-        const late = sequence.filter((l) => !done.has(l));
-        const next = [...late, ...sequence.filter((l) => done.has(l))];
-        if (next.every((l, k) => l === sequence[k])) break; // même ordre : rien de nouveau à essayer
-        sequence = next;
-      }
+    // Un tuyau posé ne se franchit pas : l'ordre du tracé décide de qui passe. Tant qu'une ligne n'arrive pas au pied de son estrade, on
+    // recommence en la traçant avant les autres, et on garde le meilleur essai.
+    // Premier essai, des bords vers le centre : la ligne la plus à droite tourne la première, sa
+    // voisine la contourne par l'extérieur, et ainsi de suite (idem à gauche).
+    const bankOf = (l) => order.find((b) => b.order.includes(l)).order;
+    const edge = (l) => Math.min(bankOf(l).indexOf(l), bankOf(l).length - 1 - bankOf(l).indexOf(l));
+    let sequence = [...all].sort((a, b) => edge(a) - edge(b) || far(b) - far(a));
+    for (let round = 0; round < o.rounds; round++) {
+      const attempt = yield* layoutSteps(ensemble, order, sequence, { ...o, ...tuning, ...options });
+      if (!best || attempt.score > best.score) [best, winner] = [attempt, { ti, oi, arrived: arrivedOf(attempt) }];
+      const done = new Set(attempt.lines.filter((l) => l.arrived).map((l) => l.port));
+      if (done.size === all.length) break;
+      const late = sequence.filter((l) => !done.has(l));
+      const next = [...late, ...sequence.filter((l) => done.has(l))];
+      if (next.every((l, k) => l === sequence[k])) break; // même ordre : rien de nouveau à essayer
+      sequence = next;
     }
   }
+  if (key && winner && !(hint && hint.ti === winner.ti && hint.oi === winner.oi && hint.arrived === winner.arrived))
+    try {
+      o.memo.set(key, winner);
+    } catch {
+      /* non mémorisé */
+    }
   const { lines, grid, pipes, engines } = best;
   for (const l of lines) {
     const m = trace(l.cells, grid, o);
