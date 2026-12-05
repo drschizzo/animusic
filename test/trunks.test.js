@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lineBalls, gateOpening, trunkDistance, engineLoad, stockAt, stackBalls, airPressure, riserDuty, dutyAt } from '../src/models/trunks.js';
+import { lineBalls, gateOpening, trunkDistance, engineLoad, stockAt, stackBalls, airPressure, riserDuty, dutyAt, channelAt } from '../src/models/trunks.js';
 import { frameOf } from '../src/models/passes.js';
 import { stationBall } from '../src/models/ballistics.js';
 import { buildEnsemble } from '../src/core/arranger.js';
@@ -22,7 +22,8 @@ test('réseau : au sol, de la tourelle vers les estrades, en tronçons droits su
   assert.ok(tr.lines.filter((l) => l.kit).length <= 1);
   for (const l of tr.lines) {
     const pts = l.maze.points;
-    for (const p of pts) assert.ok(Math.abs(p[1] - o.beltY) < 1e-9, 'tapis à plat, à hauteur de bande');
+    // À plat, à hauteur de bande, sauf sur les ponts en dos d'âne.
+    for (const p of pts) assert.ok(p[1] > o.beltY - 1e-9 && p[1] < o.beltY + o.bridgeRise + 1e-9, 'tapis à hauteur de bande (ou sur un pont)');
     // L'un des bouts est dans la rangée des départs d'un banc.
     const hub = l.kind === 'feed' ? pts[0] : pts[pts.length - 1];
     assert.ok(tr.banks.some((k) => Math.abs(hub[2] - k.z) < o.cell), 'départ sur la rangée d\'un banc');
@@ -46,11 +47,18 @@ test('réseau : au sol, de la tourelle vers les estrades, en tronçons droits su
   }
 });
 
-test('réseau : deux tapis ne se touchent jamais, et aucun ne passe sous une estrade', () => {
+test('réseau : deux tapis ne se touchent jamais (un pont passe au-dessus), et aucun ne passe sous une estrade', () => {
   const flats = tr.lines.map((l) => l.maze.points);
-  for (let i = 0; i < flats.length; i++)
-    for (let j = i + 1; j < flats.length; j++)
-      for (const p of flats[i]) for (const q of flats[j]) assert.ok(Math.hypot(p[0] - q[0], p[2] - q[2]) > 2 * o.radius + 0.01, `lignes ${i} et ${j} à ${Math.hypot(p[0] - q[0], p[2] - q[2]).toFixed(3)} m`);
+  const samples = tr.lines.map((l) => Array.from({ length: Math.ceil(l.maze.length / 0.03) + 1 }, (_, k) => l.maze.pointAt(Math.min(l.maze.length, k * 0.03))));
+  for (let i = 0; i < samples.length; i++)
+    for (let j = i + 1; j < samples.length; j++)
+      for (const p of samples[i])
+        for (const q of samples[j]) {
+          const d = Math.hypot(p[0] - q[0], p[2] - q[2]);
+          if (d > 2 * o.radius + 0.01) continue;
+          // Au croisement, le bâti du pont passe au-dessus des capots de l'autre ligne.
+          assert.ok(Math.abs(p[1] - q[1]) > 0.25, `lignes ${i} et ${j} à ${d.toFixed(3)} m, ${Math.abs(p[1] - q[1]).toFixed(3)} m l'une au-dessus de l'autre`);
+        }
   for (const pts of flats)
     for (const p of pts)
       for (const ins of e.instruments) {
@@ -69,9 +77,8 @@ test('machines : plantées dans l\'estrade, raccordées aux bouts de la rampe et
     const loop = ins.model.row.loop;
     const pts = l.riser.points;
     const [foot, joint] = l.kind === 'feed' ? [pts[0], pts[pts.length - 1]] : [pts[pts.length - 1], pts[0]];
-    // Pied au niveau de l'estrade ; sous une estrade haute, au sol (monte-billes, voir trunks.js).
-    if (l.lift) assert.ok(Math.abs(foot[1] - 0.06) < 1e-9, 'monte-billes : pied au sol');
-    else assert.ok(Math.abs(foot[1] - f.toWorld([0, 0, 0])[1]) < 1e-9, 'pied au niveau de l\'estrade');
+    // Pied au niveau de l'estrade.
+    assert.ok(Math.abs(foot[1] - f.toWorld([0, 0, 0])[1]) < 1e-9, 'pied au niveau de l\'estrade');
     // Alimentation : contre le bout de la rampe, sans y entrer ; retour : il sort du bout du collecteur, à travers le coude.
     const row = ins.model.row;
     const end = f.toWorld(l.kind === 'feed' ? loop[loop.length - 1] : [row.backAt, loop[0][1], loop[0][2]]);
@@ -116,8 +123,13 @@ test('billes : une par tir, brutes au départ, peintes après la cabine, lâché
       assert.ok(gateOpening(l, b.gate) > 0.9 && gateOpening(l, b.gate - 0.3) < 0.1);
       assert.equal(find(b.time + 0.05), undefined, 'disparue après la rampe');
       if (l.riser) {
-        // Sous le sol, puis dans le réservoir (s'il y en a un) jusqu'à sa montée.
-        assert.equal(find(b.enter - o.hidden / 2), undefined, 'sous le sol');
+        // Dans la rigole vitrée (ou sous le sol, sans rigole), puis dans le réservoir (s'il y en a un) jusqu'à sa montée.
+        if (l.channel) {
+          const c = find(b.enter - l.channel.total + l.channel.span / 2);
+          const q = [0, 0, 0];
+          channelAt(l.channel, l.channel.span / 2, q, [0, 0, 0]);
+          assert.ok(c && !c.belt && near(c.p, q) < 1e-9, 'dans la rigole');
+        } else assert.equal(find(b.enter - o.hidden / 2), undefined, 'sous le sol');
         if (l.reservoir && b.leave - b.enter > 0.1) {
           const w = find((b.enter + b.leave) / 2);
           assert.ok(w && !w.belt && Math.hypot(w.p[0] - l.reservoir.at[0], w.p[2] - l.reservoir.at[2]) < 1e-6, 'dans le réservoir');
@@ -130,8 +142,9 @@ test('billes : une par tir, brutes au départ, peintes après la cabine, lâché
     } else {
       assert.equal(find(b.time - 0.05), undefined);
       assert.ok(find(b.time + l.riserSpan / 2));
-      assert.equal(find(b.time + l.riserSpan + o.hidden / 2), undefined, 'sous le sol');
-      const back = find(b.time + l.riserSpan + o.hidden + l.mazeSpan / 2);
+      if (l.channel) assert.ok(find(b.time + l.riserSpan + l.channel.cover + l.channel.span / 2), 'dans la rigole');
+      else if (l.riser) assert.equal(find(b.time + l.riserSpan + l.hidden / 2), undefined, 'sous le sol');
+      const back = find(b.time + l.riserSpan + (l.hidden ?? o.hidden) + l.mazeSpan / 2);
       assert.ok(back && back.belt && back.painted);
     }
   }

@@ -239,7 +239,9 @@ export function pillarsOf(ensemble) {
   }
   const R = ensemble.trunks?.options?.radius ?? TRUNK_DEFAULTS.radius;
   for (const line of ensemble.trunks?.lines ?? []) {
-    if (line.lift) add(line.lift.path[0], line.lift.path[1], R + 0.02);
+    // Colonne de la rigole vitrée, plaquée contre l'estrade.
+    const k = line.channel?.climb;
+    if (k) add([k.C[0], 0, k.C[1]], k.top, line.ballRadius + 0.04);
     // Colonnes : les tronçons presque verticaux du tracé de la colonne.
     const pts = line.riser?.points;
     if (!pts) continue;

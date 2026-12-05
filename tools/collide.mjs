@@ -349,8 +349,6 @@ function check(name, song, style) {
       const found = new Map();
       // Les bouts sont exclus : la bille sort du sol (ou du raccord du collecteur) et entre dans la rampe (ou dans le sol).
       for (let s = 0.15; s <= l.riser.length - 0.15; s += 0.01) {
-        // Traversée à couvert du plateau (monte-billes des estrades hautes, voir trunks.js).
-        if (l.riserHide && s > l.riserHide[0] && s < l.riserHide[1]) continue;
         l.riser.pointAt(s, tmpP);
         p.set(...tmpP);
         const hit = sphereHit(solids[k].grid, p, r, (e) => e.name.includes('/vis@'));
@@ -363,7 +361,45 @@ function check(name, song, style) {
   if (mounted.trunkView) {
     const grid = new Map();
     const list = [];
+    // Les rigoles vitrées rejoignent leur estrade ou leur réserve : contrôlées à part, ci-dessous.
+    const chans = mounted.trunkView.channels;
+    chans?.traverse((o) => ((o.userData.wasVisible = o.visible), (o.visible = false)));
     collectTriangles(mounted.trunkView.group, 'réseau', grid, list);
+    chans?.traverse((o) => (o.visible = o.userData.wasVisible));
+    // Rigoles : l'axe du tube, au rayon du verre, du capot de son tapis jusqu'à 25 cm de son
+    // raccord : la face réelle de l'estrade où elle entre (à couvert ensuite), ou la réserve
+    // qu'elle surplombe.
+    for (const l of ens.trunks.lines) {
+      const ch = l.channel;
+      if (!ch) continue;
+      const R = l.ballRadius + 0.012;
+      const pts = l.kind === 'feed' ? ch.points : [...ch.points].reverse(); // depuis le tapis
+      const samples = [];
+      let s0 = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const L = Math.hypot(...[0, 1, 2].map((m) => pts[i][m] - pts[i - 1][m]));
+        for (let f = 0; f < L; f += 0.02) samples.push([s0 + f, [0, 1, 2].map((m) => pts[i - 1][m] + ((pts[i][m] - pts[i - 1][m]) * f) / L)]);
+        s0 += L;
+      }
+      const entry = samples.find(([, q]) => mounted.trunkView.inEstrade(q))?.[0] ?? s0;
+      const found = new Map();
+      for (const [fromTip, q] of samples) {
+        if (fromTip < 0.05 || fromTip > entry - 0.25) continue;
+        p.set(...q);
+        const who = `rigole ${l.kind} de ${views[l.instrument].inst.kind}#${l.instrument}`;
+        // Contre le reste du réseau (tapis, capots, boîtes de renvoi), passé le capot de son tapis.
+        if (fromTip > 0.25) {
+          const hit = sphereHit(grid, p, R);
+          if (hit && !found.has(hit.e.name)) found.set(hit.e.name, `${who} ↔ ${hit.e.name}, ex. ${fmt(p)}, à ${fromTip.toFixed(2)} m du tapis`);
+        }
+        views.forEach((v, k) => {
+          if (!solids[k].box.containsPoint(p) && solids[k].box.distanceToPoint(p) > R) return;
+          const hit = sphereHit(solids[k].grid, p, R);
+          if (hit && !found.has(hit.e.name)) found.set(hit.e.name, `${who} ↔ ${hit.e.name}, ex. ${fmt(p)}, à ${(entry - fromTip).toFixed(2)} m du raccord`);
+        });
+      }
+      for (const at of found.values()) problems.push(at);
+    }
     const box = new THREE.Box3();
     for (const e of list) box.expandByPoint(e.tri.a).expandByPoint(e.tri.b).expandByPoint(e.tri.c);
     const net = { grid, list, box };

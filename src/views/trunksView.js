@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { lineBalls, gateOpening, lastPainted, engineLoad, stackBalls, airPressure } from '../models/trunks.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { lineBalls, gateOpening, lastPainted, engineLoad, stackBalls, airPressure, channelDuty, dutyAt } from '../models/trunks.js';
 import { BallPool } from './ballPool.js';
 import { mat, fx } from '../render/materials.js';
 import { themedColor } from '../core/theme.js';
@@ -121,31 +122,40 @@ const leatherTexture = () =>
     return [Math.round(122 * k), Math.round(78 * k), Math.round(46 * k)];
   });
 
-/** Part du segment [a, b] (au sol) où il entre dans l'emprise orientée g (1 s'il n'y entre pas). */
-function entryOf(g, a, b) {
-  const c = Math.cos(g.yaw);
-  const s = Math.sin(g.yaw);
-  const loc = (p) => [c * (p[0] - g.center[0]) - s * (p[2] - g.center[1]), s * (p[0] - g.center[0]) + c * (p[2] - g.center[1])];
-  const [p, q] = [loc(a), loc(b)];
-  let lo = 0;
-  let hi = 1;
-  for (const [k, h] of [[0, g.halfW], [1, g.halfD]]) {
-    const d = q[k] - p[k];
-    if (Math.abs(d) < 1e-9) {
-      if (Math.abs(p[k]) > h) return 1;
+/** Le début de la polyligne, jusqu'à son entrée dans un volume (`inside`), au centimètre près. */
+function clipOut(points, inside) {
+  const out = [points[0]];
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1], points[i]];
+    if (!inside(b)) {
+      out.push(b);
       continue;
     }
-    let [t0, t1] = [(-h - p[k]) / d, (h - p[k]) / d];
-    if (t0 > t1) [t0, t1] = [t1, t0];
-    lo = Math.max(lo, t0);
-    hi = Math.min(hi, t1);
+    let [lo, hi] = [0, 1];
+    while (hi - lo > 0.005) {
+      const m = (lo + hi) / 2;
+      if (inside([0, 1, 2].map((c) => a[c] + (b[c] - a[c]) * m))) hi = m;
+      else lo = m;
+    }
+    out.push([0, 1, 2].map((c) => a[c] + (b[c] - a[c]) * lo));
+    break;
   }
-  return lo <= hi ? lo : 1;
+  return out;
 }
 
-/** Pas des feux de passage (m), et leur veilleuse. */
-const STUD_STEP = 0.25;
-const STUD_IDLE = new THREE.Color(0.03, 0.03, 0.035);
+/** La polyligne privée de ses `d` premiers mètres. */
+function trimFrom(points, d) {
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1], points[i]];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    if (L > d) return [[0, 1, 2].map((c) => a[c] + ((b[c] - a[c]) * d) / L), ...points.slice(i)];
+    d -= L;
+  }
+  return points.slice(-2);
+}
+
+/** Pas de la vis des colonnes de rigole, comme celle des colonnes des rangées (voir circuitView.js). */
+const SCREW_PITCH = 0.1;
 const SPARKS = 14; // étincelles par passage sous une meule
 const SPARK_COLOR = new THREE.Color(4, 1.6, 0.35);
 
@@ -208,18 +218,29 @@ function archPlate(w, yb, yc) {
  * transmission et la salle des machines, et les billes qui y circulent.
  */
 export class TrunksView {
-  constructor(trunks, trackColors, content) {
-    drain(this.assemble(trunks, trackColors, content));
+  constructor(trunks, trackColors, content, options) {
+    drain(this.assemble(trunks, trackColors, content, options));
   }
 
   /** La même vue, construite par étapes (voir `sliced` dans util.js) : une ligne à la fois. */
-  static *steps(trunks, trackColors, content) {
+  static *steps(trunks, trackColors, content, options) {
     const view = Object.create(TrunksView.prototype);
-    yield* view.assemble(trunks, trackColors, content);
+    yield* view.assemble(trunks, trackColors, content, options);
     return view;
   }
 
-  *assemble(trunks, trackColors, content) {
+  /** Vrai si le point p est dans le volume plein d'une estrade (la rigole y passe à couvert). */
+  inEstrade(p) {
+    return this.estrades.some((b) => {
+      if (p[1] < b.y0 || p[1] > b.y1 - 0.005) return false;
+      const [c, s] = [Math.cos(b.yaw), Math.sin(b.yaw)];
+      const [dx, dz] = [p[0] - b.center[0], p[2] - b.center[1]];
+      return Math.abs(c * dx - s * dz) < b.halfW && Math.abs(s * dx + c * dz) < b.halfD;
+    });
+  }
+
+  *assemble(trunks, trackColors, content, { estrades = [] } = {}) {
+    this.estrades = estrades;
     this.trunks = trunks;
     this.trackColors = trackColors;
     const o = trunks.options;
@@ -365,6 +386,33 @@ export class TrunksView {
       for (const sx of [1, -1]) for (const z of [z0 - dir * 0.008, far + dir * 0.008]) kit.add(M.steel, nut(0.004).translate(sx * (W + 0.01), 0.011, z), m);
     };
 
+    /** Tronçons [s0, s1] d'un tapis levé au-dessus de la hauteur de bande (ponts). */
+    const liftedSpans = (path, y) => {
+      const spans = [];
+      let s0 = -1;
+      for (let s = 0; s <= path.length + 0.01; s += 0.02) {
+        const up = s <= path.length && path.pointAt(s)[1] > y + 0.002;
+        if (up && s0 < 0) s0 = s;
+        else if (!up && s0 >= 0) spans.push([s0, s]), (s0 = -1);
+      }
+      return spans;
+    };
+    /** Vrai si un pied posé en p tomberait sur une autre ligne (son bâti, ou sa rigole). */
+    const overOther = (line, p) =>
+      trunks.lines.some((l) => {
+        if (l === line) return false;
+        const near = (q, r) => Math.hypot(q[0] - p[0], q[2] - p[2]) < r;
+        const n = l.maze.length;
+        for (let u = 0; u <= n; u += 0.03) if (near(l.maze.pointAt(u), 2 * W + 0.03)) return true;
+        return (l.channel?.points ?? []).some((q) => near(q, W + 0.08));
+      });
+    // Rigoles vitrées : à part (les contrôles de collision les traitent à part, voir tools/collide.mjs).
+    const glassGeos = [];
+    const chanKit = new Kit();
+    const chans = (this.channels = new THREE.Group());
+    chans.name = 'rigoles';
+    g.add(chans);
+    this.channelScrews = [];
     const self = this;
     // Une ligne, par étapes : chaque machine du tapis est un morceau de travail.
     const buildLine = function* (line) {
@@ -374,14 +422,14 @@ export class TrunksView {
       const L = path.length;
       // Bande, longerons, garde-billes chromés.
       kit.add(M.belt, strip(pts, o.beltWidth / 2, BELT_PERIOD));
-      kit.add(M.paint, extrude(pts, CH));
-      kit.add(M.paint, extrude(pts, mirror(CH)));
+      kit.add(M.paint, extrude(pts, CH, { follow: top }));
+      kit.add(M.paint, extrude(pts, mirror(CH), { follow: top }));
       for (const side of [1, -1]) {
         const rail = pts.map((p, i) => {
           const a = pts[Math.max(0, i - 1)];
           const b = pts[Math.min(pts.length - 1, i + 1)];
           const l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
-          return [p[0] + ((b[2] - a[2]) / l) * side * (W - 0.011), top + 0.025, p[2] - ((b[0] - a[0]) / l) * side * (W - 0.011)];
+          return [p[0] + ((b[2] - a[2]) / l) * side * (W - 0.011), p[1] + 0.025, p[2] - ((b[0] - a[0]) / l) * side * (W - 0.011)];
         });
         kit.add(M.chrome, sweepGeometry(rail, 0.0045, 8));
       }
@@ -391,11 +439,31 @@ export class TrunksView {
         const a = path.tangentAt(s - 0.08);
         const b = path.tangentAt(s + 0.08);
         if (a[0] * b[0] + a[2] * b[2] < 0.999) continue;
+        if ([-0.1, 0, 0.1].some((d) => path.pointAt(Math.max(0, Math.min(L, s + d)))[1] > top + 0.003)) continue; // pas sous un pont
         const m = frameAt(path, s);
         kit.add(M.iron, rbox(2 * W + 0.006, 0.012, 0.032, 0.004).translate(0, 0.039, 0), m);
         for (const side of [1, -1]) {
           kit.add(M.iron, rbox(0.014, 0.03, 0.024, 0.003).translate(side * (W - 0.006), 0.02, 0), m);
           kit.add(M.steel, cylinder(0.013, 0.006).translate(side * (W - 0.006), 0.003, 0), m);
+        }
+      }
+      // Ponts en dos d'âne (là où la ligne enjambe une autre) : chevalets sur les rampes.
+      for (const [s0, s1] of liftedSpans(path, top)) {
+        const n = Math.max(2, Math.round((s1 - s0) / 0.3));
+        for (let k = 1; k < n; k++) {
+          const s = s0 + ((s1 - s0) * k) / n;
+          const h = path.pointAt(s)[1] - top;
+          if (h < 0.06 || overOther(line, path.pointAt(s))) continue;
+          const m = frameAt(path, s);
+          const d = path.tangentAt(s);
+          const slope = Math.atan2(d[1], Math.hypot(d[0], d[2]));
+          kit.add(M.iron, rbox(2 * W + 0.006, 0.012, 0.04, 0.004).rotateX(-slope).translate(0, 0.039 + h, 0), m);
+          for (const side of [1, -1]) {
+            kit.add(M.iron, rbox(0.016, 0.034 + h, 0.026, 0.003).translate(side * (W - 0.004), (0.034 + h) / 2 + 0.006, 0), m);
+            kit.add(M.iron, rbox(0.034, 0.008, 0.05, 0.003).translate(side * (W - 0.004), 0.004, 0), m);
+            kit.add(M.steel, nut(0.004).translate(side * (W - 0.004), 0.011, 0.018), m);
+          }
+          if (h > 0.14) kit.add(M.iron, rod([W - 0.004, 0.03, 0], [-(W - 0.004), 0.03 + h * 0.8, 0], 0.004, 6), m); // écharpe
         }
       }
       yield;
@@ -437,9 +505,9 @@ export class TrunksView {
           kit.add(M.paint, turn([[0.026, roof], [0.026, roof + 0.3], [0.07, roof + 0.37], [0.074, roof + 0.375], [0.074, roof + 0.385], [0.066, roof + 0.385], [0.062, roof + 0.375], [0.02, roof + 0.31]], { segments: 28 }), m0);
           kit.add(M.brass, ring(0.034, 0.026, 0.012).translate(0, roof + 0.02, 0), m0);
         }
-        // Chute en bout de ligne, dans le plancher.
-        hood(frameAt(path, L + 0.02), 0.14, 1);
-        floorChute(frameAt(path, L), 0.09, 1);
+        // Chute en bout de ligne, dans le plancher (ou bouche de la rigole vitrée, sous un capot ouvert).
+        hood(frameAt(path, L + 0.02), 0.14, line.channel ? 0 : 1);
+        if (!line.channel) floorChute(frameAt(path, L), 0.09, 1);
         yield;
         self.buildGrinder(line, path);
         yield;
@@ -447,15 +515,16 @@ export class TrunksView {
         yield;
         Object.assign(view, self.buildGate(line, path));
       } else {
-        // La bille remonte du plancher sous le capot de tête.
-        hood(frameAt(path, 0), 0.14, -1);
-        floorChute(frameAt(path, 0), -0.07, -1);
+        // La bille remonte du plancher sous le capot de tête (ou arrive par la rigole vitrée).
+        hood(frameAt(path, 0), 0.14, line.channel ? 0 : -1);
+        if (!line.channel) floorChute(frameAt(path, 0), -0.07, -1);
         if (line.recycle) self.buildRecycler(line);
         else {
           hood(frameAt(path, L + 0.02), 0.14, 1);
           floorChute(frameAt(path, L), 0.09, 1);
         }
       }
+      if (line.channel) self.buildChannel(line, chanKit, M, glassGeos);
       yield;
       const clear = bendClear(line, L);
       for (const b of line.bends ?? []) if (clear(b)) bendBox(b);
@@ -476,6 +545,13 @@ export class TrunksView {
       this.lines.push(yield* buildLine(line));
       yield;
     }
+    if (glassGeos.length) {
+      const tubes = new THREE.Mesh(mergeGeometries(glassGeos), M.glass);
+      tubes.renderOrder = 2;
+      tubes.name = 'rigoles vitrées';
+      chans.add(tubes);
+    }
+    chanKit.build(chans, 'rigoles');
     this.engines = [];
     for (const e of trunks.engines ?? (trunks.engine ? [trunks.engine] : [])) this.buildEngine(e);
     yield;
@@ -491,37 +567,6 @@ export class TrunksView {
       sparks.userData.fx = true;
       sparks.count = 0;
       g.add(sparks);
-    }
-    // Feux de passage : entre la plongée d'une ligne et le pied de sa colonne, une rangée de
-    // petits feux encastrés dans le plancher ; chacun s'allume quand la bille passe dessous, à
-    // couvert, à la couleur de sa piste : on suit la bille du tapis à sa colonne.
-    const studs = [];
-    for (const view of this.lines) {
-      const { line } = view;
-      if (!line.riser) continue;
-      const m = line.maze.points;
-      const r = line.riser.points;
-      const [a, b] = line.kind === 'feed' ? [m[m.length - 1], r[0]] : [m[0], r[r.length - 1]];
-      const L = Math.hypot(b[0] - a[0], b[2] - a[2]);
-      if (L < 0.3) continue;
-      // Au plancher jusqu'au bord de l'estrade, puis sur son plateau jusqu'au pied de la colonne
-      // (la bille traverse le massif : les feux la suivent par-dessus).
-      const enter = line.rect && b[1] > 0.1 ? entryOf(line.rect, a, b) : 1;
-      const first = studs.length;
-      for (let d = 0.2; d < L - 0.05; d += STUD_STEP) studs.push([a[0] + ((b[0] - a[0]) * d) / L, d / L >= enter ? b[1] + 0.001 : 0, a[2] + ((b[2] - a[2]) * d) / L, d / L]);
-      view.studs = { first, count: studs.length - first, L };
-    }
-    if (studs.length) {
-      const lights = (this.studs = fx(new THREE.InstancedMesh(cylinder(0.016, 0.004, 0, 12).translate(0, 0.002, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), studs.length)));
-      lights.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(studs.length * 3), 3);
-      lights.name = 'feux de passage';
-      studs.forEach(([x, y, z], i) => lights.setMatrixAt(i, this._m.makeTranslation(x, y, z)));
-      this.studAt = studs.map((q) => q[3]);
-      g.add(lights);
-      const bezels = new THREE.InstancedMesh(ring(0.022, 0.016, 0.005, 0, 16).translate(0, 0.0025, 0), mat.brass(), studs.length);
-      studs.forEach(([x, y, z], i) => bezels.setMatrixAt(i, this._m.makeTranslation(x, y, z)));
-      bezels.name = 'bagues des feux de passage';
-      g.add(bezels);
     }
     // Le réseau est posé au ras du sol : son ombre portée ne se voit pas (l'occlusion ambiante
     // le pose déjà), mais il pesait près d'un million de triangles dans chaque carte d'ombres.
@@ -584,6 +629,100 @@ export class TrunksView {
     this.group.add(grp);
     this.spinners.push({ group: grp, speed });
     return grp;
+  }
+
+  /**
+   * Rigole vitrée (voir channelOf, trunks.js) : du bout du tapis au pied de sa colonne, un tube
+   * de verre posé sur des selles ; la colonne, plaquée contre la face de l'estrade par des
+   * colliers, monte la bille sur une vis d'Archimède jusqu'au tube du haut, qui la mène à sa
+   * réserve (ou à la colonne de la rangée). La vis ne tourne que quand une bille y passe.
+   */
+  buildChannel(line, kit, M, glassGeos) {
+    const o = this.trunks.options;
+    const ch = line.channel;
+    const k = ch.climb;
+    const r = line.ballRadius;
+    const R = r + 0.012; // rayon du tube (paroi comprise)
+    const y0 = o.beltY + r; // axe du tube au sol
+    // Le verre commence au bord du capot du bout du tapis (la bille y passe à couvert), pas sur
+    // le rouleau : capot de bout d'alimentation jusqu'à 9 cm au-delà de la bande, de tête de
+    // retour jusqu'à 7 cm.
+    const feed = line.kind === 'feed';
+    // Du bout du tapis à la face réelle de l'estrade, où la bille passe à couvert.
+    const run = feed ? ch.points : [...ch.points].reverse();
+    const seen = trimFrom(clipOut(run, (p) => this.inEstrade(p)), feed ? 0.095 : 0.075);
+    const glass = feed ? seen : seen.reverse();
+    glassGeos.push(sweepGeometry(glass, R, 16));
+    // Bagues de laiton aux deux bouts du tube.
+    for (const [a, b] of [[glass[0], glass[1]], [glass[glass.length - 1], glass[glass.length - 2]]]) {
+      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      const l = Math.hypot(...d) || 1;
+      const c = d.map((v) => v / l);
+      kit.add(M.brass, between(ring(R + 0.006, R - 0.002, 0.016, 0.003, 24), a, [a[0] + c[0] * 0.016, a[1] + c[1] * 0.016, a[2] + c[2] * 0.016]));
+    }
+    // Selles au sol, le long des tronçons à plat (pas sous les coudes).
+    const pts = glass; // (pas de selle sous le capot)
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]];
+      if (Math.abs(a[1] - y0) > 0.002 || Math.abs(b[1] - y0) > 0.002) continue;
+      const L = Math.hypot(b[0] - a[0], b[2] - a[2]);
+      if (L < 0.12) continue;
+      const n = Math.max(1, Math.floor(L / 0.32));
+      for (let j = 0; j < n; j++) {
+        const f = (j + 0.5) / n;
+        const p = [a[0] + (b[0] - a[0]) * f, 0, a[2] + (b[2] - a[2]) * f];
+        const m = new THREE.Matrix4().makeRotationY(Math.atan2(b[0] - a[0], b[2] - a[2])).setPosition(p[0], 0, p[2]);
+        const h = y0 - R;
+        kit.add(M.iron, rbox(0.018, h, 0.022, 0.003).translate(0, h / 2, 0), m);
+        kit.add(M.iron, rbox(2 * R + 0.02, 0.008, 0.026, 0.003).translate(0, h - 0.004, 0), m);
+        kit.add(M.iron, rbox(0.05, 0.006, 0.04, 0.002).translate(0, 0.003, 0), m);
+        kit.add(M.steel, toX(ring(R + 0.004, R, 0.012, 0.002, 24)).rotateY(Math.PI / 2).translate(0, y0, 0), m);
+      }
+    }
+    // Colonne : socle sous le coude, colliers vissés dans la face de l'estrade.
+    const [cx, cz] = k.C;
+    const h0 = y0 - R - 0.004;
+    kit.add(M.iron, cylinder(R + 0.02, h0, 0.004, 24).translate(cx, h0 / 2, cz));
+    kit.add(M.iron, cylinder(R + 0.04, 0.01, 0.003, 24).translate(cx, 0.005, cz));
+    const off = o.radius + o.climbGap;
+    const top = k.top[1];
+    if (!k.n) {
+      // Colonne debout (loin de la face) : trois jambes de force sur une platine, aucune du
+      // côté d'où arrive la rigole.
+      const low = ch.points.find((q) => q[1] < y0 + 0.01 && Math.hypot(q[0] - cx, q[2] - cz) > 0.12) ?? [cx + 1, 0, cz];
+      const from = Math.atan2(low[2] - cz, low[0] - cx);
+      kit.add(M.iron, cylinder(0.085, 0.01, 0.003, 24).translate(cx, 0.005, cz));
+      for (let j = 0; j < 3; j++) {
+        const a = from + (j + 0.5) * ((2 * Math.PI) / 3);
+        kit.add(M.iron, rod([cx + Math.cos(a) * 0.075, 0.012, cz + Math.sin(a) * 0.075], [cx + Math.cos(a) * (R + 0.004), Math.min(top - 0.15, y0 + 0.28), cz + Math.sin(a) * (R + 0.004)], 0.006, 8));
+      }
+      kit.add(M.steel, ring(R + 0.01, R, 0.024, 0.003, 24).translate(cx, Math.min(top - 0.15, y0 + 0.28) - 0.012, cz));
+    }
+    const [nx, nz] = k.n ?? [0, 0];
+    const steps = k.n ? Math.max(1, Math.round((top - y0) / 0.55)) : 0;
+    for (let j = 1; j <= steps; j++) {
+      const y = y0 + ((top - y0) * j) / (steps + 1);
+      kit.add(M.steel, ring(R + 0.01, R, 0.024, 0.003, 24).translate(cx, y - 0.012, cz));
+      kit.add(M.iron, rod([cx - nx * (R + 0.008), y, cz - nz * (R + 0.008)], [cx - nx * (off - 0.004), y, cz - nz * (off - 0.004)], 0.007, 8));
+      // Platine contre la face.
+      const plate = rbox(0.06, 0.07, 0.008, 0.003).rotateY(Math.atan2(nx, nz));
+      kit.add(M.iron, plate.translate(cx - nx * (off - 0.004), y, cz - nz * (off - 0.004)));
+    }
+    // Vis d'Archimède dans le tronçon vertical (hors des coudes).
+    const a = y0 + 0.1;
+    const h = top - 0.1 - a;
+    if (h > 0.05) {
+      const turns = h / SCREW_PITCH;
+      const helix = Array.from({ length: Math.ceil(turns * 16) + 1 }, (_, i) => {
+        const t = (i / 16) * Math.PI * 2;
+        return [Math.cos(t) * (r + 0.003), Math.min(h, (t / (Math.PI * 2)) * SCREW_PITCH), Math.sin(t) * (r + 0.003)];
+      });
+      const screw = new THREE.Mesh(sweepGeometry(helix, 0.003, 6), M.chrome);
+      screw.name = 'vis de la rigole';
+      screw.position.set(cx, a, cz);
+      this.channels.add(screw);
+      this.channelScrews.push({ screw, duty: channelDuty(line) });
+    }
   }
 
   /**
@@ -1251,6 +1390,7 @@ export class TrunksView {
       batch.instanceMatrix.needsUpdate = true;
     }
     for (const en of this.engines) this.updateEngine(en, t);
+    for (const { screw, duty } of this.channelScrews) screw.rotation.y = ((2 * Math.PI * tr.options.riserSpeed * dutyAt(duty, t)) / SCREW_PITCH) % (2 * Math.PI);
     for (const { screw, pitch } of this.screws) screw.rotation.y = ((2 * Math.PI * tr.options.riserSpeed * t) / pitch) % (2 * Math.PI);
     this.updateGrinders(t);
     for (const rc of this.recyclers) {
@@ -1262,31 +1402,6 @@ export class TrunksView {
       }
       rc.bubbles.instanceMatrix.needsUpdate = true;
     }
-    if (this.studs) {
-      const S = this.studs;
-      for (let i = 0; i < S.count; i++) S.setColorAt(i, STUD_IDLE);
-      for (const view of this.lines) {
-        const { line, studs } = view;
-        if (!studs) continue;
-        // Billes à couvert : entre le bout du tapis et la colonne (alimentation : avant leur
-        // entrée en colonne ; retour : après leur sortie).
-        const span = line.riserSpan + line.hidden + tr.options.wait + 1;
-        const lo = lowerBound(line.balls, t - span, (b) => b.time);
-        for (let k = lo; k < line.balls.length && line.balls[k].time < t + span; k++) {
-          const b = line.balls[k];
-          const start = line.kind === 'feed' ? b.enter - line.hidden : b.time + line.riserSpan;
-          let f = (t - start) / line.hidden;
-          if (f < -0.1 || f > 1.1) continue;
-          if (line.kind !== 'feed') f = 1 - f; // le retour va de la colonne au tapis
-          const color = this.trackColors[b.track] ?? this.trackColors[0];
-          for (let i = 0; i < studs.count; i++) {
-            const w = Math.max(0, 1 - (Math.abs(this.studAt[studs.first + i] - f) * studs.L) / (2 * STUD_STEP));
-            if (w > 0) S.setColorAt(studs.first + i, this._c.copy(color).multiplyScalar(3 * w).add(STUD_IDLE));
-          }
-        }
-      }
-      S.instanceColor.needsUpdate = true;
-    }
     for (const view of this.lines) {
       const { line, pool } = view;
       pool.begin();
@@ -1294,6 +1409,7 @@ export class TrunksView {
         const first = lowerBound(line.balls, t - line.after, (b) => b.time);
         if (first < line.balls.length && upperBound(line.balls, t + line.before, (b) => b.time) > first)
           lineBalls(tr, line, t, (ball, p, v, paint, belt, scale) =>
+            (line.channel && !belt && this.inEstrade(p)) ||
             pool.add(p, v, paint >= 1 ? this.trackColors[ball.track] : paint <= 0 ? RAW : this._c.copy(RAW).lerp(this.trackColors[ball.track], paint), scale),
           );
       }

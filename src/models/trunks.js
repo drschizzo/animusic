@@ -15,10 +15,6 @@ import { polyline, fillet } from './ballistics.js';
 import { lowerBound, upperBound, drain } from '../core/util.js';
 import { frameOf } from './passes.js';
 
-/** Hauteur d'estrade au-delà de laquelle les lignes montent au plateau par un monte-billes visible. */
-const LIFT_MIN = 1.5;
-/** Profondeur, sous le dessus du plateau, du tube qui file sous un porte-à-faux. */
-const LIFT_UNDER = 0.36;
 
 export const TRUNK_DEFAULTS = {
   speed: 2, // vitesse des tapis (m/s)
@@ -69,7 +65,17 @@ export const TRUNK_DEFAULTS = {
   near: 1.2, // (m) une ligne arrivée plus loin de son pied est retracée, si possible, pour plonger à cette distance au plus
   wait: 3, // (s) avance des billes dans le réservoir d'une alimentation sur leur montée
   budget: 4000, // (ms) temps de calcul au-delà duquel le tracé garde le meilleur essai (un morceau dont une ligne n'arrive jamais l'épuise : le meilleur essai vient en général bien avant)
-  hidden: 0.6, // durée (s) minimale du trajet sous le sol, entre le labyrinthe et l'estrade (sinon à la vitesse du tapis)
+  hidden: 0.6, // durée (s) minimale du trajet sous le sol, entre le labyrinthe et l'estrade (ligne sans rigole)
+  reservoirRun: 0.8, // (m) au plus, tube du haut au-dessus du plateau jusqu'à la réserve (sinon : par la face)
+  portDrop: 0.07, // (m) sous le dessus du plateau : axe de l'entrée de la rigole dans l'estrade
+  columnGap: 0.3, // (m) d'axe à axe entre deux colonnes de rigole
+  standReach: 1, // (m) portée d'une colonne debout autour du bout de son tapis
+  standClear: 0.32, // (m) au-dessus de la bande : le tube du haut d'une colonne debout passe sur les capots
+  channelMax: 4, // (m) longueur au sol au-delà de laquelle une ligne n'a pas de rigole (elle plonge)
+  climbGap: 0.06, // (m) jour entre la colonne de montée et la face de l'estrade
+  ramp: 7, // cases de chaque rampe d'un pont en dos d'âne (les deux premières à plat)
+  bridgeRise: 0.34, // (m) hauteur du tablier d'un pont au-dessus de la bande
+  bridgeCost: 40, // surcoût d'un pont, en cases : seulement quand il n'y a pas d'autre passage
   drumHidden: 0.5,
 };
 
@@ -107,56 +113,9 @@ function ports(ensemble, o) {
       const [x, , z] = f.toLocal(p);
       return footOf(x, z);
     };
-    // Estrade haute (gradin superposé) : la colonne d'une ligne se prolonge jusqu'au sol par un
-    // monte-billes de verre, dans l'aplomb de son pied, sous le plateau (sur la partie qui
-    // repose au sol, pas sous le porte-à-faux). La bille y monte (ou en descend) à vue, au
-    // lieu de passer à couvert dans un massif.
-    const lifted = (points, atStart) => {
-      const w = points.map(f.toWorld);
-      if ((ins.riser ?? 0) < LIFT_MIN || !g) return { riser: polyline(w), lift: null };
-      const p = atStart ? w[0] : w[w.length - 1];
-      const c = Math.cos(g.yaw);
-      const sn = Math.sin(g.yaw);
-      const at = (lx, lz) => [g.center[0] + c * lx + sn * lz, g.center[1] - sn * lx + c * lz];
-      const lx = c * (p[0] - g.center[0]) - sn * (p[2] - g.center[1]);
-      const lz = sn * (p[0] - g.center[0]) + c * (p[2] - g.center[1]);
-      const front = g.halfD - (ins.overhang ?? 0) - 0.35; // en retrait de la face avant de la partie posée au sol
-      let path;
-      if (lz <= front) path = [[p[0], 0.06, p[2]]];
-      else {
-        // Pied de colonne au-dessus du porte-à-faux : on monte contre la face avant du massif,
-        // puis on file sous le plateau jusqu'à l'aplomb de la colonne.
-        const [fx, fz] = at(lx, front);
-        const y = ins.riser - LIFT_UNDER;
-        path = [[fx, 0.06, fz], [fx, y, fz], [p[0], y, p[2]]];
-      }
-      // Points serrés (tous les 3 cm, comme les colonnes des rangées) : les distances au tracé s'y calculent.
-      const dense = [];
-      [...path, p].forEach((q, i, all) => {
-        if (!i) return dense.push(q);
-        const a = all[i - 1];
-        const n = Math.max(1, Math.ceil(Math.hypot(q[0] - a[0], q[1] - a[1], q[2] - a[2]) / 0.03));
-        for (let k = 1; k <= n; k++) dense.push([a[0] + ((q[0] - a[0]) * k) / n, a[1] + ((q[1] - a[1]) * k) / n, a[2] + ((q[2] - a[2]) * k) / n]);
-      });
-      dense.pop(); // le dernier est le pied de la colonne, déjà en tête de w
-      const pts = atStart ? [...dense, ...w] : [...w, ...[...dense].reverse()];
-      const riser = polyline(pts);
-      // La bille traverse à couvert le plateau (sa dalle, le socle de la colonne) : du dessous du
-      // plateau au pied de la colonne, elle n'est pas dessinée.
-      const last = path[path.length - 1];
-      let liftLen = 0;
-      [...path, p].forEach((q, i, all) => i && (liftLen += Math.hypot(q[0] - all[i - 1][0], q[1] - all[i - 1][1], q[2] - all[i - 1][2])));
-      const through = Math.max(0, p[1] - Math.max(last[1], ins.riser - LIFT_UNDER + 0.06));
-      // Au-dessus du pied, la colonne peut monter en pente douce (hélice) : la bille reste cachée
-      // tant qu'elle n'est pas sortie tout entière du plateau.
-      const R = row?.ballRadius ?? 0;
-      const from = atStart ? w : [...w].reverse();
-      let out = 0;
-      for (let i = 1; i < from.length && from[i - 1][1] - p[1] < R + 0.005; i++) out += Math.hypot(from[i][0] - from[i - 1][0], from[i][1] - from[i - 1][1], from[i][2] - from[i - 1][2]);
-      out = Math.max(0.12, out);
-      const riserHide = atStart ? [liftLen - through, liftLen + out] : [riser.length - liftLen - out, riser.length - liftLen + through];
-      return { riser, riserHide, lift: { path: [...path, p] } };
-    };
+    // Colonne d'une ligne (repère de la scène) : elle part du plateau ; la bille y arrive (ou en
+    // repart) par une rigole vitrée et une colonne à vis plaquée contre l'estrade (voir climbOf).
+    const lifted = (points) => ({ riser: polyline(points.map(f.toWorld)) });
     if (row && g) {
       // Bouts de la rangée : l'alimentation entre par la rampe côté loop[0], le retour sort du collecteur côté backAt.
       const W0 = row.loop[0][0];
@@ -324,6 +283,243 @@ function zoneOf(grid, g, o, band = 2) {
 }
 
 /**
+ * Places candidates (de la meilleure à la moins bonne) de la colonne de montée d'une ligne
+ * arrivée près de son estrade : une colonne de verre à vis, plaquée contre une face de
+ * l'estrade (ou debout près du bout du tapis, quand un faisceau de tapis longe la face). La
+ * bille y arrive du bout du tapis par une rigole vitrée au sol. En haut, elle entre dans
+ * l'estrade par une bague de la face, juste sous le plateau, et passe à couvert jusqu'au pied
+ * de la colonne de sa rangée (ou jusqu'à sa réserve, où elle tombe par le haut) ; une réserve
+ * proche du bord est servie par un tube au-dessus du plateau. Le retour fait le chemin inverse.
+ * @yields { C : [x, z] axe de la colonne, n : normale de la face (null : colonne debout),
+ *   top : [x, y, z] haut de la colonne, port : entrée dans l'estrade et cover : trajet à
+ *   couvert (m), ou overDeck, mid : coude du tube du haut et T : son bout }
+ */
+function* climbOf(l, grid, o, taken = [], others = [], risers = [], pipes = null) {
+  const g = l.rect;
+  if (!l.riser || !g) return;
+  const r = l.riser.points;
+  const foot = l.kind === 'feed' ? r[0] : r[r.length - 1];
+  const res = l.kind === 'feed' ? l.reservoir : null;
+  // Réserve : le tube du haut passe au-dessus du plateau et la remplit par le haut. Sinon, la
+  // colonne monte jusque sous le bord du plateau et la bille entre dans l'estrade par la face :
+  // à couvert sous le plancher jusqu'au pied de la colonne de la rangée (`cover`, en m).
+  const T = res ? [res.at[0], res.at[1] + res.height + 0.1, res.at[2]] : [foot[0], foot[1] - o.portDrop, foot[2]];
+  // Entrée par la face, à hauteur du plateau (aussi pour une réserve loin du bord : un long tube
+  // au-dessus du plateau croiserait l'instrument ; la bille tombe alors dans la réserve par le haut).
+  const portY = foot[1] - o.portDrop;
+  // Sous le plateau, la rigole file de la face jusqu'au droit du but (pied de la colonne de la
+  // rangée, ou réserve) : la vue ne dessine le verre que jusqu'à la face réelle de l'estrade
+  // (l'emprise de l'instrument la déborde) et y cache la bille.
+  const goal = res ? [res.at[0], res.at[2]] : [foot[0], foot[2]];
+  // (Droit vers le but : l'emprise déborde parfois l'estrade sur le côté ; un tube qui longerait
+  // la face resterait dehors.)
+  const inside = () => [[goal[0], portY, goal[1]]];
+
+  const c = Math.cos(g.yaw);
+  const s = Math.sin(g.yaw);
+  const local = (x, z) => [c * (x - g.center[0]) - s * (z - g.center[1]), s * (x - g.center[0]) + c * (z - g.center[1])];
+  const world = (lx, lz) => [g.center[0] + c * lx + s * lz, g.center[1] - s * lx + c * lz];
+  const [tx, tz] = local(T[0], T[2]);
+  const off = o.radius + o.climbGap; // axe de la colonne, hors de la face
+  const faces = [
+    { axis: 0, sign: 1, depth: g.halfW - tx },
+    { axis: 0, sign: -1, depth: g.halfW + tx },
+    { axis: 1, sign: 1, depth: g.halfD - tz },
+    { axis: 1, sign: -1, depth: g.halfD + tz },
+  ].sort((a, b) => a.depth - b.depth);
+  const free = (x, z, rad, own = () => false) => {
+    const [ci, cj] = grid.toCell(x, z);
+    const n = Math.ceil(rad / grid.cell);
+    for (let i = ci - n; i <= ci + n; i++)
+      for (let j = cj - n; j <= cj + n; j++) {
+        if (Math.hypot(i * grid.cell - x, j * grid.cell - z) > rad) continue;
+        if (!grid.inside(i, j) || (grid.blocked[grid.index(i, j)] && !own(i * grid.cell, j * grid.cell))) return false;
+      }
+    return true;
+  };
+  // Pas de tapis à moins de `reach` de l'axe de la colonne : ses capots et ses boîtes de
+  // renvoi débordent de sa case.
+  const nearPipe = (x, z, reach = 0.17) => {
+    if (!pipes) return false;
+    const [ci, cj] = grid.toCell(x, z);
+    for (let i = ci - 2; i <= ci + 2; i++)
+      for (let j = cj - 2; j <= cj + 2; j++) if (grid.inside(i, j) && pipes[grid.index(i, j)] && Math.hypot(i * grid.cell - x, j * grid.cell - z) < reach) return true;
+    return false;
+  };
+  // Le tube du haut (de la colonne au-dessus du but) ne croise pas les colonnes de la rangée
+  // à sa hauteur (hors du coude d'arrivée).
+  const crosses = (run) =>
+    risers.some((pts) =>
+      pts.some((q) => {
+        if (Math.abs(q[1] - T[1]) > 0.2 || Math.hypot(q[0] - T[0], q[2] - T[2]) < 0.3) return false;
+        return [0, 1].some((k) => segDist(run[k], run[k + 1], [q[0], q[2]]) < 0.2);
+      }),
+    );
+  // Places candidates le long de chaque face : au droit du bout du tapis et au droit du but,
+  // et de part et d'autre (deux colonnes voisines ne se touchent pas). D'abord celles qui font
+  // la rigole au sol la plus courte et le tube du haut le moins long (il passe sur l'estrade).
+  const m = l.maze?.points;
+  const tip = m ? (l.kind === 'feed' ? m[m.length - 1] : m[0]) : T;
+  const [px, pz] = local(tip[0], tip[2]);
+  const tries = [];
+  for (const f of faces) {
+    const half = f.axis === 0 ? [g.halfW, g.halfD] : [g.halfD, g.halfW]; // [normale, tangente]
+    for (const base of f.axis === 0 ? [pz, tz] : [px, tx])
+      for (const shift of [0, 0.35, -0.35, 0.7, -0.7, 1.3, -1.3]) {
+        const along = Math.max(-half[1] + 0.25, Math.min(half[1] - 0.25, base + shift));
+        const at = (depth) => (f.axis === 0 ? world(f.sign * depth, along) : world(along, f.sign * depth));
+        const C = at(half[0] + off);
+        const run = Math.abs(along - (f.axis === 0 ? tz : tx)) + f.depth;
+        tries.push({ f, half, at, C, cost: Math.abs(C[0] - tip[0]) + Math.abs(C[1] - tip[2]) + (res ? 1.5 : 0.3) * run });
+      }
+  }
+  tries.sort((a, b) => a.cost - b.cost);
+  const seen = new Set();
+  for (const { f, half, at, C } of tries) {
+    const key = `${Math.round(C[0] / grid.cell)},${Math.round(C[1] / grid.cell)}`;
+    if (seen.has(key) || Math.abs(C[0] - tip[0]) + Math.abs(C[1] - tip[2]) > o.channelMax) continue;
+    seen.add(key);
+    if (taken.some(([x, z]) => Math.hypot(x - C[0], z - C[1]) < o.columnGap)) continue;
+    // Place libre au-dehors, là où la rigole arrive (la marge de sa propre estrade, côté face, ne compte pas).
+    const out = at(half[0] + off + 0.14);
+    if (!free(out[0], out[1], 0.1)) continue;
+    // La colonne elle-même : rien que la marge de sa propre estrade (ni une estrade voisine, ni un tapis).
+    if (!free(C[0], C[1], 0.1, (x, z) => insideRect(g, x, z, o.margin + 0.01))) continue;
+    if (others.some((h) => insideRect(h, C[0], C[1], 0.2)) || nearPipe(C[0], C[1])) continue;
+    const n = [C[0] - at(half[0])[0], C[1] - at(half[0])[1]].map((v) => v / off);
+    const [cx, cz] = local(C[0], C[1]);
+    const mid = f.axis === 0 ? world(tx, cz) : world(cx, tz);
+    const run = [[C[0], C[1]], mid, [T[0], T[2]]];
+    const long = Math.hypot(mid[0] - C[0], mid[1] - C[1]) + Math.hypot(T[0] - mid[0], T[2] - mid[1]) > o.reservoirRun;
+    if (!res || long) {
+      const port = at(half[0]);
+      yield { C, n, top: [C[0], portY, C[1]], port: [port[0], portY, port[1]], inside: inside(), cover: o.portDrop, overDeck: false, foot };
+      continue;
+    }
+    if (crosses(run)) continue;
+    // (Coude du tube du haut, `mid` : au droit de la colonne, à la profondeur du bout.)
+    yield { C, n, top: [C[0], T[1], C[1]], mid: [mid[0], T[1], mid[1]], T, overDeck: true, foot };
+  }
+  // Faute de place contre la face (un faisceau de tapis longe l'estrade) : colonne debout près
+  // du bout du tapis, son tube du haut enjambe les tapis voisins jusqu'au but, assez haut pour
+  // passer au-dessus de leurs capots.
+  if (portY < o.beltY + o.standClear || !m) return;
+  const [ti, tj] = grid.toCell(tip[0], tip[2]);
+  const n = Math.ceil(o.standReach / grid.cell);
+  const spots = [];
+  for (let i = ti - n; i <= ti + n; i++)
+    for (let j = tj - n; j <= tj + n; j++) {
+      const C = [i * grid.cell, j * grid.cell];
+      const d = Math.hypot(C[0] - tip[0], C[1] - tip[2]);
+      if (d > o.standReach || d < 0.3) continue; // un bout de rigole au sol entre le capot et la colonne
+      spots.push({ C, cost: d + 0.3 * Math.hypot(C[0] - T[0], C[1] - T[2]) });
+    }
+  spots.sort((a, b) => a.cost - b.cost);
+  for (const { C } of spots) {
+    if (taken.some(([x, z]) => Math.hypot(x - C[0], z - C[1]) < o.columnGap)) continue;
+    if (!free(C[0], C[1], 0.1) || others.some((h) => insideRect(h, C[0], C[1], 0.2)) || nearPipe(C[0], C[1])) continue;
+    // Le tube du haut ne passe au-dessus d'aucune autre estrade ; sans réserve, il s'arrête à
+    // la face de la sienne (l'entrée dans l'estrade).
+    let over = false;
+    let port = null;
+    for (let f = 0; f <= 1 && !over && !port; f += 0.02) {
+      const q = [C[0] + (T[0] - C[0]) * f, C[1] + (T[2] - C[1]) * f];
+      over = others.some((h) => insideRect(h, q[0], q[1], 0.1));
+      if (insideRect(g, q[0], q[1])) port = q;
+    }
+    if (over || !port) continue;
+    yield { C, n: null, top: [C[0], portY, C[1]], port: [port[0], portY, port[1]], inside: inside(), cover: o.portDrop, overDeck: false, foot };
+  }
+}
+
+/** Distance (à plat) du point q au segment [a, b]. */
+function segDist(a, b, q) {
+  const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
+  const L2 = dx * dx + dz * dz || 1e-12;
+  const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dz) / L2));
+  return Math.hypot(a[0] + dx * t - q[0], a[1] + dz * t - q[1]);
+}
+
+/**
+ * Rigole d'une ligne arrivée près de sa colonne de montée : du bout du tapis au pied de la
+ * colonne, sur la grille (entre les autres lignes), puis la colonne et le tube du haut.
+ * Points dans le sens de la bille ; `times` : instant de passage à chaque point (s), au pas du
+ * tapis à plat et de la vis dans la colonne.
+ */
+function channelOf(l, grid, pipes, o) {
+  const k = l.climb;
+  if (!k || !l.arrived) return null;
+  const end = l.cells[l.cells.length - 1];
+  const goal = { i: grid.toCell(k.C[0], k.C[1])[0], j: grid.toCell(k.C[0], k.C[1])[1] };
+  // Abords de la colonne : la marge de l'estrade y est franchissable (pas les autres tapis).
+  const opened = [];
+  for (let i = goal.i - 3; i <= goal.i + 3; i++)
+    for (let j = goal.j - 3; j <= goal.j + 3; j++) {
+      if (!grid.inside(i, j) || Math.hypot(i - goal.i, j - goal.j) * grid.cell > 0.4) continue;
+      const q = grid.index(i, j);
+      if (grid.blocked[q] && !pipes[q] && !insideRect(l.rect, i * grid.cell, j * grid.cell, o.radius)) (grid.blocked[q] = 0), opened.push(q);
+    }
+  const free = (i, j) => grid.inside(i, j) && (!grid.blocked[grid.index(i, j)] || (i === goal.i && j === goal.j));
+  // Rigole courte (voir channelMax) : la recherche s'arrête au-delà.
+  const cells = route(grid, { i: end[0], j: end[1] }, goal, -1, pipes, { ...o, costCap: (o.channelMax / grid.cell) * o.stepCost + 6 * o.turnCost });
+  const ok = cells?.slice(1).every(([i, j]) => free(i, j)) && cells.length * grid.cell < o.channelMax + 2 * grid.cell;
+  for (const q of opened) grid.blocked[q] = 1;
+  const last = cells?.[cells.length - 1];
+  if (!last || last[0] !== goal.i || last[1] !== goal.j || !ok) {
+    return null;
+  }
+  for (const [i, j] of cells.slice(1, -1)) grid.blocked[grid.index(i, j)] = pipes[grid.index(i, j)] = 1;
+  const y = o.beltY + l.ballRadius;
+  const m = l.maze.points;
+  const tip = l.kind === 'feed' ? m[m.length - 1] : m[0];
+  const floor = [[tip[0], y, tip[2]], ...cells.slice(1, -1).map(([i, j]) => [i * grid.cell, y, j * grid.cell]), [k.C[0], y, k.C[1]]];
+  // Points utiles seulement (les coudes).
+  const corners = floor.filter((p, i) => {
+    if (i === 0 || i === floor.length - 1) return true;
+    const [a, b] = [floor[i - 1], floor[i + 1]];
+    return Math.abs((p[0] - a[0]) * (b[2] - p[2]) - (p[2] - a[2]) * (b[0] - p[0])) > 1e-9;
+  });
+  let path = k.overDeck ? [...corners, k.top, k.mid, k.T] : [...corners, k.top, k.port, ...k.inside];
+  path = path.filter((p, i) => i === 0 || Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1], p[2] - path[i - 1][2]) > 1e-6);
+  if (l.kind !== 'feed') path.reverse();
+  const points = fillet(path, 0.1);
+  const times = [0];
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1], points[i]];
+    const flat = Math.hypot(b[0] - a[0], b[2] - a[2]);
+    const rise = Math.abs(b[1] - a[1]);
+    times.push(times[i - 1] + (rise > flat ? Math.hypot(flat, rise) / o.riserSpeed : Math.hypot(flat, rise) / o.speed));
+  }
+  // `span` : à découvert ; `cover` : sous le plancher de l'estrade (après pour l'alimentation,
+  // avant pour le retour) ; `total` : les deux.
+  const span = times[times.length - 1];
+  const cover = (k.cover ?? 0) / o.speed;
+  return { points, times, span, cover, total: span + cover, cells: cells.slice(1, -1), climb: k };
+}
+
+/** Vrai si (x, z) est dans l'emprise orientée g, élargie de `pad`. */
+function insideRect(g, x, z, pad = 0) {
+  const c = Math.cos(g.yaw);
+  const s = Math.sin(g.yaw);
+  const dx = x - g.center[0];
+  const dz = z - g.center[1];
+  return Math.abs(c * dx - s * dz) < g.halfW + pad && Math.abs(s * dx + c * dz) < g.halfD + pad;
+}
+
+/** Position (et vitesse) de la bille dans la rigole, `u` secondes après son entrée. */
+export function channelAt(ch, u, p, vel) {
+  const { points, times } = ch;
+  const i = Math.max(1, Math.min(times.length - 1, upperBound(times, u, (x) => x)));
+  const [a, b] = [points[i - 1], points[i]];
+  const dt = times[i] - times[i - 1] || 1;
+  const f = Math.max(0, Math.min(1, (u - times[i - 1]) / dt));
+  for (let c = 0; c < 3; c++) {
+    p[c] = a[c] + (b[c] - a[c]) * f;
+    vel[c] = (b[c] - a[c]) / dt;
+  }
+}
+
+/**
  * Chemin d'une case à une autre sur la grille, par pas d'une case le long de x ou de z
  * (A* sur les états case × direction). Un coude coûte cher : le chemin est fait de longs
  * tronçons droits. Longer un tuyau déjà posé coûte un peu moins : les lignes qui vont au
@@ -336,7 +532,7 @@ const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]]; // vers la droite, la gauche, 
 // si une entrée date du tracé en cours (sans quoi il faudrait tout remettre à l'infini).
 let work = null;
 function workspace(states) {
-  if (!work || work.cost.length < states) work = { cost: new Float32Array(states), prev: new Int32Array(states), stamp: new Uint32Array(states), gen: 0, keys: new Float64Array(1 << 16), vals: new Int32Array(1 << 16) };
+  if (!work || work.cost.length < states) work = { cost: new Float32Array(states), prev: new Int32Array(states), stamp: new Uint32Array(states), jump: new Uint8Array(states), gen: 0, keys: new Float64Array(1 << 16), vals: new Int32Array(1 << 16) };
   work.gen++;
   return work;
 }
@@ -347,11 +543,11 @@ function workspace(states) {
  * @param zone autres arrivées acceptées (indices de cases) : le tour de l'estrade, où la ligne
  *   peut aussi plonger si le pied visé est hors d'atteinte (`to` guide seulement la recherche)
  */
-function route(grid, from, to, heading, pipes, o, jam = null, zone = null) {
+function route(grid, from, to, heading, pipes, o, jam = null, zone = null, noCross = null) {
   const { size, half, blocked, index } = grid;
   const goal = index(to.i, to.j);
   const W = workspace(size * size * 4);
-  const { cost, prev, stamp, gen } = W;
+  const { cost, prev, stamp, jump, gen } = W;
   const costAt = (s) => (stamp[s] === gen ? cost[s] : Infinity);
   // Tas binaire sur tableaux typés (clé, état), agrandi au besoin.
   let keys = W.keys;
@@ -423,6 +619,7 @@ function route(grid, from, to, heading, pipes, o, jam = null, zone = null) {
     const j = Math.floor(at / size) - half;
     const here = costAt(state);
     if (f > here + ahead(i, j) + 1e-4) continue; // entrée périmée
+    if (f > (o.costCap ?? Infinity)) break; // au-delà du coût admis : pas de chemin
     if (at === goal || (zone && zone.has(at))) {
       end = state;
       break;
@@ -451,14 +648,89 @@ function route(grid, from, to, heading, pipes, o, jam = null, zone = null) {
       cost[ns] = c;
       prev[ns] = state;
       stamp[ns] = gen;
+      jump[ns] = 1;
       push(c + ahead(ni, nj), ns);
     }
+    // Pont en dos d'âne (voir bridgeAt) : par-dessus un faisceau de tapis droits, perpendiculaires.
+    if (noCross)
+      for (let d = 0; d < 4; d++) {
+        if ((d ^ 1) === dir) continue;
+        const n = bridgeAt(grid, pipes, noCross, i, j, d, o);
+        if (!n) continue;
+        const ni = i + STEPS[d][0] * n;
+        const nj = j + STEPS[d][1] * n;
+        const c = here + n + o.bridgeCost + (d !== dir ? o.turnCost : 0);
+        const ns = index(ni, nj) * 4 + d;
+        if (c >= costAt(ns)) continue;
+        cost[ns] = c;
+        prev[ns] = state;
+        stamp[ns] = gen;
+        jump[ns] = n;
+        push(c + ahead(ni, nj), ns);
+      }
   }
   if (end < 0) end = fallback;
   if (end < 0) return null;
   const cells = [];
-  for (let state = end; state >= 0; state = stamp[state] === gen ? prev[state] : -1) cells.push([((state >> 2) % size) - half, Math.floor((state >> 2) / size) - half]);
-  return cells.reverse();
+  const spans = []; // ponts : [indice (depuis la fin) de la case d'arrivée, longueur du saut]
+  for (let state = end; state >= 0; state = stamp[state] === gen ? prev[state] : -1) {
+    const ci = ((state >> 2) % size) - half;
+    const cj = Math.floor((state >> 2) / size) - half;
+    const n = stamp[state] === gen ? jump[state] : 1;
+    if (n > 1 && prev[state] >= 0) {
+      const [dx, dy] = STEPS[state & 3];
+      spans.push([cells.length, n]);
+      for (let q = 0; q < n; q++) cells.push([ci - dx * q, cj - dy * q]);
+    } else cells.push([ci, cj]);
+  }
+  cells.reverse();
+  // Ponts : première case de la rampe de montée, longueur totale (rampes et tablier).
+  cells.bridges = spans.map(([k, n]) => ({ start: cells.length - 1 - k - (n - 1), length: n }));
+  return cells;
+}
+
+/**
+ * Pont en dos d'âne d'un tapis par-dessus d'autres, depuis la case (i, j) dans la direction d :
+ * `o.ramp` cases de montée, libres ; le tablier, au-dessus d'un à trois tapis voisins et
+ * parallèles, tous perpendiculaires et droits à cet endroit (pas un coude, ni la machine d'un
+ * bout ou un autre pont : `noCross`) ; `o.ramp` cases de descente, libres.
+ * @returns le nombre de cases du saut (0 si impossible)
+ */
+function bridgeAt(grid, pipes, noCross, i, j, d, o) {
+  const [dx, dy] = STEPS[d];
+  const [px, py] = [dy, dx]; // de part et d'autre du tablier, le long des tapis franchis
+  const k = o.ramp;
+  const cellAt = (q) => {
+    const ci = i + dx * q;
+    const cj = j + dy * q;
+    return grid.inside(ci, cj) ? grid.index(ci, cj) : -1;
+  };
+  for (let q = 1; q <= k; q++) {
+    const c = cellAt(q);
+    if (c < 0 || grid.blocked[c]) return 0;
+  }
+  let m = 0;
+  for (let q = k + 1; q <= k + 3; q++) {
+    const c = cellAt(q);
+    if (c < 0 || !pipes[c]) break;
+    const ci = i + dx * q;
+    const cj = j + dy * q;
+    const side = (s) => grid.inside(ci + px * s, cj + py * s) && pipes[grid.index(ci + px * s, cj + py * s)];
+    if (noCross[c] || !side(1) || !side(-1)) return 0;
+    m++;
+  }
+  if (!m) return 0;
+  for (let q = k + m + 1; q <= 2 * k + m; q++) {
+    const c = cellAt(q);
+    if (c < 0 || grid.blocked[c]) return 0;
+  }
+  return 2 * k + m;
+}
+
+/** Cases d'une ligne, avec ses ponts décalés de `shift` (voir route). */
+function withBridges(cells, bridges, shift) {
+  cells.bridges = (bridges ?? []).map((b) => ({ start: b.start + shift, length: b.length }));
+  return cells;
 }
 
 /** Empreinte d'une scène pour la mémoire des tracés : plateau, départs et pieds des lignes. */
@@ -471,11 +743,25 @@ function signature(ensemble, all, orders) {
 
 /** Tracé d'une ligne : ses tronçons droits, de la tourelle au pied de l'estrade, à hauteur de la bande. */
 function trace(cells, grid, o) {
+  // Ponts en dos d'âne : pied de la rampe, haut de la rampe, de part et d'autre du tablier.
+  const lift = new Map();
+  for (const b of cells.bridges ?? []) {
+    const m = b.length - 2 * o.ramp;
+    const top = o.beltY + o.bridgeRise;
+    // Les deux premières et les deux dernières cases de la rampe restent à plat : un coude
+    // juste avant le pont garde sa boîte de renvoi au sol (l'arrondi du pied de rampe déborde).
+    lift.set(b.start + 1, o.beltY);
+    lift.set(b.start + o.ramp - 1, top);
+    lift.set(b.start + o.ramp + m, top);
+    lift.set(Math.min(cells.length - 1, b.start + b.length - 2), o.beltY);
+  }
   // Seuls les coins comptent : les cases alignées forment un tronçon droit.
-  const corners = cells.filter((c, q) => q === 0 || q === cells.length - 1 || (c[0] - cells[q - 1][0]) * (cells[q + 1][1] - c[1]) !== (c[1] - cells[q - 1][1]) * (cells[q + 1][0] - c[0]));
-  const at = ([i, j]) => [i * grid.cell, o.beltY, j * grid.cell];
-  const pts = corners.map((c) => at(c));
-  return { points: smoothJoints(pts, Math.min(0.07, o.cell * 0.42)), turns: corners.length - 2, corners: pts.slice(1, -1) };
+  const turn = (c, q) => q > 0 && q < cells.length - 1 && (c[0] - cells[q - 1][0]) * (cells[q + 1][1] - c[1]) !== (c[1] - cells[q - 1][1]) * (cells[q + 1][0] - c[0]);
+  const corners = cells.map((c, q) => [c, q]).filter(([c, q]) => q === 0 || q === cells.length - 1 || lift.has(q) || turn(c, q));
+  const at = ([i, j], q) => [i * grid.cell, lift.get(q) ?? o.beltY, j * grid.cell];
+  const pts = corners.map(([c, q]) => at(c, q));
+  const bends = corners.filter(([c, q]) => turn(c, q)).map(([c, q]) => at(c, q));
+  return { points: smoothJoints(pts, Math.min(0.07, o.cell * 0.42)), turns: bends.length, corners: bends };
 }
 
 /**
@@ -503,7 +789,9 @@ function smoothJoints(points, radius) {
     const u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
     const w = [C[0] - B[0], C[1] - B[1], C[2] - B[2]];
     const cos = (u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (Math.hypot(...u) * Math.hypot(...w) || 1);
-    if (cos > 0.9) out.push(B);
+    // Dos d'âne : les changements de pente s'arrondissent largement.
+    if (Math.abs(u[1]) > 1e-6 || Math.abs(w[1]) > 1e-6) out.push(...fillet([A, B, C], 0.35, 0.025).slice(1, -1));
+    else if (cos > 0.9) out.push(B);
     else out.push(...fillet([A, B, C], radius, 0.025).slice(1, -1));
   }
   out.push(points[points.length - 1]);
@@ -654,21 +942,30 @@ function* layoutSteps(ensemble, banks, sequence, o) {
   const lines = [];
   let arrived = 0;
   let length = 0;
+  // Cases qu'aucun pont ne franchit : départs (leurs machines), bouts de ligne, ponts.
+  const noCross = new Uint8Array(n);
+  for (const stub of stubs.values()) for (const c of stub) noCross[at(c)] = 1;
+  const seal = (cells) => {
+    for (const c of cells.slice(-4)) noCross[at(c)] = 1;
+    for (const b of cells.bridges ?? []) for (let q = b.start - 1; q <= b.start + b.length; q++) if (cells[q]) noCross[at(cells[q])] = 1;
+  };
+  const bridged = (l, fn) => fn(noCross);
   for (const l of todo) {
     const stub = stubs.get(l);
     const to = goals.get(l);
     let rest = paths.get(l);
-    if (!rest || rest.slice(1).some((c) => grid.blocked[at(c)] && !(c[0] === to.i && c[1] === to.j))) rest = to && route(grid, tipOf(l), to, 3, pipes, o, null, zones.get(l));
+    rest = !rest || rest.slice(1).some((c) => grid.blocked[at(c)] && !(c[0] === to.i && c[1] === to.j)) ? to && bridged(l, (nc) => route(grid, tipOf(l), to, 3, pipes, o, null, zones.get(l), nc)) : rest;
     if (!rest || rest.length < 2) {
       o.debug?.(`sans tracé : ${ensemble.instruments[l.instrument].kind}#${l.instrument} ${l.kind}, départ ${JSON.stringify(tipOf(l))}, arrivée ${JSON.stringify(to)}`);
       continue;
     }
     mark(rest);
+    seal(rest);
     const end = rest[rest.length - 1];
     const ok = (end[0] === to.i && end[1] === to.j) || zones.get(l).has(at(end));
     if (ok) arrived++;
-    length += rest.length;
-    lines.push({ ...l, port: l, cells: [...stub.slice(0, -1), ...rest], rest, arrived: ok });
+    length += rest.length + (rest.bridges?.length ?? 0) * o.bridgeCost;
+    lines.push({ ...l, port: l, cells: withBridges([...stub.slice(0, -1), ...rest], rest.bridges, stub.length - 1), rest, arrived: ok });
     yield;
   }
   // Retouche : une ligne arrivée loin du pied de sa colonne (la bille passerait à couvert sous
@@ -680,17 +977,24 @@ function* layoutSteps(ensemble, banks, sequence, o) {
     if (!line.arrived || !l.dive || !near.size) continue;
     const end = line.rest[line.rest.length - 1];
     if (near.has(at(end))) continue;
-    const own = line.rest.slice(1);
+    // Ses cases, sauf celles des tapis qu'elle franchit par un pont.
+    const over = new Set();
+    for (const b of line.rest.bridges ?? []) for (let q = b.start + o.ramp; q < b.start + b.length - o.ramp; q++) over.add(q);
+    const own = line.rest.filter((_, q) => q > 0 && !over.has(q));
     for (const [i, j] of own) grid.blocked[at([i, j])] = pipes[at([i, j])] = 0;
     const [di, dj] = grid.toCell(l.dive[0], l.dive[1]);
-    const r = route(grid, tipOf(l), { i: di, j: dj }, 3, pipes, o, null, near);
-    const last = r?.[r.length - 1];
-    if (last && near.has(at(last)) && r.slice(1).every((c) => !grid.blocked[at(c)])) {
+    const r = bridged(l, (nc) => route(grid, tipOf(l), { i: di, j: dj }, 3, pipes, o, null, near, nc));
+    const ok = r && near.has(at(r[r.length - 1])) && r.slice(1).every((c) => !grid.blocked[at(c)]);
+    if (ok) {
       mark(r);
-      length += r.length - line.rest.length;
+      seal(r);
+      length += r.length - line.rest.length + ((r.bridges?.length ?? 0) - (line.rest.bridges?.length ?? 0)) * o.bridgeCost;
       line.rest = r;
-      line.cells = [...stubs.get(l).slice(0, -1), ...r];
-    } else mark(line.rest);
+      line.cells = withBridges([...stubs.get(l).slice(0, -1), ...r], r.bridges, stubs.get(l).length - 1);
+    } else {
+      mark(line.rest);
+      seal(line.rest);
+    }
     yield;
   }
   for (const line of lines) delete line.rest;
@@ -979,6 +1283,25 @@ export function* planTrunkSteps(ensemble, options = {}) {
     l.balls = [];
     yield;
   }
+  // Rigoles vitrées, une fois les tapis posés : la colonne de montée de chaque ligne se plaque
+  // contre son estrade là où il reste de la place (voir climbOf), la rigole y va au sol, entre
+  // les tapis.
+  const columns = [];
+  for (const l of lines) {
+    if (!l.arrived || !l.riser || !l.rect) continue;
+    const others = ensemble.instruments.map((ins) => ins.footprint).filter((g) => g && g !== l.rect);
+    const risers = lines.filter((m) => m.instrument === l.instrument && m.riser).map((m) => m.riser.points);
+    for (const k of climbOf(l, grid, o, columns, others, risers, pipes)) {
+      l.climb = k;
+      l.channel = channelOf(l, grid, pipes, o);
+      if (l.channel) break;
+    }
+    if (l.channel) columns.push(l.climb.C);
+    else {
+      l.climb = null;
+      o.debug?.(`sans rigole : ${ensemble.instruments[l.instrument].kind}#${l.instrument} ${l.kind}`);
+    }
+  }
   const segments = [];
   for (const l of lines) {
     if (!l.riser) continue;
@@ -1025,15 +1348,17 @@ export function scheduleTrunks(trunks) {
     else for (let i = 1; i < balls.length; i++) balls[i].time = Math.max(balls[i].time, balls[i - 1].time + gap);
     line.balls = balls;
     line.riserSpan = line.riser ? line.riser.length / o.riserSpeed : 0;
-    // Sous le sol, entre le bout du tapis et la colonne : à la vitesse du tapis, d'un bout à l'autre.
-    if (line.riser) {
+    line.gateAt = Math.max(0.2, line.maze.length - o.gateSetback);
+    // Entre le bout du tapis et la colonne : la rigole vitrée et sa colonne de montée (voir
+    // channelOf) ; sans rigole, sous le sol, à la vitesse du tapis.
+    if (line.channel) line.hidden = line.channel.total + (line.kind === 'feed' ? (line.maze.length - line.gateAt) / o.speed : 0);
+    else if (line.riser) {
       const m = line.maze.points;
       const r = line.riser.points;
       const [a, b] = line.kind === 'feed' ? [m[m.length - 1], r[0]] : [m[0], r[r.length - 1]];
       line.hidden = Math.max(o.hidden, Math.hypot(a[0] - b[0], a[2] - b[2]) / o.speed);
     } else line.hidden = 0;
     line.mazeSpan = line.maze.length / o.speed;
-    line.gateAt = Math.max(0.2, line.maze.length - o.gateSetback);
     line.paintAt = Math.min(o.paintAt, line.gateAt / 2);
     line.grindAt = Math.min(o.grindAt, line.paintAt / 2);
     if (line.kind === 'feed') {
@@ -1238,13 +1563,18 @@ export function lineBalls(trunks, line, t, emit) {
         emit(b, p, vel, x >= line.paintAt ? 1 : 0, true, x < line.grindAt ? o.rawScale : 1);
         continue;
       }
-      // Passée la porte : sous le sol, puis dans le réservoir et la colonne de son instrument.
+      // Passée la porte : la rigole et sa colonne de montée, puis le réservoir et la colonne de
+      // son instrument.
       const left = b.time - t;
-      if (line.riser && left <= line.riserSpan) {
+      const u = t - (b.enter - (line.channel?.total ?? 0));
+      if (line.channel && u >= 0 && u < line.channel.span) {
+        channelAt(line.channel, u, p, vel);
+        emit(b, p, vel, 1, false, 1);
+      } else if (line.riser && left <= line.riserSpan) {
         const at = line.riser.length - o.riserSpeed * left;
         inRiser(at, 1);
         // À couvert : traversée du plateau entre le monte-billes et la colonne.
-        if (!(line.riserHide && at > line.riserHide[0] && at < line.riserHide[1])) emit(b, p, vel, 1, false, 1);
+        emit(b, p, vel, 1, false, 1);
       } else if (line.reservoir && t >= b.enter) {
         inReservoir(i, b);
         emit(b, p, vel, 1, false, 1);
@@ -1260,11 +1590,19 @@ export function lineBalls(trunks, line, t, emit) {
     if (line.riser && since <= line.riserSpan) {
       const at = o.riserSpeed * since;
       inRiser(at, 1);
-      if (!(line.riserHide && at > line.riserHide[0] && at < line.riserHide[1])) emit(b, p, vel, 1, false, 1);
+      emit(b, p, vel, 1, false, 1);
       continue;
     }
     const x = v * (since - line.riserSpan - line.hidden);
-    if (x < 0) continue;
+    if (x < 0) {
+      // Sous le plancher de l'estrade, puis dans la rigole.
+      const u = since - line.riserSpan - (line.channel?.cover ?? 0);
+      if (line.channel && u >= 0) {
+        channelAt(line.channel, u, p, vel);
+        emit(b, p, vel, 1, false, 1);
+      }
+      continue;
+    }
     if (x <= line.maze.length) {
       onBelt(x, true);
       emit(b, p, vel, 1, true, 1);
@@ -1381,6 +1719,26 @@ export function riserDuty(line) {
   if (!line?.riser || !line.balls?.length) return { spans: [], before: [] };
   const L = line.riserSpan;
   const raw = line.balls.map((b) => (line.kind === 'feed' ? [b.time - L, b.time] : [b.time, b.time + L])).sort((a, b) => a[0] - b[0]);
+  const spans = [];
+  for (const [a, b] of raw) {
+    const last = spans[spans.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else spans.push([a, b]);
+  }
+  const before = [];
+  let total = 0;
+  for (const [a, b] of spans) {
+    before.push(total);
+    total += b - a;
+  }
+  return { spans, before };
+}
+
+/** Marche de la vis d'une colonne de montée : tant qu'une bille est dans sa rigole (voir riserDuty). */
+export function channelDuty(line) {
+  const ch = line?.channel;
+  if (!ch || !line.balls?.length) return { spans: [], before: [] };
+  const raw = line.balls.map((b) => (line.kind === 'feed' ? [b.enter - ch.total, b.enter - ch.total + ch.span] : [b.time + line.riserSpan + ch.cover, b.time + line.riserSpan + ch.total])).sort((a, b) => a[0] - b[0]);
   const spans = [];
   for (const [a, b] of raw) {
     const last = spans[spans.length - 1];

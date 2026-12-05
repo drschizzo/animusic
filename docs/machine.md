@@ -185,18 +185,37 @@ Aucune pièce ne doit finir dans le vide :
 - les compresseurs soufflent par le flanc de leur culasse, et les conduites suspendues sont
   accrochées aux perches du gril, à leur croisement.
 
-### Plongée des tapis
+### Arrivée des billes à l'estrade : rigoles vitrées
 
-Un tapis plonge dans le plancher au pied de l'estrade de son instrument ; la bille reparaît au
-pied de sa colonne de verre, sur le plateau. Pour que le lien se lise :
-- après le tracé, chaque ligne arrivée loin du pied de sa colonne est retracée, entre les lignes
-  déjà posées, pour plonger à 1,2 m au plus du droit de ce pied (`near`, `dive` dans
-  trunks.js) ; le nouveau tracé n'est gardé que s'il arrive (aucune ligne n'est perdue) ;
-- le passage à couvert dure ce que met la bille à la vitesse du tapis (0,6 s au moins), et non
-  plus 1,2 s quelle que soit la distance ;
-- une rangée de **feux de passage**, encastrés au plancher puis sur le plateau de l'estrade,
-  relie la plongée au pied de la colonne ; chaque feu s'allume à la couleur de la piste quand la
-  bille passe dessous.
+Une fois les tapis posés, chaque ligne arrivée au pied de son estrade reçoit une **colonne de
+montée** (`climbOf`, `channelOf` dans trunks.js, dessin dans `buildChannel` de trunksView.js) :
+- une colonne de verre à vis d'Archimède, plaquée contre une face de l'estrade par des colliers
+  (à 6 cm de la face), là où il reste de la place entre les tapis ; quand un faisceau de tapis
+  longe la face, la colonne se dresse près du bout du tapis, sur trois jambes de force, et son
+  tube du haut enjambe les tapis voisins (seulement si l'estrade est assez haute) ;
+- du bord du capot ouvert au bout du tapis (le verre ne recouvre pas le tapis) au pied de la
+  colonne, une **rigole vitrée** au sol, posée sur des selles, tracée sur la grille entre les autres lignes (4 m au plus,
+  `channelMax`) ;
+- en haut, la bille entre dans l'estrade par une bague de laiton dans la face, 7 cm sous le
+  plateau, et file tout droit à couvert jusqu'au pied de la colonne de sa rangée (ou jusqu'à
+  sa réserve, où elle tombe par le haut). L'emprise du modèle déborde parfois l'estrade : la
+  scène passe les volumes réels des estrades à la vue, qui coupe le verre à la vraie face et
+  cache la bille dès qu'elle y entre (`inEstrade`). Une réserve à moins de 0,8 m du bord est
+  servie par un tube au-dessus du plateau (un tube plus long croisait les pièces et les
+  trajectoires de l'instrument).
+
+La bille est visible du tapis jusqu'à l'entrée dans l'estrade ; la vis ne tourne qu'à son
+passage (`channelDuty`). Une ligne sans place pour sa colonne plonge encore dans le plancher
+par une goulotte au bout du tapis. Mesure (lignes arrivées, rigoles, longueurs au sol) : voir
+les contrôles de `tools/collide.mjs` (rigoles contre instruments et contre le réseau).
+
+### Ponts en dos d'âne
+
+Quand une ligne ne peut arriver qu'en coupant une autre, elle la franchit par un pont : le
+tracé (`route`, `bridgeAt`) accepte d'enjamber 1 à 3 cases de tapis, avec 5 cases libres de
+rampe de chaque côté, au prix de 40 cases de détour (`bridgeCost`) ; le tapis monte de 34 cm
+(`bridgeRise`), le bâti suit, des chevalets le portent sur les rampes, jamais posés sur la
+ligne franchie. Un bout de tapis, une boîte de renvoi ou un pont ne se pose pas sur un pont.
 
 ### Gradins superposés
 
@@ -223,9 +242,8 @@ quinconce : chaque tube reste dans l'axe de sa cible, mais peut avancer ou recul
 
 ### Gradins hauts ouverts
 
-Sous une estrade haute, plus de massif : une charpente sur pieds contreventés, et dessous les
-monte-billes du réseau (tubes de verre à vis d'Archimède) qui montent les billes du sol au
-pied des colonnes des rangées, ou les en descendent. La vis ne tourne qu'au passage d'une bille.
+Sous une estrade haute, plus de massif : une charpente sur pieds contreventés (pas de croix sur
+la face avant). Les colonnes de montée du réseau se plaquent contre le plateau, côté extérieur.
 
 ### Instruments mêlés
 
@@ -350,7 +368,7 @@ batterie : un tube n'est retenu que si l'un des cornets essayés reçoit le rebo
 
 ### Caméra et tuyaux verticaux
 
-Les descentes d'air, cuves de zone, montées des compresseurs, colonnes de verre et monte-billes sont
+Les descentes d'air, cuves de zone, montées des compresseurs, colonnes de verre et colonnes de montée du réseau sont
 des obstacles de la caméra (`pillarsOf` dans `director.js`). Trop fins pour être survolés
 comme une estrade, ils sont contournés : un plan dont l'objectif serait à moins de 1,5 m
 d'un tuyau, ou dont un tuyau proche barrerait l'axe, est écarté ; à la lecture, l'objectif

@@ -272,7 +272,7 @@ export function spokedPulley(R, width, { spokes = 4, hubR = R * 0.28, rimT = Mat
  * absolue), parcourue dans le sens qui laisse la matière à droite (normales vers
  * l'extérieur). Normales franches d'un segment du profil à l'autre, lisses le long du tracé.
  */
-export function extrude(path, profile, { closed = false } = {}) {
+export function extrude(path, profile, { closed = false, follow } = {}) {
   const n = path.map((p, i) => {
     const a = path[Math.max(0, i - 1)];
     const b = path[Math.min(path.length - 1, i + 1)];
@@ -291,7 +291,8 @@ export function extrude(path, profile, { closed = false } = {}) {
     if (l < 1e-9) continue;
     const sn = [(yb - ya) / l, -(lb - la) / l]; // [latéral, vertical]
     for (let i = 0; i < path.length - 1; i++) {
-      const V = (k, lat, y) => [path[k][0] + n[k][0] * lat, y, path[k][2] + n[k][1] * lat];
+      // `follow` : hauteur de référence du tracé ; le profil monte et descend avec lui.
+      const V = (k, lat, y) => [path[k][0] + n[k][0] * lat, follow === undefined ? y : y + path[k][1] - follow, path[k][2] + n[k][1] * lat];
       const N = (k) => [n[k][0] * sn[0], sn[1], n[k][1] * sn[0]];
       const A0 = V(i, la, ya);
       const B0 = V(i, lb, yb);
