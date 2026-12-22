@@ -75,7 +75,7 @@ export class BallsView {
 
     // --- Lames de marimba (palissandre verni) + résonateurs en laiton
     this.barMeshes = ch.bars.map((bar) => {
-      const material = glassy(mat.wood(), 'bars'); // cristal sous certains thèmes (Verre et cristal)
+      const material = glassy(mat.wood(0x8a3a1e), 'bars'); // cristal sous certains thèmes (Verre et cristal)
       material.emissive = new THREE.Color(0x000000);
       // Arêtes juste cassées, comme une lame usinée (un grand arrondi lui donne l'air d'un jouet).
       const mesh = roundedBox(bar.length, o.barThickness, bar.width, 0.012, material);
@@ -260,6 +260,7 @@ export class BallsView {
     this.velocity = new THREE.InstancedBufferAttribute(new Float32Array(pool * 3), 3);
     balls.geometry.setAttribute('instanceVelocity', this.velocity);
     balls.castShadow = true;
+    balls.userData.pool = true; // des billes : rien ne les porte (voir tools/float.mjs)
     balls.frustumCulled = false;
     balls.count = 0;
     this.balls = balls;
@@ -525,7 +526,7 @@ export class BallsView {
       const mesh = this.barMeshes[i];
       if (track >= 0) mesh.material.emissive.copy(this.trackColors[track]);
       // La lame s'illumine à l'impact sans se noyer : on doit encore voir le bois.
-      mesh.material.emissiveIntensity = pulse * 1.2;
+      mesh.material.emissiveIntensity = pulse * 0.8;
       const wobble = pulse > 0.001 ? Math.sin(since * 60) * pulse : 0;
       mesh.position.y = bar.position[1] - 0.04 * pulse;
       mesh.rotation.z = 0.02 * wobble;

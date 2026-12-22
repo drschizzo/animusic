@@ -138,7 +138,8 @@ import {
 const INPUTS = ['velocityNode', 'normalsNode', 'linearDepthNode', 'specularNode']
 const BATCHES = [1, 2, 4]
 const RESOLUTION_SCALES = [1, 0.5]
-const COMPOSITE_OPTIONS = ['environmentIntensity', 'environmentRotation', 'mode']
+// animusic : `environmentShare` (texel → luminance de L_env·F réellement ajoutée par le matériau) remplace la relecture de l'environnement.
+const COMPOSITE_OPTIONS = ['environmentIntensity', 'environmentRotation', 'mode', 'environmentShare']
 const ENVIRONMENT_OPTIONS = ['environmentIntensity', 'environmentRotation']
 const UPSAMPLE_POLISH_STEPS_MAX = 3
 
@@ -749,7 +750,7 @@ export class SSRNode extends Node {
   getCompositeNode(
     colorNode,
     environment,
-    { environmentIntensity = 1, environmentRotation = null, mode = 'subtract', ...rest } = {},
+    { environmentIntensity = 1, environmentRotation = null, mode = 'subtract', environmentShare = null, ...rest } = {},
   ) {
     warnUnknown('SSRNode.getCompositeNode', rest, COMPOSITE_OPTIONS)
     if (!['subtract', 'add'].includes(mode)) {
@@ -771,7 +772,9 @@ export class SSRNode extends Node {
         const reflection = this.#resolveAt(p, { spec, depth: d, normals: e })
         const c = reflection.a
         If(mode === 'add' ? bool(true) : c.greaterThan(0), () => {
-          const Lenv = env(p, spec, d, e).toVar()
+          const Lenv = environmentShare
+            ? vec3(environmentShare(p).div(max(F.dot(vec3(0.2126, 0.7152, 0.0722)), 1e-5)))
+            : env(p, spec, d, e).toVar()
           if (mode === 'subtract') out.rgb.assign(max(colour.rgb.add(F.mul(c).mul(reflection.rgb.sub(Lenv))), 0))
           else out.rgb.assign(colour.rgb.add(F.mul(mix(Lenv, reflection.rgb, c))))
         })

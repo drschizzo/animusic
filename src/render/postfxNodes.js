@@ -88,17 +88,18 @@ import {
   builtinAOContext,
   workingToColorSpace,
   toneMappingExposure,
+  ivec2,
 } from 'three/tsl';
 import { taau } from './vendor/three-advanced-techniques/rendering/taau/TAAUNode.js';
 import { xeGTAO } from './vendor/three-advanced-techniques/rendering/ambient-occlusion/XeGTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ssr, ssrComposite, ssrGBuffer } from './vendor/three-advanced-techniques/rendering/screen-space-reflections/SSRNode.js';
 import { colorPyramid } from './vendor/three-advanced-techniques/rendering/screen-space-reflections/utils/ColorPyramidNode.js';
-import { motion } from './nodes.js';
+import { environmentShare, motion } from './nodes.js';
 
 const TILE = 16; // côté (pixels) des pavés du flou de mouvement
 const BLUR_SAMPLES = 16;
-const DOF_TAPS = 36;
+const DOF_TAPS = 26;
 const BEAMS = 8; // têtes de projecteur tracées dans la brume
 const SHADOWED = 2; // dont celles qui lisent leur carte d'ombres (les poursuites)
 const BEAM_STEPS = 10;
@@ -194,7 +195,7 @@ export class PostFX {
     const outputs = {
       output,
       velocity,
-      normal: opaqueOnly(vec4(normalView, 1)),
+      normal: opaqueOnly(vec4(normalView, environmentShare)), // alpha : reflet d'environnement déjà dans l'image
       albedo: opaqueOnly(giAlbedo),
       ssrNormals: opaqueOnly(gBuffer.ssrNormals),
       ssrSpecular: opaqueOnly(gBuffer.ssrSpecular),
@@ -238,7 +239,10 @@ export class PostFX {
     const linearDepth = rtt(select(depthAt(uv()).lessThan(1), viewDist(uv()), 0), null, null, { type: HalfFloatType, format: RedFormat, depthBuffer: false });
     const reflections = (this.reflections = ssr(color, scenePass, { linearDepthNode: linearDepth, roughnessFadeStart: 0.45, roughnessCutoff: 0.75, thickness: 0.2, resolutionScale: 0.5 }));
     // L'environnement est figé à la construction : refait quand la sonde le remplace (render()).
-    this.shaded = () => sanitized(ssrComposite(color, reflections, scene.environment, { environmentIntensity: () => scene.environmentIntensity }));
+    this.shaded = () => sanitized(ssrComposite(color, reflections, scene.environment, {
+      environmentIntensity: () => scene.environmentIntensity,
+      environmentShare: (p) => solidNormal.load(ivec2(p)).a,
+    }));
     this.reflectedEnvironment = scene.environment;
     const beauty = (this.beauty = rtt(this.shaded(), null, null, { type: HalfFloatType, depthBuffer: false }));
     const resolve = (this.taa = taau(beauty, depth, speed, camera));
@@ -326,9 +330,11 @@ export class PostFX {
     const moving = rtt(blurred);
 
     // --- Profondeur de champ.
-    const focused = Fn(() => {
+    // Première passe : le disque de flou, tourné au hasard d'un pixel à l'autre ; elle laisse un
+    // grain et, dans l'alpha, le rayon de flou (px) que lit la seconde.
+    const scattered = Fn(() => {
       const base = moving.sample(uv());
-      const result = base.toVar();
+      const result = vec4(base.rgb, 0).toVar();
       const coc = (z) => clamp(u.aperture.mul(z.sub(u.focus).abs()).div(max(z, 0.1)).mul(18), 0, u.maxCoc);
       // Les points lumineux pèsent plus lourd : hors du point, une source devient un disque net.
       const glint = (c) => min(luminance(c), 8).add(1);
@@ -353,7 +359,30 @@ export class PostFX {
           sum.addAssign(s.mul(w));
           total.addAssign(w);
         });
-        result.assign(vec4(sum.div(total), base.a));
+        result.assign(vec4(sum.div(total), c));
+      });
+      return result;
+    })();
+    // Seconde passe : le grain se fond avec les voisins aussi flous que le pixel (un bord net
+    // n'y entre pas, il baverait) ; sans elle, l'arrière-plan paraissait moucheté.
+    const bokeh = rtt(scattered);
+    const focused = Fn(() => {
+      const base = bokeh.sample(uv());
+      const result = vec4(base.rgb, 1).toVar();
+      const c = base.a.toVar();
+      If(c.greaterThanEqual(1), () => {
+        const sum = base.rgb.toVar();
+        const total = float(1).toVar();
+        const reach = min(c.mul(0.38), 3.2);
+        Loop(8, ({ i }) => {
+          const a = float(i).mul(2.39996);
+          const r = float(i).add(1).div(8).sqrt().mul(reach);
+          const s = bokeh.sample(uv().add(vec2(cos(a), sin(a)).mul(r).div(u.size))).level(0);
+          const w = smoothstep(0.45, 0.85, s.a.div(c));
+          sum.addAssign(s.rgb.mul(w));
+          total.addAssign(w);
+        });
+        result.assign(vec4(sum.div(total), 1));
       });
       return result;
     })();

@@ -13,6 +13,7 @@
     "smoke": "node tools/smoke.mjs",
     "bench": "node tools/bench.mjs",
     "collide": "node tools/collide.mjs",
+    "float": "node tools/float.mjs",
     "blend": "node tools/blend.mjs"
   },
   "dependencies": {

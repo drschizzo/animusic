@@ -11,7 +11,7 @@ import { theme, noteColor, onRetheme, clearRetheme } from '../core/theme.js';
 import { hitPulse } from '../models/drums.js';
 import { analyzeSong, deployAt, sectionAt } from '../core/sections.js';
 import { planShow, showAt } from '../core/show.js';
-import { floorHalo, riserBlock, roundedBox, rod } from '../views/parts.js';
+import { deckTop, floorHalo, riserBlock, roundedBox, rod } from '../views/parts.js';
 import { mat } from '../render/materials.js';
 import { buildProps, buildTape } from '../views/backstage.js';
 import { lowerBound, drain, sliced, spreadOf } from '../core/util.js';
@@ -108,7 +108,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
       const rearHalf = g.halfD - over / 2;
       const rc = c0.clone().addScaledVector(fwd, -over / 2);
       // Charpente ouverte (pieds contreventés), sans croix sur la face avant.
-      const block = riserBlock(g.halfW, rearHalf, riser, 1, { openFront: true });
+      const block = riserBlock(g.halfW, rearHalf, riser, 1, { openFront: true, bare: true });
       block.position.copy(rc);
       block.quaternion.copy(root.quaternion);
       lifts[k].add(block);
@@ -118,6 +118,11 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
       deck.quaternion.copy(root.quaternion);
       deck.castShadow = deck.receiveShadow = true;
       lifts[k].add(deck);
+      // Parquet d'un seul tenant sur le massif et sa console.
+      const boards = deckTop(2 * g.halfW - 0.08, 2 * g.halfD - 0.08, riser + 0.002, 0.05);
+      boards.position.copy(c0);
+      boards.quaternion.copy(root.quaternion);
+      lifts[k].add(boards);
       // Consoles d'acier ancrées dans la face du massif, au-dessus de l'allée (jamais au-dessus du gradin de devant).
       const face = c0.clone().addScaledVector(fwd, g.halfD - over);
       const steel = mat.steel();

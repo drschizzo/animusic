@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { pipeState } from '../models/pipes.js';
 import { cupLift } from '../models/ballistics.js';
-import { mat } from '../render/materials.js';
+import { mat, fx } from '../render/materials.js';
 import { plinth, lamp, lathe, rod, roundedBox, V, finial as turnedFinial } from './parts.js';
 import { upperBound } from '../core/util.js';
 import { softCylinder, softBox, softTorus, CHUNK } from './machineKit.js';
@@ -116,7 +116,7 @@ export class PipesView extends InstrumentView {
       collar.rotation.x = Math.PI / 2;
       collar.position.set(p.x, Math.min(rackY, top - 0.2), 0);
       const lightMat = new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false });
-      const light = new THREE.Mesh(column, lightMat);
+      const light = fx(new THREE.Mesh(column, lightMat)); // colonne de lumière, pas une pièce
       light.position.set(p.x, mouthY + mouthH, 0);
       light.scale.set(r * 0.66, 0.001, r * 0.66);
       // Soupape et son trou, sur la face avant du sommier.
@@ -172,6 +172,10 @@ export class PipesView extends InstrumentView {
         const pivot = new THREE.Mesh(softCylinder(0.01, 0.01, palletW * 0.6, 8), chrome);
         pivot.rotation.z = Math.PI / 2;
         pivot.position.set(x, palletY + 0.02, chestD / 2 + 0.03);
+        // Chape de la charnière, vissée sur le sommier.
+        const lug = roundedBox(palletW * 0.4, 0.02, 0.05, 0.004, dark);
+        lug.position.set(x, palletY + 0.02, chestD / 2 + 0.013);
+        g.add(lug);
         g.add(pivot, rod(V(x, palletY + 0.02, chestD / 2 + 0.03), V(x, palletY + 0.02, z1), 0.005, brass, 6));
         return { st, tracker, v };
       });

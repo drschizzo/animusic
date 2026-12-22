@@ -728,7 +728,7 @@ export const mat = {
   /** Métaux brossés : stries (carte de rugosité), traces de doigts et micro-relief par-dessus. */
   steel: () => detail(S({ color: metal('steel', 0x9aa1b2), roughness: 0.5, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.1, tarnish: 0.35, tint: [0.72, 0.69, 0.66], wear: WEAR.steel }),
   /** Fonte peinte au four : grain de poudre, poli inégal. */
-  gunmetal: () => detail(S({ color: 0x23262f, roughness: 0.55, metalness: 0.9, roughnessMap: brushedTexture() }), { scale: 4.5, bump: 0.14, rough: 0.14, tarnish: 0.35, tint: [1.35, 1.3, 1.22], wear: WEAR.paintedIron }),
+  gunmetal: () => detail(S({ color: 0x23262f, roughness: 0.55, metalness: 0.9, roughnessMap: brushedTexture() }), { scale: 4.5, bump: 0.04, rough: 0.14, tarnish: 0.35, tint: [1.35, 1.3, 1.22], wear: WEAR.paintedIron }),
   brass: () => detail(S({ color: metal('brass', 0xe0ac4a), roughness: 0.42, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.6, tint: [0.62, 0.55, 0.4], wear: WEAR.brass }),
   /** Bronze de cymbale, tourné : sillons concentriques autour de l'axe de la pièce. */
   cymbal: () => lathed(S({ color: metal('cymbal', 0xc8a258), roughness: 0.24, metalness: 1, emissive: 0x000000, side: THREE.DoubleSide })),
@@ -739,8 +739,14 @@ export const mat = {
   /** Laque sous vernis (fûts de batterie, carrosserie) : vernis tendu, poli marbré dessous. */
   lacquer: (color, metalness = 0.55) =>
     detail(P({ color: tone(color), roughness: 0.42, metalness, clearcoat: 1, clearcoatRoughness: 0.06 }), { scale: 2.5, bump: 0.03, rough: 0.12, wear: WEAR.lacquer }),
+  /** Parquet verni des estrades et des socles (voir nodes.deckBoards). */
+  deck: (color = 0x6a4630) => {
+    const m = P({ color: new THREE.Color(woodTone(color)).multiplyScalar(theme().deck ?? 1), roughness: 0.4, metalness: 0, clearcoat: 0.75, clearcoatRoughness: 0.14 });
+    m.userData.freezable = true;
+    return nodes.deckBoards(m, woodTexture());
+  },
   /** Carter d'aluminium moulé, peint gris chaud (bras des robots). */
-  shell: () => detail(P({ color: 0xb4b0a6, roughness: 0.5, metalness: 0, clearcoat: 0.3, clearcoatRoughness: 0.35 }), { scale: 5, bump: 0.14, rough: 0.12, wear: WEAR.shell }),
+  shell: () => detail(P({ color: 0xb4b0a6, roughness: 0.5, metalness: 0, clearcoat: 0.3, clearcoatRoughness: 0.35 }), { scale: 5, bump: 0.045, rough: 0.12, wear: WEAR.shell }),
   /** Émail de machine sur fonte : peinture épaisse et tendue, vernis satiné, grain à peine sensible. */
   enamel: (color = 0x24453a) =>
     detail(twoSided(P({ color: tone(color), roughness: 0.4, metalness: 0.05, clearcoat: 0.7, clearcoatRoughness: 0.22 })), { scale: 2.2, bump: 0.012, rough: 0.05, wear: WEAR.paintedIron }),
@@ -767,7 +773,7 @@ export const mat = {
   consolePanel: () => detail(P({ color: 0xffffff, map: consoleTexture(), roughness: 0.5, metalness: 0.25, clearcoat: 0.15, clearcoatRoughness: 0.5 }), { scale: 5, bump: 0.008, rough: 0.08 }),
   /** Écran rétroéclairé de la console, sous sa vitre. */
   screen: (intensity = 1.4) => P({ color: 0x020203, roughness: 0.15, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05, emissive: 0xffffff, emissiveMap: screenTexture(), emissiveIntensity: intensity }),
-  rubber: () => detail(S({ color: 0x0b0c10, roughness: 0.85, metalness: 0 }), { scale: 5, bump: 0.3, rough: 0.1, tarnish: 0.4, tint: [1.7, 1.65, 1.55], wear: WEAR.rubber }),
+  rubber: () => detail(S({ color: 0x0b0c10, roughness: 0.85, metalness: 0 }), { scale: 5, bump: 0.1, rough: 0.1, tarnish: 0.4, tint: [1.7, 1.65, 1.55], wear: WEAR.rubber }),
   wood: (color = 0xb5562a) => detail(P({ color: woodTone(color), map: woodTexture(), roughness: 0.42, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.25 }), { scale: 3, bump: 0.01, rough: 0.08, wear: WEAR.wood }),
   paleWood: () => detail(S({ color: woodTone(0xf0d6a4), map: woodTexture(), roughness: 0.55 }), { scale: 3, bump: 0.01, rough: 0.08, wear: WEAR.wood }),
   /** Peau de fût : la vue y greffe sa vibration (voir drumsView.js), donc pas de grain ici. */

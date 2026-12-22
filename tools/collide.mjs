@@ -637,7 +637,7 @@ if (args[0] === '--job') {
     new Promise((done) => {
       const k = next++;
       if (k >= jobs.length) return done();
-      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--job', ...jobs[k]], { stdio: ['ignore', 'pipe', 'inherit'] });
+      const child = spawn(process.execPath, ['--max-old-space-size=8192', fileURLToPath(import.meta.url), '--job', ...jobs[k]], { stdio: ['ignore', 'pipe', 'inherit'] });
       let out = '';
       child.stdout.on('data', (d) => (out += d));
       child.on('close', (code) => {

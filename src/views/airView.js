@@ -144,7 +144,11 @@ export class AirView {
       }
       // Manomètre, tourné vers le centre du plateau ; collier lumineux de la zone, sous lui.
       const look = V(-tx, 0, -tz).normalize();
-      const g = gauge(V(tx, 0.12 + H * 0.68, tz).addScaledVector(look, R + 0.05), look, 0.13);
+      const at = V(tx, 0.12 + H * 0.68, tz);
+      const g = gauge(at.clone().addScaledVector(look, R + 0.05), look, 0.13);
+      // Piquage du manomètre : un manchon de laiton vissé dans la cuve.
+      add(rod(at.clone().addScaledVector(look, R - 0.03), at.clone().addScaledVector(look, R + 0.04), 0.024, brass, 18));
+      flange(at.clone().addScaledVector(look, R + 0.004), look, 0.03);
       const bandMat = mat.glow(0xffffff, 0.6);
       const band = add(new THREE.Mesh(softTorus(R + 0.01, 0.018, 6, 32), bandMat), false);
       band.name = 'bague';

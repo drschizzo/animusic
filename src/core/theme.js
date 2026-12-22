@@ -21,7 +21,7 @@ const CURRENT_MOODS = [
 // Champs d'un thème : notes (couleurs des pistes), moods (ambiances de section : horizon a/b,
 // blanc des poursuites `key`, `accent`, étalonnage `grade`), haze, accents (lentilles des têtes),
 // rimCool/rimWarm (contre-jours), sky/fill, keyLight/wash (lumière principale et rampe de face, facultatifs), studio (boîtes à lumière vues dans les reflets),
-// shell (essence des lattes de la conque), floor (plancher, facultatif), recolor, wood, metals, et `light` : multiplicateurs
+// shell (essence des lattes de la conque), floor (plancher, facultatif), deck (clarté du parquet des estrades, facultatif), recolor, wood, metals, et `light` : multiplicateurs
 // de l'éclairage d'environnement (`env`), des boîtes à lumière vues dans les reflets (`studio`)
 // et des contre-jours (`rim`). Pour faire briller les métaux, renforcer `studio` (des reflets
 // nets) plutôt que `env` : l'environnement est neutre et blanchit tout, l'image se délave.
@@ -83,7 +83,7 @@ export const THEMES = {
     // l'image n'était qu'ambre (aucun pixel froid mesuré) : les volumes ne se séparaient plus.
     sky: [0xe8d4a0, 0x0e1a16],
     fill: 0x8cc4b4,
-    floor: 0x1e1a16, // plancher brun sombre, à peine miel
+    floor: 0x4c3a24, // chêne miel fumé
     keyLight: 0xfff0d4,
     wash: 0xfff0d0,
     studio: { top: 0xfff6e4, sides: 0xffe4b0, back: 0xffd27a },
@@ -178,7 +178,8 @@ export const THEMES = {
     // plancher ardoise : le froid vient des ambiances et du cristal, pas de tout l'image.
     keyLight: 0xfff0e0,
     wash: 0xf2f2f6,
-    floor: 0x181b22,
+    floor: 0x3a424f,
+    deck: 0.16, // estrades : frêne teinté ardoise (blanc cérusé, il éblouissait et les instruments s'y perdaient)
     accents: [0x3dc6ff, 0xffc888, 0x2f6dff, 0xa77dff], // une lentille champagne parmi les bleus
     rimCool: 0xd6f0ff,
     rimWarm: 0x3dc6ff,
@@ -250,7 +251,7 @@ export const THEMES = {
     shell: [0.035, 0.03, 0.045], // lattes laquées noires
     light: { env: 0.9, studio: 1.4, rim: 1.25 },
     haze: 0x07050e,
-    floor: 0x18141e, // plancher laqué prune
+    floor: 0x2a2433, // plancher laqué prune
     accents: [0xff4fa3, 0x49d8ff, 0xb06bff, 0xff6ad5],
     rimCool: 0x49d8ff,
     rimWarm: 0xff4fa3,
@@ -322,7 +323,7 @@ export const THEMES = {
     // plus sombre sortait gris neutre (mi-tons sans couleur), sans le contraste acier/braise annoncé.
     light: { env: 1.1, studio: 1.3, rim: 1.35 },
     haze: 0x08080a,
-    floor: 0x1e1712,
+    floor: 0x3c2a20,
     accents: [0xff5a1f, 0x9fbcd8, 0xffb03a, 0xe02c14],
     rimCool: 0x8fb0d8, // contre-jour d'acier : le froid qui fait ressortir les braises
     rimWarm: 0xff5a1f,

@@ -1670,7 +1670,9 @@ export function bridgeHangers(b, { rigAt = null, air = null, cannons = null } = 
     const col = b.bridge.column;
     if (Math.hypot(x - col[0], z - col[1]) < 0.4) return false;
     // La suspente (et sa manille) au large des billes qui volent au-dessus de la poutre, avec une marge.
-    for (const [lx, ly, lz, r] of lobs) if (ly > bottom - r && Math.hypot(lx - x, lz - z) < r + 0.06) return false;
+    // Il y en a une au bord de chaque membrure : c'est là qu'on mesure, pas seulement dans l'axe.
+    const rods = [[x, z], at(s, -1), at(s, 1)];
+    for (const [lx, ly, lz, r] of lobs) if (ly > bottom - r && rods.some(([hx, hz]) => Math.hypot(lx - hx, lz - hz) < r + 0.06)) return false;
     if (rigAt)
       for (let i = 0; i < 180; i++) {
         const [qx, qz] = rigAt((i / 180) * Math.PI * 2);

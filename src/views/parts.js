@@ -55,16 +55,27 @@ function cabinet(width, depth, height, bottom, radius) {
 }
 
 /**
- * Dessus d'estrade : laque noire sous un vernis satiné, moins épais. Avec le vernis tendu des
- * fûts (0,06, relevé à 0,12 pour les lampes), chaque projecteur posait sur ces grands plans une
- * tache aveuglante, pire en lumière rasante ; à 0,2 et 0,7 d'épaisseur, le reflet reste lisible
- * mais une dizaine de fois moins intense en son cœur.
+ * Dessus d'estrade ou de socle : parquet verni, et un filet de laiton incrusté à `inset` du bord,
+ * qui en dessine le contour. Le dessus est à y ; le filet dépasse d'un demi-millimètre.
  */
-function deckTop() {
-  const m = mat.lacquer(0x14161c, 0.4);
-  m.clearcoat = 0.7;
-  m.clearcoatRoughness = 0.2;
-  return m;
+export function deckTop(width, depth, y, inset, color) {
+  const group = new THREE.Group();
+  const top = roundedBox(width, 0.03, depth, 0.012, mat.deck(color));
+  top.position.y = y - 0.015;
+  group.add(top);
+  const brass = mat.brass();
+  const w = 0.014;
+  const [x, z] = [width / 2 - inset, depth / 2 - inset];
+  if (x > 0.1 && z > 0.1)
+    for (const s of [-1, 1]) {
+      for (const [lx, lz, px, pz] of [[2 * x + w, w, 0, s * z], [w, 2 * z - w, s * x, 0]]) {
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(lx, 0.006, lz), brass);
+        strip.position.set(px, y - 0.0025, pz);
+        strip.receiveShadow = true;
+        group.add(strip);
+      }
+    }
+  return group;
 }
 
 /**
@@ -85,9 +96,8 @@ export function plinth(width, depth, height, { bottom = 0, color = 0x49d8ff } = 
   const led = mat.glow(color, 0.3);
   const strip = new THREE.Mesh(new THREE.BoxGeometry(width + 0.012, 0.022, depth + 0.012), led);
   strip.position.y = bottom + height - Math.min(0.08, height * 0.3);
-  const top = roundedBox(width - 0.06, 0.03, depth - 0.06, 0.012, deckTop());
-  top.position.y = bottom + height + 0.012;
-  group.add(strip, top);
+  // Socle : bois plus sombre que l'estrade, l'instrument s'y détache.
+  group.add(strip, deckTop(width - 0.06, depth - 0.06, bottom + height + 0.027, 0.035, 0x3c2519));
   return { group, led };
 }
 
@@ -119,9 +129,10 @@ export function lamp(color = 0xffffff, intensity = 0, distance = 8, decay = 1.6)
  */
 /**
  * @param options (style 1) avoid : points [x, z] (repère de l'estrade) où ne poser ni pied ni
- *   croix (passage d'un tube) ; openFront : pas de croix sur la face avant (+z)
+ *   croix (passage d'un tube) ; openFront : pas de croix sur la face avant (+z) ;
+ *   bare : sans parquet (l'appelant en pose un seul, d'un tenant, sur le massif et sa console)
  */
-export function riserBlock(halfX, halfZ, h, style = 0, { avoid = [], openFront = false } = {}) {
+export function riserBlock(halfX, halfZ, h, style = 0, { avoid = [], openFront = false, bare = false } = {}) {
   const group = new THREE.Group();
   const W = 2 * halfX;
   const D = 2 * halfZ;
@@ -194,10 +205,7 @@ export function riserBlock(halfX, halfZ, h, style = 0, { avoid = [], openFront =
   const m = new THREE.Matrix4();
   [-1, 1].forEach((sx, i) => [-1, 1].forEach((sz, j) => screws.setMatrixAt(i * 2 + j, m.makeTranslation(sx * (halfX - 0.1), h + 0.004, sz * (halfZ - 0.1)))));
   group.add(screws);
-  const top = roundedBox(W - 0.08, 0.03, D - 0.08, 0.012, deckTop());
-  top.position.y = h - 0.013; // affleure (2 mm) : l'instrument se pose juste dessus
-  top.receiveShadow = true;
-  group.add(top);
+  if (!bare) group.add(deckTop(W - 0.08, D - 0.08, h + 0.002, 0.05)); // affleure (2 mm) : l'instrument se pose juste dessus
   return group;
 }
 

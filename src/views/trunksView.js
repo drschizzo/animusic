@@ -747,6 +747,17 @@ export class TrunksView {
       kit.add(M.paint, rbox(0.008, plateTop - (top - 0.03), 0.05, 0.003).translate(side * (W + 0.004), (plateTop + top - 0.03) / 2, 0), m);
       kit.add(M.iron, toX(ring(0.014, 0.004, 0.012)).translate(side * (W + 0.014), axis, 0), m);
       for (const y of [top - 0.015, top + 0.005]) kit.add(M.steel, nut(0.004).rotateZ((-side * Math.PI) / 2).translate(side * (W + 0.008), y, 0.014), m);
+      // Agrandis, les flasques passent au large des longerons : deux entretoises les y boulonnent,
+      // et chacun descend sur sa semelle.
+      const f = frameAt(path, line.grindAt);
+      const out = (W + 0.004) * G;
+      const low = contact - G * (contact - (top - 0.03));
+      if (out - W > 0.012) for (const s of [-1, 1]) kit.add(M.iron, toX(cylinder(0.008, out - W + 0.014, 0.002, 14)).translate((side * (out + W)) / 2, top - 0.022, s * 0.018 * G), f);
+      if (low > 0.004 && low < 0.12) {
+        kit.add(M.iron, rbox(0.03, low + 0.02, 0.05 * G + 0.012, 0.004).translate(side * out, (low + 0.02) / 2, 0), f);
+        kit.add(M.iron, rbox(0.05, 0.01, 0.05 * G + 0.05, 0.003).translate(side * out, 0.005, 0), f);
+        for (const s of [-1, 1]) kit.add(M.steel, nut(0.005).translate(side * out, 0.01, s * (0.025 * G + 0.016)), f);
+      }
     }
     // Carter : coque cylindrique ouverte vers le bas, deux joues, pont qui porte le moteur.
     const a0 = -0.2 * Math.PI;
@@ -1218,7 +1229,7 @@ export class TrunksView {
     const gx = u(0.28);
     const govBase = y + 0.08;
     const govTop = y + 0.55;
-    ek.add(M.paint, rbox(0.055, 0.04, 0.06, 0.008).translate(gx, govBase, z));
+    ek.add(M.paint, rbox(0.055, 0.06, 0.06, 0.008).translate(gx, govBase - 0.01, z)); // assis sur le chapeau du palier
     ek.add(M.brass, cylinder(0.014, 0.03, 0.003).translate(gx, govBase + 0.035, z));
     ek.add(M.steel, rod([gx, govBase + 0.05, z], [gx, govTop, z], 0.0065, 12));
     const spinner = new THREE.Group();

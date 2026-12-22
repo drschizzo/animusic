@@ -368,7 +368,9 @@ export class BallRowView {
     const ends = [row.loop[0][0], row.posts[1][0]];
     const x0 = Math.min(...ends) + 0.12;
     const x1 = Math.max(...ends) - 0.12;
-    group.add(rod(V(x0, railY, z0), V(x1, railY, z0), 0.028, dark, 12));
+    // La traverse va jusqu'au dernier fourreau, même s'il est au-delà des pieds.
+    const xs = row.stations.map((st) => st.hit[0]);
+    group.add(rod(V(Math.min(x0, ...xs.map((x) => x - 0.05)), railY, z0), V(Math.max(x1, ...xs.map((x) => x + 0.05)), railY, z0), 0.028, dark, 12));
     for (const x of [x0, x1]) {
       group.add(rod(V(x, 0, z0), V(x, railY, z0), 0.03, dark, 12));
       const foot = new THREE.Mesh(softCylinder(0.09, 0.11, 0.04, 16), dark);

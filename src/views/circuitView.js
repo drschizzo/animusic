@@ -61,6 +61,38 @@ function railPair(points, ball, rail) {
 }
 
 /**
+ * Étriers : au-dessus de chaque pied planté sous une paire de rails, une traverse et deux
+ * plots qui montent jusqu'aux rails (la bille passe entre eux sans les toucher).
+ */
+function railSaddles(bay, b, railR, group, material) {
+  const off = (b + railR) * RAIL_SPACE;
+  for (const post of bay.parts) {
+    if (post.type !== 'rod' || post.a[0] !== post.b[0] || post.a[2] !== post.b[2]) continue;
+    const [x, top, z] = post.b;
+    for (const { look, points } of bay.pieces) {
+      if (look !== 'rails') continue;
+      for (let i = 1; i < points.length; i++) {
+        const [p, q] = [points[i - 1], points[i]];
+        const d = [q[0] - p[0], q[2] - p[2]];
+        const l2 = d[0] ** 2 + d[1] ** 2;
+        const f = l2 > 0 ? ((x - p[0]) * d[0] + (z - p[2]) * d[1]) / l2 : -1;
+        if (f < 0 || f > 1 || Math.hypot(p[0] + d[0] * f - x, p[2] + d[1] * f - z) > 0.004) continue;
+        const y = p[1] + (q[1] - p[1]) * f;
+        if (y - top < b || y - top > b + 0.05) continue;
+        const l = Math.sqrt(l2);
+        const [sx, sz] = [-d[1] / l, d[0] / l]; // en travers de la voie
+        const bar = y - b - 0.013;
+        const at = (s, h) => V(x + sx * s, h, z + sz * s);
+        group.add(rod(at(0, top - 0.01), at(0, bar), 0.009, material, 10));
+        group.add(rod(at(-off - 0.008, bar), at(off + 0.008, bar), 0.006, material, 10));
+        for (const s of [-off, off]) group.add(rod(at(s, bar), at(s, y - off), 0.0048, material, 8));
+        break;
+      }
+    }
+  }
+}
+
+/**
  * Monte les machines d'une rangée dans `group` (repère de l'instrument). Rend les pièces
  * animées ; `update(t)` les fait tourner.
  * @param look { pipe, horn } métaux de l'instrument (rails et mâts en reprennent le premier)
@@ -95,6 +127,7 @@ export function buildMachines(row, group, { metal, dark, chrome }) {
         }
       }
     }
+    railSaddles(bay, b, railR, group, dark);
     for (const part of bay.parts) {
       if (part.type === 'rod') group.add(rod(V(...part.a), V(...part.b), part.radius, dark, 10, { exact: true }));
       else if (part.type === 'foot') {

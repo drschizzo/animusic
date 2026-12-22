@@ -153,17 +153,17 @@ class ReflectionProbe {
 class StageFloor {
   constructor() {
     this.uniforms = shared({ uStageRadius: { value: 12 } });
-    this.material = nodes.stageFloor(this.makeMaterial(), this.uniforms);
+    this.material = nodes.stageFloor(this.makeMaterial(), this.uniforms, tex.wood());
     this.makeMesh();
   }
 
   makeMaterial() {
     const material = base.standard({
-      color: theme().floor ?? FLOOR, // plancher peint en noir, assez clair pour que les poursuites y dessinent leur flaque
+      color: theme().floor ?? FLOOR,
       roughness: 0.5,
       metalness: 0.0,
       roughnessMap: tex.blotch(),
-      envMapIntensity: 0.25,
+      envMapIntensity: 0.6,
     });
     material.roughnessMap.repeat.set(14, 14);
     return material;
@@ -197,8 +197,8 @@ const SHELL_SPAN = (210 * Math.PI) / 180; // ouverture de la conque, centrée su
 const SLAT_TIERS = 3;
 const SLAT_MAX = 420; // lattes par étage
 const PLINTH_H = 1;
-/** Plancher d'origine (brun très sombre) ; un thème peut le teinter (`floor`). */
-const FLOOR = 0x1d1a17;
+/** Plancher d'origine : chêne fumé, assez clair pour porter les flaques de lumière ; un thème peut le teinter (`floor`). */
+const FLOOR = 0x4a3626;
 
 /**
  * Conque de scène : paroi courbe derrière l'orchestre, habillée de lattes de bois sur
@@ -782,11 +782,11 @@ export class Environment {
     // Base du plateau : un peu plus généreuse en plan d'ensemble (la machine doit se lire), mais
     // sans tout aplatir : ce qui joue, sous les poursuites, reste plus clair que ce qui attend.
     const wide = this.wide;
-    for (const l of this.washes) l.intensity = this.frontGain * (0.45 + 0.2 * wide) * lit.base;
-    this.key.intensity = 0.6 * (0.8 + 0.1 * wide) * lit.base;
+    for (const l of this.washes) l.intensity = this.frontGain * (0.3 + 0.45 * wide) * lit.base;
+    this.key.intensity = 1.25 * (0.8 + 0.1 * wide) * lit.base;
     this.fill.intensity = 0.25 * lit.base;
     this.sky.intensity = 0.2 * (0.15 + 0.85 * lit.base);
-    this.scene.environmentIntensity = 0.8 * (this.theme.light?.env ?? 1) * (0.12 + 0.88 * lit.base);
+    this.scene.environmentIntensity = 0.7 * (this.theme.light?.env ?? 1) * (0.12 + 0.88 * lit.base);
     // Contre-jours : stables (un liseré qui clignote se lirait comme une panne), à peine animés.
     for (const l of this.rims) l.intensity = this.rimGain * (this.theme.light?.rim ?? 1) * (0.85 + 0.25 * energy + 0.15 * pulse) * lit.rims;
     // Découpe : stable, un peu plus franche en plan serré (le liseré y fait le modelé) ; couleur
@@ -897,7 +897,12 @@ export class Environment {
       const g = o.geometry;
       if (!g.boundingSphere) g.computeBoundingSphere();
       sphere.copy(g.boundingSphere).applyMatrix4(o.matrixWorld);
-      if (sphere.radius < 1) list.push(o);
+      // Un néon tout contre la sonde y occupe un quart du ciel : la scène entière prenait son reflet
+      // (de grandes taches vertes sur le plancher, sous le filet du portique des cloches).
+      const m = o.material;
+      const glows = m.emissive && m.emissiveIntensity > 0 && Math.max(m.emissive.r, m.emissive.g, m.emissive.b) > 0.05;
+      const beside = sphere.radius < 4 && sphere.center.distanceTo(this.probePosition) < 7;
+      if (sphere.radius < 1 || (glows && beside)) list.push(o);
     });
     return list;
   }

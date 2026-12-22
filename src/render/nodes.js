@@ -84,10 +84,14 @@ import {
   diffuseColor,
   roughness,
   clearcoatRoughness,
+  luminance,
+  clearcoatNormalView,
+  clearcoat,
   diffuseContribution,
   specularColor,
   screenCoordinate,
   materialReference,
+  property,
 } from 'three/tsl';
 
 export const standard = (o) => new MeshStandardNodeMaterial(o);
@@ -167,11 +171,43 @@ const rimTerm = () => {
   return rimLight.uColor.mul(fresnel.mul(side).mul(notFloor));
 };
 
+/** Lumière diffusée par la paroi de verre en cours de calcul (somme directe et indirecte). */
+const glassBody = property('vec3', 'glassBody');
+
+/**
+ * Luminance du reflet d'environnement que la matière vient d'ajouter, occlusion et vernis compris.
+ * Les reflets en espace écran le remplacent : sans cette mesure ils retranchaient le reflet
+ * théorique, plus fort, et laissaient au sol la couleur complémentaire (le panneau rose de la
+ * sonde y devenait de grandes taches vertes).
+ */
+export const environmentShare = property('float', 'environmentShare');
+const bareReflection = property('vec3', 'bareReflection');
+
 export function installLampModel(minRoughness, specular, minCoatRoughness = minRoughness) {
+  installGlassOutput();
   for (const Material of [MeshStandardNodeMaterial, MeshPhysicalNodeMaterial]) {
     const setup = Material.prototype.setupLightingModel;
     Material.prototype.setupLightingModel = function (builder) {
       const model = setup.call(this, builder);
+      const reflect = model.indirectSpecular;
+      model.indirectSpecular = function (b) {
+        reflect.call(this, b);
+        bareReflection.assign(b.context.reflectedLight.indirectSpecular);
+      };
+      const occlude = model.ambientOcclusion;
+      model.ambientOcclusion = function (b) {
+        const { reflectedLight } = b.context;
+        const before = luminance(reflectedLight.indirectSpecular).toVar();
+        occlude.call(this, b);
+        const kept = luminance(reflectedLight.indirectSpecular).div(max(before, 1e-5));
+        let share = luminance(bareReflection).mul(kept);
+        // Le vernis renvoie sa part avant la matière qu'il couvre (même loi que PhysicalLightingModel.finish).
+        if (this.clearcoat === true) {
+          const glance = clearcoatNormalView.dot(positionViewDirection).clamp().oneMinus().pow(5);
+          share = share.mul(clearcoat.mul(glance.mul(0.96).add(0.04)).oneMinus());
+        }
+        environmentShare.assign(share);
+      };
       // Fond de scène (conque, lattes) : pas de liseré. Sur les flancs de 7 cm des lattes, vus de
       // profil, il traçait un filet d'un pixel toutes les 42 cm, soit une trame qui moirait.
       if (this.noRim) return model; // propriété propre : elle entre dans la clé de cache du programme (userData n'y entre pas)
@@ -187,6 +223,14 @@ export function installLampModel(minRoughness, specular, minCoatRoughness = minR
         indirectSpecular.call(this, b);
         b.context.reflectedLight.indirectSpecular.addAssign(rimTerm().mul(specularColor));
       };
+      if (this.clearGlass) {
+        const finish = model.finish;
+        model.finish = function (b) {
+          const { reflectedLight } = b.context;
+          glassBody.assign(reflectedLight.directDiffuse.add(reflectedLight.indirectDiffuse));
+          finish.call(this, b);
+        };
+      }
       const direct = model.direct;
       model.direct = function (input, stack) {
         const { reflectedLight } = input;
@@ -293,13 +337,37 @@ function detailNodes(map, { scale, bump, rough, tarnish, tint, wear }) {
   return out;
 }
 
-/** Verre (materials.js, `rimmed`). */
+/**
+ * Verre (materials.js, `rimmed`). L'opacité ne règle que ce que la paroi retient du décor : un
+ * voile à peine teinté de face, un bord plus dense (on y traverse plus de matière). Les reflets,
+ * eux, s'ajoutent entiers (setupOutput ci-dessous) : fondus avec l'opacité, comme le fait le
+ * mélange ordinaire, il fallait épaissir la paroi pour qu'elle brille, et le verre devenait laiteux.
+ */
 export function rimmed(material, edge) {
-  material.opacityNode = recipe(`rimmed|${edge}`, () => {
+  const r = recipe(`rimmed|${edge}`, () => {
     const glance = positionViewDirection.dot(normalView).abs().saturate().oneMinus();
-    return mix(materialOpacity, edge, glance.mul(glance).mul(glance));
+    return { opacity: mix(materialOpacity.mul(0.35), edge * 0.62, glance.pow(4)) };
   });
+  material.opacityNode = r.opacity;
+  material.clearGlass = 1; // propriété propre : elle entre dans la clé de cache du programme
+  material.blending = CustomBlending;
+  material.blendSrc = material.blendSrcAlpha = OneFactor;
+  material.blendDst = material.blendDstAlpha = OneMinusSrcAlphaFactor;
   return material;
+}
+
+/** Parois de verre : lumière diffuse retenue par l'opacité, reflets ajoutés entiers (mélange prémultiplié). */
+function installGlassOutput() {
+  for (const Material of [MeshStandardNodeMaterial, MeshPhysicalNodeMaterial]) {
+    const setupOutput = Material.prototype.setupOutput;
+    Material.prototype.setupOutput = function (builder, outputNode) {
+      if (!this.clearGlass || !this.transparent) return setupOutput.call(this, builder, outputNode);
+      // `glassBody` : ce que la matière diffuse (voir installLampModel) ; le reste est reflet.
+      const lit = setupOutput.call(this, builder, outputNode);
+      const body = min(glassBody, lit.rgb);
+      return vec4(body.mul(lit.a).add(lit.rgb.sub(body)), lit.a);
+    };
+  }
 }
 
 /** Métal tourné (materials.js, `lathed`). u : { uLathe, uShimmer }. */
@@ -371,7 +439,7 @@ export function seeThrough(material) {
  */
 export function ballGlow(material) {
   const r = recipe('ballGlow', () => ({
-    emissive: diffuseColor.rgb.mul(0.4),
+    emissive: diffuseColor.rgb.mul(0.16),
     velocity: mrt({ velocity: screenVelocity(positionWorld, positionWorld.sub(attribute('instanceVelocity', 'vec3').mul(motion.uDt))) }),
   }));
   material.emissiveNode = r.emissive;
@@ -550,8 +618,17 @@ function bendNode(u) {
 /** Rampe au pied de la conque (environment.js, StageShell). u : { uWashA, uWashB, uWash }. */
 export function wash(material, u) {
   const p = positionWorld;
-  const tint = mix(u.uWashA, u.uWashB, sin(atan(p.x, p.z.negate()).add(0.6)).mul(0.5).add(0.5));
-  material.emissiveNode = materialEmissive.add(diffuseColor.rgb.mul(tint).mul(u.uWash).mul(exp(max(p.y, 0).div(-8))));
+  const a = atan(p.x, p.z.negate());
+  const tint = mix(u.uWashA, u.uWashB, sin(a.add(0.6)).mul(0.5).add(0.5));
+  // Projecteurs encastrés au pied du mur, un tous les 4 m : chacun ouvre un éventail de lumière
+  // qui s'élargit et se fond en montant. Le mur prend du rythme et du relief au lieu d'un à-plat.
+  const bay = length(p.xz).mul(a).div(4);
+  const d = fract(bay).sub(0.5).mul(4); // écart à l'axe du projecteur (m)
+  const h = max(p.y, 0);
+  const spread = h.mul(0.2).add(0.35);
+  const fan = exp(d.div(spread).pow2().negate()).mul(float(1.15).div(h.mul(0.16).add(0.55)));
+  const level = exp(h.div(-7)).mul(0.4).add(fan.mul(exp(h.div(-9))).mul(2.6));
+  material.emissiveNode = materialEmissive.add(diffuseColor.rgb.mul(tint).mul(u.uWash).mul(level));
   return material;
 }
 
@@ -593,24 +670,81 @@ const nonFinite = (x) => floatBitsToUint(x).bitAnd(uint(0x7f800000)).equal(uint(
 const finite = (c) => select(nonFinite(c.r).or(nonFinite(c.g)).or(nonFinite(c.b)), vec3(0), c);
 
 /**
+ * Lames de parquet : pour un point du plan (mètres), le numéro de la lame, sa teinte tirée au
+ * hasard, la distance à ses joints et la pente de ses chanfreins. `width`, `length` : lame (m).
+ */
+function boards(p, width, length) {
+  const hash = (x) => fract(sin(x).mul(43758.5453));
+  const lane = p.y.div(width);
+  const laneId = floor(lane);
+  const run = p.x.div(length).add(hash(laneId.mul(91.7)).mul(7));
+  const id = laneId.mul(13.1).add(floor(run).mul(57.3));
+  const across = fract(lane).sub(0.5).mul(width); // −w/2 à w/2
+  const along = fract(run).sub(0.5).mul(length);
+  const toLane = across.abs().negate().add(width / 2);
+  const toEnd = along.abs().negate().add(length / 2);
+  const pixel = max(fwidth(p.x), fwidth(p.y));
+  // Joint de 1,6 mm élargi à un pixel, puis effacé quand la lame elle-même devient trop fine pour l'image.
+  const line = (d) => smoothstep(float(0.0008).add(pixel.mul(0.2)), float(0.0008).add(pixel.mul(1.2)), d).oneMinus();
+  const near = smoothstep(width * 0.12, width * 0.45, pixel).oneMinus();
+  const seam = max(line(toLane), line(toEnd)).mul(near);
+  // Chanfrein de 4 mm : c'est lui qui prend la lumière et dessine chaque lame.
+  const bevel = (d) => smoothstep(0, 0.005, d).oneMinus().mul(smoothstep(0.0015, 0.004, pixel).oneMinus());
+  const slope = vec2(bevel(toEnd).mul(sign(along)), bevel(toLane).mul(sign(across))).mul(0.35);
+  return { tone: hash(id), tilt: vec2(hash(id.add(3.7)), hash(id.add(9.1))).sub(0.5), across, along, seam, slope, shift: vec2(hash(id.add(1.3)), hash(id.add(5.9))) };
+}
+
+/** Fil du bois lu lame par lame (chacune à sa place dans la texture), dérivées explicites. */
+const boardGrain = (map, p, b, scale) => {
+  const at = vec2(p.x.mul(0.55), b.across.mul(1.7)).mul(scale);
+  const dx = vec2(dFdx(p.x).mul(0.55), dFdx(p.y).mul(1.7)).mul(scale);
+  const dy = vec2(dFdy(p.x).mul(0.55), dFdy(p.y).mul(1.7)).mul(scale);
+  return texture(map, at.add(b.shift)).grad(dx, dy).r;
+};
+
+/**
+ * Dessus d'estrade et de socle (materials.js, `deck`) : parquet de lames étroites sous un vernis,
+ * chaque lame d'une nuance, d'un fil et d'une inclinaison à elle (les reflets se brisent d'une
+ * lame à l'autre, comme sur un vrai parquet). Repère de la pièce : les lames courent selon x.
+ */
+export function deckBoards(material, map) {
+  const r = recipe(`deck|${map.uuid}`, () => {
+    const g = varying(positionGeometry, 'vDeckP');
+    const p = g.xz;
+    const b = boards(p, 0.09, 1.35);
+    const up = smoothstep(0.7, 0.95, varying(normalGeometry, 'vDeckN').y); // dessus seulement, pas le chant
+    const grain = boardGrain(map, p, b, 1);
+    const shade = b.tone.mul(0.7).add(0.62).mul(smoothstep(0.55, 1, grain).mul(0.75).add(0.45)).mul(b.seam.mul(0.8).oneMinus());
+    const right = varying(axisView(vec3(1, 0, 0)), 'vDeckX');
+    const front = varying(axisView(vec3(0, 0, 1)), 'vDeckZ');
+    const lean = b.slope.add(b.tilt.mul(0.012)).mul(up);
+    const bent = unit(normalView.add(unit(right).mul(lean.x)).add(unit(front).mul(lean.y)));
+    return {
+      color: materialColor.mul(mix(float(0.8), shade, up)),
+      rough: materialRoughness.add(grain.sub(0.8).mul(-0.35)).add(b.seam.mul(0.3)).clamp(0.05, 1),
+      normal: bent,
+    };
+  });
+  material.colorNode = r.color;
+  material.roughnessNode = r.rough;
+  material.normalNode = r.normal;
+  material.clearcoatNormalNode = r.normal;
+  return material;
+}
+
+/**
  * Plancher de scène (environment.js, StageFloor) : lames, joints et usure. Ses reflets
  * viennent des reflets en espace écran (postfxNodes.js).
  * u : { uStageRadius }.
  */
-export function stageFloor(material, u) {
+export function stageFloor(material, u, wood) {
   const p = positionWorld;
   const onStage = smoothstep(u.uStageRadius.sub(0.05), u.uStageRadius.add(0.05), length(p.xz)).oneMinus();
   const hash = (x) => fract(sin(x).mul(43758.5453));
-  const lane = p.x.div(0.24);
-  const laneId = floor(lane);
-  const run = p.z.div(3.2).add(hash(laneId.mul(91.7)).mul(7));
-  const tone = hash(laneId.mul(13.1).add(floor(run).mul(57.3)));
-  const laneW = fwidth(lane);
-  const runW = fwidth(run);
-  const toEdge = (x) => min(fract(x), fract(x).oneMinus());
-  const laneSeam = smoothstep(0.012, laneW.mul(1.5).add(0.012), toEdge(lane)).oneMinus().mul(smoothstep(0.2, 0.7, laneW).oneMinus());
-  const runSeam = smoothstep(0.001, runW.mul(1.5).add(0.001), toEdge(run)).oneMinus().mul(smoothstep(0.004, 0.014, runW).oneMinus()).mul(0.6);
-  const seam = max(laneSeam, runSeam);
+  // Les lames filent vers le public (z) : elles mènent l'œil au fond de la scène.
+  const q = vec2(p.z, p.x);
+  const b = boards(q, 0.16, 2.6);
+  const grain = boardGrain(wood, q, b, 0.6);
   const wear = materialRoughness.mul(2).clamp(0, 1);
   // Éraflures de semelles et de roulettes : un trait court, au hasard, dans une case de 70 cm
   // sur deux. Le vernis y est râpé : plus clair et mat (sur un plancher sombre, l'usure se lit en clair).
@@ -624,14 +758,15 @@ export function stageFloor(material, u) {
   const along = local.dot(dir).clamp(h1.mul(-0.16).sub(0.04), h1.mul(0.16).add(0.04));
   const off = local.sub(dir.mul(along)).length();
   const scuff = smoothstep(0.012, 0.003, off).mul(step(0.5, h3)).mul(onStage);
-  const boards = mix(0.46, 0.7, wear).add(tone.sub(0.5).mul(0.1)).add(scuff.mul(0.35));
-  // Poli des lames ; l'éclairage direct voit une surface plus mate (sinon chaque
-  // projecteur dessine une tache spéculaire aveuglante).
-  const gloss = mix(0.88, mix(boards, 0.92, seam), onStage);
-  // Le plancher usé (dépoli) est aussi un peu plus terne ; les éraflures sont claires.
-  const dull = mix(1, 0.82, smoothstep(0.5, 0.95, wear));
-  material.colorNode = materialColor.mul(mix(0.3, tone.mul(0.36).add(0.82).mul(seam.mul(0.55).oneMinus()).mul(dull).mul(scuff.mul(0.9).add(1)), onStage));
-  material.roughnessNode = max(gloss, 0.5);
+  // Vernis de scène entretenu : assez poli pour porter le reflet des machines (reflets en espace
+  // écran), usé par plaques. Les lampes, elles, voient une surface satinée (installLampModel).
+  const varnish = mix(0.2, 0.42, wear).add(b.tone.sub(0.5).mul(0.06)).add(scuff.mul(0.3)).add(b.seam.mul(0.35));
+  const dull = mix(1, 0.86, smoothstep(0.5, 0.95, wear));
+  const plank = b.tone.mul(0.55).add(0.7).mul(smoothstep(0.55, 1, grain).mul(0.7).add(0.5)).mul(b.seam.mul(0.7).oneMinus());
+  material.colorNode = materialColor.mul(mix(0.3, plank.mul(dull).mul(scuff.mul(0.5).add(1)), onStage));
+  material.roughnessNode = mix(0.88, varnish, onStage);
+  const lean = b.slope.mul(0.7).add(b.tilt.mul(0.006)).mul(onStage);
+  material.normalNode = cameraViewMatrix.mul(vec4(unit(vec3(lean.y, 1, lean.x)), 0)).xyz.normalize();
   return material;
 }
 

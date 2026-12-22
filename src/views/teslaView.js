@@ -63,6 +63,14 @@ export class TeslaView extends InstrumentView {
       const helix = new THREE.Curve();
       helix.getPoint = (u, out = new THREE.Vector3()) => out.set(c.x + rp * Math.cos(u * 6 * Math.PI), y0 + 0.03 + u * 0.09, rp * Math.sin(u * 6 * Math.PI));
       k.add(copper, new THREE.TubeGeometry(helix, 90, 0.007, 8, false));
+      // Peignes de porcelaine : trois colonnettes vissées sur le banc, où passent les tours du primaire.
+      for (let j = 0; j < 3; j++) {
+        const a = -Math.PI / 2 + (j * 2 * Math.PI) / 3;
+        const [px, pz] = [c.x + rp * Math.cos(a), rp * Math.sin(a)];
+        k.add(porcelain, cylinder(0.0105, y0 + 0.14 - top, 0.004, 14).translate(px, (y0 + 0.14 + top) / 2, pz));
+        k.add(porcelain, cylinder(0.018, 0.014, 0.004, 16).translate(px, top + 0.006, pz));
+        k.add(brass, cylinder(0.006, 0.008, 0.002, 10).translate(px, y0 + 0.143, pz));
+      }
       // Tore de décharge, plateau sur son trou, pointe et sa perle.
       const [R, r] = c.torus;
       k.add(chrome, new THREE.TorusGeometry(R, r, 20, 48).rotateX(Math.PI / 2).translate(c.x, c.torusY, 0));

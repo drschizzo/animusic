@@ -51,7 +51,11 @@ export class StringsView extends InstrumentView {
     // Châssis en forme de harpe : chevalet bas, poutre haute inclinée, deux montants.
     g.add(rod(V(x0, o.bottom - 0.05), V(x1, o.bottom - 0.05), 0.07, frame, 20));
     // Poutre haute : droite, ou cintrée en suivant le haut des cordes (profil `arch`).
-    if ((o.arch ?? 1) === 1) g.add(rod(V(x0, topL + 0.05), V(x1, topR + 0.05), 0.07, frame, 20));
+    // Les longueurs suivent la hauteur des notes, pas leur rang : s'il manque des notes, les têtes ne
+    // sont plus alignées, et une poutre droite laisserait des chevilles en l'air.
+    const lineY = (x) => topL + 0.05 + ((topR - topL) * (x - x0)) / (x1 - x0);
+    const aligned = strings.every((s) => Math.abs(o.bottom + s.length + 0.05 - lineY(s.x)) < 0.04);
+    if ((o.arch ?? 1) === 1 && aligned) g.add(rod(V(x0, topL + 0.05), V(x1, topR + 0.05), 0.07, frame, 20));
     else {
       // Le joug passe sur la tête de chaque corde (resserrées au-dessus du milieu pour un éventail).
       const tops = [V(x0, topL + 0.05), ...strings.map((s) => (s.fan ? V(s.ends[1][0], s.ends[1][1] + 0.05) : V(s.x, o.bottom + s.length + 0.05))), V(x1, topR + 0.05)].sort((a, b) => a.x - b.x);

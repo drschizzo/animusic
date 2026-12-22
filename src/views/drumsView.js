@@ -6,7 +6,7 @@ import { mat, twoSided, glassy } from '../render/materials.js';
 import { nodes, shared as uniforms } from '../render/gpu.js';
 import { lathe, ringOf, rod, roundedBox, V } from './parts.js';
 import { upperBound, springSum } from '../core/util.js';
-import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { drumClipMic, clipMicMaterials } from './electronics.js';
 import { softCylinder, softBox, softTorus } from './machineKit.js';
 
@@ -433,9 +433,20 @@ export class DrumKitView {
         const cymbalMat = mat.cymbal();
         const cymbal = lathe(profile, 72, cymbalMat);
         cymbal.position.y = -0.02;
-        const nut = new THREE.Mesh(softCylinder(0.018, 0.018, 0.05, 10), m.chrome);
-        nut.position.y = 0.06;
-        pivot.add(cymbal, nut);
+        // Tête articulée : rotule sur le haut du pied, tige filetée, cymbale pincée entre deux
+        // feutres, papillon. Tout bascule avec la cymbale, autour de la rotule.
+        const head = new THREE.Mesh(
+          mergeGeometries([
+            softCylinder(0.018, 0.018, 0.034, 12).translate(0, 0.069, 0),
+            new THREE.SphereGeometry(0.029, 20, 14),
+            softCylinder(0.007, 0.007, 0.1, 10).translate(0, 0.05, 0),
+            softCylinder(0.025, 0.025, 0.006, 20).translate(0, 0.023, 0),
+          ]),
+          m.chrome,
+        );
+        const felts = new THREE.Mesh(mergeGeometries([softCylinder(0.024, 0.024, 0.015, 20).translate(0, 0.0332, 0), softCylinder(0.024, 0.024, 0.011, 20).translate(0, 0.0475, 0)]), m.felt);
+        head.castShadow = felts.castShadow = true;
+        pivot.add(cymbal, head, felts);
         if (p.name === 'hihat') {
           const lower = lathe(profile, 72, cymbalMat);
           lower.rotation.x = Math.PI;
@@ -628,6 +639,20 @@ export class DrumKitView {
       const axle = new THREE.Mesh(softCylinder(0.03, 0.03, 0.24, 12), m.chrome);
       axle.rotation.z = Math.PI / 2;
       axle.position.set(root[0], root[1], root[2]);
+      // Deux montants vissés sur la platine portent l'axe, de part et d'autre de la mailloche.
+      for (const s of [-1, 1]) {
+        const cheek = new THREE.Mesh(
+          mergeGeometries([
+            softBox(0.024, root[1] - 0.02, 0.05).translate(0, (root[1] + 0.02) / 2, 0),
+            softBox(0.034, 0.02, 0.09).translate(0, 0.042, 0),
+            softCylinder(0.042, 0.042, 0.026, 24).rotateZ(Math.PI / 2).translate(0, root[1], 0),
+          ].map((q) => (q.index ? q.toNonIndexed() : q))),
+          m.joint,
+        );
+        cheek.position.set(root[0] + s * 0.082, 0, root[2]);
+        cheek.castShadow = cheek.receiveShadow = true;
+        this.group.add(cheek);
+      }
       this.group.add(plate, axle);
       return { segments: [beater] };
     }
@@ -657,12 +682,14 @@ export class DrumKitView {
 
     const jointRing = (radius) => {
       const ring = new THREE.Mesh(softTorus(radius, 0.012, 8, 28), m.collar);
-      const hubCap = new THREE.Mesh(softCylinder(radius * 0.8, radius * 0.8, radius * 2.3, 20), m.joint);
+      // Moyeu et ses deux flasques, d'un seul bloc : les colliers d'acier les cerclent.
+      const flange = (s) => softCylinder(radius * 1.02, radius * 1.02, 0.016, 28).translate(0, s * (radius * 1.15 - 0.008), 0);
+      const hubCap = new THREE.Mesh(mergeGeometries([softCylinder(radius * 0.8, radius * 0.8, radius * 2.3, 20), flange(-1), flange(1)]), m.joint);
       hubCap.rotation.x = Math.PI / 2;
       const group = new THREE.Group();
       const ring2 = ring.clone();
-      ring.position.z = radius * 1.15;
-      ring2.position.z = -radius * 1.15;
+      ring.position.z = radius * 1.15 - 0.008;
+      ring2.position.z = -radius * 1.15 + 0.008;
       hubCap.castShadow = true;
       group.add(hubCap, ring, ring2);
       // Six têtes de vis posées sur chaque flasque du moyeu.

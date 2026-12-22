@@ -4,6 +4,7 @@ import { laserState, laserExpression } from '../models/laser.js';
 import { mat, fx } from '../render/materials.js';
 import { nodes, shared } from '../render/gpu.js';
 import { rod, plinth, lathe, V, lamp } from './parts.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { softCylinder, softBox, softTorus } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -18,7 +19,7 @@ export class LaserView extends InstrumentView {
     const chrome = mat.chrome();
     const dark = mat.gunmetal();
     const half = model.width / 2;
-    const focus = new THREE.Vector3(...model.focus);
+    const focus = (this.focusAt = new THREE.Vector3(...model.focus));
     const depth = 1.4 + o.curve * half * half;
 
     const base = plinth(model.width + 1.2, depth + 0.8, model.origin[1] + 0.001, { bottom: -model.origin[1], color: 0xff4fa3 });
@@ -29,7 +30,7 @@ export class LaserView extends InstrumentView {
     // Potence : deux mâts et un anneau qui porte le cristal.
     for (const x of [-half, half]) {
       g.add(rod(V(x, 0, -0.45), V(x, focus.y + 0.2, -0.45), 0.055, dark));
-      g.add(rod(V(x, focus.y + 0.2, -0.45), V(Math.sign(x) * 0.52, focus.y, 0), 0.03, mat.steel()));
+      g.add(rod(V(x, focus.y + 0.2, -0.45), V(Math.sign(x) * (GIMBAL.outer + 0.012), focus.y, 0), 0.03, mat.steel()));
       const foot = new THREE.Mesh(softCylinder(0.14, 0.18, 0.06, 24), dark);
       foot.position.set(x, 0.03, -0.45);
       // Rotule en tête de mât, d'où part le bras : l'articulation se lit.
@@ -38,11 +39,39 @@ export class LaserView extends InstrumentView {
       knuckle.castShadow = true;
       g.add(foot, knuckle);
     }
-    const ring = new THREE.Mesh(softTorus(0.52, 0.03, 12, 64), chrome);
+    // Cardan : l'anneau fixe porte, sur deux tourillons d'axe x, un anneau de chrome qui bascule ;
+    // celui-ci porte, sur son axe y, l'anneau d'or ; et l'anneau d'or, sur le même axe, le cristal
+    // serti par ses deux pointes. Chaque pivot est sur l'axe de rotation de ce qu'il porte.
+    const { outer, middle, inner } = GIMBAL;
+    const alongX = (geo) => geo.rotateZ(Math.PI / 2);
+    const pair = (make) => [-1, 1].map(make);
+    const ring = new THREE.Mesh(
+      mergeGeometries([softTorus(outer, 0.03, 12, 72), ...pair((s) => alongX(softCylinder(0.026, 0.026, 0.03, 20)).translate(s * (outer - 0.034), 0, 0))]),
+      chrome,
+    );
     ring.position.copy(focus);
     ring.castShadow = true;
-    this.gimbal = new THREE.Mesh(softTorus(0.43, 0.018, 10, 56), mat.gold());
+    this.gimbal = new THREE.Group();
     this.gimbal.position.copy(focus);
+    const yoke = new THREE.Mesh(
+      mergeGeometries([
+        softTorus(middle, 0.015, 10, 64),
+        ...pair((s) => alongX(softCylinder(0.011, 0.011, outer - middle, 12)).translate((s * (outer + middle)) / 2, 0, 0)), // tourillons
+        ...pair((s) => softCylinder(0.02, 0.02, 0.026, 18).translate(0, s * (middle - 0.016), 0)), // bossages des pivots de l'anneau d'or
+      ]),
+      chrome,
+    );
+    const setting = [[0, 0.448], [0.019, 0.448], [0.019, 0.43], [0.031, 0.412], [0.034, 0.388], [0.029, 0.384], [0.013, 0.42], [0, 0.423]];
+    this.gold = new THREE.Mesh(
+      mergeGeometries([
+        softTorus(inner, 0.018, 10, 60),
+        ...pair((s) => softCylinder(0.009, 0.009, middle - inner, 12).translate(0, (s * (middle + inner)) / 2, 0)),
+        ...pair((s) => new THREE.LatheGeometry(setting.map(([x, y]) => new THREE.Vector2(x, y)), 24).rotateX(s > 0 ? 0 : Math.PI)), // griffes du cristal
+      ]),
+      mat.gold(),
+    );
+    yoke.castShadow = this.gold.castShadow = true;
+    this.gimbal.add(yoke, this.gold);
     g.add(ring, this.gimbal);
 
     this.crystalMat = new THREE.MeshPhysicalMaterial({
@@ -57,10 +86,9 @@ export class LaserView extends InstrumentView {
       flatShading: true,
     });
     this.crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.27, 0), this.crystalMat);
-    this.crystal.scale.y = 1.55;
-    this.crystal.position.copy(focus);
+    this.crystal.scale.y = 1.55; // ses pointes, à 42 cm du centre, finissent dans les griffes
     this.crystal.castShadow = true;
-    g.add(this.crystal);
+    this.gimbal.add(this.crystal);
 
     // Halo, faisceau vers le ciel et lumière réelle émise par le cristal.
     this.haloMat = mat.light(0x000000);
@@ -139,7 +167,11 @@ export class LaserView extends InstrumentView {
         const zt = v.p.z + 0.12 * v.s + 0.02;
         const box = new THREE.Mesh(trig, dark);
         box.position.set(v.p.x, 0.4, zt - 0.02);
-        g.add(box);
+        // Console : du fût incliné de la tourelle au boîtier.
+        const ty = v.p.y - 0.4;
+        const slope = (this.focusAt.z - v.p.z) / (this.focusAt.y - v.p.y);
+        const lean = (this.focusAt.x - v.p.x) / (this.focusAt.y - v.p.y);
+        g.add(box, rod(V(v.p.x - lean * ty, 0.4, v.p.z - slope * ty), V(v.p.x, 0.4, zt - 0.03), 0.009, dark, 10));
         return [[x, gy, gz], [x, gy, zt + 0.05], [x, 0.43, zt + 0.05], [x, 0.43, zt]];
       });
       this.rowView.linkCups(g, paths);
@@ -188,8 +220,8 @@ export class LaserView extends InstrumentView {
     }
     energy = Math.min(1, energy);
     this.crystal.rotation.y = t * 0.7;
-    this.gimbal.rotation.set(t * 0.9, t * 0.5, 0);
-    this.crystal.scale.set(1 + 0.12 * energy, 1.55 * (1 + 0.12 * energy), 1 + 0.12 * energy);
+    this.gimbal.rotation.x = t * 0.9;
+    this.gold.rotation.y = t * 0.5;
     // Le voyant garde la couleur de la dernière piste jouée : sa couleur par référence (elle suit le thème).
     if (this._lit) this.crystalMat.emissive.copy(this._lit);
     this.crystalMat.emissiveIntensity = 0.05 + 3.5 * energy;
@@ -201,5 +233,8 @@ export class LaserView extends InstrumentView {
     this.led.emissiveIntensity = 0.25 + 3 * energy;
   }
 }
+
+/** Rayons des trois anneaux du cardan (m) : aucun ne touche le suivant, dans aucune position. */
+const GIMBAL = { outer: 0.6, middle: 0.525, inner: 0.455 };
 
 const WHITE = new THREE.Color(1, 1, 1);

@@ -31,6 +31,7 @@ export class BallPool {
     this.velocity = new THREE.InstancedBufferAttribute(new Float32Array(pool * 3), 3);
     balls.geometry.setAttribute('instanceVelocity', this.velocity);
     balls.castShadow = true;
+    balls.userData.pool = true; // des billes : rien ne les porte (voir tools/float.mjs)
     balls.frustumCulled = false;
     balls.count = 0;
     const trails = (this.trails = fx(new THREE.InstancedMesh(new THREE.SphereGeometry(radius * 0.9, 10, 8), mat.light(0xffffff), pool * TRAIL)));

@@ -4,7 +4,7 @@ import { windState, pistonLift, WIND_DECK, PISTON } from '../models/winds.js';
 import { mat, fx } from '../render/materials.js';
 import { plinth, rod, lathe, V, lamp } from './parts.js';
 import { nodes } from '../render/gpu.js';
-import { softCylinder, softTorus } from './machineKit.js';
+import { Kit, softCylinder, softTorus, rbox, ring, nut, toX, toZ } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -50,6 +50,7 @@ export class WindsView extends InstrumentView {
     const half = model.width / 2 - 0.25;
     const manifoldY = deck + 0.12;
     g.add(rod(V(-half, manifoldY, -0.38), V(half, manifoldY, -0.38), 0.05, dark, 16));
+    this.buildManifoldStands(g, { half, y: manifoldY, z: -0.38, dark, chrome });
     // Cors et anches, avec les billes : la palette renvoie la bille droit sur le piston du cor
     // (voir pistonPose, winds.js) ; ni coupelle ni vergette.
     if (model.row && style !== 'flute') this.attachRow([{}, { pipe: 'chrome', horn: 'chrome' }, { pipe: 'copper', horn: 'copper' }][finish]);
@@ -180,6 +181,47 @@ export class WindsView extends InstrumentView {
     g.add(this.lamp);
     this._c = new THREE.Color();
     if (!this.rowView) this.attachRow([{}, { pipe: 'chrome', horn: 'chrome' }, { pipe: 'copper', horn: 'copper' }][finish]);
+  }
+
+  /**
+   * Appuis de la nourrice : berceaux de fonte à semelle boulonnée sur le socle, chacun fermé par
+   * un collier serré sur le tube ; à gauche, l'arrivée d'air sort du socle et s'y raccorde par
+   * derrière, bride au pied.
+   */
+  buildManifoldStands(g, { half, y, z, dark, chrome }) {
+    const k = new Kit();
+    const top = WIND_DECK + 0.027; // dessus du parquet du socle (voir plinth, parts.js)
+    const R = 0.065; // rayon de la nourrice (tige de 5 cm, épaissie par rod)
+    const n = Math.min(5, Math.max(2, 1 + Math.ceil((2 * half) / 1.1)));
+    const reach = half - 0.12;
+    for (let i = 0; i < n; i++) {
+      const x = -reach + (2 * reach * i) / (n - 1);
+      k.add(dark, rbox(0.1, 0.02, 0.2, 0.006).translate(x, top + 0.008, z));
+      k.add(dark, rbox(0.052, y - top - 0.02, 0.13, 0.012).translate(x, (y + top) / 2, z));
+      k.add(dark, toX(ring(R + 0.013, R - 0.002, 0.04, 0.004)).translate(x, y, z));
+      for (const s of [-1, 1]) {
+        k.add(chrome, nut(0.009).translate(x, top + 0.017, z + s * 0.082));
+        // Oreilles du collier, serrées par une vis de part et d'autre du tube.
+        k.add(dark, rbox(0.034, 0.024, 0.026, 0.005).translate(x, y, z + s * (R + 0.018)));
+        k.add(chrome, nut(0.007).translate(x, y + 0.011, z + s * (R + 0.02)));
+      }
+    }
+    // Bouts de la nourrice : fonds bagués.
+    for (const s of [-1, 1]) k.add(chrome, toX(ring(R + 0.009, R - 0.003, 0.022, 0.004)).translate(s * (half - 0.035), y, z));
+    // Arrivée d'air : un tube sort du socle derrière la nourrice et s'y coude, bride au pied et
+    // bague au raccord.
+    const xi = -reach + reach / (n - 1);
+    const zi = z - 0.098;
+    const bend = 0.055;
+    const yi = y + 0.034;
+    const elbow = new THREE.CurvePath();
+    elbow.add(new THREE.LineCurve3(V(xi, top - 0.004, zi), V(xi, yi - bend, zi)));
+    elbow.add(new THREE.QuadraticBezierCurve3(V(xi, yi - bend, zi), V(xi, yi, zi), V(xi, yi, zi + bend)));
+    elbow.add(new THREE.LineCurve3(V(xi, yi, zi + bend), V(xi, yi, z - 0.03)));
+    k.add(chrome, new THREE.TubeGeometry(elbow, 36, 0.024, 20));
+    k.add(chrome, toZ(ring(0.032, 0.022, 0.014, 0.004)).translate(xi, yi, z - R + 0.004));
+    k.add(dark, ring(0.04, 0.022, 0.014, 0.004).translate(xi, top + 0.006, zi));
+    for (const mesh of k.build(g, 'appuis de la nourrice')) mesh.userData.mergeable = true;
   }
 
   update(t) {

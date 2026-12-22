@@ -4,7 +4,7 @@ import { keyDepth, keyHammerAngle, tineVibration, sustainPedal } from '../models
 import { mat, instanceGlow } from '../render/materials.js';
 import { themedColor } from '../core/theme.js';
 import { rod, roundedBox, lathe, Piston, V } from './parts.js';
-import { softCylinder } from './machineKit.js';
+import { Kit, softCylinder, rbox, ring, cylinder, nut, toX, between, pillowBlock, rod as tube } from './machineKit.js';
 
 const KEY_TOP = 0.92; // hauteur du dessus des touches blanches
 const WHITE_LEN = 0.62;
@@ -70,7 +70,10 @@ export class KeysView extends InstrumentView {
     this.ledMat = mat.glow([0x49d8ff, 0xffc46b, 0xff4fa3][finish], 1.5);
     const led = new THREE.Mesh(new THREE.BoxGeometry(model.width - 0.4, 0.014, 0.014), this.ledMat);
     led.position.set(0, KEY_TOP - 0.2, WHITE_LEN / 2 + 0.055);
-    g.add(comb, led);
+    // Le filet est serti dans une baguette vissée sous l'arête du sommier.
+    const bezel = roundedBox(model.width - 0.36, 0.026, 0.034, 0.006, dark);
+    bezel.position.set(0, KEY_TOP - 0.193, WHITE_LEN / 2 + 0.034);
+    g.add(comb, led, bezel);
     if (finish === 1) {
       // Quatre pieds tournés sous les joues, bagués de laiton, et une barre d'entretoise.
       for (const x of [-half + 0.09, half - 0.09]) {
@@ -166,7 +169,7 @@ export class KeysView extends InstrumentView {
       return v;
     });
     this.pose(0, true);
-    g.add(rod(V(-half + 0.2, combY + 0.04, hammerZ), V(half - 0.2, combY + 0.04, hammerZ), 0.012, dark, 8));
+    this.buildHammerRail(g, model, { y: combY + 0.04, z: hammerZ, combFront: combZ + 0.05, combTop: combY, dark, chrome });
 
     // Pédale de sustain : la pédale au sol tire, par une tringle, la barre d'étouffoirs
     // (feutre) qui s'écarte des lames tant qu'elle est enfoncée.
@@ -176,9 +179,24 @@ export class KeysView extends InstrumentView {
     const damper = new THREE.Group();
     const felt2 = roundedBox(model.width - 0.5, 0.05, 0.04, 0.012, mat.rubber());
     felt2.material = themedColor(mat.felt(0x6b1420), 0x6b1420);
-    const bar = roundedBox(model.width - 0.45, 0.03, 0.03, 0.01, chrome);
-    bar.position.z = -0.03;
-    damper.add(felt2, bar);
+    damper.add(felt2);
+    // La barre coulisse sur deux guides inclinés dans le sens de sa course (voir update), chacun
+    // dans une douille portée par le bandeau, au-delà des dernières lames.
+    const slides = new Kit();
+    const guides = new Kit();
+    slides.add(chrome, rbox(model.width - 0.45, 0.03, 0.03, 0.01).translate(0, 0, -0.03));
+    const way = new THREE.Vector3(0, -0.04, 0.09).normalize();
+    for (const x of [-half + 0.235, half - 0.235]) {
+      const at = (d) => [x, way.y * d, -0.03 + way.z * d];
+      slides.add(chrome, between(cylinder(0.007, 0.3, 0.002, 12), at(0), at(0.3)));
+      const on = (d) => at(d).map((v, c) => v + [0, this.damperY, this.damperZ][c]);
+      guides.add(dark, between(ring(0.016, 0.0075, 0.05, 0.003, 20), on(0.135), on(0.185)));
+      const [, sy, sz] = on(0.16);
+      guides.add(dark, tube([x, combY - 0.02, combZ + 0.03], [x, sy - 0.012, sz], 0.008, 12));
+      guides.add(dark, cylinder(0.018, 0.012, 0.003, 18).translate(x, combY + 0.004, combZ + 0.032));
+    }
+    slides.build(damper, "barre d'étouffoirs");
+    for (const mesh of guides.build(g, 'guides des étouffoirs')) mesh.userData.mergeable = true;
     damper.position.set(0, this.damperY, this.damperZ);
     this.damper = damper;
     this.damperLed = mat.glow(0xff4fa3, 0);
@@ -199,6 +217,43 @@ export class KeysView extends InstrumentView {
     this._a = new THREE.Vector3();
     this._b = new THREE.Vector3();
     this.attachRow([{}, { pipe: 'brass', horn: 'brass' }, { pipe: 'gunmetal', horn: 'chrome' }][finish]);
+  }
+
+  /**
+   * Axe des marteaux : il court d'une joue à l'autre dans deux paliers à semelle, soutenu en
+   * chemin par des consoles du bandeau ; chaque marteau pivote en tête d'une fourchette serrée
+   * sur l'axe, à la hauteur de sa lame.
+   */
+  buildHammerRail(g, model, { y, z, combFront, combTop, dark, chrome }) {
+    const k = new Kit();
+    const r = 0.0156;
+    const end = model.width / 2 - 0.09; // milieu des joues
+    k.add(dark, toX(cylinder(r, 2 * end + 0.06, 0.004, 20)).translate(0, y, z));
+    const block = pillowBlock(r, y - KEY_TOP - 0.077);
+    for (const x of [-end, end]) {
+      k.add(dark, block.iron.clone().translate(x, y, z));
+      for (const part of [block.steel, block.brass]) k.add(chrome, part.clone().translate(x, y, z));
+    }
+    // Consoles : entre deux touches voisines, sous le bras des marteaux.
+    const n = Math.max(1, Math.round((2 * end) / 1.1) - 1);
+    for (let i = 1; i <= n; i++) {
+      const want = -end + (2 * end * i) / (n + 1);
+      const at = model.keys.slice(1).map((key, j) => (key.x + model.keys[j].x) / 2);
+      const x = at.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a));
+      const a = [x, combTop + 0.012, combFront - 0.03];
+      k.add(dark, between(rbox(0.012, Math.hypot(y - a[1], z - a[2]), 0.022, 0.004), a, [x, y, z]));
+      k.add(dark, rbox(0.022, 0.014, 0.05, 0.004).translate(x, combTop + 0.005, combFront - 0.025));
+      k.add(dark, toX(ring(r + 0.011, r - 0.001, 0.016, 0.003, 24)).translate(x, y, z));
+      k.add(chrome, nut(0.006).translate(x, combTop + 0.011, combFront - 0.012));
+    }
+    for (const v of this.keyViews) {
+      if (!v.hammerAt) continue;
+      const { x, y: top } = v.hammerAt;
+      k.add(chrome, toX(ring(r + 0.007, r - 0.001, 0.014, 0.003, 20)).translate(x, y, z));
+      if (top - y > r) k.add(chrome, rbox(0.009, top - y - r + 0.004, 0.015, 0.003).translate(x, (top + y + r) / 2, z));
+      k.add(chrome, toX(cylinder(0.0115, 0.026, 0.003, 18)).translate(x, top, z));
+    }
+    for (const mesh of k.build(g, 'axe des marteaux')) mesh.userData.mergeable = true;
   }
 
   /**

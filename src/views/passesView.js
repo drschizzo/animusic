@@ -408,8 +408,12 @@ export class PassesView {
     const R = b.ramp;
     const r = R.ballRadius;
     const add = (geos, material, shadow = true) => group.add(merged(geos, material, shadow));
-    // Fils des pistes.
-    add(R.wires.map((pts) => sweepGeometry(pts, RAMP.wire, 6)), chrome);
+    // Fils des pistes, et axes des molettes d'un bras de fourche à l'autre, boutons aux bouts.
+    const axles = R.branches.flatMap((br) => {
+      const [a, c] = [br.fork[0][0], br.fork[1][0]];
+      return [rodGeo(a, c, 0.007, 10), ...[a, c].map((p) => new THREE.SphereGeometry(0.012, 12, 8).translate(...p))];
+    });
+    add([...R.wires.map((pts) => sweepGeometry(pts, RAMP.wire, 6)), ...axles], chrome);
     // Ascenseur : boîtier au pied (percé pour le tube), tube de verre, bagues de laiton.
     const foot = R.lift[0];
     const housing = lathe([[r + 0.02, 0], [0.16, 0], [0.175, 0.03], [0.175, 0.37], [0.155, 0.4], [r + 0.02, 0.4]], 28, dark);
@@ -442,6 +446,13 @@ export class PassesView {
     for (const br of R.branches) {
       for (const [a, c] of br.fork) struct.push(rodGeo(a, c, 0.006, 6));
       struct.push(rodGeo(br.fork[0][1], br.fork[1][1], 0.006, 6));
+    }
+    // Charnières des aiguilles : un gond debout au bord de la voie, sur une patte prise au fil du rail.
+    for (const br of R.branches) {
+      const [sx, sy, sz] = br.switch;
+      const at = (d, y) => [sx - br.front[0] * d, y, sz - br.front[2] * d];
+      const back = r + 0.014; // voir poseRamp
+      struct.push(rodGeo(at(back, sy - off - 0.008), at(back, sy + 0.026), 0.0065, 10), rodGeo(at(back, sy - off), at(off, sy - off), 0.0065, 8));
     }
     add(struct, dark);
     // Liseré sous la poutre, à la couleur de l'instrument.
