@@ -147,7 +147,8 @@ export const ring = (rOut, rIn, h, c, segments = 32) => {
 };
 
 /** Boîte aux arêtes arrondies (congé d'au moins ROUND × la plus petite demi-dimension). */
-export const rbox = (w, h, d, r = 0.006) => new RoundedBoxGeometry(w, h, d, 3, fillet(r, w / 2, h / 2, d / 2));
+// (Un arrondi de moins de 3 mm n'est qu'un éclat de lumière : un seul pan suffit, 5 fois moins de triangles.)
+export const rbox = (w, h, d, r = 0.006) => new RoundedBoxGeometry(w, h, d, r <= 0.003 ? 1 : 3, fillet(r, w / 2, h / 2, d / 2));
 
 /**
  * Remplaçant de THREE.CylinderGeometry, mêmes paramètres, arêtes arrondies : pièce tournée
@@ -188,6 +189,7 @@ export const softBox = (w = 1, h = 1, d = 1, round) => new RoundedBoxGeometry(w,
 export function nut(s = 0.006, h = s * 0.8) {
   const g = new THREE.CylinderGeometry(s, s, h, 6).translate(0, h / 2, 0).toNonIndexed();
   g.computeVertexNormals();
+  if (s < 0.0055) return plain(g); // (le bout du filetage ne se voit pas à cette taille)
   const cap = turn([[s * 0.5, h], [s * 0.35, h + s * 0.3], [0, h + s * 0.35]], { segments: 8 });
   return mergeGeometries([plain(g), cap]);
 }

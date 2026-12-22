@@ -1,9 +1,12 @@
 import * as THREE from 'three';
-import { activeBallRange, ballPosition, ballScale, barPulse, launcherPose } from '../models/choreography.js';
+import { activeBallRange, ballPosition, ballScale, barPulse, launcherPose, barFrame } from '../models/choreography.js';
 import { ballMatrix, flightEase } from './squash.js';
 import { lowerBound, upperBound } from '../core/util.js';
 import { mat, fx, ballMaterial, glassy } from '../render/materials.js';
 import { roundedBox, lathe, rod, ringOf, footShadow, channelGeometry, V, lamp } from './parts.js';
+import { sweepGeometry } from './trunksView.js';
+import { railPair } from './circuitView.js';
+import { COASTER } from '../models/coaster.js';
 import { softCylinder, softTorus, CHUNK } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -108,9 +111,8 @@ export class BallsView {
     });
 
     // --- Châssis : deux rails chromés en arc sous les lames, pieds et traverses
-    const half = ch.arc / 2 + 0.06;
+    const { radii, half, legs } = barFrame(ch);
     const railY = o.barTopY - 0.115;
-    const radii = ch.bars.length ? [ch.radius - 0.3, ch.radius + 0.3] : [];
     for (const r of radii) {
       const pts = [];
       for (let i = 0; i <= 64; i++) {
@@ -122,9 +124,7 @@ export class BallsView {
       this.content.add(rail);
     }
     if (radii.length) {
-      const legs = Math.max(2, Math.round((2 * half * ch.radius) / 2.6));
-      for (let i = 0; i <= legs; i++) {
-        const a = -half + (2 * half * i) / legs;
+      for (const a of legs) {
         const at = (r, y) => V(Math.sin(a) * r, y, -Math.cos(a) * r);
         this.content.add(rod(at(radii[0], 0), at(radii[0], railY), 0.035, dark));
         this.content.add(rod(at(radii[1], 0), at(radii[1], railY), 0.035, dark));
@@ -316,7 +316,7 @@ export class BallsView {
         this.content.add(lip);
       }
       // Pieds de la gouttière.
-      // (pas sous l'extrémité : la bille y bascule dans l'entonnoir)
+      // (pas sous l'extrémité : la bille y passe dans la vasque)
       for (let i = 0; i <= path.troughSteps - 3; i += Math.max(4, Math.round(path.troughSteps / 6))) {
         const p = trough[i];
         this.content.add(rod(V(p.x, 0, p.z), V(p.x, p.y - rc, p.z), 0.025, dark, 10));
@@ -324,61 +324,10 @@ export class BallsView {
         foot.position.set(p.x, 0.015, p.z);
         this.content.add(foot);
       }
-      // Entonnoir : axe vertical sous l'arrivée de la gouttière ; son goulot coiffe le tube.
-      const f = path.funnel;
-      const h = f.top - f.neck;
-      const funnel = lathe(
-        [
-          [rt + 0.015, -0.06],
-          [rt + 0.015, 0.16],
-          [rt + 0.04, 0.2],
-          [0.47, h - 0.02],
-          [0.5, h],
-        ],
-        40,
-        funnelMat,
-      );
-      funnel.position.set(f.x, f.neck, f.z);
-      funnel.castShadow = true;
-      this.content.add(funnel);
-      const rimMat = mat.glow(0xffc46b, 0.4);
-      this.portMats.push(rimMat);
-      const rim = new THREE.Mesh(softTorus(0.5, 0.014, 8, 40), rimMat);
-      rim.rotation.x = Math.PI / 2;
-      rim.position.set(f.x, f.top, f.z);
-      this.content.add(rim);
-      // Trois pieds, tournés à l'opposé du tube (qui part vers la tourelle).
-      const out = Math.atan2(f.x, -f.z); // direction radiale vers l'extérieur
-      for (const da of [0, 1.3, -1.3]) {
-        const a = out + da;
-        const dir = [Math.sin(a), -Math.cos(a)];
-        const top = V(f.x + dir[0] * 0.46, f.top - 0.05, f.z + dir[1] * 0.46);
-        const bottom = V(f.x + dir[0] * 0.72, 0, f.z + dir[1] * 0.72);
-        this.content.add(rod(bottom, top, 0.022, dark, 8));
-        const foot = new THREE.Mesh(softCylinder(0.05, 0.065, 0.03, 12), dark);
-        foot.position.set(bottom.x, 0.015, bottom.z);
-        this.content.add(foot);
-      }
-      // Tube de verre : exactement le trajet des billes, du goulot jusqu'au chargeur.
+      this.buildCoaster(path, { rt, dark, chrome, steel, glass, bowlMat: funnelMat });
       const L = path.loader;
       const out2 = V(Math.sin(L.angle), 0, -Math.cos(L.angle));
-      const port = V(L.x, o.tubeY, L.z).addScaledVector(out2, L.radius);
-      const tubePts = pts.slice(path.tubeStart).filter((p) => Math.hypot(p.x - L.x, p.z - L.z) > L.radius + 0.02);
-      tubePts.push(port);
-      const curve = new THREE.CatmullRomCurve3(tubePts);
-      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, tubePts.length * 3, rt, 20), glass);
-      tube.renderOrder = 2;
-      this.content.add(tube);
-      // Bagues chromées régulières sur le tube.
-      const ringGeo = softTorus(rt + 0.012, 0.014, 8, 24);
-      const len = curve.getLength();
-      for (let d = 0.6; d < len - 0.3; d += 0.9) {
-        const u = d / len;
-        const ring = new THREE.Mesh(ringGeo, chrome);
-        ring.position.copy(curve.getPointAt(u));
-        ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), curve.getTangentAt(u));
-        this.content.add(ring);
-      }
+      const port = V(L.x, L.mouth, L.z).addScaledVector(out2, L.radius);
       // Chargeur : boîtier opaque au pied de la tourelle, la bille y entre par un col lumineux.
       const loader = lathe(
         [
@@ -407,6 +356,135 @@ export class BallsView {
       cap.rotation.x = Math.PI / 2;
       cap.position.set(L.x, 0.56, L.z);
       this.content.add(cap);
+    }
+  }
+
+  /**
+   * Grand huit de retour (voir coaster.js) : vasque à vortex sur trois pieds, colonne de verre
+   * soufflée et son mât, puis la voie : deux rails, traverses, chevalets, portique du looping.
+   */
+  buildCoaster(path, { rt, dark, chrome, steel, glass, bowlMat }) {
+    const g = this.content;
+    const o = this.ch.options;
+    const b = o.ballRadius;
+    const { vasque: q, lift } = path;
+    const glow = (hex, k) => {
+      const m = mat.glow(hex, k);
+      this.portMats.push(m);
+      return m;
+    };
+    const foot = (x, z) => {
+      const f = new THREE.Mesh(softCylinder(0.055, 0.07, 0.03, 14), dark);
+      f.position.set(x, 0.015, z);
+      g.add(f);
+    };
+
+    // Vasque : la paroi du modèle, prolongée par un goulot qui coiffe le tube.
+    const [lipR, lipY] = q.lip;
+    const [neckR, neckY] = q.profile[0];
+    const bowl = lathe([[rt + 0.012, neckY - 0.035], [rt + 0.012, neckY - 0.02], [Math.max(neckR, rt + 0.004), neckY], ...q.profile.slice(1), [lipR + 0.012, lipY + 0.004]], 56, bowlMat);
+    bowl.position.set(q.x, q.y, q.z);
+    g.add(bowl);
+    const ringAt = (r, tube, y, material) => {
+      const m = new THREE.Mesh(softTorus(r, tube, 8, 48), material);
+      m.rotation.x = Math.PI / 2;
+      m.position.set(q.x, y, q.z);
+      g.add(m);
+    };
+    ringAt(lipR + 0.012, 0.014, q.y + lipY - 0.004, glow(0xffc46b, 0.4));
+    ringAt(rt + 0.02, 0.016, q.y + neckY - 0.03, chrome);
+    // Trois pieds galbés, à l'écart du tube qui part du goulot vers la colonne.
+    const toLift = Math.atan2(lift.z - q.z, lift.x - q.x);
+    for (const da of [1.15, Math.PI, -1.15]) {
+      const [c, s] = [Math.cos(toLift + da), Math.sin(toLift + da)];
+      const at = (r, y) => [q.x + c * r, y, q.z + s * r];
+      const leg = new THREE.Mesh(sweepGeometry(new THREE.CatmullRomCurve3([at(lipR + 0.012, q.y + lipY - 0.016), at(lipR + 0.03, q.y - 0.32), at(lipR - 0.02, 0.36), at(lipR + 0.09, 0)].map((p) => V(...p))).getPoints(18).map((p) => p.toArray()), 0.02, 10), dark);
+      leg.castShadow = true;
+      g.add(leg);
+      foot(...[0, 2].map((k) => at(lipR + 0.09, 0)[k]));
+    }
+
+    // Colonne soufflée : exactement le trajet des billes, du goulot à la crête.
+    const tubePts = path.points.slice(path.tube[0], path.tube[1] + 1);
+    const tube = new THREE.Mesh(sweepGeometry(tubePts, rt, 20), glass);
+    tube.renderOrder = 2;
+    g.add(tube);
+    const ringGeo = softTorus(rt + 0.012, 0.014, 8, 24);
+    const collar = (i, material = chrome) => {
+      const ring = new THREE.Mesh(ringGeo, material);
+      const [a, p, c] = [tubePts[Math.max(0, i - 1)], tubePts[i], tubePts[Math.min(tubePts.length - 1, i + 1)]];
+      ring.position.set(...p);
+      ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), V(c[0] - a[0], c[1] - a[1], c[2] - a[2]).normalize());
+      g.add(ring);
+    };
+    collar(tubePts.length - 1, glow(0xffc46b, 0.5));
+    // Mât de la colonne, du côté opposé à la voie : une bride tient le tube tous les 70 cm.
+    const mastAt = V(path.mast.x, 0, path.mast.z);
+    const inward = V(lift.x, 0, lift.z).sub(mastAt).normalize();
+    g.add(rod(mastAt, mastAt.clone().setY(lift.top + 0.1), 0.03, steel, 14, { exact: true }));
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 18, 12), chrome);
+    knob.position.copy(mastAt).setY(lift.top + 0.1);
+    g.add(knob);
+    foot(mastAt.x, mastAt.z);
+    for (let y = 0.62; y < lift.top - 0.4; y += 0.7) {
+      const ring = new THREE.Mesh(ringGeo, chrome);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(lift.x, y, lift.z);
+      g.add(ring, rod(mastAt.clone().setY(y), V(lift.x, y, lift.z).addScaledVector(inward, -(rt + 0.02)), 0.012, chrome, 8, { exact: true }));
+    }
+    // Soufflante au pied : elle pousse les billes dans la colonne.
+    const fan = new THREE.Mesh(softCylinder(0.13, 0.15, 0.2, 24), dark);
+    const fanAt = V(path.fan.x, 0.1, path.fan.z);
+    fan.position.copy(fanAt);
+    fan.castShadow = true;
+    const grille = new THREE.Mesh(softTorus(0.1, 0.012, 8, 28), chrome);
+    grille.rotation.x = Math.PI / 2;
+    grille.position.copy(fanAt).setY(0.2);
+    // Sa buse entre dans le coude du tube, par l'extérieur.
+    g.add(fan, grille, rod(fanAt.clone().setY(0.13), V(lift.x, 0.165, lift.z).addScaledVector(V(lift.x - q.x, 0, lift.z - q.z).normalize(), 0.075), 0.04, dark, 14, { exact: true }));
+
+    // Voie : deux rails, traverses soudées dessous.
+    const [r0, r1] = path.rails;
+    const line = path.points.slice(r0, r1 + 1);
+    const R = COASTER.rail;
+    const rails = railPair(line, b + 0.003, R, path.ups);
+    for (const pts of rails) {
+      const m = new THREE.Mesh(sweepGeometry(pts, R, 10), chrome);
+      m.castShadow = true;
+      g.add(m);
+    }
+    const under = (i, d) => V(...line[i].map((x, k) => x - path.ups[i][k] * d));
+    const tie = (i) => {
+      const u = under(i, b + 0.05);
+      const [A, B] = rails.map((pts) => V(...pts[i]));
+      g.add(rod(A, u, 0.0095, steel, 8, { exact: true }), rod(u, B, 0.0095, steel, 8, { exact: true }));
+    };
+    const spine = line.map((_, i) => under(i, b + 0.05).toArray());
+    const beam = new THREE.Mesh(sweepGeometry(spine.slice(2, -1), 0.02, 10), dark);
+    beam.castShadow = true;
+    g.add(beam);
+    for (let i = 3; i < line.length - 1; i += 6) tie(i);
+
+    // Chevalets et portique.
+    for (const bent of path.bents) {
+      const top = V(...bent.top);
+      const feet = bent.feet.map(([x, z]) => V(x, 0, z));
+      for (const f of feet) foot(f.x, f.z);
+      if (bent.portal) {
+        const y = top.y + 0.05;
+        const [A, B] = feet.map((f) => f.clone().setY(y));
+        for (const [f, h] of [[feet[0], A], [feet[1], B]]) {
+          g.add(rod(f, h, 0.026, dark, 12, { exact: true }));
+          const cap = new THREE.Mesh(new THREE.SphereGeometry(0.042, 16, 12), chrome);
+          cap.position.copy(h);
+          g.add(cap);
+        }
+        g.add(rod(A, B, 0.02, dark, 12, { exact: true }), rod(top, top.clone().setY(y), 0.018, dark, 10, { exact: true }));
+        continue;
+      }
+      for (const f of feet) g.add(rod(f, top, 0.02, dark, 12, { exact: true }));
+      if (feet.length === 2 && top.y > 0.9)
+        for (let k = 0.3; k < 0.8; k += 0.28) g.add(rod(feet[0].clone().lerp(top, k), feet[1].clone().lerp(top, k), 0.012, dark, 8, { exact: true }));
     }
   }
 

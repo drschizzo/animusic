@@ -602,7 +602,7 @@ export class PassesView {
     const rb = c.ballRadius;
     const rs = standing ? rb + 0.02 : SHEAF_HUB.stem + 0.012; // tige
     if (standing) this.makeStem(c, group, { dark, brass }, rs);
-    const joint = new THREE.Mesh(new THREE.SphereGeometry(rs + 0.012, 16, 10), chrome);
+    const joint = new THREE.Mesh(new THREE.SphereGeometry(Math.max(rs + 0.012, 0.076), 18, 12), chrome); // coiffe la tige, arrêtée 7 cm sous la rotule;
     joint.position.set(px, py, pz);
     group.add(joint);
     return this.makeBarrel(c, group, { steel, bore });

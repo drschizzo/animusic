@@ -15,6 +15,9 @@ const e = buildEnsemble({ balls: marimba, pads: chords, bass: line(36, 2, 0.25, 
 const tr = e.trunks;
 const o = tr.options;
 
+/** Vrai si le i-ème point d'une ligne est sur une figure (voir skyway.js), de la côte au retour sur la bande. */
+const aloft = (l, i) => l.figures.some((f) => i > f.from && i < f.to);
+
 test('réseau : au sol, de la tourelle vers les estrades, en tronçons droits sur une grille', () => {
   assert.ok(tr.lines.length >= 5, `${tr.lines.length} lignes`);
   assert.ok(tr.arrived >= tr.lines.length - 3, 'la plupart des lignes arrivent au pied de leur estrade');
@@ -22,15 +25,15 @@ test('réseau : au sol, de la tourelle vers les estrades, en tronçons droits su
   assert.ok(tr.lines.filter((l) => l.kit).length <= 1);
   for (const l of tr.lines) {
     const pts = l.maze.points;
-    // À plat, à hauteur de bande, sauf sur les ponts en dos d'âne.
-    for (const p of pts) assert.ok(p[1] > o.beltY - 1e-9 && p[1] < o.beltY + o.bridgeRise + 1e-9, 'tapis à hauteur de bande (ou sur un pont)');
+    // À plat, à hauteur de bande, sauf sur les ponts en dos d'âne et les voies aériennes.
+    for (const p of pts.filter((_, i) => !aloft(l, i))) assert.ok(p[1] > o.beltY - 1e-9 && p[1] < o.beltY + o.bridgeRise + 1e-9, 'tapis à hauteur de bande (ou sur un pont)');
     // L'un des bouts est dans la rangée des départs d'un banc.
     const hub = l.kind === 'feed' ? pts[0] : pts[pts.length - 1];
     assert.ok(tr.banks.some((k) => Math.abs(hub[2] - k.z) < o.cell), 'départ sur la rangée d\'un banc');
     // Tracé propre : des tronçons parallèles ou perpendiculaires au bord de scène, peu de coudes.
     const flat = pts;
     let skew = 0;
-    for (let i = 1; i < flat.length; i++) if (Math.abs(flat[i][0] - flat[i - 1][0]) > 1e-6 && Math.abs(flat[i][2] - flat[i - 1][2]) > 1e-6) skew += Math.hypot(flat[i][0] - flat[i - 1][0], flat[i][2] - flat[i - 1][2]);
+    for (let i = 1; i < flat.length; i++) if (!aloft(l, i) && !aloft(l, i - 1) && Math.abs(flat[i][0] - flat[i - 1][0]) > 1e-6 && Math.abs(flat[i][2] - flat[i - 1][2]) > 1e-6) skew += Math.hypot(flat[i][0] - flat[i - 1][0], flat[i][2] - flat[i - 1][2]);
     // De biais seulement dans l'arrondi des coudes (quelques centimètres chacun).
     assert.ok(skew <= 0.16 * (l.turns + 1), `${skew.toFixed(2)} m de biais pour ${l.turns} coudes`);
     assert.ok(l.turns <= 20, `${l.turns} coudes`);
@@ -49,7 +52,12 @@ test('réseau : au sol, de la tourelle vers les estrades, en tronçons droits su
 
 test('réseau : deux tapis ne se touchent jamais (un pont passe au-dessus), et aucun ne passe sous une estrade', () => {
   const flats = tr.lines.map((l) => l.maze.points);
-  const samples = tr.lines.map((l) => Array.from({ length: Math.ceil(l.maze.length / 0.03) + 1 }, (_, k) => l.maze.pointAt(Math.min(l.maze.length, k * 0.03))));
+  // (Les voies aériennes ont leur propre contrôle, plus fin : voir skyway.test.js.)
+  const samples = tr.lines.map((l) =>
+    Array.from({ length: Math.ceil(l.maze.length / 0.03) + 1 }, (_, k) => Math.min(l.maze.length, k * 0.03))
+      .filter((s) => !l.figures.some((f) => s > f.u0 && s < f.u1))
+      .map((s) => l.maze.pointAt(s)),
+  );
   for (let i = 0; i < samples.length; i++)
     for (let j = i + 1; j < samples.length; j++)
       for (const p of samples[i])
@@ -71,7 +79,7 @@ test('réseau : deux tapis ne se touchent jamais (un pont passe au-dessus), et a
 });
 
 test('machines : plantées dans l\'estrade, raccordées aux bouts de la rampe et du collecteur', () => {
-  for (const l of tr.lines.filter((x) => x.riser)) {
+  for (const l of tr.lines.filter((x) => x.riser && !x.kit)) {
     const ins = e.instruments[l.instrument];
     const f = frameOf(ins);
     const loop = ins.model.row.loop;
@@ -106,7 +114,8 @@ test('billes : une par tir, brutes au départ, peintes après la cabine, lâché
     assert.equal(l.balls.length, count);
     const gap = (2 * l.ballRadius) / o.speed;
     for (let i = 1; i < l.balls.length; i++) assert.ok(l.balls[i].time - l.balls[i - 1].time >= gap, 'billes qui se touchent');
-    const b = l.balls[0];
+    // (Celles qu'échangent les instruments ont leur propre parcours : voir exchange.test.js.)
+    const b = l.balls.find((x) => !x.from && !x.to);
     const find = (t) => at(l, t).find((x) => x.ball === b);
     const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
     if (l.kind === 'feed') {
@@ -225,7 +234,7 @@ test('recyclage : décapée dans le bac, la bille remonte jusqu\'à la réserve 
     const feed = back.pair;
     assert.equal(feed.pair, back);
     assert.equal(feed.instrument, back.instrument);
-    const b = back.balls[0];
+    const b = back.balls.find((x) => !x.to);
     const t0 = b.time + back.riserSpan + back.hidden + back.mazeSpan;
     const at = (u) => {
       let out = null;

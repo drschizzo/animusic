@@ -6,7 +6,7 @@ import { lathe, rod, roundedBox, V } from './parts.js';
 import { upperBound, springSum } from '../core/util.js';
 import { tone, themed } from '../core/theme.js';
 import { sweepGeometry } from './trunksView.js';
-import { buildMachines } from './circuitView.js';
+import { buildMachines, ridePaint } from './circuitView.js';
 import { softCylinder, softTorus } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -73,7 +73,15 @@ export class BallRowView {
       group.add(cap);
     }
     // Machines d'alimentation et de retour, aux deux bouts de la rangée (voir circuitView.js).
-    if (row.machines) this.machines = buildMachines(row, group, { metal: steel, dark, chrome });
+    if (row.machines) {
+      // Poutre du parcours de retour : peinte à la couleur de la piste qui joue le plus.
+      const played = new Map();
+      // (Jouée de loin, la rangée n'a plus de tirs à elle : ses cibles gardent leurs notes.)
+      const notes = row.shots.length ? row.shots : row.stations.flatMap((st) => st.target?.hits ?? st.target?.notes ?? []);
+      for (const s of notes) played.set(s.track, (played.get(s.track) ?? 0) + 1);
+      const track = [...played].sort((a, b) => b[1] - a[1])[0]?.[0];
+      this.machines = buildMachines(row, group, { metal: steel, dark, chrome, paint: ridePaint(trackColors, track) });
+    }
     for (const [x, y, z] of row.posts) {
       group.add(rod(V(x, 0, z), V(x, y, z), 0.04, dark, 12));
       const foot = new THREE.Mesh(softCylinder(0.12, 0.15, 0.05, 20), dark);

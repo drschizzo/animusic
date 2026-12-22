@@ -9,6 +9,7 @@ import { upperBound, springSum } from '../core/util.js';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { drumClipMic, clipMicMaterials } from './electronics.js';
 import { softCylinder, softBox, softTorus } from './machineKit.js';
+import { buildRide, ridePaint } from './circuitView.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -285,6 +286,8 @@ export class DrumKitView {
       collar: mat.steel(),
     });
     const lugGeo = new THREE.CapsuleGeometry(0.012, 0.05, 4, 8);
+
+    if (kit.ride) buildRide(kit.ride, this.group, ridePaint(trackColors, kit.shots[0]?.track));
 
     this.views = kit.pieces.map((p) => {
       const v = { piece: p };

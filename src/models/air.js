@@ -91,7 +91,7 @@ function flightIndex(ensemble) {
     for (const st of c.stations)
       if (st)
         for (let dt = -st.flightIn; dt < st.flightOut; dt += 0.02) {
-          stationBall(st, dt, p);
+          if (!stationBall(st, dt, p)) continue;
           add(p, st.ballRadius);
         }
   // Pièces suspendues des passerelles (poutre, tiges, colonne) : les descentes les évitent,
@@ -165,13 +165,13 @@ export function planAir(ensemble, options = {}) {
   const inner = wallR - o.wallInset;
   const consumers = consumersOf(ensemble);
   const flights = flightIndex(ensemble);
-  const tops = ensemble.instruments.map((i) => i.footprint?.top ?? 0);
+  const tops = ensemble.instruments.map((i) => Math.max(i.footprint?.top ?? 0, i.footprint?.ride?.top ?? 0));
   const yTop = Math.max(flights.top, ...tops) + o.above;
   const headerY = yTop + 0.3;
   // Cuves de zone : au pied du mur, sous le collecteur ; décalées si une trajectoire frôle leur descente.
   const zones = o.zones.map((a0) => {
     let a = a0;
-    for (const d of [0, 0.06, -0.06, 0.12, -0.12, 0.18, -0.18]) {
+    for (const d of [0, 0.06, -0.06, 0.12, -0.12, 0.18, -0.18, 0.24, -0.24, 0.3, -0.3]) {
       const x = inner * Math.sin(a0 + d);
       const z = -inner * Math.cos(a0 + d);
       if (flights.clearOf(x, z, o.tankR, 0, headerY, o.clear)) {
@@ -243,6 +243,7 @@ export function addCompressors(air, trunks, ensemble = null) {
       const [c, s] = [Math.cos(g.yaw), Math.sin(g.yaw)];
       return Math.abs(c * dx - s * dz) > g.halfW + r || Math.abs(s * dx + c * dz) > g.halfD + r;
     });
+  const flights = ensemble && flightIndex(ensemble);
   for (const e of trunks?.engines ?? []) {
     const b = e.box;
     if (!b) continue;
@@ -254,7 +255,8 @@ export function addCompressors(air, trunks, ensemble = null) {
     const back = side > 0 ? b.x0 : b.x1;
     const spots = [];
     for (let d = 0.7; d <= 2.5; d += 0.3) spots.push([out + side * d, zc], [xc, b.z1 + d], [xc, b.z0 - d], [out + side * d, b.z1 + d * 0.5], [back - side * d, zc]);
-    const spot = spots.find(([x, z]) => clearOf(x, z, 0.6));
+    // Son tuyau monte droit au collecteur : à l'écart des lobs, si possible.
+    const spot = spots.find(([x, z]) => clearOf(x, z, 0.6) && flights?.clearOf(x + side * 0.36, z, air.options.branchR * 1.3, 0, air.headerY, air.options.clear)) ?? spots.find(([x, z]) => clearOf(x, z, 0.6));
     if (!spot) continue;
     const [x, z] = spot;
     // Sortie d'air sur le flanc de la culasse (le piston occupe l'axe), du côté opposé au volant.

@@ -4,9 +4,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mat, twoSided } from '../render/materials.js';
-import { rod, roundedBox, V } from './parts.js';
+import { lathe, rod, roundedBox, V } from './parts.js';
 import { sweepGeometry } from './trunksView.js';
 import { fillet } from '../models/ballistics.js';
+import { RIDE } from '../models/ride.js';
+import { themed } from '../core/theme.js';
 import { TRUNK_DEFAULTS, dutyAt } from '../models/trunks.js';
 import { softCylinder, softTorus } from './machineKit.js';
 
@@ -35,9 +37,12 @@ function gearGeometry(R, teeth, hole, depth = 0.02) {
   return g;
 } // les deux rails tiennent la bille à 45° de part et d'autre du dessous
 
-/** Les deux rails sous un tracé : décalés vers le bas et de part et d'autre du cap. */
-function railPair(points, ball, rail) {
-  const off = (ball + rail) * RAIL_SPACE;
+/**
+ * Les deux rails sous un tracé : décalés vers le bas et de part et d'autre du cap. `ups` : le
+ * « haut » de la voie à chaque point, quand elle se retourne (looping).
+ */
+export function railPair(points, ball, rail, ups = null) {
+  const off = (ball + rail + 0.002) * RAIL_SPACE; // 2 mm de jeu : dans un looping, la corde des rails rogne la courbe
   const A = [];
   const B = [];
   const T = new THREE.Vector3();
@@ -49,7 +54,8 @@ function railPair(points, ball, rail) {
     const a = points[Math.max(0, i - 1)];
     const b = points[Math.min(points.length - 1, i + 1)];
     T.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
-    U.copy(up).addScaledVector(T, -T.y);
+    if (ups) U.set(...ups[i]).addScaledVector(T, -(ups[i][0] * T.x + ups[i][1] * T.y + ups[i][2] * T.z));
+    else U.copy(up).addScaledVector(T, -T.y);
     if (U.lengthSq() < 0.04) U.copy(lastU);
     U.normalize();
     lastU.copy(U);
@@ -92,42 +98,67 @@ function railSaddles(bay, b, railR, group, material) {
   }
 }
 
+/** Peinture d'une voie : la couleur de la piste, qui suit le thème. */
+export function ridePaint(trackColors, track) {
+  const paint = mat.enamel(0x8a1f1f).clone();
+  paint.userData.tinted = true; // d'une piste à l'autre, seule la couleur change : fusionnées ensemble (freeze.js)
+  themed(() => trackColors[track] && paint.color.copy(trackColors[track]).multiplyScalar(0.8));
+  return paint;
+}
+
+/** Monte le grand huit d'un instrument sans rangée (batterie, cordes frottées ; voir ride.js). */
+export function buildRide(ride, group, paint) {
+  return buildMachines({ options: { pipeRadius: RIDE.tube }, ballRadius: ride.ball, machines: { ride } }, group, { metal: twoSided(mat.steel()), dark: mat.gunmetal(), chrome: mat.chrome(), paint });
+}
+
 /**
  * Monte les machines d'une rangée dans `group` (repère de l'instrument). Rend les pièces
  * animées ; `update(t)` les fait tourner.
  * @param look { pipe, horn } métaux de l'instrument (rails et mâts en reprennent le premier)
  */
-export function buildMachines(row, group, { metal, dark, chrome }) {
+export function buildMachines(row, group, { metal, dark, chrome, paint = dark }) {
   const R = row.options.pipeRadius;
   const b = row.ballRadius;
-  const railR = 0.0075;
+  const thin = 0.0075;
   const glass = mat.glass();
   const board = mat.enamel(0x24453a);
+  const brass = mat.brass();
   const screws = [];
   const wheels = [];
   const speed = TRUNK_DEFAULTS.riserSpeed;
 
   // Raccord du retour : il sort du collecteur à travers le coude, côté Out.
-  const [, yc, zc] = row.loop[0];
-  group.add(rod(V(row.backAt - row.dir * 0.16, yc, zc), V(row.backAt + row.dir * 0.02, yc, zc), R, metal, 14));
+  if (row.loop) {
+    const [, yc, zc] = row.loop[0];
+    group.add(rod(V(row.backAt - row.dir * 0.16, yc, zc), V(row.backAt + row.dir * 0.02, yc, zc), R, metal, 14));
+  }
 
   // Tubes de verre : tous ceux des deux machines en un seul maillage (transparent, il ne
   // fusionne pas avec les pièces fixes : un appel de rendu par tube, sinon).
   const glassGeos = [];
   const gears = [];
-  for (const [bayName, bay] of [['feed', row.machines.feed], ['back', row.machines.back]]) {
+  for (const [bayName, bay] of Object.entries(row.machines).filter(([, m]) => m?.pieces)) {
+    const railR = bay.times ? RIDE.rail : thin; // parcours de retour : une vraie voie, plus forte
     for (const piece of bay.pieces) {
       if (piece.look === 'glass') glassGeos.push(sweepGeometry(piece.points, R, 10));
       else if (piece.look === 'rails') {
         // Pièces sans nom : la fusion des pièces fixes (freeze.js) les regroupe.
-        for (const pts of railPair(piece.points, b, railR)) {
+        const pair = railPair(piece.points, b, railR, piece.ups);
+        if (bay.times && !piece.ties) buildSpine(group, piece, pair, b, paint);
+        // Traverses en V, sous le passage de la bille.
+        if (piece.ties)
+          for (const i of [0, 2, 4]) {
+            const [x, y, z] = piece.points[i];
+            for (const pts of pair) group.add(rod(V(...pts[i]), V(x, y - b - 0.014, z), 0.0055, metal, 8, { exact: true }));
+          }
+        for (const pts of pair) {
           const mesh = new THREE.Mesh(sweepGeometry(pts, railR, 6), metal);
           mesh.castShadow = true;
           group.add(mesh);
         }
       }
     }
-    railSaddles(bay, b, railR, group, dark);
+    if (!bay.times) railSaddles(bay, b, railR, group, dark);
     for (const part of bay.parts) {
       if (part.type === 'rod') group.add(rod(V(...part.a), V(...part.b), part.radius, dark, 10, { exact: true }));
       else if (part.type === 'foot') {
@@ -204,6 +235,23 @@ export function buildMachines(row, group, { metal, dark, chrome }) {
         group.add(housing, grille);
       } else if (part.type === 'wheel') {
         wheels.push({ ...buildWheel(group, part, { metal, dark, chrome, speed }), bay: bayName });
+      } else if (part.type === 'bowl') {
+        buildBowl(group, part, { metal, dark, chrome: part.bold ? paint : chrome });
+      } else if (part.type === 'hoop') {
+        // Cerceau de laiton, en travers du vol de la bille.
+        const hoop = new THREE.Mesh(softTorus(part.radius, 0.013, 12, 40), brass);
+        hoop.rotation.y = Math.PI / 2;
+        hoop.rotation.order = 'ZYX';
+        hoop.rotation.z = part.side * part.tilt;
+        hoop.position.set(...part.at);
+        hoop.castShadow = true;
+        group.add(hoop);
+      } else if (part.type === 'collar') {
+        const collar = new THREE.Mesh(softTorus(R + 0.004, 0.007, 8, 24), chrome);
+        if (part.upright) collar.rotation.x = Math.PI / 2;
+        else collar.rotation.y = Math.PI / 2;
+        collar.position.set(...part.at);
+        group.add(collar);
       } else if (part.type === 'reservoir') {
         buildReservoir(group, part, glassGeos, b, { metal, dark, chrome });
       }
@@ -230,6 +278,28 @@ export function buildMachines(row, group, { metal, dark, chrome }) {
       for (const w of wheels) w.mesh.rotation.z = (w.omega * turn[w.bay]) % (2 * Math.PI);
     },
   };
+}
+
+/** Poutre sous une voie du parcours de retour, et traverses qui la relient aux deux rails. */
+function buildSpine(group, piece, [A, B], b, paint) {
+  const pts = piece.points;
+  if (pts.length < 2) return;
+  // Le dessous de la voie : du centre de la bille vers le milieu des rails, prolongé.
+  const spine = pts.map((p, i) => {
+    const m = p.map((_, k) => (A[i][k] + B[i][k]) / 2 - p[k]);
+    const l = Math.hypot(...m) || 1;
+    return p.map((v, k) => v + (m[k] / l) * (b + RIDE.beam));
+  });
+  const beam = new THREE.Mesh(sweepGeometry(spine, RIDE.beamR, 10), paint);
+  beam.castShadow = true;
+  group.add(beam);
+  let run = 0.05;
+  for (let i = 1; i < pts.length; i++) {
+    run += Math.hypot(...pts[i].map((v, k) => v - pts[i - 1][k]));
+    if (run < 0.12) continue;
+    run = 0;
+    for (const side of [A, B]) group.add(new THREE.Mesh(sweepGeometry([spine[i], side[i]], 0.0075, 6), paint));
+  }
 }
 
 /**
@@ -277,6 +347,31 @@ function buildWheel(group, part, { metal, dark, chrome, speed }) {
   // La bille est portée par la jante : vitesse angulaire = vitesse de la bille / rayon de son centre.
   // Elle descend côté extérieur (+u) : sens horaire dans le repère de la baie, retourné avec lui.
   return { mesh: wheel, omega: (part.spin * part.side * speed) / (R + b) };
+}
+
+/** Vasque à vortex : la paroi du modèle (la bille la touche partout), son bord roulé, son goulot et trois pieds. */
+export function buildBowl(group, part, { metal, dark, chrome }) {
+  const [x, , z] = part.at;
+  const [lipR, lipY] = part.lip;
+  const [neckR, neckY] = part.profile[0];
+  const n = Math.max(neckR, part.neck + 0.002);
+  const bowl = lathe([[part.neck + 0.006, neckY - 0.03], [part.neck + 0.006, neckY - 0.012], [n, neckY], ...part.profile.slice(1)], 44, twoSided(metal.clone()));
+  bowl.position.set(x, part.y, z);
+  group.add(bowl);
+  for (const [r, y, w] of [[lipR + 0.004, lipY, 0.008], [part.neck + 0.01, neckY - 0.024, 0.008]]) {
+    const ring = new THREE.Mesh(softTorus(r, w, 8, 44), chrome);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(x, part.y + y, z);
+    group.add(ring);
+  }
+  for (const a of part.legs) {
+    const [c, s] = [Math.cos(a) * part.side, Math.sin(a)];
+    const at = (r, y) => V(x + c * r, y, z + s * r);
+    group.add(rod(at(lipR + 0.07, 0), at(lipR + 0.008, part.y + lipY - 0.006), 0.011, dark, 10, { exact: true }));
+    const foot = new THREE.Mesh(softCylinder(0.028, 0.036, 0.02, 14), dark);
+    foot.position.copy(at(lipR + 0.07, 0.01));
+    group.add(foot);
+  }
 }
 
 /**

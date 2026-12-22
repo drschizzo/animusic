@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mat, instanceGlow, fx } from '../render/materials.js';
 import { robotAt } from '../core/crew.js';
+import { cameraAt } from '../core/director.js';
 
 const SECTIONS = 4; // tubes du mât télescopique, du plus gros (en haut) au plus fin
 const OVERLAP = 0.35; // (m) recouvrement de deux tubes, même mât tout sorti
@@ -123,13 +124,47 @@ export class CrewView {
   }
 
   /**
+   * Robots hors champ pour tout le plan en cours : ceux dont le mât passerait tout près de
+   * l'objectif, ou juste devant (celui du robot à l'antenne compris). Décidé à la coupe, pour qu'aucun ne disparaisse en plein plan.
+   */
+  offstage(t) {
+    const { shots } = this.crew.plan;
+    const shot = shots.find((s) => t < s.end) ?? shots.at(-1);
+    if (!shot || shot === this.current) return this.away;
+    this.current = shot;
+    this.away = new Set();
+    for (let n = 0; n <= 8; n++) {
+      const at = shot.start + ((shot.end - shot.start) * n) / 8;
+      const cam = cameraAt(this.crew.plan, at);
+      const d = cam.target.map((v, k) => v - cam.position[k]);
+      const L = Math.hypot(d[0], d[2]) || 1;
+      this.crew.robots.forEach((_, k) => {
+        const p = robotAt(this.crew, k, at, cam);
+        const [x, z] = [p.trolleyX - cam.position[0], p.bridgeZ - cam.position[2]];
+        const ahead = (x * d[0] + z * d[2]) / L;
+        const aside = Math.abs(x * d[2] - z * d[0]) / L;
+        const low = p.elbowY - 0.6 < cam.position[1] + 0.35 * Math.max(1, ahead);
+        if (low && (Math.hypot(x, z) < 1.5 || (ahead > 0 && ahead < 5 && aside < 0.6 + 0.6 * ahead))) this.away.add(k);
+      });
+    }
+    return this.away;
+  }
+
+  /**
    * Pose des robots à l'instant t. `onAir` : la pose du réalisateur, quand l'image est la
    * sienne : la tête du robot à l'antenne est alors cachée (l'objectif est la caméra).
    */
   update(t, onAir = null) {
     const crew = this.crew;
     const o = crew.options;
+    const away = onAir ? this.offstage(t) : null;
     for (let k = 0; k < crew.robots.length; k++) {
+      if (away?.has(k)) {
+        for (let i = 0; i < BOXES; i++) this.boxes.setMatrixAt(k * BOXES + i, _zero);
+        for (let i = 0; i < TUBES; i++) this.tubes.setMatrixAt(k * TUBES + i, _zero);
+        this.tally.setMatrixAt(k, _zero);
+        continue;
+      }
       const r = crew.robots[k];
       const p = robotAt(crew, k, t, onAir);
       const hide = onAir && p.state === 3;

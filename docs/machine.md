@@ -174,6 +174,28 @@ Les quatre étapes sont en place :
 4. **Élévateurs** (`src/views/circuitView.js`, `riserDuty` dans `src/models/trunks.js`) : vis,
    roues et couronne du moteur ne tournent que pendant qu'une bille passe dans la machine.
 
+### Choix du sujet et variété des plans
+
+Le code est dans `src/core/director.js` ; les plans qui collent au geste, dans `src/core/shots.js`.
+
+- **Sujet** : le volume pèse au cube (`loudness`), corrigé par le temps d'écran déjà reçu et la
+  lassitude. On ne coupe pas vers un instrument qui se tait : son score fond avec l'attente de sa
+  prochaine note.
+- **Échelles** : du gros plan au téléobjectif (`detail`, là où les billes frappent, la visée suit la
+  mélodie) au plan au ras de l'estrade (`hero`, grand-angle). Pas deux fois de suite le même type.
+  Le gros plan n'est tenté que si l'instrument joue dès la coupe et sans trou (`strikeSpot`), du côté
+  où ses propres tuyaux le masquent le moins (`veil`).
+- **Plans d'ensemble** : six places à tour de rôle (`WIDES`) : balcon, parterre, cintres, côté, et le
+  quartier de la scène où ça joue le plus fort (deux fois sur six).
+- **Rendez-vous** (`nextShow`) : on coupe juste avant qu'un spectacle de billes commence (gong,
+  échange, voie), le moins montré d'abord, à `showGap` s au moins d'intervalle ; le même parcours ne
+  revient pas avant `rideRest` s.
+- **Bille suivie** (`planJourney`) : un même mouvement de caméra accompagne une bille du mortier à la
+  vasque, ou tout le long d'une voie ; le zoom lui garde sa taille. La place et la vue sont vérifiées
+  sur tout le trajet, colonnes lointaines comprises.
+- **Robots-caméras** : celui dont le mât passerait devant l'objectif est caché pour tout le plan
+  (`CrewView.offstage`), décidé à la coupe.
+
 ### Raccords
 
 Aucune pièce ne doit finir dans le vide :
@@ -239,6 +261,72 @@ quinconce : chaque tube reste dans l'axe de sa cible, mais peut avancer ou recul
   presque à plat depuis la hauteur de la frappe, la palette masquait le point d'impact.
 - Claviers : piano à queue (cornets en deux rangées) ou piano droit (caisse haute, cadre doré,
   et un bac commun où les billes tombent avant de filer par le trou de leur touche).
+
+### Des formes qui se tiennent
+
+- **Étagement des tailles** (`sizeSpread` dans `util.js`) : avec deux ou trois notes, les tailles
+  restent voisines ; l'écart complet n'apparaît qu'à partir de neuf voix.
+- **Cadres** : la console d'une harpe et la crête d'un orgue suivent une courbe lissée sans
+  dépassement (`smoothLine`, `harpFrame`, `pipeCrest`), au-dessus de toutes les têtes.
+- **Archets** : l'instrument est circulaire, son estrade est aussi profonde que large.
+
+### Grand huit du marimba
+
+`coaster.js`, dessiné par `ballsView.js`. Le retour des billes, de chaque côté de l'arc :
+gouttière → **vasque à vortex** (`vortex.js` : la paroi est la courbe du centre de la bille,
+décalée de son rayon) → **colonne de verre soufflée** par une turbine → crête à 3 m →
+**descente sur rails** → **looping** → chargeur de la tourelle.
+- Sur les rails, la vitesse vient de la hauteur perdue ; en haut du looping, la bille va assez
+  vite pour rester plaquée (vérifié par un test).
+- Les billes ne se chevauchent pas : le rebond de chacune, de la lame à la gouttière, dure ce
+  qu'il faut pour tomber dans un créneau libre. Dès qu'un côté est à moitié plein pendant trois
+  secondes, le morceau entier passe à la cadence rapide (`COASTER_FAST`) : c'est le cas courant. Dans les passages saturés, la vasque peut encore être trop pleine.
+- Le réseau de tapis ne monte ni pont ni machine sous les lames et la voie (`grid.low`).
+
+### Parcours de retour des instruments
+
+`ride.js` : derrière chaque rangée, la bille qui a joué est soufflée en haut d'une colonne de verre
+puis dévale une voie à sa taille : loopings, sauts, vasques en escalier (`RIDES`), choisis selon la
+largeur libre et le morceau. La batterie a son grand huit (`planKitRide`), les cordes frottées une
+couronne enroulée autour de leur cage (`planCrown`). La peinture est la couleur de la piste.
+
+### Voies aériennes et tresses
+
+`skyway.js` : sur les lignes droites du réseau, la bande monte une côte et la bille finit seule, sur
+des rails : loopings, saut à travers des anneaux, escalier de rebonds. Deux lignes voisines
+s'enroulent l'une autour de l'autre en double hélice (« tresse »), même si leurs billes se croisent.
+Dans la portion modifiée, l'abscisse de la ligne vaut temps × vitesse du tapis : les horaires (portes,
+files, peinture) n'en savent rien. Chaque figure est vérifiée avant d'être posée : ciel libre
+(`skyIndex`), zones interdites (`noGo`), colonnes des poteaux, tapis voisins.
+
+Les plots d'escalier sont des **culbuteurs** : un fléau à contrepoids qui bascule sous la bille.
+
+### Échanges de billes et tremplins
+
+`exchange.js` : une bille usée chez A est tirée au mortier par-dessus l'orchestre, retombe dans une
+vasque chez B, y change de couleur et prend la place d'une bille du dépôt. Rien n'est ajouté : la même
+bille joue une note chez A puis une note chez B, à l'heure.
+
+Quand le plancher le permet, elle rebondit sur un ou deux **tremplins**. Une toile sans frottement ne
+rend que la vitesse normale : la normale du tremplin est la direction de (vitesse de sortie − vitesse
+d'entrée), ce qui fixe son inclinaison. Il ne rend jamais plus qu'il n'a reçu.
+
+### Réaction en chaîne
+
+`chain.js` : balancier → vingt-deux dominos de plus en plus grands → bascule → bille catapultée dans un
+anneau → gong → entonnoir, puis réarmement (le grand domino relève les autres, un treuil remonte le
+balancier). Une ou deux machines, au premier plan, là où le plancher est libre.
+
+- Calcul à rebours : le gong sonne (en image, sans son ajouté) sur l'attaque la plus forte de chaque
+  tranche de 24 s (`accents`) ; le balancier part donc quatre secondes avant.
+- L'état ne dépend que de t. L'angle d'un domino est borné par celui du suivant : jamais d'interpénétration.
+- Le réalisateur coupe sur elle 2,4 s avant le coup de gong (`chainLead`), au plus toutes les 50 s.
+
+### Coût du rendu
+
+Les peintures de piste (`ridePaint`) fusionnent quelle que soit leur couleur, écrite par sommet
+(`freeze.js`). Cercles de lumière, toiles et billes d'échange : un appel par sorte (`Shared`).
+`sweepGeometry` retire les points à moins de 0,6 mm de la corde.
 
 ### Gradins hauts ouverts
 
@@ -365,6 +453,11 @@ une bille tombée de si haut. Une fois une batterie posée, chaque cible jouée 
 un cornet plus proche sous elle, versant au même point du collecteur (`steeperStation` dans
 `passes.js`) : les lobs arrivent vers 50°. Le cornet est choisi pendant la recherche de la
 batterie : un tube n'est retenu que si l'un des cornets essayés reçoit le rebond de son lob.
+
+### Insert sur le grand huit
+
+Le réalisateur prend la première occasion où trois billes au moins dévalent la voie, du côté du
+public (de l'autre, le fond est vide). Vue bouchée : une autre machine, à la fréquence ordinaire.
 
 ### Caméra et tuyaux verticaux
 

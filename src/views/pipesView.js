@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
-import { pipeState } from '../models/pipes.js';
+import { pipeState, pipeCrest, PIPE_BASE } from '../models/pipes.js';
 import { cupLift } from '../models/ballistics.js';
 import { mat, fx } from '../render/materials.js';
 import { plinth, lamp, lathe, rod, roundedBox, V, finial as turnedFinial } from './parts.js';
@@ -27,7 +27,7 @@ export class PipesView extends InstrumentView {
     const glass = mat.glass();
     const dark = mat.gunmetal();
     const wood = mat.wood(0x5a2a14);
-    const baseH = (this.baseH = 0.35);
+    const baseH = (this.baseH = PIPE_BASE);
 
     const base = plinth(model.width, 0.8, baseH, { color: 0x5cff8f });
     this.led = base.led;
@@ -81,7 +81,6 @@ export class PipesView extends InstrumentView {
     const palletY = baseH + chestH - 0.05;
 
     const rackY = chestTop + footH + 0.55;
-    const tallest = Math.max(...model.pipes.map((p) => p.height));
     this.pipeViews = model.pipes.map((p) => {
       // Même hauteur totale qu'avant : le pied et la bouche prennent sur le corps.
       const y0 = chestTop + 0.02;
@@ -140,15 +139,16 @@ export class PipesView extends InstrumentView {
       finial.position.set(x, rackY + 0.3, 0);
       g.add(finial);
     }
-    // Couronnement : une corniche dorée suit le haut des tuyaux, d'un montant à l'autre.
-    const crest = [V(xa, Math.max(rackY + 0.3, this.pipeViews[0].top + 0.12), -r - 0.06)];
-    for (const v of this.pipeViews) crest.push(V(v.p.x, v.top + 0.12, -r - 0.06));
-    crest.push(V(xb, Math.max(rackY + 0.3, this.pipeViews[this.pipeViews.length - 1].top + 0.12), -r - 0.06));
-    if (tallest > 0) {
-      const curve = new THREE.CatmullRomCurve3(crest);
-      g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 12 * crest.length, 0.018 * CHUNK, 12), gold));
-      for (const v of this.pipeViews) g.add(rod(V(v.p.x, v.top + 0.12, -r - 0.06), V(v.p.x, v.top - 0.04, -r + 0.004), 0.006, gold, 6));
+    // Couronnement : une corniche dorée suit le haut des tuyaux et déborde un peu à chaque bout.
+    const cz = -r - 0.06;
+    const crest = pipeCrest(model, this.pipeViews.map((v) => v.top)).map(([x, y]) => V(x, y, cz));
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(crest), 3 * crest.length, 0.018 * CHUNK, 12), gold));
+    for (const p of [crest[0], crest[crest.length - 1]]) {
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.036, 16, 12), gold);
+      knob.position.copy(p);
+      g.add(knob);
     }
+    for (const v of this.pipeViews) g.add(rod(V(v.p.x, v.top + 0.12, cz), V(v.p.x, v.top - 0.04, -r + 0.004), 0.006, gold, 6));
 
     // Avec les billes : de chaque coupelle à sa soupape, une vergette (tirée vers le bas par le
     // poussoir de la coupelle) et une équerre sur le sommier.

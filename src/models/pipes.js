@@ -6,8 +6,10 @@
 // Coordonnées locales : x le long de la rangée, z vers le centre de la scène.
 
 import { recipeFor } from './circuits.js';
-import { upperBound, lerp, byPitch, pitchRow } from '../core/util.js';
+import { upperBound, lerp, byPitch, pitchRow, smoothLine, extendLine } from '../core/util.js';
 import { buildCupRow } from './ballRow.js';
+
+export const PIPE_BASE = 0.35; // hauteur du socle sous le sommier
 
 export const PIPE_DEFAULTS = {
   spacing: 0.42,
@@ -50,6 +52,15 @@ export function buildPipes(notes, options = {}) {
     model.row = buildCupRow(pipes, { y: o.cupY, z: o.cupZ }, spacing, { recipe: recipeFor('pads') });
   }
   return model;
+}
+
+/**
+ * Corniche au-dessus des tuyaux (points [x, y]) : elle suit leurs têtes (`tops`, une par tuyau),
+ * à `above` au-dessus, et déborde de `over` à chaque bout dans la même pente.
+ */
+export function pipeCrest(model, tops, { above = 0.12, over = 0.2 } = {}) {
+  const pts = model.pipes.map((p, i) => [p.x, tops[i] + above]);
+  return smoothLine(extendLine(pts, pts[0][0] - over, pts[pts.length - 1][0] + over));
 }
 
 /**

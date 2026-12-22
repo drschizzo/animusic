@@ -10,9 +10,12 @@ import { buildChoreography } from '../models/choreography.js';
 import { buildDrumKit } from '../models/drums.js';
 import { planPassSteps } from '../models/passes.js';
 import { planTrunkSteps, scheduleTrunks } from '../models/trunks.js';
+import { planExchangeSteps } from '../models/exchange.js';
+import { planChainSteps } from '../models/chain.js';
+import { raiseSkywaySteps } from '../models/skyway.js';
 import { planAir, addCompressors } from '../models/air.js';
-import { buildBassStrings, buildStringMix, STRING_FORMS } from '../models/strings.js';
-import { buildPipes } from '../models/pipes.js';
+import { buildBassStrings, buildStringMix, harpFrame, STRING_FORMS } from '../models/strings.js';
+import { buildPipes, pipeCrest, PIPE_BASE } from '../models/pipes.js';
 import { buildBells } from '../models/bells.js';
 import { buildLaserHarp } from '../models/laser.js';
 import { buildGlassHarmonica } from '../models/glass.js';
@@ -327,6 +330,26 @@ export function groupParts(tracks, { maxParts = 16 } = {}) {
 /** Avance (s) du geste sur la note : la vie d'une bille avant sa frappe, sinon celle du mécanisme. */
 const leadOf = (model, fallback) => (model.row ? Math.max(fallback, model.row.before + 0.1) : fallback);
 
+/** Hauteur réelle des pièces du haut : consoles d'une harpe et leurs fleurons, corniche des tuyaux. */
+const topOf = (model, kind) => {
+  if (model.strings && model.options.bottom !== undefined) return model.form === 'fan' ? Math.max(...model.strings.map((s) => (s.ends?.[1][1] ?? 0) + 0.27)) : Math.max(...harpFrame(model).posts.map((p) => p.top)) + 0.35;
+  if (kind === 'pads') return Math.max(...pipeCrest(model, model.pipes.map((p) => p.height + PIPE_BASE)).map(([, y]) => y)) + 0.05;
+  return 0;
+};
+
+/** Haut du parcours de billes d'un instrument, au-dessus de son estrade. */
+const rideTopOf = (it) => it.rideTop ?? it.model?.row?.extent.ride.top ?? it.model?.ride?.zone.top ?? 0;
+
+/** Emprise (scène) du parcours de retour, derrière l'instrument : plus haut que lui, bien plus étroit que l'estrade. */
+const rideZone = (it) => {
+  const z = it.model?.row?.extent.ride ?? it.model?.ride?.zone;
+  if (!z) return null;
+  const [c, s] = [Math.cos(it.yaw), Math.sin(it.yaw)];
+  const o = it.model.origin ?? [0, 0, 0]; // (la batterie est construite dans le repère de la scène)
+  const [x, d] = [(z.x0 + z.x1) / 2, (z.z0 + z.z1) / 2];
+  return { center: [o[0] + c * x + s * d, o[2] - s * x + c * d], yaw: it.yaw, halfW: (z.x1 - z.x0) / 2, halfD: (z.z1 - z.z0) / 2, top: it.riser + z.top };
+};
+
 /**
  * Place d'un instrument joué par une rangée de billes : l'estrade doit couvrir la rampe
  * des buses, en avant de l'instrument (l'estrade est centrée, d'où le facteur 2).
@@ -336,13 +359,12 @@ const rowSeat = (model, kind) =>
     ? {
         seat: {
           depth: Math.max(SEATS[kind].depth, 2 * (Math.max(model.row.extent.maxZ, model.row.extent.machineZ ?? 0) + 0.3)),
-          // Cordes : leur tête, la console qui passe dessus et ses fleurons.
-          height: Math.max(SEATS[kind].height, model.row.extent.top + 0.1, ...(model.strings ?? []).map((s) => (s.ends?.[1][1] ?? 0) + 0.27)),
+          height: Math.max(SEATS[kind].height, model.row.extent.top + 0.1, topOf(model, kind)),
           // Les colonnes du réseau sont plantées au bout de la rangée, à gauche ou à droite (l'estrade est centrée, d'où le facteur 2).
           width: Math.max(model.width + (SEATS[kind].extraW ?? 0), 2 * (Math.max(-model.row.extent.minX, model.row.extent.maxX) + 0.15)),
         },
       }
-    : {};
+    : { seat: { height: Math.max(SEATS[kind].height, topOf(model, kind)) } };
 
 /** Interprète de l'instrument : les billes dans le style « billes », sinon son mécanisme. */
 const playedBy = (ctx, mechanism) => (ctx.style === 'balls' ? 'balls' : mechanism);
@@ -474,10 +496,12 @@ const FACTORIES = {
     };
   },
   bowed: (notes, ctx) => {
-    const model = buildBowed(notes, { controls: ctx.controlsFor(['mod']) });
+    const model = buildBowed(notes, { player: playedBy(ctx, 'arms'), controls: ctx.controlsFor(['mod']) });
     const o = model.options;
     return {
       model,
+      // Les archets tournent autour des cordes : aussi profond que large.
+      seat: { depth: Math.max(SEATS.bowed.depth, model.width) },
       focusY: 1.7,
       camera: { distScale: 1.4, minHeight: 0.8, allowLow: false },
       busy: spansOf(notes, o.approach + 0.4, o.release + 0.5),
@@ -837,7 +861,9 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     if (style === 'balls') {
       // Les tuyaux débordent du kit : l'estrade se règle sur leur encombrement réel, et le
       // kit est décalé pour s'y trouver centré.
-      const e = buildDrumKit(drumNotes, { player: 'balls' }).extent;
+      const plan = buildDrumKit(drumNotes, { player: 'balls' });
+      const e = plan.extent;
+      drums.rideTop = plan.ride.zone.top;
       drums.width = e.maxX - e.minX;
       drums.seat = { width: drums.width, depth: e.maxZ - e.minZ, height: e.top };
       drums.shift = [-(e.minX + e.maxX) / 2, -(e.minZ + e.maxZ) / 2];
@@ -913,13 +939,13 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
         for (let tries = 0; tries < 4; tries++) {
           under = ahead ? ahead.items.filter((f) => overlaps(rect(it), rect(f), -0.05)) : [];
           const push = Math.max(0, ...under.map((f) => reach(it, f) + f.bodyBack + 0.1));
-          if (push <= 0.01 || push > 1.2) break;
+          if (push <= 0.01 || push > 2) break;
           it.origin = [it.origin[0] - Math.sin(it.yaw) * push, 0, it.origin[2] - Math.cos(it.yaw) * push];
           it.pushed = (it.pushed ?? 0) + push;
         }
         if (!under.length) return tier.steep;
         const clear = under.every((f) => reach(it, f) <= -f.bodyBack + 0.02);
-        return Math.max(...under.map((f) => f.riser + (clear ? 0.7 : 1) * seatOf(f).height)) + (clear ? 0 : DECK_CLEAR);
+        return Math.max(...under.map((f) => f.riser + (clear ? 0.7 : 1) * (clear ? seatOf(f).height : Math.max(seatOf(f).height, rideTopOf(f))))) + (clear ? 0 : DECK_CLEAR);
       };
       pending = fillHorseshoe(items, inner, tier.wingTo, (it, { origin, yaw }) => {
         const j = handPlaced(it.index);
@@ -933,7 +959,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
         // Derrière un gradin occupé, le réseau arrive par l'arrière de l'estrade (voir trunks.js),
         // et l'instrument est joué de loin, par-dessus ce gradin (voir passes.js).
         if (behind) it.footSide = -1;
-        it.bodyBack = it.model ? Math.max(1.1, 0.05 - (it.model.row?.extent.backZ ?? -1.1)) : it.seatD / 2; // batterie : pleine
+        it.bodyBack = it.model && !it.model.ride ? Math.max(1.1, 0.05 - (it.model.row?.extent.backZ ?? -1.1)) : it.seatD / 2; // batterie : pleine
         placed.push(it);
       });
       outer = inner + depth + Math.max(0, ...items.map((it) => reachOfYaw(it) + (it.pushed ?? 0)));
@@ -1025,7 +1051,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       riser: it.riser,
       estrade: style === 'balls' ? handPlaced(it.index).estrade : 0,
       focus: { center: [o[0], it.riser + it.focusY, o[2]], radius: Math.max(2, it.width * 0.6) },
-      footprint: { center: [o[0], o[2]], yaw: it.yaw, halfW: it.seatW / 2, halfD: it.seatD / 2, top: it.riser + seat.height },
+      footprint: { center: [o[0], o[2]], yaw: it.yaw, halfW: it.seatW / 2, halfD: it.seatD / 2, top: it.riser + seat.height, ride: rideZone(it) },
       footSide: it.footSide,
       overhang: it.overhang,
       overflow: it.overflow,
@@ -1055,6 +1081,16 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     yield;
     ensemble.trunks = yield* planTrunkSteps(ensemble, passOptions.trunkOptions);
     addCompressors(ensemble.air, ensemble.trunks, ensemble);
+    yield;
+    // Billes échangées en vol d'un instrument à l'autre (voir exchange.js).
+    yield* planExchangeSteps(ensemble, passOptions.exchangeOptions);
+    yield;
+    // Là où une ligne court droit, elle décolle (voir skyway.js).
+    yield* raiseSkywaySteps(ensemble, passOptions.skyOptions);
+    yield;
+    // Dans la place qui reste : dominos, bascule et gong, réglés sur les temps forts (voir chain.js).
+    yield* planChainSteps(ensemble, passOptions.chainOptions);
+    ensemble.trunks.chains = ensemble.chains;
     yield;
     // Tirs de la tourelle : ils puisent dans le réservoir d'air de la salle des machines.
     const tower = instruments.find((i) => i.kind === 'balls');

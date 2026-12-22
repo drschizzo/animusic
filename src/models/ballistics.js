@@ -71,10 +71,10 @@ export function fillet(corners, radius, step = 0.03) {
   return out;
 }
 
-/** Polyligne paramétrée par l'abscisse curviligne. */
-export function polyline(points) {
-  const cum = [0];
-  for (let i = 1; i < points.length; i++) cum.push(cum[i - 1] + len(sub(points[i], points[i - 1])));
+/** Polyligne paramétrée par l'abscisse curviligne (ou par les abscisses `given` de ses points, croissantes). */
+export function polyline(points, given = null) {
+  const cum = given ?? [0];
+  if (!given) for (let i = 1; i < points.length; i++) cum.push(cum[i - 1] + len(sub(points[i], points[i - 1])));
   const length = cum[cum.length - 1];
   return {
     points,

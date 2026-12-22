@@ -366,6 +366,51 @@ function check(name, song, style) {
     chans?.traverse((o) => ((o.userData.wasVisible = o.visible), (o.visible = false)));
     collectTriangles(mounted.trunkView.group, 'réseau', grid, list);
     chans?.traverse((o) => (o.visible = o.userData.wasVisible));
+    // Voies aériennes (models/skyway.js) : la bille, tout le long, contre le réseau (taquets exceptés),
+    // chaque instrument et le reste de la machine.
+    for (const [n, l] of ens.trunks.lines.entries())
+      for (const f of l.figures ?? []) {
+        const r = l.ballRadius * 0.95;
+        const found = new Map();
+        for (let i = 1; i < f.world.length; i++) {
+          const [a, b] = [f.world[i - 1], f.world[i]];
+          const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 0.012));
+          for (let q = 0; q < steps; q++) {
+            p.set(...a.map((v, c) => v + ((b[c] - v) * q) / steps));
+            for (const g of [grid, ...solids.map((x) => x.grid)]) {
+              const hit = sphereHit(g, p, r, (e) => /taquets|culbuteurs|toile/.test(e.name));
+              if (hit && !found.has(hit.e.name)) found.set(hit.e.name, fmt(p));
+            }
+          }
+        }
+        for (const [name, at] of found) problems.push(`voie ${f.style} de la ligne ${n} ↔ ${name}, ex. ${at}`);
+      }
+    // Échanges entre instruments (models/exchange.js) : du mortier au pied de la vasque.
+    for (const x of ens.trunks.exchanges ?? []) {
+      const found = new Map();
+      for (let i = 6; i < x.points.length; i++) {
+        p.set(...x.points[i]);
+        for (const g of [grid, ...solids.map((q) => q.grid)]) {
+          const hit = sphereHit(g, p, x.ball * 0.95, (e) => /taquets|culbuteurs|toile/.test(e.name));
+          if (hit && !found.has(hit.e.name)) found.set(hit.e.name, `${fmt(p)}, pas ${i} / ${x.fly} / ${x.swirl}`);
+        }
+      }
+      for (const [name, at] of found) problems.push(`échange ${x.from.instrument} → ${x.to.instrument} ↔ ${name}, ex. ${at}`);
+    }
+    // Réactions en chaîne (models/chain.js) : la bille, de la bascule au gong puis au plancher.
+    for (const [n, m] of (ens.chains ?? []).entries()) {
+      const found = new Map();
+      const [q, v, lean] = [[0, 0, 0], [0, 0, 0], []];
+      for (let t = m.times.launch + 0.03; t < 1.2; t += 0.004) {
+        if (!m.ball(t, q, v, m.tip(t, m.lean(t, lean)[m.dominoes.length - 1])) || q[1] < 0.1) continue;
+        p.set(...m.toWorld(q));
+        for (const g of [grid, ...solids.map((x) => x.grid)]) {
+          const hit = sphereHit(g, p, m.options.ball * 0.9, (e) => /taquets|culbuteurs|toile/.test(e.name));
+          if (hit && !found.has(hit.e.name)) found.set(hit.e.name, `${fmt(p)}, t = ${t.toFixed(2)}`);
+        }
+      }
+      for (const [name, at] of found) problems.push(`chaîne ${n} ↔ ${name}, ex. ${at}`);
+    }
     // Rigoles : l'axe du tube, au rayon du verre, du capot de son tapis jusqu'à 25 cm de son
     // raccord : la face réelle de l'estrade où elle entre (à couvert ensuite), ou la réserve
     // qu'elle surplombe.
@@ -576,7 +621,11 @@ function check(name, song, style) {
           const lz = sn * dx + c * dz;
           over[k].w = Math.max(over[k].w, Math.abs(lx) - f.halfW);
           over[k].d = Math.max(over[k].d, Math.abs(lz) - f.halfD);
-          over[k].h = Math.max(over[k].h, p.y - f.top);
+          // Le parcours de retour, derrière l'instrument, déclare sa propre emprise, plus haute (`ride`).
+          const r = f.ride;
+          const [rx, rz] = r ? [p.x - r.center[0], p.z - r.center[1]] : [0, 0];
+          const inRide = r && Math.abs(c * rx - sn * rz) < r.halfW && Math.abs(sn * rx + c * rz) < r.halfD;
+          over[k].h = Math.max(over[k].h, p.y - (inRide ? Math.max(f.top, r.top) : f.top));
         }
       });
     });

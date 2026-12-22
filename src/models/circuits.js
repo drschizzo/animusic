@@ -1,22 +1,25 @@
 // Machines d'alimentation et de retour d'une rangée de billes : module pur (sans Three.js).
 //
-// Chaque instrument à rangée a deux baies, une à chaque bout de la rangée :
-//   alimentation : la bille sort du sol (réseau), un élévateur la monte plus haut que la
-//     rampe, puis elle redescend par un module de descente jusqu'au bout de la rampe ;
-//   retour : elle sort du bout du collecteur, un élévateur la remonte, puis un module de
-//     descente la ramène au sol, où le réseau la reprend.
+//   alimentation, au bout de la rampe : la bille sort du sol (réseau), un élévateur la monte plus
+//     haut que la rampe, puis elle redescend par un module de descente jusqu'au bout de la rampe ;
+//   retour : elle sort du bout du collecteur, monte à 3 m et traverse toute la largeur de
+//     l'instrument, derrière lui, avant de rejoindre le sol (voir ride.js).
 // Élévateurs : 'screw' (colonne de verre et vis d'Archimède), 'corkscrew' (tube de verre
 // enroulé autour d'un mât, soufflé). Descentes : 'cascade' (rails en lacets, épingles de
 // verre, sur un panneau), 'helix' (spirale de rails ouverts autour d'un mât), 'wheel' (la
-// bille descend sur la jante d'une roue qui tourne, tenue par un rail de garde).
+// bille descend sur la jante d'une roue qui tourne, tenue par un rail de garde), 'vortex' (une
+// vasque où la bille tourne en spirale jusqu'au goulot, voir vortex.js), 'loops' (un tube de
+// verre soufflé qui fait deux loopings, l'un derrière l'autre, tenus par un portique).
 //
-// Rien n'est simulé : la bille parcourt le tracé à vitesse constante (voir trunks.js), les
+// Rien n'est simulé : la bille parcourt l'alimentation à vitesse constante (voir trunks.js), les
 // roues et les vis tournent à la vitesse qui va avec.
 //
 // Repère d'une baie : u s'éloigne du bout de la rangée (u = 0 au bout), y vers le haut, z
 // comme l'instrument. La vue et le réseau reçoivent les tracés déjà convertis en x local.
 
 import { fillet } from './ballistics.js';
+import { planRide, placeRide } from './ride.js';
+import { vortex, vortexLead } from './vortex.js';
 
 export const CIRCUIT_DEFAULTS = {
   tube: 0.058, // rayon des tubes de verre
@@ -27,20 +30,25 @@ export const CIRCUIT_DEFAULTS = {
   helixPitch: 0.24, // pas de cette spirale
   corkR: 0.13, // rayon du tire-bouchon
   corkPitch: 0.3,
-  liftU: 0.3, // élévateur du retour : à cette distance du bout de la rangée
   resHeight: 1.5, // hauteur de la colonne du réservoir d'alimentation
   resRadius: 0.06, // rayon de cette colonne
-  low: 0.2, // hauteur minimale d'un rail au-dessus de l'estrade
+  bowlR: 0.25, // première orbite dans la vasque
+  bowlDepth: 0.3,
+  loopR: 0.21, // rayon des loopings
+  loopPitch: 0.15, // décalage en profondeur d'un looping au suivant
 };
 
-/** Combinaisons (alimentation, retour) : élévateur puis descente. */
+/** Combinaisons : alimentation (élévateur puis descente) et parcours de retour (voir ride.js). */
 export const CIRCUIT_RECIPES = [
-  { feed: ['screw', 'cascade'], back: ['screw', 'helix'] },
-  { feed: ['corkscrew', 'helix'], back: ['screw', 'wheel'] },
-  { feed: ['screw', 'wheel'], back: ['corkscrew', 'cascade'] },
-  { feed: ['corkscrew', 'cascade'], back: ['corkscrew', 'wheel'] },
-  { feed: ['screw', 'helix'], back: ['corkscrew', 'helix'] },
-  { feed: ['corkscrew', 'wheel'], back: ['screw', 'cascade'] },
+  { feed: ['screw', 'vortex'], back: 'coaster' },
+  { feed: ['corkscrew', 'helix'], back: 'loops' },
+  { feed: ['screw', 'wheel'], back: 'leap' },
+  { feed: ['corkscrew', 'cascade'], back: 'bowls' },
+  { feed: ['screw', 'loops'], back: 'corkscrew' },
+  { feed: ['corkscrew', 'vortex'], back: 'loops' },
+  { feed: ['screw', 'helix'], back: 'bowls' },
+  { feed: ['corkscrew', 'wheel'], back: 'coaster' },
+  { feed: ['corkscrew', 'loops'], back: 'leap' },
 ];
 
 // Décalage par type d'instrument : deux instruments voisins n'ont pas les mêmes machines.
@@ -137,35 +145,6 @@ function reservoir(parts, lift, center, o) {
   const at = [lift.at[0] + au * gap, 0, lift.at[1] + az * gap];
   parts.push({ type: 'reservoir', at, height: o.resHeight, radius: o.resRadius, away: [au, az] });
   return at;
-}
-
-/**
- * Élévateur de retour : depuis S (bout du collecteur, cap +u), il remonte à liftU jusqu'à
- * la hauteur de E, puis rejoint E (cap +u). Rend le point de sortie.
- */
-function backLift(track, parts, kind, S, E, o) {
-  const u = o.liftU;
-  if (kind === 'corkscrew') {
-    const r = o.corkR;
-    const c = [u, S[2] + r];
-    const entry = [u, S[1], S[2]];
-    track.add('glass', straight(S, entry));
-    // Sortie au même angle que l'entrée (cap +u) : un nombre entier de tours.
-    const turns = Math.max(1, Math.round((E[1] - S[1]) / o.corkPitch));
-    const pts = helix(c, r, -Math.PI / 2, -Math.PI / 2 + TAU * turns, S[1], E[1]);
-    track.add('glass', pts);
-    track.add('glass', straight(pts[pts.length - 1], E));
-    parts.push({ type: 'mast', at: [c[0], 0, c[1]], top: E[1] + 0.12, radius: 0.03 });
-    parts.push({ type: 'blower', at: [c[0], 0, c[1]] });
-    return;
-  }
-  const pts = fillet([S, [u, S[1], S[2]], [u, E[1], S[2]], E], 0.09, 0.02);
-  track.add('glass', pts);
-  // La vis commence au-dessus du coude ; son moteur est sous le coude, porté par un pied.
-  const motorY = S[1] - o.tube - 0.035;
-  parts.push({ type: 'screw', at: [u, S[1] + 0.09, S[2]], height: E[1] - S[1] - 0.2, motorAt: [u, motorY, S[2]] });
-  parts.push({ type: 'rod', a: [u, 0, S[2]], b: [u, motorY - 0.03, S[2]], radius: 0.026 });
-  parts.push({ type: 'foot', at: [u, 0, S[2]] });
 }
 
 // --- Descentes -------------------------------------------------------------------------
@@ -287,115 +266,143 @@ function feedWheel(track, parts, lift, A, o) {
   parts.push({ type: 'wheel', center: [uw, cy, A[2]], radius: R, ball: b, spin: -1, guide: [Math.PI / 2, -Math.PI / 2] });
 }
 
-/** Retour par cascade : du haut de l'élévateur, lacets vers l'extérieur, puis plongeon au sol. */
-function backCascade(track, parts, lift, S, o) {
-  const uLo = 0.7;
-  const uHi = 1.22;
-  const firstU = 0.48;
-  const endU = uHi + o.hairpin + 0.16;
-  let n = 3;
-  let res;
-  for (;;) {
-    res = cascadeLegs({ uLo, uHi, n, yLow: o.low + 0.02, endU, firstU, z: S[2], dirLast: 1 }, o);
-    if (res.top >= S[1] + 0.32 || n >= 9) break;
-    n += 2;
+/** Spirale dans une vasque d'axe (cu, cz), à partir de l'angle a0 (sens direct dans le plan u, z), bord à la hauteur y. */
+function bowl([cu, cz], a0, y, o) {
+  const v = vortex({ b: o.ballR, rho0: o.bowlR, rho1: Math.max(0.004, o.tube - o.ballR - 0.004), depth: o.bowlDepth, turns: 2.6 });
+  const n = Math.ceil((TAU * 2.6 * o.bowlR) / STEP);
+  const pts = Array.from({ length: n + 1 }, (_, i) => {
+    const q = v.at(i / n);
+    return [cu + q.rho * Math.cos(a0 + q.a), y + q.y, cz + q.rho * Math.sin(a0 + q.a)];
+  });
+  return { pts, part: { type: 'bowl', at: [cu, 0, cz], y, profile: v.profile, lip: v.lip, neck: o.tube } };
+}
+
+/** Couloir d'entrée d'une vasque : deux rails, de `p` (au-dessus de la lèvre) à la paroi, cap [hu, hz]. */
+function bowlEntry(p, [hu, hz], lead) {
+  return Array.from({ length: 7 }, (_, k) => {
+    const f = k / 6;
+    return [p[0] + hu * lead.length * f, p[1] - lead.rise * f * f, p[2] + hz * lead.length * f];
+  });
+}
+
+/** Alimentation par vasque : la bille y tourne, tombe dans le goulot et file vers la rampe. */
+function feedVortex(track, parts, lift, A, o) {
+  const lead = vortexLead(o.ballR, o.bowlR);
+  const c = [0.62, A[2]];
+  const y = A[1] + o.bowlDepth + 0.17;
+  const E = [c[0] + o.bowlR, y + lead.rise, c[1] - lead.length];
+  const at = feedLift(track, parts, lift, E, [0, 1], lift === 'corkscrew' ? 0.46 : 0.26, o);
+  reservoir(parts, at, c, o);
+  track.add('rails', bowlEntry(E, [0, 1], lead), { ties: true });
+  const { pts, part } = bowl(c, 0, y, o);
+  track.add('bowl', pts);
+  const end = pts[pts.length - 1];
+  const neck = [c[0], end[1] - 0.04, c[1]];
+  track.add('glass', fillet([end, neck, [c[0], A[1], c[1]], A], 0.1, 0.02));
+  parts.push({ ...part, legs: [0.7, 2.2, -2.2] });
+}
+
+/** Deux loopings dans le plan (u, y), à partir de P (au bas du premier), cap `s` (±u), décalés de `dz` à chaque tour. */
+function loopTwice(P, s, dz, o) {
+  const r = o.loopR;
+  const n = Math.ceil((2 * TAU * r) / STEP);
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const a = (2 * TAU * i) / n;
+    return [P[0] + s * r * Math.sin(a), P[1] + r * (1 - Math.cos(a)), P[2] + (dz * a) / TAU];
+  });
+}
+
+/** Portique des loopings : deux poteaux, de part et d'autre, et une barre d'où pendent deux brides. */
+function loopGantry(parts, P, s, dz, o) {
+  const r = o.loopR;
+  const top = P[1] + 2 * r + o.tube + 0.09;
+  const z = [P[2] + 0.5 * dz, P[2] + 1.5 * dz];
+  const ends = [Math.min(...z, P[2], P[2] + 2 * dz) - 0.14, Math.max(...z, P[2], P[2] + 2 * dz) + 0.14];
+  for (const e of ends) {
+    parts.push({ type: 'rod', a: [P[0], 0, e], b: [P[0], top + 0.02, e], radius: 0.016 });
+    parts.push({ type: 'foot', at: [P[0], 0, e] });
   }
-  const E = [firstU, res.legs[0].a[1], S[2]];
-  backLift(track, parts, lift, S, E, o);
-  for (const [look, pts] of res.pieces) track.add(look, pts);
-  const end = res.legs[res.legs.length - 1].b;
-  track.add('glass', fillet([[end[0], end[1], S[2]], [end[0] + 0.12, end[1], S[2]], [end[0] + 0.12, 0, S[2]]], 0.08, 0.02));
-  cascadeBoard(parts, res.legs, S[2], o, 0.11, uLo, uHi);
+  // Bagues chromées sur les flancs et au bas de chaque boucle : le verre se lit même vide.
+  for (const k of [0, 1])
+    for (const [du, dy, f, upright] of [[1, 1, 0.25, true], [-1, 1, 0.75, true], [0, 0, 0, false]]) parts.push({ type: 'collar', at: [P[0] + s * du * r, P[1] + dy * r, P[2] + dz * (k + f)], upright });
+  parts.push({ type: 'rod', a: [P[0], top, ends[0]], b: [P[0], top, ends[1]], radius: 0.013 });
+  for (const h of z) {
+    parts.push({ type: 'rod', a: [P[0], top, h], b: [P[0], P[1] + 2 * r + o.tube, h], radius: 0.009 });
+    parts.push({ type: 'collar', at: [P[0], P[1] + 2 * r, h] });
+  }
 }
 
-/** Retour par spirale : la bille fait plusieurs tours autour d'un mât jusqu'au ras de l'estrade. */
-function backHelix(track, parts, lift, S, o) {
-  const r = o.helixR;
-  const c = [0.86, S[2] + r];
-  const yTop = Math.max(S[1] + 0.42, 0.95);
-  const yEnd = o.low - 0.04;
-  const turns = Math.max(1.5, (yTop - yEnd) / o.helixPitch);
-  const a0 = -Math.PI / 2; // entrée cap +u
-  const a1 = a0 + TAU * turns;
-  const E = [c[0], yTop, S[2]];
-  backLift(track, parts, lift, S, E, o);
-  const spiral = helix(c, r, a0, a1, yTop, yEnd);
-  track.add('rails', spiral);
-  const end = spiral[spiral.length - 1];
-  const t = [-Math.sin(a1), Math.cos(a1)];
-  const out = [end[0] + t[0] * 0.14, end[1], end[2] + t[1] * 0.14];
-  track.add('glass', fillet([end, out, [out[0], 0, out[2]]], 0.07, 0.02));
-  parts.push({ type: 'mast', at: [c[0], 0, c[1]], top: yTop + 0.14, radius: 0.035, arms: { r, a0, a1, y0: yTop, y1: yEnd } });
+/** Alimentation par double looping : l'air pousse la bille deux fois sur elle-même avant la rampe. */
+function feedLoops(track, parts, lift, A, o) {
+  const dz = -o.loopPitch;
+  const P = [0.44, A[1], A[2] - 2 * dz];
+  const E = [P[0] + 0.43, A[1], P[2]];
+  const top = [E[0], A[1] + 2 * o.loopR + 0.12, E[2]];
+  const at = feedLift(track, parts, lift, top, [-1, 0], lift === 'corkscrew' ? 0.36 : 0.22, o);
+  reservoir(parts, at, [P[0], P[2]], o);
+  // Du haut de l'élévateur, un plongeon donne l'élan.
+  const low = [E[0] - 0.12, A[1], E[2]];
+  track.add('glass', fillet([top, [low[0], top[1], E[2]], low, P], 0.1, 0.02));
+  const pts = loopTwice(P, -1, dz, o);
+  track.add('glass', pts);
+  track.add('glass', straight(pts[pts.length - 1], A));
+  loopGantry(parts, P, -1, dz, o);
 }
 
-/** Retour par roue : en haut de la jante, descente côté extérieur, puis plongeon sous la roue. */
-function backWheel(track, parts, lift, S, o) {
-  const b = o.ballR;
-  const uw = 0.92;
-  const yTop = Math.max(S[1] + 0.36, 0.92);
-  const R = Math.min(0.36, (yTop - o.low) / 2 - b);
-  const cy = yTop - R - b;
-  const yBottom = cy - R - b;
-  const E = [uw, yTop, S[2]];
-  backLift(track, parts, lift, S, E, o);
-  track.add('wheel', arcUY([uw, cy], S[2], R + b, Math.PI / 2, -Math.PI / 2), { wheel: true });
-  track.add('glass', fillet([[uw, yBottom, S[2]], [uw - 0.16, yBottom, S[2]], [uw - 0.16, 0, S[2]]], 0.08, 0.02));
-  parts.push({ type: 'wheel', center: [uw, cy, S[2]], radius: R, ball: b, spin: -1, guide: [Math.PI / 2, -Math.PI / 2] });
-}
-
-const FEEDS = { cascade: feedCascade, helix: feedHelix, wheel: feedWheel };
-const BACKS = { cascade: backCascade, helix: backHelix, wheel: backWheel };
+const FEEDS = { cascade: feedCascade, helix: feedHelix, wheel: feedWheel, vortex: feedVortex, loops: feedLoops };
 
 /**
  * Machines d'une rangée.
  * @param feedEnd [x, y, z] bout de la rampe (le tracé s'arrête juste avant) ; feedSide : signe de x vers
  *   l'extérieur de ce bout de rangée
  * @param backStart [x, y, z] bout du collecteur (la bille en sort) ; backSide : idem
- * @param recipe { feed: [élévateur, descente], back: [élévateur, descente] }
+ * @param recipe { feed: [élévateur, descente], back: parcours de retour } ; ride { z, lane, top } : ligne, hauteur et crête du parcours
  * @returns tracés (`feed`, `back`, en x local), pièces de décor de chaque baie et encombrement
  */
-export function planCircuit({ feedEnd, feedSide, backStart, backSide, ballRadius, recipe }, options = {}) {
+export function planCircuit({ feedEnd, feedSide, backStart, backSide, ballRadius, recipe, ride }, options = {}) {
   const o = { ...CIRCUIT_DEFAULTS, ...options, ballR: ballRadius };
   const lip = o.tube + 0.012;
   const bay = (x0, side, build, anchor) => {
     const track = new Track();
     const parts = [];
     build(track, parts, anchor, o);
-    const toX = (p) => [x0 + side * p[0], p[1], p[2]];
-    const conv = (part) => {
-      const out = { ...part, side };
-      for (const k of ['at', 'center', 'a', 'b']) if (part[k]) out[k] = toX(part[k]);
-      if (part.min) {
-        const [a, b] = [toX(part.min), toX(part.max)];
-        out.min = [Math.min(a[0], b[0]), a[1], a[2]];
-        out.max = [Math.max(a[0], b[0]), b[1], b[2]];
-      }
-      return out;
-    };
-    const out = parts.map(conv);
-    return {
-      points: track.points.map(toX),
-      pieces: track.pieces.map((p) => ({ ...p, side, points: p.points.map(toX) })),
-      parts: out,
-      reservoir: out.find((p) => p.type === 'reservoir') ?? null,
-    };
+    return placeRide({ points: track.points, pieces: track.pieces, parts }, x0, side);
   };
   const [fl, fd] = recipe.feed;
-  const [bl, bd] = recipe.back;
   const feed = bay(feedEnd[0], feedSide, (track, parts, A) => FEEDS[fd](track, parts, fl, A, o), [lip, feedEnd[1], feedEnd[2]]);
   // La rampe reçoit la bille au bout du tracé : il finit à l'entrée de la rampe, cap vers la rangée.
-  const back = bay(backStart[0], backSide, (track, parts, S) => BACKS[bd](track, parts, bl, S, o), [0, backStart[1], backStart[2]]);
+  // Le parcours de retour passe derrière la rangée ; il ne déborde du bout de l'alimentation que
+  // si ses machines ne sont pas sur sa ligne.
+  const width = Math.abs(backStart[0] - feedEnd[0]);
+  // Rangée basse aux coupelles à l'arrière : la voie passe au-dessus et derrière elle ; sinon, dans
+  // le vide derrière l'instrument, visible à travers lui.
+  const r = backStart[2] < 0 ? { z: backStart[2] - 0.55, lane: 1.75, top: 3.5, loopR: 0.42, helixR: 0.25, bowlR: 0.28, ...ride } : { z: -1.05, lane: 0.85, top: 3.2, ...ride };
+  const nearest = Math.min(...feed.points.map((p) => p[2]), ...feed.parts.flatMap((p) => [p.at, p.center, p.min, p.a, p.b].filter(Boolean).map((q) => q[2] - (p.lip?.[0] ?? 0.05))));
+  const trip = planRide({ S: [0, backStart[1], backStart[2]], end: nearest > r.z + 0.45 ? width + 1.1 : width - 0.1, z: r.z, lane: r.lane, top: Math.max(r.top, backStart[1] + 0.6), ball: ballRadius, style: recipe.back }, r);
+  const back = placeRide(trip, backStart[0], -backSide);
 
   // Encombrement : tracés, rayon des tubes compris, et pièces (panneaux, roues, mâts).
-  const e = { minX: Infinity, maxX: -Infinity, maxZ: 0, minZ: 0, top: 0 };
+  const e = { minX: Infinity, maxX: -Infinity, maxZ: 0, minZ: 0, top: 0, rideTop: 0 }; // rideTop : crête du parcours, derrière l'instrument
+  let level = 'top';
+  // Emprise du parcours de retour (repère de la rangée) : le reste de l'estrade est plus bas que lui.
+  const zone = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity, top: 0 };
   const grow = (x, y, z, pad) => {
     e.minX = Math.min(e.minX, x - pad);
     e.maxX = Math.max(e.maxX, x + pad);
     e.maxZ = Math.max(e.maxZ, Math.abs(z) + pad);
     e.minZ = Math.min(e.minZ, z - pad); // côté arrière (z < 0), signé
-    e.top = Math.max(e.top, y + pad);
+    e[level] = Math.max(e[level], y + pad);
   };
   for (const b of [feed, back]) {
+    level = b === back ? 'rideTop' : 'top';
+    if (b === back)
+      for (const p of b.points) {
+        if (p[2] > r.z + 0.35) continue; // la traversée, du collecteur à la voie, reste basse
+        zone.x0 = Math.min(zone.x0, p[0] - 0.2);
+        zone.x1 = Math.max(zone.x1, p[0] + 0.2);
+        zone.z0 = Math.min(zone.z0, p[2] - 0.2);
+        zone.z1 = Math.max(zone.z1, p[2] + 0.2);
+      }
     for (const p of b.points) grow(...p, o.tube + 0.01);
     for (const part of b.parts) {
       if (part.min) {
@@ -407,6 +414,9 @@ export function planCircuit({ feedEnd, feedSide, backStart, backSide, ballRadius
         grow(x, y, z, part.radius + 2 * part.ball + 0.06);
         grow(x, 0, z - 0.2, 0.36); // chevalet
       }
+      if (part.type === 'bowl') grow(part.at[0], part.y, part.at[2], part.lip[0] + 0.09);
+      if (part.type === 'hoop') grow(...part.at, part.radius + 0.02);
+      if (part.type === 'rod') for (const p of [part.a, part.b]) grow(...p, 0.03);
       if (part.type === 'mast') grow(part.at[0], part.top, part.at[2], 0.06);
       if (part.type === 'blower') grow(part.at[0], 0.2, part.at[2], 0.12);
       if (part.type === 'reservoir') {
@@ -415,5 +425,6 @@ export function planCircuit({ feedEnd, feedSide, backStart, backSide, ballRadius
       }
     }
   }
-  return { feed, back, extent: e };
+  zone.top = e.rideTop;
+  return { feed, back, extent: { ...e, ride: zone } };
 }

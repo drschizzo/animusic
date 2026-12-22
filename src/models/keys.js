@@ -118,7 +118,7 @@ export function buildKeyboard(notes, options = {}) {
         { targets: model.played.filter((k) => k.black), y: o.keyTop + o.blackTop, z: o.blackHit, axis: { y: o.keyTop + o.blackRampAbove, z: o.rampZ } },
       ],
       keyWidth,
-      { span: [-half - 0.12, half + 0.12], mirror: o.mirror, recipe: recipeFor('keys', variant), catchStyle: o.form === 'upright' ? 'trough' : 'horns', ...(o.flightIn ? { flightIn: o.flightIn } : {}) },
+      { span: [-half - 0.12, half + 0.12], mirror: o.mirror, recipe: recipeFor('keys', variant), ride: { z: -1.45, lane: 0.95, top: 2.7, loopR: 0.38, helixR: 0.25, bowlR: 0.28 }, catchStyle: o.form === 'upright' ? 'trough' : 'horns', ...(o.flightIn ? { flightIn: o.flightIn } : {}) },
     );
   }
   return model;

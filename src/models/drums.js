@@ -80,6 +80,7 @@ function upperBound(arr, value) {
 }
 
 import { springSum } from '../core/util.js';
+import { planKitRide } from './ride.js';
 import { planStrike, buildStation, assignShots, buildCircuit, maxConcurrent, fallTime, fillet, GRAVITY } from './ballistics.js';
 
 const smoothstep = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -168,6 +169,12 @@ export function buildDrumKit(notes, options = {}) {
     kit.after = Math.max(...pieces.map((p) => p.station.after));
     kit.lead = kit.before;
     kit.extent = extentOf(pieces, center, o);
+    // Grand huit au-dessus et derrière le kit (voir ride.js) : l'estrade le porte aussi.
+    kit.ride = planKitRide(kit.extent, center, o.ballRadius);
+    const w = kit.ride.zone;
+    kit.extent.minX = Math.min(kit.extent.minX, w.x0 - center[0]);
+    kit.extent.maxX = Math.max(kit.extent.maxX, w.x1 - center[0]);
+    kit.extent.minZ = Math.min(kit.extent.minZ, w.z0 - center[2]);
   }
   return kit;
 }

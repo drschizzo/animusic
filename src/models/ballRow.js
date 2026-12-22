@@ -348,7 +348,7 @@ function circuit(first, W0, W1, R, o, ballRadius) {
   const [, ym, zm] = first.feed.points[0];
   // In : côté de l'alimentation ; Out : côté du coude et du retour ; dir : de l'un vers l'autre.
   const [In, Out, dir] = mirror ? [W1, W0, -1] : [W0, W1, 1];
-  const machines = planCircuit({ feedEnd: [In, ym, zm], feedSide: -dir, backStart: [Out, yc, zc], backSide: dir, ballRadius, recipe: o.recipe ?? CIRCUIT_RECIPES[0] });
+  const machines = planCircuit({ feedEnd: [In, ym, zm], feedSide: -dir, backStart: [Out, yc, zc], backSide: dir, ballRadius, recipe: o.recipe ?? CIRCUIT_RECIPES[0], ride: o.ride });
   const e = machines.extent;
   return {
     loop: fillet(
@@ -382,6 +382,7 @@ function circuit(first, W0, W1, R, o, ballRadius) {
       machineZ: e.maxZ,
       // Ce qui dépasse le plus à l'arrière de la rangée (z < 0) : collecteur, rampe ou machines.
       backZ: Math.min(zm - R, zc - R, e.minZ),
+      ride: e.ride,
       top: Math.max(ym, first.mouth[1] + (first.kick ? 0.12 : 0), e.top) + R + 0.05, // palette de renvoi comprise
     },
   };

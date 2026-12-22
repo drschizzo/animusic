@@ -408,9 +408,10 @@ export function* planPassSteps(ensemble, options = {}) {
   const columns = { segments: [] };
   for (const ins of inst) {
     const row = ins.model.row;
-    if (!row?.risers) continue;
+    const ride = ins.model.ride?.points;
+    if (!row?.risers && !ride) continue;
     const f = frameOf(ins);
-    for (const pts of [row.risers.feed, row.risers.back]) {
+    for (const pts of ride ? [ride] : [row.risers.feed, row.risers.back]) {
       const w = (pts ?? []).map(f.toWorld);
       for (let i = 3; i < w.length; i += 3) {
         const [a, b] = [w[i - 3], w[Math.min(w.length - 1, i)]];
@@ -468,10 +469,10 @@ export function* planPassSteps(ensemble, options = {}) {
     const [ci, cj] = grid.toCell(x, z);
     return grid.inside(ci, cj) && !grid.blocked[grid.index(ci, cj)];
   };
-  // Gouttière en arc du marimba (et ses entonnoirs, au bout) : aucun tube ne la traverse.
+  // Gouttière en arc du marimba (et ses vasques, au bout) : aucun tube ne la traverse.
   const tower = inst.find((i) => i.kind === 'balls')?.model;
   const Rt = tower ? tower.radius + tower.options.troughGap : 0;
-  const troughEnd = tower ? tower.arc / 2 + 0.14 + 0.25 / Rt + 0.12 : 0;
+  const troughEnd = tower ? tower.arc / 2 + 0.14 + 1.5 / Rt : 0;
   const onTrough = (x, z) => tower && Math.abs(Math.atan2(x, -z)) < troughEnd && Math.abs(Math.hypot(x, z) - Rt) < 0.45 + o.tubeClear;
   const freeAt = (x, z) => {
     if (Math.hypot(x, z) < dome - 0.4 || onTrough(x, z)) return false;

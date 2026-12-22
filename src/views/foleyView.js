@@ -272,7 +272,9 @@ const BUILDERS = {
     root.add(arm);
     arm.add(rod(V(0, 0, 0), V(0, L - 0.012, 0), 0.004, M.steel, 8));
     mesh(new THREE.SphereGeometry(0.012, 12, 10), M.brass, arm, 0, L, 0);
-    mesh(softCylinder(0.01, 0.01, 0.03, 10).rotateX(Math.PI / 2), M.dark, root, 0, pivotY, 0);
+    // Axe du marteau, porté par un montant derrière lui.
+    mesh(softCylinder(0.01, 0.01, 0.06, 10).rotateX(Math.PI / 2), M.dark, root, 0, pivotY, -0.015);
+    root.add(rod(V(0, 0.04, -0.035), V(0, pivotY + 0.012, -0.035), 0.008, M.dark, 8));
     return (pose) => (arm.rotation.z = pose.hammer);
   },
 

@@ -36,14 +36,67 @@ export function byPitch(notes) {
 }
 
 /**
+ * Part de l'étendue des tailles (tuyaux, cordes, cloches…) qu'occupent `n` voix : deux notes
+ * voisines n'ont pas l'une la plus grande taille et l'autre la plus petite, l'écart d'une voix
+ * à la suivante reste celui d'une rangée fournie. Centrée : u va de 0,5 − k/2 à 0,5 + k/2.
+ */
+export const sizeSpread = (n, full = 9) => Math.min(1, Math.max(0, n - 1) / (full - 1));
+const spreadU = (i, n) => (n > 1 ? 0.5 + sizeSpread(n) * (i / (n - 1) - 0.5) : 0.5);
+
+/**
  * Rangée d'une voix par hauteur, centrée en x, grave à gauche : écartement `spacing`,
- * resserré pour tenir dans `maxWidth`. Chaque voix : { index, midi, u (0 grave → 1 aigu), x }.
+ * resserré pour tenir dans `maxWidth`. Chaque voix : { index, midi, u (0 grave → 1 aigu, voir
+ * sizeSpread), x }.
  */
 export function pitchRow(pitches, { spacing, maxWidth }) {
   const n = pitches.length;
   const step = Math.min(spacing, maxWidth / Math.max(1, n));
-  const slots = pitches.map((midi, i) => ({ index: i, midi, u: n > 1 ? i / (n - 1) : 0.5, x: (i - (n - 1) / 2) * step }));
+  const slots = pitches.map((midi, i) => ({ index: i, midi, u: spreadU(i, n), x: (i - (n - 1) / 2) * step }));
   return { spacing: step, slots };
+}
+
+/**
+ * Courbe lisse par des points [x, y] d'abscisses croissantes, sans jamais dépasser entre deux
+ * points (Hermite monotone de Fritsch et Carlson) : une spline ordinaire fait des bosses et des
+ * crochets dès que la pente change. Rend `per` points par intervalle, bouts compris.
+ */
+export function smoothLine(points, per = 8) {
+  const n = points.length;
+  if (n < 3) return points.map((p) => [...p]);
+  const d = [];
+  for (let i = 0; i < n - 1; i++) d.push((points[i + 1][1] - points[i][1]) / Math.max(1e-6, points[i + 1][0] - points[i][0]));
+  const m = points.map((_, i) => {
+    if (i === 0) return d[0];
+    if (i === n - 1) return d[n - 2];
+    if (d[i - 1] * d[i] <= 0) return 0;
+    return (2 * d[i - 1] * d[i]) / (d[i - 1] + d[i]); // moyenne harmonique : pas de dépassement
+  });
+  const out = [];
+  for (let i = 0; i < n - 1; i++) {
+    const [[xa, ya], [xb, yb]] = [points[i], points[i + 1]];
+    const h = xb - xa;
+    for (let k = 0; k < per; k++) {
+      const t = k / per;
+      const [t2, t3] = [t * t, t * t * t];
+      out.push([xa + h * t, ya * (2 * t3 - 3 * t2 + 1) + h * m[i] * (t3 - 2 * t2 + t) + yb * (3 * t2 - 2 * t3) + h * m[i + 1] * (t3 - t2)]);
+    }
+  }
+  out.push([...points[n - 1]]);
+  return out;
+}
+
+/**
+ * Points [x, y] prolongés jusqu'à `xa` et `xb` dans la pente de chaque bout (bornée à
+ * `maxSlope`) : une console ou une corniche file droit jusqu'à son montant.
+ */
+export function extendLine(points, xa, xb, maxSlope = 0.7) {
+  const n = points.length;
+  const slope = (p, q) => (p && q && q[0] - p[0] > 1e-6 ? clamp((q[1] - p[1]) / (q[0] - p[0]), -maxSlope, maxSlope) : 0);
+  const [a, b] = [points[0], points[n - 1]];
+  const out = [...points];
+  if (a[0] - xa > 1e-3) out.unshift([xa, a[1] + slope(a, points[1]) * (xa - a[0])]);
+  if (xb - b[0] > 1e-3) out.push([xb, b[1] + slope(points[n - 2], b) * (xb - b[0])]);
+  return out;
 }
 
 /** Nombre d'attaques (onsets triés) dans [t0, t1). */

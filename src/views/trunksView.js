@@ -2,13 +2,40 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { lineBalls, gateOpening, lastPainted, engineLoad, stackBalls, airPressure, channelDuty, dutyAt } from '../models/trunks.js';
 import { BallPool } from './ballPool.js';
+import { buildSkyway, paintSkyways, Pushers, Rockers } from './skywayView.js';
+import { ExchangeView, Shared } from './exchangeView.js';
+import { ChainView } from './chainView.js';
 import { mat, fx } from '../render/materials.js';
 import { themedColor } from '../core/theme.js';
 import { lowerBound, upperBound, drain } from '../core/util.js';
 import { Kit, turn, cylinder, ring, rbox, nut, boltCircle, toX, toZ, between, rod, pillowBlock, spokedPulley, extrude, mirror, beltLoop, softCylinder } from './machineKit.js';
 
+/** Le même tracé sans les points superflus : aucun point retiré n'était à plus de `tol` de la corde. */
+function thin(points, tol) {
+  const out = [points[0]];
+  for (let i = 0; i < points.length - 1; ) {
+    let j = i + 1;
+    // (quinze points au plus d'un coup : les bouts d'une courbe serrée ne se rejoignent pas)
+    while (j + 1 < points.length && j - i < 15 && fits(points, i, j + 1, tol)) j++;
+    out.push(points[(i = j)]);
+  }
+  return out;
+}
+function fits(P, i, j, tol) {
+  const d = [0, 1, 2].map((k) => P[j][k] - P[i][k]);
+  const L = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
+  if (L < 1e-12) return false;
+  for (let m = i + 1; m < j; m++) {
+    const e = [0, 1, 2].map((k) => P[m][k] - P[i][k]);
+    const f = (e[0] * d[0] + e[1] * d[1] + e[2] * d[2]) / L;
+    if (f < 0 || f > 1 || (e[0] - f * d[0]) ** 2 + (e[1] - f * d[1]) ** 2 + (e[2] - f * d[2]) ** 2 > tol * tol) return false;
+  }
+  return true;
+}
+
 /** Tuyau balayé le long d'une polyligne (repères transportés de proche en proche, sans vrille). */
 export function sweepGeometry(points, radius, sides = 12) {
+  points = thin(points, Math.min(0.0006, radius * 0.1));
   const pos = [];
   const idx = [];
   const P = points.map((p) => new THREE.Vector3(...p));
@@ -266,6 +293,7 @@ export class TrunksView {
     const W = o.radius; // demi-largeur du bâti
     const top = o.beltY;
     this.screws = [];
+    this.skyways = [];
     this.grinders = [];
     this.recyclers = [];
     this.spinners = []; // poulies et rouleaux qui tournent : { group, speed } (rad/s autour de x local)
@@ -417,10 +445,23 @@ export class TrunksView {
     // Une ligne, par étapes : chaque machine du tapis est un morceau de travail.
     const buildLine = function* (line) {
       const path = line.maze;
-      const pts = path.points;
+      const whole = path.points;
       const view = { line, path };
       const L = path.length;
+      // La bande s'arrête en haut de chaque côte et reprend au bout de la voie (voir skyway.js).
+      const figures = line.figures ?? [];
+      const spans = [];
+      let begin = 0;
+      for (const f of figures) {
+        spans.push([begin, f.from + f.lift - 1]);
+        begin = f.to;
+      }
+      spans.push([begin, whole.length - 1]);
       // Bande, longerons, garde-billes chromés.
+      for (const [i0, i1] of spans) {
+      const pts = whole.slice(i0, i1 + 1);
+      const hill = figures.find((f) => f.from + f.lift - 1 === i1);
+      if (hill) pts.splice(hill.from - i0, hill.lift, ...hill.bed);
       kit.add(M.belt, strip(pts, o.beltWidth / 2, BELT_PERIOD));
       kit.add(M.paint, extrude(pts, CH, { follow: top }));
       kit.add(M.paint, extrude(pts, mirror(CH), { follow: top }));
@@ -433,9 +474,16 @@ export class TrunksView {
         });
         kit.add(M.chrome, sweepGeometry(rail, 0.0045, 8));
       }
+      }
+      /** Vrai si l'abscisse s est sur une voie, où la bande manque. */
+      const aloft = (s, pad = 0) => figures.some((f) => s > f.uTop - pad && s < f.u1 + pad);
+      if (figures.length) {
+        self.skyways.push(buildSkyway(line, kit, M));
+      }
       yield;
       // Pieds : traverse, deux montants, patins réglables, sur les parties droites.
       for (let s = 0.45; s < L - 0.3; s += 1.1) {
+        if (aloft(s, 0.12)) continue;
         const a = path.tangentAt(s - 0.08);
         const b = path.tangentAt(s + 0.08);
         if (a[0] * b[0] + a[2] * b[2] < 0.999) continue;
@@ -448,14 +496,18 @@ export class TrunksView {
         }
       }
       // Ponts en dos d'âne (là où la ligne enjambe une autre) : chevalets sur les rampes.
-      for (const [s0, s1] of liftedSpans(path, top)) {
-        const n = Math.max(2, Math.round((s1 - s0) / 0.3));
+      for (let [s0, s1] of liftedSpans(path, top)) {
+        if (figures.some((f) => s0 >= f.uTop && s0 < f.u1)) continue; // figure d'une voie : elle a ses propres poteaux
+        const hill = figures.find((f) => s0 < f.uTop && s1 > f.u0);
+        if (hill) s1 = hill.uTop - 0.04;
+        const n = Math.max(2, Math.round((s1 - s0) / (hill ? 0.55 : 0.3)));
         for (let k = 1; k < n; k++) {
           const s = s0 + ((s1 - s0) * k) / n;
-          const h = path.pointAt(s)[1] - top;
+          const d = path.tangentAt(s);
+          // Dans une côte raide, la bande passe sous la bille, d'équerre : un peu plus bas que le tracé.
+          const h = path.pointAt(s)[1] - top - (hill ? line.ballRadius * (1 / Math.hypot(d[0], d[2]) - 1) : 0);
           if (h < 0.06 || overOther(line, path.pointAt(s))) continue;
           const m = frameAt(path, s);
-          const d = path.tangentAt(s);
           const slope = Math.atan2(d[1], Math.hypot(d[0], d[2]));
           kit.add(M.iron, rbox(2 * W + 0.006, 0.012, 0.04, 0.004).rotateX(-slope).translate(0, 0.039 + h, 0), m);
           for (const side of [1, -1]) {
@@ -468,10 +520,11 @@ export class TrunksView {
       }
       yield;
       // Bouts : flasques, rouleau, paliers de part et d'autre.
-      for (const [s, dz] of [[0, -0.005], [L, 0.005]]) {
-        const m = frameAt(path, s);
+      for (const [s, dz, up] of [[0, -0.005], [L, 0.005], ...figures.flatMap((f) => [[f.uTop, 0.005, f.h], [f.u1, -0.005]])]) {
+        const m = frameAt(path, s, up ?? 0);
         for (const side of [1, -1]) {
-          kit.add(M.paint, rbox(0.018, top - 0.03, 0.01, 0.003).translate(side * (W - 0.009), (top + 0.06) / 2, dz), m);
+          if (up) kit.add(M.paint, rbox(0.018, 0.07, 0.01, 0.003).translate(side * (W - 0.009), top - 0.018, dz), m);
+          else kit.add(M.paint, rbox(0.018, top - 0.03, 0.01, 0.003).translate(side * (W - 0.009), (top + 0.06) / 2, dz), m);
           kit.add(M.iron, toX(ring(0.016, 0.006, 0.012)).translate(side * (W + 0.006), top - 0.022, 0), m);
         }
         kit.add(M.steel, toX(cylinder(0.022, 2 * W - 0.026, 0.004, 24)).translate(0, top - 0.022, 0), m);
@@ -555,10 +608,19 @@ export class TrunksView {
     this.engines = [];
     for (const e of trunks.engines ?? (trunks.engine ? [trunks.engine] : [])) this.buildEngine(e);
     yield;
+    this.shared = new Shared(g);
+    this.exchanges = new ExchangeView(g, trunks.exchanges, kit, M, this.trackColors, this.shared);
+    this.chains = new ChainView(g, trunks.chains, kit, M, this.trackColors, this.shared);
+    this.shared.build(M.glass);
+    this.skyways = [paintSkyways(this.skyways, this.trackColors)].filter(Boolean);
+    g.add(...this.skyways);
     kit.build(g, 'réseau');
     this.batchSpinners();
     yield;
     this.pools = this.lines.map((l) => l.pool);
+    this.pools.push(...this.shared.pools);
+    this.pushers = new Pushers(g, trunks.lines, M.brass);
+    this.rockers = new Rockers(g, trunks.lines, this.trackColors, M);
     // Étincelles des calibreuses : de petits traits lumineux lancés en arrière, à chaque bille.
     if (this.grinders.length) {
       const sparks = (this.sparks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.005, 0.005, 1), mat.light(0xffffff), this.grinders.length * SPARKS));
@@ -573,7 +635,7 @@ export class TrunksView {
     // Seules les billes gardent la leur.
     const balls = new Set(this.pools.map((p) => p?.balls));
     g.traverse((o) => {
-      if (o.isMesh && !balls.has(o)) o.castShadow = false;
+      if (o.isMesh && !balls.has(o) && !this.skyways.includes(o) && !this.chains.items.some((q) => o === q.dominoes || o.parent === q.bob || o.parent === q.plank || o.parent === q.gong)) o.castShadow = false;
     });
     this.update(0); // pose de repos
   }
@@ -1413,16 +1475,20 @@ export class TrunksView {
       }
       rc.bubbles.instanceMatrix.needsUpdate = true;
     }
+    this.pushers.begin();
+    this.rockers.begin();
     for (const view of this.lines) {
       const { line, pool } = view;
       pool.begin();
       if (line.balls.length) {
         const first = lowerBound(line.balls, t - line.after, (b) => b.time);
         if (first < line.balls.length && upperBound(line.balls, t + line.before, (b) => b.time) > first)
-          lineBalls(tr, line, t, (ball, p, v, paint, belt, scale) =>
-            (line.channel && !belt && this.inEstrade(p)) ||
-            pool.add(p, v, paint >= 1 ? this.trackColors[ball.track] : paint <= 0 ? RAW : this._c.copy(RAW).lerp(this.trackColors[ball.track], paint), scale),
-          );
+          lineBalls(tr, line, t, (ball, p, v, paint, belt, scale) => {
+            if (belt) this.pushers.add(line, p, v);
+            this.rockers.add(line, p);
+            if (line.channel && !belt && this.inEstrade(p)) return;
+            pool.add(p, v, paint >= 1 ? this.trackColors[ball.track] : paint <= 0 ? RAW : this._c.copy(RAW).lerp(this.trackColors[ball.track], paint), scale);
+          });
       }
       if (line.stock) stackBalls(tr, line, t, (p) => pool.add(p, ZERO, RAW, tr.options.rawScale));
       pool.end();
@@ -1439,5 +1505,11 @@ export class TrunksView {
         } else view.lamp.emissiveIntensity = 0;
       }
     }
+    this.pushers.end();
+    this.rockers.end();
+    this.shared.begin();
+    this.exchanges.update(t);
+    this.chains.update(t);
+    this.shared.end();
   }
 }

@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { slotGlow } from '../render/materials.js';
 import { nodes } from '../render/gpu.js';
+import { themed } from '../core/theme.js';
 
 /**
  * Apparence d'un matériau : sa recette (materials.js) et les réglages qu'une vue a pu
@@ -195,9 +196,10 @@ export function batchStage(content, entries) {
   for (const o of pieces) {
     const m = o.material;
     // Fusionnés à lueurs (slotGlow) : leurs cases sont déjà dans la texture commune.
-    const kind = m.syncGlow ? `cases|${look(m, false)}` : glowsBySlot(m) ? `lueur|${look(m, false)}` : look(m);
+    const tinted = m.userData.tinted && !m.syncGlow; // (peinture : jamais de lueur)
+    const kind = tinted ? 'teinte' : m.syncGlow ? `cases|${look(m, false)}` : glowsBySlot(m) ? `lueur|${look(m, false)}` : look(m);
     const attrs = Object.keys(o.geometry.attributes).sort().join(',');
-    const key = `${kind}|${o.castShadow}|${o.receiveShadow}|${o.layers.mask}|${attrs}`;
+    const key = `${kind}|${tinted || o.castShadow}|${o.receiveShadow}|${o.layers.mask}|${attrs}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(o);
   }
@@ -216,6 +218,11 @@ export function batchStage(content, entries) {
     const first = list[0];
     const glows = key.startsWith('lueur|') ? [...new Set(list.map((o) => o.material))] : null;
     const material = glows ? slotGlow(first.material, glows) : first.material.clone();
+    const tinted = key.startsWith('teinte|');
+    if (tinted) {
+      material.color.setRGB(1, 1, 1);
+      material.vertexColors = true;
+    }
     nodes.slotPose(material);
     material.addEventListener('dispose', slots.release);
     const glowBase = material.glowBase ?? 0;
@@ -241,9 +248,24 @@ export function batchStage(content, entries) {
     // (la sonde de reflets écarte les petites pièces).
     geometry.boundingBox = box.clone();
     geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    if (tinted) {
+      // Peintures de piste (voir ridePaint) : la couleur de chaque pièce passe dans ses sommets.
+      const color = new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count * 3), 3);
+      geometry.setAttribute('color', color);
+      const counts = list.map((o) => o.geometry.attributes.position.count);
+      const paints = list.map((o) => o.material);
+      themed(() => {
+        let k = 0;
+        counts.forEach((n, i) => {
+          const { r, g, b } = paints[i].color;
+          for (let j = 0; j < n; j++) color.setXYZ(k++, r, g, b);
+        });
+        color.needsUpdate = true;
+      });
+    }
     const mesh = new THREE.Mesh(geometry, material);
     mesh.frustumCulled = false;
-    mesh.castShadow = first.castShadow;
+    mesh.castShadow = tinted || first.castShadow;
     mesh.receiveShadow = first.receiveShadow;
     mesh.layers.mask = first.layers.mask;
     mesh.name = 'pièces du plateau';

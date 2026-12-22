@@ -10,7 +10,8 @@
 //
 // Coordonnées locales : axe de la cage selon y, angle 0 face au public (+z).
 
-import { upperBound, smoothstep, lerp, clamp, easeBack, controlAt, byPitch } from '../core/util.js';
+import { upperBound, smoothstep, lerp, clamp, easeBack, controlAt, byPitch, sizeSpread, smoothLine, extendLine } from '../core/util.js';
+import { planCrown } from './ride.js';
 
 export const BOWED_DEFAULTS = {
   spacing: 0.26, // écart entre cordes sur le pourtour
@@ -20,8 +21,10 @@ export const BOWED_DEFAULTS = {
   lenHigh: 1.6,
   bows: 3,
   bowY: 1.05, // hauteur de l'anneau du premier archet
-  bowStep: 0.24, // écart vertical entre les anneaux
-  bowLength: 1.5,
+  bowStep: 0.32, // écart vertical entre les anneaux (un chariot tient entre deux archets)
+  bowLength: 1.5, // au plus : un archet reste à l'intérieur de son anneau, coup compris
+  ring: 0.6, // rayon des anneaux au-delà des cordes
+  maxStep: 0.72, // (rad) écart maximal entre deux cordes voisines
   approach: 0.14, // l'archet se pose avant la note
   lift: 0.1, // et se relève après
   minMove: 0.12, // durée minimale d'un déplacement entre deux cordes
@@ -35,14 +38,19 @@ export function buildBowed(notes, options = {}) {
   const n = pitches.length;
   const radius = Math.max(o.minRadius, (n * o.spacing) / (2 * Math.PI));
   // Les cordes occupent 330° : l'ouverture, à l'arrière, sépare la plus grave de la plus aiguë.
-  const span = (Math.PI * 2 * 330) / 360;
+  // Peu de cordes : elles restent groupées face au public.
+  const span = Math.min((Math.PI * 2 * 330) / 360, Math.max(0, n - 1) * o.maxStep);
+  // L'archet, relevé et en bout de course, ne sort pas du cercle de ses montants : demi-longueur
+  // et demi-coup (0,75 L / 2) tiennent dans la corde de ce cercle.
+  o.bowLength = Math.min(o.bowLength, Math.sqrt((radius + o.ring - 0.03) ** 2 - (radius + 0.18) ** 2) / 0.875);
   const strings = pitches.map((midi, i) => {
-    const u = n > 1 ? i / (n - 1) : 0.5;
+    const place = n > 1 ? i / (n - 1) : 0.5;
+    const u = 0.5 + sizeSpread(n) * (place - 0.5);
     return {
       index: i,
       midi,
       u,
-      angle: span / 2 - (n > 1 ? u * span : span / 2), // position (sin a, cos a) · radius ; ouverture à l arrière
+      angle: span / 2 - place * span, // position (sin a, cos a) · radius ; ouverture à l arrière
       length: lerp(o.lenLow, o.lenHigh, u),
       notes: [],
     };
@@ -82,6 +90,8 @@ export function buildBowed(notes, options = {}) {
     const length = clamp((end - start) * (0.5 + 0.6 * note.velocity), 0.15, o.bowLength * 0.75);
     best.strokes.push({ start, end, angle: s.angle, string: s.index, dir, length, velocity: note.velocity, track: note.track });
   }
+  // Grand huit enroulé autour de la cage (voir planCrown) : hors des montants des anneaux.
+  const ride = o.player === 'balls' ? planCrown({ inner: radius + o.ring + 0.33, ball: 0.04 }) : null;
   for (const s of strings) s.maxDur = Math.max(0, ...s.notes.map((x) => x.end - x.start));
 
   return {
@@ -89,12 +99,24 @@ export function buildBowed(notes, options = {}) {
     origin: o.origin ?? [0, 0, 0],
     yaw: o.yaw ?? 0,
     radius,
-    width: 2 * (radius + 0.9),
+    width: 2 * Math.max(radius + 0.9, ride ? ride.reach + 0.05 : 0),
+    ride,
     strings,
     bows,
     controls: o.controls ?? {},
     onsets: sorted.map((x) => x.time),
   };
+}
+
+/**
+ * Hélice qui tient le haut des cordes, points [angle, y] : elle suit leurs têtes et déborde un
+ * peu à chaque bout (sans jamais refermer le tour), même s'il n'y a qu'une corde.
+ */
+export function bowedHelix(model, over = 0.3) {
+  const heads = [...model.strings].sort((a, b) => a.angle - b.angle).map((s) => [s.angle, model.options.bottom + s.length]);
+  const free = (2 * Math.PI - (heads[heads.length - 1][0] - heads[0][0])) / 2;
+  const d = Math.min(over, free - 0.12);
+  return smoothLine(extendLine(heads, heads[0][0] - d, heads[heads.length - 1][0] + d), 6);
 }
 
 /** Écart angulaire signé le plus court de a vers b. */

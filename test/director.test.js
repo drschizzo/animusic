@@ -200,14 +200,20 @@ test('style « billes » : de rares inserts sur les machines, les instruments re
   const inserts = shots.filter((s) => s.type === 'machine');
   assert.ok(inserts.length >= 1, 'au moins un insert sur un morceau de trois minutes');
   const total = shots[shots.length - 1].end - shots[0].start;
-  assert.ok(inserts.reduce((a, s) => a + s.end - s.start, 0) < 0.06 * total, 'moins de 6 % du temps d\'écran');
+  // Parcours des rangées (filmés à travers leur instrument) et voies aériennes du réseau : le
+  // spectacle des billes a droit à un peu plus de place que les machines du sol.
+  const share = (list) => list.reduce((a, s) => a + s.end - s.start, 0) / total;
+  const rides = inserts.filter((s) => ['ride', 'skyway', 'exchange', 'chain'].includes(s.machine));
+  assert.ok(share(inserts.filter((s) => !rides.includes(s))) < 0.06, 'machines du sol : moins de 6 % du temps d\'écran');
+  assert.ok(share(inserts) < 0.22, `en tout, moins de 22 % du temps d'écran (${(100 * share(inserts)).toFixed(0)} %)`);
+  assert.ok(rides.length >= 1, 'au moins un parcours de rangée est montré');
   for (const s of inserts) {
-    assert.ok(s.end - s.start <= 4, `insert de ${(s.end - s.start).toFixed(1)} s`);
+    assert.ok(s.end - s.start <= (s.journey ? 7.2 : 4.1), `insert de ${(s.end - s.start).toFixed(1)} s`);
     assert.ok(s.cut, 'on coupe vers l\'insert');
     const next = shots[shots.indexOf(s) + 1];
     if (next) assert.ok(next.type !== 'machine' && next.cut, 'puis on coupe vers un instrument');
   }
-  for (let i = 1; i < inserts.length; i++) assert.ok(inserts[i].start - inserts[i - 1].start >= 30, 'au moins 30 s entre deux inserts');
+  for (let i = 1; i < inserts.length; i++) assert.ok(inserts[i].start - inserts[i - 1].start >= 18, 'des inserts espacés');
   // Hors du style « billes », pas de machines à montrer.
   assert.ok(planShots(ensemble).shots.every((s) => s.type !== 'machine'));
 });

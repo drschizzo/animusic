@@ -9,7 +9,7 @@
 // la scène (côté médiator). Le placement dans la scène est donné par origin + yaw.
 
 import { recipeFor } from './circuits.js';
-import { upperBound, smoothstep, lerp, springSum, byPitch, pitchRow } from '../core/util.js';
+import { upperBound, smoothstep, lerp, springSum, byPitch, pitchRow, smoothLine, extendLine } from '../core/util.js';
 import { buildBallRow } from './ballRow.js';
 
 export const STRING_DEFAULTS = {
@@ -283,6 +283,73 @@ function fanStrings(strings, cx, strikeY, bottom) {
     s.length = strikeY + h - bottom; // hauteur de la tête au-dessus du chevalet bas (encombrement)
     prev = L;
   }
+  crownHeads(strings, strikeY, bottom);
+}
+
+/**
+ * Têtes d'un éventail ramenées sur un arc (parabole tournée vers le bas, au plus près des
+ * hauteurs voulues) : la couronne est une pièce de bois cintrée d'un seul mouvement. Les
+ * longueurs seules la feraient onduler, les cordes les plus inclinées ayant une longueur minimale.
+ */
+function crownHeads(strings, strikeY, bottom) {
+  const n = strings.length;
+  if (n < 3) return;
+  // Moindres carrés y = a + b·x + c·x², x centré (sommes impaires nulles à l'espacement près).
+  const mx = strings.reduce((a, s) => a + s.ends[1][0], 0) / n;
+  const P = strings.map((s) => [s.ends[1][0] - mx, s.ends[1][1]]);
+  const S = (f) => P.reduce((a, p) => a + f(p), 0);
+  const [x2, x4, y0, y1, y2] = [S(([x]) => x * x), S(([x]) => x ** 4), S(([, y]) => y), S(([x, y]) => x * y), S(([x, y]) => x * x * y)];
+  const b = y1 / x2;
+  let c = (n * y2 - x2 * y0) / (n * x4 - x2 * x2);
+  // Toujours bombée : sans courbure propre, une flèche d'un huitième de la largeur de la couronne.
+  const half = Math.max(...P.map(([x]) => Math.abs(x)));
+  c = Math.min(c, -0.25 / half);
+  const a = (y0 - c * x2) / n;
+  const depth = strikeY - strings[0].ends[0][1]; // pied sous la frappe, côté grave
+  const byNote = [...strings].sort((p, q) => p.midi - q.midi);
+  const place = (rise) => {
+    for (const [i, s] of byNote.entries()) {
+      const by = strikeY - depth + (rise * i) / (n - 1);
+      const tx = s.ends[1][0];
+      const x = tx - mx;
+      const y = Math.max(strikeY + 0.3, a + b * x + c * x * x);
+      // Le pied glisse sur le chevalet : la corde passe toujours par son point de frappe.
+      s.ends = [[s.x + ((s.x - tx) * (strikeY - by)) / (y - strikeY), by], [tx, y]];
+      s.length = y - bottom;
+    }
+  };
+  const real = (s) => Math.hypot(s.ends[1][0] - s.ends[0][0], s.ends[1][1] - s.ends[0][1]);
+  const ordered = () => byNote.every((s, i) => !i || real(byNote[i - 1]) > real(s));
+  // Une corde plus grave reste plus longue : le chevalet monte vers l'aigu autant qu'il le faut.
+  for (let rise = 0; rise <= depth - 0.16; rise += 0.02) {
+    place(rise);
+    if (ordered()) break;
+  }
+}
+
+/**
+ * Consoles d'une harpe (points [x, y], déjà lissés) et ses montants { x, top } : une console
+ * par section, d'un montant à l'autre, qui passe `above` au-dessus de la tête de chaque corde
+ * et file droit jusqu'au montant ; chaque montant dépasse la plus haute de ses consoles.
+ */
+export function harpFrame(model, { above = 0.05, side = 0.3 } = {}) {
+  const { strings, sections } = model;
+  const bottom = model.options.bottom;
+  const [x0, x1] = [strings[0].x - side, strings[strings.length - 1].x + side];
+  const cuts = (sections ?? []).slice(1).map((sec, i) => (sections[i].x1 + sec.x0) / 2);
+  const xs = [x0, ...cuts, x1];
+  const necks = xs.slice(1).map((xb, i) => {
+    const xa = xs[i];
+    const own = strings.filter((s) => s.x > xa && s.x < xb);
+    const heads = own.map((s) => (s.fan ? [s.ends[1][0], s.ends[1][1] + above] : [s.x, bottom + s.length + above])).sort((p, q) => p[0] - q[0]);
+    // Éventail : les têtes s'arrêtent loin des montants, la console y descend en pente douce.
+    return smoothLine(extendLine(heads, xa, xb, own[0].fan ? 0.45 : 0.7));
+  });
+  const posts = xs.map((x, i) => {
+    const ends = [necks[i - 1]?.at(-1)[1], necks[i]?.[0][1]].filter((y) => y !== undefined);
+    return { x, top: Math.max(...ends) };
+  });
+  return { necks, posts };
 }
 
 /** Gabarits des sections d'une machine fusionnée (voir buildStringMix). */

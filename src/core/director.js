@@ -27,6 +27,8 @@
 
 import { countOnsets, smoothstep, lerp, clamp, lowerBound, spreadOf } from './util.js';
 import { ballPosition } from '../models/choreography.js';
+import { strikesOf, strikeAim, strikeSpot, plumbingOf, veil, planJourney, journeyPose } from './shots.js';
+import { skyIndex } from '../models/skyway.js';
 import { SECTION_DEFAULTS, introGrace, analyzeSong } from './sections.js';
 import { planShow, strongBeats } from './show.js';
 import { PROP_SIZES } from './props.js';
@@ -34,6 +36,10 @@ import { AIR_DEFAULTS } from '../models/air.js';
 import { TRUNK_DEFAULTS } from '../models/trunks.js';
 
 export const DIRECTOR_DEFAULTS = {
+  heroChance: 0.24, // part des plans au ras de l'estrade, au grand-angle
+  detailChance: 0.42, // part des gros plans sur la frappe, quand l'instrument joue assez
+  rideRest: 50, // (s) le même parcours ne revient pas à l'image avant
+  showGap: 20, // (s) au moins entre deux rendez-vous avec un spectacle de billes (voir nextShow)
   minShot: 4.5,
   maxShot: 8,
   blend: 1.4, // durée du fondu de mouvement entre deux plans
@@ -74,8 +80,8 @@ export const DIRECTOR_DEFAULTS = {
   reframe: 0.8, // deux plans de suite sur un même sujet : changement d'axe minimal (rad, ≈ 45°)
   // Ce qu'on entend le plus fort à l'instant passe devant : le score d'un instrument est
   // multiplié par (son niveau / celui de la piste la plus forte)^loudness, en amplitude
-  // (−6 dB → ×0,25 avec loudness = 2).
-  loudness: 2,
+  // (−6 dB → ×0,125 avec loudness = 3).
+  loudness: 3,
   // Lassitude : le temps d'écran récent d'un instrument (s, oublié à la constante fatigueTau)
   // divise son score par e tous les `fatigue` secondes. Il ne monopolise pas l'écran, même fort.
   fatigue: 10,
@@ -109,9 +115,13 @@ export const DIRECTOR_DEFAULTS = {
   // instruments restent les vedettes, ce sont eux qui font suivre la musique.
   machineChance: 0.35, // probabilité d'un insert quand il est permis
   machineEvery: 6, // plans d'instruments au moins entre deux inserts
+  rideGap: 21, // secondes au moins avant un spectacle de billes jamais montré (parcours, voie, échange, chaîne)
   machineGap: 30, // secondes au moins entre deux inserts
   machineMin: 2.4, // durée d'un insert (s)
   machineMax: 3.6,
+  chainGap: 50, // (s) au moins entre deux réactions en chaîne montrées
+  chainLead: 2.4, // réaction en chaîne : le plan s'ouvre ce temps avant le coup de gong…
+  chainMax: 4, // … et dure au plus cela
   machineOnly: null, // essais : ne montrer que ces machines (['gate'], ['paint'], ['engine'])
 
   // Plans à travers le matériel de sonorisation posé sur l'estrade du sujet (micro, retour,
@@ -154,7 +164,7 @@ const GEAR = new Set(['mic', 'wedge', 'amp', 'stagebox']);
  * réglées pour 40° ; un plan à l'objectif plus long recule d'autant (même cadrage du
  * sujet, arrière-plan écrasé et plus flou), un plan au grand-angle s'approche.
  */
-export const LENS = { reveal: 30, wide: 30, close: 30, low: 48, dolly: 35, crane: 40, duo: 34, follow: 40, machine: 32, through: 30 };
+export const LENS = { reveal: 30, wide: 30, close: 30, low: 48, dolly: 35, crane: 40, duo: 34, follow: 40, machine: 32, through: 30, detail: 14, hero: 44 };
 const REFERENCE_FOV = 40;
 const half = (fov) => Math.tan((fov * Math.PI) / 360);
 /** Facteur de recul pour garder le cadrage de référence avec l'objectif d'un type de plan. */
@@ -191,23 +201,31 @@ export function obstaclesOf(ensemble) {
       out.push({ type: 'box', cx: (ax + bx) / 2, cz: (az + bz) / 2, c: Math.cos(b.yaw), s: Math.sin(b.yaw), hw: Math.hypot(bx - ax, bz - az) / 2 + 0.3, hd: 0.7, top: b.bridge.y + b.bridge.depth + 0.3 });
     }
   }
+  // Réactions en chaîne (chain.js).
+  for (const m of ensemble.chains ?? []) out.push({ type: 'box', chain: m, cx: m.center[0], cz: m.center[1], c: Math.cos(m.yaw), s: Math.sin(m.yaw), hw: m.halfW, hd: m.halfD, top: 2.4 });
   // Machines à vapeur des salles des machines (agrandies : la caméra les contourne).
   for (const e of ensemble.trunks?.engines ?? []) {
     const b = e.box;
     if (b) out.push({ type: 'box', cx: (b.x0 + b.x1) / 2, cz: (b.z0 + b.z1) / 2, c: 1, s: 0, hw: (b.x1 - b.x0) / 2, hd: (b.z1 - b.z0) / 2, top: b.top });
   }
-  for (const ins of ensemble.instruments) {
+  for (const [owner, ins] of ensemble.instruments.entries()) {
     const f = ins.footprint;
-    if (f) out.push({ type: 'box', cx: f.center[0], cz: f.center[1], c: Math.cos(f.yaw), s: Math.sin(f.yaw), hw: f.halfW, hd: f.halfD, top: f.top });
+    if (f) out.push({ type: 'box', owner, cx: f.center[0], cz: f.center[1], c: Math.cos(f.yaw), s: Math.sin(f.yaw), hw: f.halfW, hd: f.halfD, top: f.top });
+    const w = f?.ride; // parcours de retour, derrière l'instrument
+    if (w) out.push({ type: 'box', owner, cx: w.center[0], cz: w.center[1], c: Math.cos(w.yaw), s: Math.sin(w.yaw), hw: w.halfW, hd: w.halfD, top: w.top });
     if (ins.kind === 'balls') {
       const ch = ins.model;
       const o = ch.options;
       out.push({ type: 'disc', cx: 0, cz: 0, r: o.launcherRadius + o.loaderGap + o.loaderRadius + 0.1, top: o.launcherY + o.barrelLength + 0.3 });
       if (ch.bars.length) out.push({ type: 'ring', r0: ch.radius - o.barLengthMax / 2 - 0.15, r1: ch.radius + o.troughGap + 0.9, a: ch.arc / 2 + 0.35, top: o.troughY + 0.45 });
       for (const path of ch.returns ?? []) {
-        const f2 = path.funnel;
-        out.push({ type: 'seg', ax: f2.x, az: f2.z, bx: path.loader.x, bz: path.loader.z, r: 0.45, top: 0.5 });
-        out.push({ type: 'disc', cx: f2.x, cz: f2.z, r: 0.85, top: f2.top + 0.1 });
+        // Grand huit : colonne et plongeon, looping, chargeur ; vasque au bout de la gouttière.
+        const { lift, loader, vasque, points, loop } = path;
+        const l = points[loop[0]];
+        const top = points[(loop[0] + loop[1]) >> 1][1] + 0.3;
+        out.push({ type: 'seg', ax: lift.x, az: lift.z, bx: l[0], bz: l[2], r: 0.4, top: lift.top + 0.25, coaster: path });
+        out.push({ type: 'seg', ax: l[0], az: l[2], bx: loader.x, bz: loader.z, r: 0.65, top, coaster: path });
+        out.push({ type: 'disc', cx: vasque.x, cz: vasque.z, r: 0.75, top: vasque.y + 0.2, coaster: path });
       }
     }
   }
@@ -439,6 +457,9 @@ function blocked(obstacles, p, q, skip) {
   return false;
 }
 
+/** Spectacles de billes : parcours des rangées, voies aériennes, échanges ; chacun montré à son tour. */
+const SHOWS = new Set(['ride', 'skyway', 'exchange', 'chain']);
+
 /** Angle ramené dans [−π, π]. */
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -461,7 +482,8 @@ function rng(seed) {
 /**
  * Points de vue sur les machines du réseau : la porte d'échappement et la cabine de
  * peinture de chaque tapis d'alimentation (rattachées à leur instrument), la machine à
- * vapeur. `along` : direction du tapis au sol.
+ * vapeur ; le grand huit du marimba (un par côté) ; le parcours de retour de chaque rangée
+ * (`facing` : côté du public, `half` : demi-largeur). `along` : direction du tapis, ou de la voie, au sol.
  */
 function machinePoints(ensemble) {
   const tr = ensemble.trunks;
@@ -479,6 +501,65 @@ function machinePoints(ensemble) {
     if (e?.kind !== 'steam') continue;
     out.push({ kind: 'engine', instrument: -1, center: e.center ?? [e.xe + e.side * 0.3, 0.45, e.z + e.dir * 0.45], along: [0, e.dir], scale: e.scale ?? 1 });
   }
+  for (const l of tr.lines) {
+    const ins = ensemble.instruments[l.instrument];
+    // Retour d'une rangée, ou voie qui mène les billes à la batterie et aux cordes frottées.
+    const crest = l.crest ?? (l.kind === 'back' ? ins?.model.row?.machines?.back?.crest : undefined);
+    const f = ins?.footprint?.ride;
+    if (!l.riser || !l.balls?.length || crest === undefined || !f) continue;
+    const enter = l.kind === 'back' ? 0 : -l.riserSpan;
+    const passes = l.balls.map((b) => b.time + enter + l.riser.clock[crest]).sort((x, y) => x - y);
+    const [c, s] = [Math.cos(f.yaw), Math.sin(f.yaw)];
+    out.push({ kind: 'ride', instrument: l.instrument, center: [f.center[0], f.top - 1.45, f.center[1]], along: [c, -s], facing: f.yaw, half: f.halfW, passes });
+  }
+  // Voies aériennes du réseau (skyway.js) : un point de vue par faisceau de voies côte à côte.
+  const bundles = [];
+  const speed = tr.options.speed;
+  for (const l of tr.lines)
+    for (const f of l.figures ?? []) {
+      if (!l.balls?.length || f.pieces.length < 3) continue;
+      const [a, z] = [f.world[f.lift - 1], f.world[f.world.length - 1]];
+      const mid = [(a[0] + z[0]) / 2, (a[2] + z[2]) / 2];
+      const enter = l.kind === 'feed' ? null : l.riserSpan + l.hidden + f.uTop / speed;
+      const passes = l.balls.map((b) => (enter === null ? b.gate - (l.gateAt - f.uTop) / speed : b.time + enter));
+      const reach = Math.hypot(z[0] - a[0], z[2] - a[2]) / 2 + 0.3;
+      const same = bundles.find((q) => Math.abs(q.along[0] * f.dir[0] + q.along[1] * f.dir[2]) > 0.9 && Math.hypot(q.center[0] - mid[0], q.center[2] - mid[1]) < 1.6);
+      const ride = { f, times: passes };
+      if (same) {
+        same.rides.push(ride);
+        same.passes.push(...passes);
+        same.half = Math.max(same.half, reach);
+        same.lines.add(l);
+      } else bundles.push({ kind: 'skyway', instrument: -1, key: `voie ${bundles.length}`, center: [mid[0], 0.35 + f.h * 0.36, mid[1]], along: [f.dir[0], f.dir[2]], half: reach, passes: [...passes], rides: [ride], lines: new Set([l]) });
+    }
+  for (const q of bundles) q.passes.sort((x, y) => x - y);
+  // Les faisceaux les plus fournis suffisent : un réseau dense a des dizaines de voies.
+  out.push(...bundles.sort((p, q) => q.lines.size - p.lines.size || q.passes.length - p.passes.length).slice(0, 5));
+  // Réaction en chaîne (chain.js) : de profil, sur sa seconde moitié, jusqu'au coup de gong.
+  for (const [n, m] of (ensemble.chains ?? []).entries()) {
+    const [a, b] = [m.toWorld([5.6, 0, 0]), m.toWorld([10.3, 0, 0])];
+    out.push({ kind: 'chain', instrument: -1, key: `chaîne ${n}`, center: [(a[0] + b[0]) / 2, 0.95, (a[2] + b[2]) / 2], along: [Math.cos(m.yaw), -Math.sin(m.yaw)], half: 3, passes: m.hits, owner: m });
+  }
+  // Échanges entre instruments (exchange.js) : derrière le mortier, la bille file vers l'autre estrade.
+  for (const [n, x] of (tr.exchanges ?? []).entries()) {
+    if (!x.balls.length) continue;
+    const [hx, hz] = x.heading;
+    out.push({ kind: 'exchange', instrument: -1, key: `échange ${n}`, center: [x.mortar[0] + hx * 0.9, 1.25, x.mortar[2] + hz * 0.9], along: [hx, hz], facing: Math.atan2(-hx, -hz), half: 1, passes: x.balls.map((b) => b.fire), exchange: x });
+    // Ses tremplins, de côté : la bille tombe, la toile plie, elle repart.
+    for (const [k, q] of (x.bounces ?? []).entries()) {
+      const s = hx >= 0 ? 1 : -1; // du côté du public
+      out.push({ kind: 'exchange', instrument: -1, key: `tremplin ${n}.${k}`, center: [q.at[0], 1.15, q.at[2]], along: [hx, hz], facing: Math.atan2(-hz * s, hx * s), half: 1.1, passes: x.balls.map((b) => b.fire + q.delay), exchange: x });
+    }
+  }
+  const tower = ensemble.instruments.find((i) => i.kind === 'balls')?.model;
+  tower?.returns?.forEach((path, side) => {
+    const [a, b] = [path.points[path.loop[0]], path.points[path.rails[0]]];
+    const d = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
+    // Instants où une bille passe la crête.
+    const crest = path.clock[path.rails[0]];
+    const passes = tower.balls.filter((q) => q.path?.side === side).map((q) => q.path.t0 + crest - q.path.c0 + q.path.wait).sort((x, y) => x - y);
+    if (passes.length) out.push({ kind: 'coaster', instrument: -1, center: [(a[0] + b[0]) / 2, 1.65, (a[2] + b[2]) / 2], along: [(b[0] - a[0]) / d, (b[2] - a[2]) / d], passes, path });
+  });
   return out;
 }
 
@@ -642,9 +723,16 @@ export function planShots(ensemble, options = {}) {
   // terrasses : une seule machine, au lieu d'îlots posés sur un grand plancher vu d'en haut.
   // Sinon, tout l'amphithéâtre, de face (gradins compris).
   const spread = spreadOf(ensemble);
+  let wides = 0;
+  const WIDES = ['front', 'group', 'low', 'top', 'side', 'group'];
   const wide = () => {
     if (ensemble.trunks && spread) {
-      const angle = (random() < 0.5 ? -1 : 1) * (0.28 + random() * 0.24);
+      // Une place différente à chaque fois : le balcon de face, le parterre au ras de la scène, une
+      // passerelle de côté, les cintres (les tapis et les voies s'y lisent comme un plan), ou, plus
+      // serré, le quartier de la scène où ça joue le plus fort.
+      const place = WIDES[wides++ % WIDES.length];
+      const side = (wides % 2 ? 1 : -1) * (random() < 0.8 ? 1 : -1);
+      const angle = side * (place === 'side' ? 0.8 + random() * 0.15 : place === 'low' ? 0.1 + random() * 0.15 : 0.28 + random() * 0.24);
       const tanH = half(LENS.wide) * (16 / 9);
       const across = spread.halfX * Math.cos(angle) + spread.halfZ * Math.abs(Math.sin(angle));
       // Le bord avant, plus proche, paraît plus large que le fond : on cadre un peu plus serré
@@ -653,7 +741,16 @@ export function planShots(ensemble, options = {}) {
       // plongeante : les gradins se lisent en terrasses et la conque ne mange plus le haut de
       // l'image.
       const dist = (0.54 * across) / tanH + 0.3 * spread.halfZ;
-      const elevation = 0.16 + random() * 0.08; // ≈ 9 à 14°
+      const elevation = place === 'low' ? 0.05 : place === 'top' ? 0.62 : place === 'side' ? 0.27 : 0.16 + random() * 0.08; // ≈ 9 à 14° de face
+      if (place === 'group') {
+        const now = inst.map((ins, k) => [power(k, t, t + 4), ins.focus.center]).filter(([p]) => p > 0).sort((a, b) => b[0] - a[0]).slice(0, 3);
+        const sum = now.reduce((s, [p]) => s + p, 0);
+        if (sum) {
+          const c = [0, 1, 2].map((q) => now.reduce((s, [p, x]) => s + p * x[q], 0) / sum);
+          const near = dist * 0.55;
+          return { type: 'wide', subject: -1, center: [c[0], Math.max(1.4, c[1] * 0.8), c[2]], dist: near, height: near * 0.24, angle, fov: LENS.wide };
+        }
+      }
       return { type: 'wide', subject: -1, center: [0, 1.6, spread.cz], dist, height: dist * Math.tan(elevation), angle, fov: LENS.wide };
     }
     return {
@@ -686,7 +783,13 @@ export function planShots(ensemble, options = {}) {
     return angle;
   };
 
-  /** Plan cadré sur un instrument, d'un type tiré au sort. */
+  const shots = [];
+  let lastType = null; // type du plan précédent
+  const struck = new Map();
+  const pipework = new Map();
+  const plumbing = (k) => pipework.get(k) ?? pipework.set(k, plumbingOf(ensemble, k)).get(k);
+  const strikes = (k) => struck.get(k) ?? struck.set(k, strikesOf(ensemble, k)).get(k);
+
   /**
    * Plan cadré sur un instrument, d'un type tiré au sort. `prev` : le plan précédent s'il
    * filme déjà ce sujet. Couper entre deux cadrages presque pareils fait un saut à l'image
@@ -704,13 +807,50 @@ export function planShots(ensemble, options = {}) {
         ? cam.allowLow && r < 0.3 ? 'low' : r < 0.6 ? 'dolly' : 'close'
         : cam.allowLow && r < 0.22 ? 'low' : r < 0.42 ? 'dolly' : r < 0.58 ? 'crane' : 'close';
     let type = pick(random());
-    for (let n = 0; prev && type === prev.type && n < 3; n++) type = pick(random());
+    // Ni deux fois de suite le même type sur ce sujet, ni le même qu'au plan d'avant, quel qu'il soit.
+    for (let n = 0; (type === prev?.type || type === lastType) && n < 4; n++) type = pick(random());
     // Distance pour 40°, puis recul (ou approche) propre à l'objectif du plan : le champ
     // libre est vérifié depuis la position réelle de la caméra.
     const framing = radius * cam.distScale + 1.5;
     let dist = (type === 'low' ? radius * 1.3 + 1.5 : type === 'dolly' ? framing * 0.9 : framing) * pullBack(type);
     const height = Math.max(cam.minHeight, radius * 0.45 + 0.8);
     const front = ins.front ?? 0;
+    // Gros plan : au téléobjectif depuis le pied de l'estrade, sur l'endroit où les billes frappent.
+    if (prev?.type !== 'detail' && lastType !== 'detail' && random() < o.detailChance * (solo ? 1.4 : 1)) {
+      const spot = strikeSpot(strikes(k), t, t + duration);
+      if (spot) {
+        const reach = clamp(framing * 0.85, 4, 7);
+        const h = Math.max(0.7, cam.minHeight - 0.4) + random() * 0.8;
+        const field = clamp(0.35 + spot.spread * 0.35, 0.45, 1); // demi-hauteur du champ, selon l'étendue de ce qui se joue
+        // De l'autre côté qu'au plan d'avant, et là où les tuyaux de l'instrument masquent le moins.
+        const sign = prev?.angle !== undefined ? -Math.sign(wrap(prev.angle - front) || 1) : random() < 0.5 ? -1 : 1;
+        const best = [0.2, 0.4, 0.6, 0.8, 1, -0.3, -0.6, -0.9]
+          .flatMap((da) => [h, h + 0.9].map((y) => ({ a: front + sign * da, y, side: da < 0 ? 0.6 : 0 })))
+          .map((v) => {
+            const p = eye(spot.center, v.a, reach, v.y);
+            p[1] = Math.max(p[1], minCameraHeight(obstacles, p[0], p[2], o.clearance));
+            const free = Math.hypot(p[0], p[2]) < stageR - 0.5 && !blocked(obstacles, p, spot.center, own[k]);
+            return { ...v, cost: free ? veil(plumbing(k), p, spot.center, field) + v.side + random() * 0.8 : Infinity };
+          })
+          .sort((x, y) => x.cost - y.cost)[0];
+        if (best.cost < Infinity) return { subject: k, center: spot.center, angle: best.a, type: 'detail', dist: reach, height: best.y, strikes: strikes(k), fov: (Math.atan(field / Math.hypot(reach, best.y)) * 360) / Math.PI };
+      }
+    }
+    // Au ras de l'estrade, au grand-angle : l'instrument se dresse, ou file en perspective.
+    if (ensemble.trunks && !cam.allowLow && prev?.type !== 'hero' && lastType !== 'hero' && random() < o.heroChance) {
+      const y = (ins.riser ?? 0) + 0.45;
+      const sign = prev?.angle !== undefined ? -Math.sign(wrap(prev.angle - front) || 1) : random() < 0.5 ? -1 : 1;
+      for (const da of random() < 0.5 ? [1.05, 0.55, -1.05, -0.55] : [0.5, 1, -0.5, -1])
+        for (let dist = radius + 1.2; dist < 8.5; dist += 0.4) {
+          const a = front + sign * da;
+          const ok = [a - 0.06 * duration, a, a + 0.06 * duration].every((b) => {
+            const p = eye(center, b, dist, y - center[1]);
+            return minCameraHeight(obstacles, p[0], p[2], o.clearance) <= y + 0.05 && Math.hypot(p[0], p[2]) < stageR - 0.5 && !blocked(obstacles, p, center, own[k]);
+          });
+          // L'instrument remplit le cadre : le champ s'ajuste au recul qu'il a fallu prendre.
+          if (ok) return { subject: k, center, angle: a, type: 'hero', dist, height: y - center[1], fov: clamp((Math.atan((radius * (0.55 + 0.25 * Math.cos(da))) / dist) * 360) / Math.PI, 24, LENS.hero) };
+        }
+    }
     const backOk = !cam.noBack && t - lastBack >= o.backGap;
     // Vu de dos à un moment du plan (rotation lente comprise).
     const behind = (a) => Math.abs(wrap(a - front)) + Math.abs(o.orbitSpeed * duration) > o.backAngle;
@@ -906,39 +1046,87 @@ export function planShots(ensemble, options = {}) {
     return { type: 'through', subject: k, behind: pick.behind, center, position: pick.position, target: pick.target, anchor: pick.anchor, travel: (random() < 0.5 ? -1 : 1) * (0.3 + random() * 0.3), fov: LENS.through };
   };
 
-  const machineShot = (ranked, duration) => {
+  // Place d'une caméra au milieu du réseau : ni dans un instrument, ni sur le chemin d'une bille.
+  let sky = null;
+  let floorParts = null;
+  const standing = (p) => {
+    if (Math.hypot(p[0], p[2]) > stageR - 0.5 || minCameraHeight(obstacles, p[0], p[2], o.clearance) > p[1] + 0.05) return false;
+    sky ??= skyIndex(ensemble);
+    floorParts ??= [
+      ...(ensemble.trunks?.lines ?? []).flatMap((l) => (l.figures ?? []).flatMap((f) => f.world.filter((_, i) => i % 4 === 0).map(([x, y, z]) => [x, y + 0.45, z, 0.5]))),
+      ...(ensemble.trunks?.exchanges ?? []).flatMap((x) => [[x.mortar[0], 1.2, x.mortar[2], 0.7], [x.bowl[0], 2, x.bowl[2], 0.8], ...x.bounces.map((b) => [b.at[0], 1.1, b.at[2], 0.8]), ...x.gates.map((g) => [g.at[0], g.at[1] + 0.5, g.at[2], 0.5])]),
+    ];
+    return sky(p, 0.4) && floorParts.every((q) => p[1] > q[1] || Math.hypot(p[0] - q[0], p[2] - q[2]) > q[3]);
+  };
+
+  /** Côtés du grand huit où au moins trois billes dévalent pendant le plan. */
+  const ridingAt = (t, duration) => machines.filter((m) => m.kind === 'coaster' && lowerBound(m.passes, t + duration - 0.8) - lowerBound(m.passes, t) >= 3);
+  let coasterShown = false;
+  // Parcours de retour des rangées : chacun son tour, le moins montré d'abord.
+  const rideShown = new Map();
+  const rideKey = (m) => m.key ?? m.instrument;
+  const ridesAt = (t, duration) => machines.filter((m) => SHOWS.has(m.kind) && (m.kind === 'chain' ? lowerBound(m.passes, t + o.chainMax - 0.8) > lowerBound(m.passes, t + 1.2) : lowerBound(m.passes, t + duration - 0.8) - lowerBound(m.passes, t) >= (m.kind === 'exchange' ? 2 : 3)));
+  const rideAt = new Map(); // dernier passage à l'écran de chaque spectacle
+  const rested = (m, t) => t - (rideAt.get(rideKey(m)) ?? -Infinity) > o.rideRest;
+  const freshRide = (t, duration) => ridesAt(t, duration).some((m) => !rideShown.has(rideKey(m)));
+  const machineShot = (ranked, duration, t, skipCoaster = false, tried = new Set()) => {
     const k = ranked.find((i) => machines.some((m) => m.instrument === i)) ?? -1;
     const own = machines.filter((m) => m.instrument === k);
     const engine = machines.filter((m) => m.kind === 'engine');
     const r = random();
-    const pool = r < 0.55 ? own.filter((m) => m.kind === 'gate') : r < 0.75 ? own.filter((m) => m.kind === 'paint') : engine;
-    let choices = pool.length ? pool : own.length ? own : engine;
-    if (o.machineOnly) choices = machines.filter((x) => o.machineOnly.includes(x.kind) && (x.instrument === k || x.kind === 'engine'));
+    // Le grand huit, quand des billes y dévalent : l'insert le plus spectaculaire.
+    // La première occasion est toujours prise : tout morceau qui s'y prête le montre.
+    const riding = skipCoaster ? [] : ridingAt(t, duration);
+    let rides = skipCoaster ? [] : ridesAt(t, duration).filter((m) => !tried.has(m) && rested(m, t));
+    // Le coup de gong n'attend pas : la réaction en chaîne passe avant le reste.
+    if (rides.some((m) => m.kind === 'chain')) rides = rides.filter((m) => m.kind === 'chain');
+    const least = Math.min(...rides.map((m) => rideShown.get(rideKey(m)) ?? 0));
+    const pool = riding.length && (r < 0.2 || !coasterShown) ? riding : rides.length && r < (least ? 0.5 : 0.95) ? rides.filter((m) => (rideShown.get(rideKey(m)) ?? 0) === least) : r < 0.55 ? own.filter((m) => m.kind === 'gate') : r < 0.75 ? own.filter((m) => m.kind === 'paint') : engine;
+    let choices = pool.length ? pool : own.length ? own : engine.length ? engine : riding;
+    if (o.machineOnly) choices = machines.filter((x) => o.machineOnly.includes(x.kind) && (x.instrument === k || x.kind === 'engine' || riding.includes(x) || rides.includes(x)));
     if (!choices.length) return null;
     const m = choices[Math.floor(random() * choices.length)];
     // Reculs et hauteurs essayés dans l'ordre : de l'insert serré au plan un peu plus large
     // (une porte est au pied d'une estrade, que la caméra ne doit pas frôler).
     // Cabines et machine à vapeur sont agrandies (trunks.js) : le cadrage recule d'autant.
     const grow = m.kind === 'engine' ? m.scale ?? 1 : m.kind === 'paint' ? Math.sqrt(ensemble.trunks?.options.boothScale ?? 1) : 1;
+    // Parcours d'une rangée : assez de recul pour que la crête et les figures tiennent dans l'image.
+    const fit = m.kind === 'ride' || m.kind === 'skyway' || m.kind === 'chain' ? clamp((m.half + 0.3) / (half(LENS.machine) * (16 / 9)), m.kind === 'ride' ? 4.6 : 3.4, 9) : 0;
     const looks = {
       gate: [[1.1, 0.38], [1.6, 0.5], [2.2, 0.65], [2.8, 0.85]],
       paint: [[1.25, 0.75], [1.8, 0.9], [2.4, 1.05]],
       engine: [[2.3, 0.8], [2.9, 1.0], [3.6, 1.3]],
+      coaster: [[5.6, 0.7], [6.2, 1.3], [5.2, 1.0], [6.2, 2.0], [5.4, 2.6], [4.6, 0.9], [4.6, 1.8]] /* la crête et le looping tiennent dans l'image */,
+      ride: [[fit, 0.35], [fit * 1.15, 0.9], [fit * 0.85, 0.6], [fit * 1.15, 1.6], [fit * 0.8, 1.5], [fit * 1.3, 2.4]],
+      chain: [[fit, 0.35], [fit * 1.1, 0.8], [fit * 0.9, 1.1], [fit * 1.2, 1.6]],
+      exchange: [[2.9, 0.15], [3.5, 0.5], [2.6, 0.7], [4.2, 0.9]],
+      skyway: [[fit * 0.8, 0.35], [fit, 0.6], [fit * 0.75, 0.9], [fit, 1.3], [fit * 1.2, 1.9]] /* de trois quarts : l'enfilade des loopings */,
     }[m.kind].map(([d, h]) => [d * grow, h * grow]);
     // De côté, un peu en aval : on voit la file de billes arriver vers la machine.
     const sideAngle = Math.atan2(m.along[1], -m.along[0]);
-    const sides = random() < 0.5 ? [sideAngle, sideAngle + Math.PI] : [sideAngle + Math.PI, sideAngle];
+    let sides = random() < 0.5 ? [sideAngle, sideAngle + Math.PI] : [sideAngle + Math.PI, sideAngle];
+    // Grand huit : toujours du côté du public, l'orchestre derrière (de l'autre, le fond est vide).
+    if (m.kind === 'coaster') sides = sides.sort((p, q) => eye(m.center, q, 1, 0)[2] - eye(m.center, p, 1, 0)[2]).slice(0, 1);
+    // Parcours d'une rangée : de face, à travers l'instrument, comme le voit le public.
+    if (m.kind === 'ride' || m.kind === 'exchange') sides = [m.facing];
+    // La voie elle-même ne masque pas la voie.
+    const around = m.kind === 'coaster' ? obstacles.filter((q) => q.coaster !== m.path) : m.kind === 'ride' ? obstacles.filter((q) => q.owner !== m.instrument) : m.kind === 'chain' ? obstacles.filter((q) => q.chain !== m.owner) : obstacles;
     for (const [dist, height] of looks)
       for (const base of sides)
-        for (const da of [0.45, -0.45, 0.8, -0.8]) {
+        for (const da of m.kind === 'exchange' ? [0.35, -0.35, 0.6, -0.6, 0.9, -0.9] : m.kind === 'skyway' ? [0.75, -0.75, 0.45, -0.45, 1, -1, 0.1] : m.kind === 'coaster' || m.kind === 'ride' ? [0.3, -0.3, 0, 0.6, -0.6, 0.9, -0.9] : [0.45, -0.45, 0.8, -0.8]) {
           const angle = base + da;
           const ok = [angle - 0.06 * duration, angle + 0.06 * duration].every((a) => {
             const p = eye(m.center, a, dist, height);
             const floor = minCameraHeight(obstacles, p[0], p[2], o.clearance);
-            return floor <= p[1] + 0.05 && Math.hypot(p[0], p[2]) < stageR - 0.5 && !blocked(obstacles, p, m.center);
+            return floor <= p[1] + 0.05 && Math.hypot(p[0], p[2]) < stageR - 0.5 && !blocked(around, p, m.center);
           });
-          if (ok) return { type: 'machine', machine: m.kind, subject: -1, owner: m.instrument, center: m.center, angle, dist, height, fov: LENS.machine };
+          if (ok) return { type: 'machine', machine: m.kind, subject: -1, owner: rideKey(m), center: m.center, angle, dist, height, fov: LENS.machine };
         }
+    // Vue bouchée : un autre spectacle du même instant, s'il y en a.
+    const others = SHOWS.has(m.kind) && !skipCoaster ? rides.filter((x) => x !== m && !tried.has(x)) : [];
+    if (others.length) return machineShot(ranked, duration, t, false, tried.add(m));
+    // Vue bouchée sur le grand huit : une autre machine, à la fréquence ordinaire.
+    if ((m.kind === 'coaster' || SHOWS.has(m.kind)) && random() < o.machineChance) return machineShot(ranked, duration, t, true);
     return null;
   };
 
@@ -986,7 +1174,7 @@ export function planShots(ensemble, options = {}) {
     const [e0, e1] = [energy(start, mid), energy(mid, end)];
     const side = random() < 0.5 ? -1 : 1;
     shot.spin = 0;
-    if (shot.type === 'dolly' || shot.type === 'crane' || shot.type === 'reveal' || shot.type === 'follow' || shot.type === 'through' || shot.type === 'machine') return;
+    if (shot.type === 'dolly' || shot.type === 'crane' || shot.type === 'reveal' || shot.type === 'follow' || shot.type === 'through' || shot.type === 'machine' || shot.type === 'detail') return;
     const busy = 1 / pace(start); // > 1 : plus dense que d'habitude
     const r = random();
     if (e0 > 0 && e1 > e0 * o.swell) shot.move = 'push';
@@ -1033,7 +1221,6 @@ export function planShots(ensemble, options = {}) {
     lastFrame = side;
   };
 
-  const shots = [];
   let t = t0;
   let lastMachine = -Infinity;
   let lastBack = -Infinity; // fin du dernier plan de dos
@@ -1067,6 +1254,38 @@ export function planShots(ensemble, options = {}) {
   const lastFramed = inst.map(() => null); // dernier plan cadré de chaque instrument (axe, type)
   // Débuts de section (sauf le premier) : le montage suit la structure du morceau.
   const sectionStarts = song.sections.slice(1).map((x) => x.start);
+  // Une colonne en travers de l'axe, même loin : au téléobjectif, elle cache la bille suivie.
+  const columns = obstacles.filter((q) => q.type === 'pillar');
+  const columned = (p, q) => {
+    const [dx, dz] = [q[0] - p[0], q[2] - p[2]];
+    const L2 = dx * dx + dz * dz || 1;
+    return columns.some((c) => {
+      const u = ((c.x - p[0]) * dx + (c.z - p[2]) * dz) / L2;
+      if (u < 0 || u > 0.93) return false;
+      const y = p[1] + (q[1] - p[1]) * u;
+      return y > c.y0 - 0.2 && y < c.y1 + 0.2 && Math.hypot(p[0] + dx * u - c.x, p[2] + dz * u - c.z) < c.r + 0.15;
+    });
+  };
+  // Spectacles de billes et leurs départs : coups de gong, billes tirées, billes en haut d'une côte.
+  const shows = o.machineOnly ? [] : machines.flatMap((m) => {
+    if (m.kind === 'chain') return [{ m, starts: m.passes.map((x) => x - o.chainLead) }];
+    const j = m.kind === 'exchange' || m.kind === 'skyway' ? planJourney(m, { free: standing, sees: (p, q) => !blocked(obstacles, p, q) && !columned(p, q), random }) : null;
+    return j ? [{ m, journey: j.journey, starts: j.times.map((x) => x - 0.45) }] : [];
+  });
+  const kindShown = new Map();
+  let booking = null; // rendez-vous du plan qui commence
+  const nextShow = (a, b) => {
+    const list = [];
+    for (const x of shows) {
+      if (x.m.kind === 'chain' && a < lastChain + o.chainGap) continue;
+      if (!rested(x.m, a)) continue;
+      const start = x.starts[lowerBound(x.starts, a)];
+      // Le moins montré, d'abord par genre, puis par machine ; la réaction en chaîne à égalité.
+      if (start < b) list.push({ ...x, start, rank: (kindShown.get(x.m.kind) ?? 0) + (rideShown.get(rideKey(x.m)) ?? 0) * 2 - (x.m.kind === 'chain' ? 0.5 : 0) });
+    }
+    return list.sort((p, q) => p.rank - q.rank || p.start - q.start)[0] ?? null;
+  };
+  let lastChain = -Infinity;
   let sectionTurn = false; // le plan qui commence ouvre une section
   // Allumage : la caméra descend lentement sur la machine encore dans le noir, jusqu'au cadre
   // du plan d'ensemble, pendant que la salle s'allume (voir show.js).
@@ -1194,6 +1413,11 @@ export function planShots(ensemble, options = {}) {
         // Le plus fort passe devant (sans force connue, l'instrument n'est pas pénalisé).
         if (loudest > 0 && louds[k].length) score *= Math.max(0.08, Math.sqrt(powers[k] / loudest)) ** o.loudness;
         score *= Math.exp(-recent[k] / o.fatigue); // lassitude
+        // Il doit jouer dès l'ouverture du plan : on ne coupe pas vers un instrument qui se tait.
+        if (louds[k].length && !power(k, t, t + 0.7)) {
+          const x = ins.onsets?.[lowerBound(ins.onsets, t + 0.7)] ?? Infinity;
+          score *= Math.max(0.04, Math.exp(-1.3 * (x - t - 0.7)));
+        }
         if (k === lastSubject) score *= repeat + 1 >= o.maxRepeat ? 0.05 : 0.8; // variété
         else if (k === shots.at(-2)?.subject) score *= o.pingPong; // pas de A, B, A
         return score;
@@ -1221,21 +1445,35 @@ export function planShots(ensemble, options = {}) {
       }
 
       // Insert sur une machine : rare, court, jamais sur une entrée ni à l'approche d'une entrée.
+      // Tant qu'il reste des parcours jamais vus, les inserts sont plus rapprochés.
+      const fresh = freshRide(t, o.machineMax);
       const insertOk =
-        machines.length && best >= 0 && !solo && !imminent && !debut && !(first[best] >= t && first[best] < end) && t - lastMachine >= o.machineGap && sinceMachine >= o.machineEvery && t > t0 + 12;
+        machines.length && best >= 0 && !solo && !imminent && !debut && !(first[best] >= t && first[best] < end) && t - lastMachine >= (fresh ? o.rideGap : o.machineGap) && sinceMachine >= (fresh ? 2 : o.machineEvery) && t > t0 + 12;
       const ranked = scores.map((sc, k) => [sc, k]).filter(([sc]) => sc > 0).sort((a, b) => b[0] - a[0]).map(([, k]) => k);
-      const insert = insertOk && random() < o.machineChance ? machineShot(ranked, o.machineMax) : null;
+      const booked = booking && best >= 0 && !debut ? (booking.journey ? { type: 'machine', machine: booking.m.kind, subject: -1, owner: rideKey(booking.m), center: booking.m.center, journey: { ...booking.journey, t0: booking.start + 0.45 }, fov: booking.journey.fov } : machineShot([], o.machineMax, t, false, new Set(machines.filter((x) => x !== booking.m)))) : null;
+      const insert = booked ? booked : insertOk && (random() < (fresh ? 2.7 * o.machineChance : o.machineChance) || (o.machineChance > 0 && !coasterShown && ridingAt(t, o.machineMax).length)) ? machineShot(ranked, o.machineMax, t) : null;
       // Pendant un solo, le plan d'ensemble attendra que la caméra quitte le soliste.
-      if (best < 0 || (!debut && ((sinceWide >= o.wideEvery && !onSoloist) || (sectionTurn && sinceWide >= o.sectionWide && !onSoloist) || (shots.length === 0 && inst.length > 1)))) {
+      if (best < 0 || (!debut && !booked && ((sinceWide >= o.wideEvery && !onSoloist) || (sectionTurn && sinceWide >= o.sectionWide && !onSoloist) || (shots.length === 0 && inst.length > 1)))) {
         shot = wide();
         sinceWide = 0;
       } else if (insert) {
         shot = insert;
+        if (insert.machine === 'coaster') coasterShown = true;
+        if (insert.owner !== undefined) rideAt.set(insert.owner, t);
+        if (SHOWS.has(insert.machine)) rideShown.set(insert.owner, (rideShown.get(insert.owner) ?? 0) + 1);
         end = Math.min(t1, t + lerp(o.machineMin, o.machineMax, random()));
         // Fin calée sur un temps fort tout proche, puis coupe franche vers les instruments.
         const i = lowerBound(beats, end);
         const near = [beats[i - 1], beats[i]].filter((b) => b !== undefined && Math.abs(b - end) <= 0.5 && b > t + o.machineMin * 0.8);
         if (near.length) end = near.sort((a, b) => Math.abs(a - end) - Math.abs(b - end))[0];
+        // Réaction en chaîne : jusqu'après le coup de gong.
+        if (insert.journey) end = Math.min(t1, insert.journey.t0 + insert.journey.span + 0.15);
+        kindShown.set(insert.machine, (kindShown.get(insert.machine) ?? 0) + 1);
+        if (insert.machine === 'chain') {
+          lastChain = t;
+          const m = machines.find((x) => x.key === insert.owner);
+          end = Math.min(t1, t + o.chainMax, m.passes[lowerBound(m.passes, t + 1.2)] + 0.9);
+        }
         cutPending = true;
         lastMachine = t;
         sinceMachine = 0;
@@ -1268,7 +1506,7 @@ export function planShots(ensemble, options = {}) {
         if (ball >= 0) {
           const b = ballsModel.balls[ball];
           shot = { type: 'follow', subject: best, ball, center: inst[best].focus.center, side: random() < 0.5 ? -1 : 1 };
-          end = Math.min(t1, Math.max(end, b.lastImpact + 0.7));
+          end = Math.min(t1, Math.max(t + 1.8, b.lastImpact + 0.8)); // la bille partie, il n'y a plus rien à suivre
           cutPending = false;
         } else if (partner >= 0) shot = duo(best, partner, end - t);
         else {
@@ -1313,11 +1551,24 @@ export function planShots(ensemble, options = {}) {
       if (before && before.end < end) ({ end, cut: cutPending } = before);
     }
     if (shot.type !== 'reveal' && end > finaleAt - 1.2) end = Math.max(Math.min(end, t + 1.2), finaleAt);
+    // Rendez-vous avec un spectacle de billes (réaction en chaîne, échange, voie) : on coupe juste
+    // avant qu'il commence. Chacun son tour, le moins montré d'abord.
+    booking = null;
+    if (shot.type !== 'reveal' && shot.type !== 'machine' && !shot.entry && !shot.solo && !shot.drop && o.machineChance > 0) {
+      const from = Math.max(t + o.minShot * 0.7, lastMachine + o.showGap, t0 + 12.5);
+      const next = nextShow(from, end + 1.5);
+      if (next && next.start < finaleAt - 6 && nextDebut(t + 1.9, next.start + 5 + o.debutLead, [shot.subject, shot.partner]) === Infinity) {
+        booking = next;
+        end = next.start;
+        cutPending = true;
+      }
+    }
     // Vu de dos : un contrechamp bref.
     if (shot.behind) {
       end = Math.min(end, t + o.backMax);
       lastBack = end;
     }
+    lastType = shot.type;
     repeat = shot.subject === lastSubject ? repeat + 1 : 0;
     for (const k of [shot.subject, shot.partner]) if (k >= 0) seen[k] = end;
     for (const k of [shot.subject, shot.partner]) if (k >= 0 && first[k] < end) introduced[k] = true;
@@ -1593,6 +1844,8 @@ const SHAKE = {
   reveal: { pos: 0.12, rot: 0.004, jitter: 0 },
   machine: { pos: 0.02, rot: 0.003, jitter: 0.12 },
   through: { pos: 0.03, rot: 0.004, jitter: 0.2 },
+  hero: { pos: 0.03, rot: 0.005, jitter: 0.25 },
+  detail: { pos: 0.015, rot: 0.0014, jitter: 0.15 }, // (au téléobjectif, le moindre bougé se voit)
 };
 
 /** Bruit lisse et déterministe (somme de sinus de fréquences sans rapport simple), ≈ −1..1. */
@@ -1677,6 +1930,11 @@ function shotPose(plan, shot, t, aspect = 16 / 9) {
     const position = [(-bx / l) * back + (-bz / l) * shot.side * 1.3, 2.9 + (shot.lift ?? 0) + (shot.duck ?? 0), (-bz / l) * back + (bx / l) * shot.side * 1.3];
     return { position, target, aperture: 1, fov: LENS.follow };
   }
+  if (shot.journey) {
+    const pose = journeyPose(shot.journey, t);
+    pose.position[1] += (shot.lift ?? 0) + (shot.duck ?? 0);
+    return pose;
+  }
   if (shot.type === 'through') {
     // Caméra posée, léger glissement latéral : l'objet du premier plan défile devant l'instrument.
     const u2 = smoothstep(u) - 0.5;
@@ -1700,7 +1958,7 @@ function shotPose(plan, shot, t, aspect = 16 / 9) {
   const dist = range * (shot.move === 'push' ? 1 - k * ease : shot.move === 'pull' ? 1 - k * (1 - ease) : 1);
   let px = cx + Math.sin(a) * dist;
   let pz = cz + Math.cos(a) * dist;
-  let target = shot.center;
+  let target = shot.type === 'detail' ? strikeAim(shot.strikes, t, shot.center) : shot.center;
   if (shot.type === 'dolly') {
     // Travelling : la caméra glisse sur un rail perpendiculaire à l'axe de visée.
     const s = (smoothstep(u) - 0.5) * shot.travel;
@@ -1711,7 +1969,7 @@ function shotPose(plan, shot, t, aspect = 16 / 9) {
     height = lerp(shot.height, shot.height2, smoothstep(u));
   }
   // Insert sur une machine : faible profondeur de champ, la machine se détache du décor.
-  const aperture = shot.type === 'wide' || shot.type === 'reveal' ? 0.25 : shot.type === 'duo' ? 0.35 : shot.type === 'low' || shot.type === 'machine' ? 0.9 : 0.7;
+  const aperture = shot.type === 'wide' || shot.type === 'reveal' ? 0.25 : shot.type === 'duo' ? 0.35 : shot.type === 'low' || shot.type === 'hero' || shot.type === 'machine' || shot.type === 'detail' ? 0.9 : 0.7;
   const pose = { position: [px, cy + height + (shot.lift ?? 0) + (shot.duck ?? 0), pz], target, aperture, fov: shot.fov ?? REFERENCE_FOV };
   if (!shot.frame) return pose;
   // Le décalage est une part de la largeur de l'image : sur une image moins large (fenêtre
