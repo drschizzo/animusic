@@ -31,17 +31,16 @@ export const STRING_DEFAULTS = {
 
 /**
  * Variantes d'une instance à l'autre (voir l'arrangeur) : facture du châssis (stringsView.js),
- * profil des cordes et circuit des billes. `arch` : exposant du profil des longueurs (1 =
- * poutre haute droite, < 1 = poutre cintrée) ; `vIn` : arrivée de la bille sur la corde ;
- * `mirror` : colonnes du réseau à droite.
+ * forme et circuit des billes. `vIn` : arrivée de la bille sur la corde ; `mirror` : colonnes
+ * du réseau à droite.
  */
 // Arrivée en cloche (`vIn`, `flightIn`) : la palette de renvoi est à ~40 cm sous la frappe et
 // ~70 cm devant ; la bille remonte en arc et retombe sur la corde. Tirée presque à plat, de la
 // hauteur de la frappe, la palette se trouvait entre la caméra et le point d'impact.
 export const STRING_VARIANTS = [
   { form: 'harp', vIn: [0, -1.2, -1.8], flightIn: 0.45 },
-  { form: 'fan', arch: 0.55, ballHeight: 0.5, mirror: true, vIn: [0, -1.4, -1.9], flightIn: 0.45 },
-  { form: 'lyre', arch: 1.6, ballHeight: 0.62, mirror: true, vIn: [0, -1.0, -1.9], flightIn: 0.42 },
+  { form: 'fan', ballHeight: 0.5, mirror: true, vIn: [0, -1.4, -1.9], flightIn: 0.45 },
+  { form: 'lyre', ballHeight: 0.62, mirror: true, vIn: [0, -1.0, -1.9], flightIn: 0.42 },
 ];
 
 /**
@@ -54,6 +53,9 @@ export const STRING_VARIANTS = [
  *          deux bras recourbés.
  */
 export const STRING_FORMS = ['harp', 'fan', 'lyre'];
+// Profil des longueurs, de la grave à l'aiguë (exposant) : la console d'une harpe plonge depuis
+// la colonne puis s'aplanit ; le joug d'une lyre est bombé, sans pointe au milieu.
+const FORM_ARCH = { harp: 0.62, fan: 0.55, lyre: 1.7 };
 const FAN_TOP = 0.5; // éventail : resserrement des têtes de cordes vers le milieu
 const FAN_BRIDGE = 0.55; // … et hauteur du chevalet sous le point de frappe
 // Cordes debout jouées par des billes : la frappe est commune (une rangée de buses), mais
@@ -95,7 +97,7 @@ export function buildBassStrings(notes, options = {}) {
     slots.forEach((sl, r) => (sl.x = xs[mid + (r % 2 ? -(r + 1) / 2 : r / 2)] ?? sl.x));
     slots.sort((a, b) => a.x - b.x);
   }
-  const strings = slots.map((slot) => ({ ...slot, length: lerp(o.lenLow, o.lenHigh, slot.u ** (o.arch ?? 1)), hits: [] }));
+  const strings = slots.map((slot) => ({ ...slot, length: lerp(o.lenLow, o.lenHigh, slot.u ** FORM_ARCH[form]), hits: [] }));
   // Les deux bouts de chaque corde (repère local, z = 0) : verticale, ou inclinée pour l'éventail.
   // Billes : la frappe à STRIKE_AT de la plus longue corde (son pied sur le chevalet bas) ;
   // éventail : assez haut au-dessus de son chevalet. Médiators : au rail des chariots.
@@ -437,7 +439,7 @@ export function buildStringMix(segments, options = {}) {
         s.bell = { radius: r, top, bottom: top - len, z: 0.022 - r, hang: top + 0.35 };
         s.length = s.bell.hang - bottom;
       } else {
-        s.length = Math.max(lerp(P.lenLow, P.lenHigh, slot.u), 0.5 / (1 - STRIKE_AT));
+        s.length = Math.max(lerp(P.lenLow, P.lenHigh, slot.u ** FORM_ARCH.harp), 0.5 / (1 - STRIKE_AT));
         uprightStrings([s], strikeY, bottom);
       }
       strings.push(s);
@@ -467,7 +469,7 @@ export function buildStringMix(segments, options = {}) {
   for (const s of strings) if (s.bell?.flat) [s.bell.x0, s.bell.x1] = [s.ends[0][0], s.ends[1][0]];
   const notes = segments.flatMap((s) => s.notes).sort((a, b) => a.time - b.time);
   const model = {
-    options: { ...o, arch: 0.999 }, // joug cintré, qui suit le haut de chaque section
+    options: o,
     variant,
     form: 'harp',
     mixed: true,

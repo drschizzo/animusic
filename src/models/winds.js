@@ -26,8 +26,9 @@ export const WIND_DEFAULTS = {
   anticipation: 0.15,
   player: 'valves', // 'valves' = la soupape s'ouvre seule, 'balls' = une bille dans une coupelle tient la note
   cupY: 1.0,
-  cupFront: 0.65, // flûtes : coupelles devant les tuyaux
-  cupBack: -0.95, // cors et anches : derrière, du côté des pistons (le pavillon occupe l'avant)
+  cupBack: -0.8, // buses et cornets derrière : le devant reste dégagé
+  keyZ: -0.16, // cuvettes sur une même ligne : au-dessus des tubes des cors…
+  fluteKeyZ: 0.2, // … et devant les tuyaux de la flûte de Pan
 };
 
 /**
@@ -36,9 +37,9 @@ export const WIND_DEFAULTS = {
  * et circuit des billes (hauteur des coupelles, côté des colonnes).
  */
 export const WIND_VARIANTS = [
-  { finish: 0, fan: 0, tilt: 0.25 },
-  { finish: 1, fan: 0.1, tilt: 0.42, cupY: 1.12, mirror: true },
-  { finish: 2, fan: 0.08, tilt: 0.1, cupY: 0.9, mirror: true },
+  { finish: 0, fan: 0, tilt: 0.12 },
+  { finish: 1, fan: 0.1, tilt: 0.2, cupY: 1.12, mirror: true },
+  { finish: 2, fan: 0.08, tilt: 0.05, cupY: 0.9, mirror: true },
 ];
 
 /** Style visuel d'après le programme General MIDI de la piste principale. */
@@ -56,7 +57,10 @@ export function buildWinds(notes, options = {}) {
   const { sorted, pitches } = byPitch(notes);
   const { spacing, slots } = pitchRow(pitches, o);
   const n = slots.length;
-  const pipes = slots.map((slot) => ({ ...slot, length: lerp(o.lenLow, o.lenHigh, slot.u), notes: [], maxDur: 0 }));
+  const style = o.style ?? 'brass';
+  // Flûte de Pan : tuyaux plus courts, la ligne des billes passe au-dessus.
+  const [low, high] = style === 'flute' ? [o.lenLow * FLUTE.short, o.lenHigh * FLUTE.short] : [o.lenLow, o.lenHigh];
+  const pipes = slots.map((slot) => ({ ...slot, length: lerp(low, high, slot.u), notes: [], maxDur: 0 }));
   const byMidi = new Map(pipes.map((p) => [p.midi, p]));
   for (const note of sorted) {
     const p = byMidi.get(note.midi);
@@ -64,14 +68,13 @@ export function buildWinds(notes, options = {}) {
     p.notes.push({ start: note.time, end: note.time + duration, velocity: note.velocity, track: note.track });
     p.maxDur = Math.max(p.maxDur, duration);
   }
-  const style = o.style ?? 'brass';
   // Vents mêlés (voir trackSplit dans l'arrangeur) : les hauteurs de la piste grave sont des
-  // cuivres pointés vers le public, celles de la piste aiguë des anches dressées.
+  // cuivres pointés vers le public, celles de la piste aiguë des anches un peu relevées.
   const cut = o.hybrid?.cut;
   if (cut !== undefined && style !== 'flute') {
     for (const p of pipes) {
       p.style = p.midi < cut ? 'brass' : 'reed';
-      if (p.style === 'reed') p.tilt = 1.3;
+      if (p.style === 'reed') p.tilt = 0.42;
     }
   }
   const model = {
@@ -91,13 +94,18 @@ export function buildWinds(notes, options = {}) {
     o.anticipation = 0.03;
     const flute = model.style === 'flute';
     // Cors et anches : la palette renvoie la bille droit sur le piston du cor, qui porte une
-    // cuvette ; son poids l'enfonce et le cor sonne tant qu'elle y reste. Flûtes : coupelles.
+    // cuvette ; son poids l'enfonce et le cor sonne tant qu'elle y reste. Flûtes : de même, sur
+    // une colonne dressée devant chaque tuyau.
     const ballRadius = Math.min(CUP_DEFAULTS.maxBall, spacing * 0.34);
-    const targets = flute ? pipes : pipes.map((p) => {
-      p.key = pistonPose(p.horn, ballRadius);
+    // Toutes les cuvettes sur une même ligne, plus haut que tous les pavillons : de face, rien
+    // ne passe devant la bille qui se pose, et l'on suit la note le long de la rangée.
+    const hitY = KEY_CLEAR + ballRadius + Math.max(...pipes.map((p) => (flute ? WIND_DECK + p.length + FLUTE.nozzle : bellTop(p.horn))));
+    o.cupY = Math.max(o.cupY, hitY - 0.12);
+    const targets = pipes.map((p) => {
+      p.key = flute ? columnPose([p.x, WIND_DECK + 0.01, o.fluteKeyZ], ballRadius, hitY) : pistonPose(p.horn, ballRadius, hitY, o.keyZ);
       return { x: p.x, notes: p.notes, hit: p.key.hit };
     });
-    model.row = buildCupRow(targets, { y: o.cupY, z: flute ? o.cupFront : o.cupBack }, spacing, { sign: flute ? 1 : -1, mirror: o.mirror, recipe: recipeFor('winds', variant) });
+    model.row = buildCupRow(targets, { y: o.cupY, z: o.cupBack }, spacing, { sign: -1, mirror: o.mirror, recipe: recipeFor('winds', variant) });
   }
   return model;
 }
@@ -115,12 +123,12 @@ const STAGGER = 0.26; // rangée serrée : hauteur de l'étage des cors impairs
  */
 function hornPose(model, p) {
   const o = model.options;
-  const tilt = p.tilt ?? o.tilt ?? 0.25; // vents mêlés : les anches se dressent
+  const tilt = p.tilt ?? o.tilt ?? 0.25; // vents mêlés : les anches se relèvent
   const turn = (o.fan ?? 0) * (model.pipes.length > 1 ? 2 * p.u - 1 : 0);
   return {
     // Rangée serrée : un cor sur deux monte d'un étage (fitBells), pour que les pavillons voisins
     // ne soient plus côte à côte.
-    base: [p.x, WIND_DECK + 0.5 + 0.25 * (1 - p.u) + (model.stagger ?? 0) * (p.index % 2), -0.3],
+    base: [p.x, WIND_DECK + 0.38 + 0.2 * (1 - p.u) + (model.stagger ?? 0) * (p.index % 2), -0.3],
     dir: [Math.cos(tilt) * Math.sin(turn), Math.sin(tilt), Math.cos(tilt) * Math.cos(turn)],
     L: p.length,
     tubeLen: p.length * 0.62,
@@ -131,31 +139,27 @@ function hornPose(model, p) {
 
 /** Piston à billes (windsView.js) : fourreau, course de la tige, hauteur du dessus du chapeau. */
 export const PISTON = { sleeveDown: 0.08, sleeveUp: 0.03, sleeve: 1.3, capTop: 0.1025 };
+/** Flûte de Pan : part de la longueur d'un cor ; buse et son bras au-dessus du bord du tuyau. */
+export const FLUTE = { short: 0.76, nozzle: 0.2 };
+const KEY_CLEAR = 0.07; // (m) dessous de la bille posée au-dessus du plus haut pavillon
+
+/** Point le plus haut du pavillon d'un cor, jonc compris. */
+const bellTop = (h) => h.base[1] + h.dir[1] * h.L + (h.rb * QUIVER + RIM) * Math.hypot(h.dir[0], h.dir[2]);
 
 /**
- * Piston d'un cor joué aux billes : dressé à la verticale sur le dessus du tube (la bille s'y
- * pose), tenu par une patte. `stand` : bas du fourreau, au-dessus du tube ; `foot` : point
- * d'attache de la patte sur le tube ; `hit` : centre de la bille posée dans la cuvette.
+ * Colonne à piston d'un cor joué aux billes, dressée sur son tube : la bille se pose en haut, bien
+ * en vue, et pousse l'air de la colonne de verre jusque dans le cor. `foot` : pied sur l'axe du
+ * tube ; `stand` : bas du fourreau, en haut du verre ; `axis` : repos de la tige ; `hit` : centre
+ * de la bille posée dans la cuvette.
  */
-function pistonPose(h, ballRadius) {
-  const s = h.tubeLen * 0.35;
-  const n = rotateUp(h.dir, [0, 0, -1]); // le dessus du tube (côté −z local du cor)
-  const at = (k) => [0, 1, 2].map((q) => h.base[q] + h.dir[q] * s + n[q] * k);
-  const stand = at(h.r0 * (1 + PISTON.sleeve) + 0.012); // le fourreau ne touche pas le tube, même dressé à côté (anches)
-  const axis = [stand[0], stand[1] + PISTON.sleeveDown, stand[2]]; // repos de la tige
-  return { foot: at(h.r0 * 0.6), stand, axis, hit: [axis[0], axis[1] + PISTON.capTop + ballRadius, axis[2]] };
+function pistonPose(h, ballRadius, hitY, keyZ) {
+  const s = Math.min(h.tubeLen * 0.8, (keyZ - h.base[2]) / h.dir[2]);
+  return columnPose([0, 1, 2].map((q) => h.base[q] + h.dir[q] * s), ballRadius, hitY);
 }
 
-/** Image de v par la rotation la plus courte qui amène (0, 1, 0) sur d (setFromUnitVectors de Three). */
-function rotateUp(d, v) {
-  const k0 = cross([0, 1, 0], d);
-  const sin = Math.hypot(...k0);
-  const cos = d[1];
-  if (sin < 1e-9) return cos > 0 ? [...v] : [v[0], -v[1], -v[2]];
-  const k = k0.map((x) => x / sin);
-  const kv = cross(k, v);
-  const kd = dot(k, v);
-  return [0, 1, 2].map((q) => v[q] * cos + kv[q] * sin + k[q] * kd * (1 - cos));
+function columnPose(foot, ballRadius, hitY) {
+  const axis = [foot[0], hitY - ballRadius - PISTON.capTop, foot[2]];
+  return { foot, stand: [axis[0], axis[1] - PISTON.sleeveDown, axis[2]], axis, hit: [axis[0], hitY, axis[2]] };
 }
 
 /** Rayon extérieur d'un cor à la distance s de l'embouchure le long de son axe (−1 : hors du cor). */

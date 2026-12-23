@@ -89,8 +89,19 @@ test('instruments à billes : clavier, orgue, vents et harpe laser ont leur rang
   assert.equal(pipeState(pipes, pipes.pipes[0], pipes.pipes[0].notes[0].start - 0.1).valve, 0);
   assert.equal(buildPipes(held(48, 1)).row, undefined);
 
-  assert.equal(buildWinds(held(60, 2), { player: 'balls', style: 'brass' }).row.sign, -1);
-  assert.equal(buildWinds(held(60, 2), { player: 'balls', style: 'flute' }).row.sign, 1);
+  // Vents : le circuit est derrière, et les billes se posent toutes à la même hauteur, au-dessus
+  // des pavillons et des tuyaux ; de face, rien ne les cache.
+  for (const style of ['brass', 'reed', 'flute']) {
+    const w = buildWinds(held(60, 2).map((n, i) => ({ ...n, midi: 60 + (i % 9) })), { player: 'balls', style });
+    assert.equal(w.row.sign, -1);
+    for (const [i, st] of w.row.stations.entries()) {
+      const p = w.pipes[i];
+      assert.deepEqual(st.hit, p.key.hit, style);
+      assert.equal(st.hit[1], w.pipes[0].key.hit[1]);
+      const top = p.horn ? p.horn.base[1] + p.horn.dir[1] * p.horn.L + p.horn.rb * p.horn.dir[2] : 0.14 + p.length;
+      assert.ok(st.hit[1] - w.row.ballRadius > top + 0.04, `${style} : bille cachée par le tuyau ${i}`);
+    }
+  }
   const laser = buildLaserHarp(held(72, 3), { player: 'balls' });
   assert.ok(laser.row.stations[0].hit[2] > Math.max(...laser.emitters.map((e) => e.position[2])));
 });
@@ -106,11 +117,15 @@ test('style « billes » : estrades à la mesure des rangées, passes vers les c
     assert.ok(inst.riser + row.extent.top <= inst.footprint.top + 1e-9, `${inst.kind} : rangée plus haute que l'encombrement déclaré`);
   }
   // Une note = une bille : celle de la rampe ou celle d'un canon, et la coupelle s'enfonce dans les deux cas.
-  const toCups = e.passes.cannons.filter((c) => e.instruments[c.receiver].model.row.kind === 'cups');
+  // (sans les vents, dont l'estrade profonde met l'orgue hors de portée, et avec des notes assez
+  // espacées pour un vol)
+  const sparse = (midi0, track) => Array.from({ length: 12 }, (_, i) => ({ midi: midi0 + (i % 4), time: 1 + i * 1.5, duration: 1, velocity: 0.8, track }));
+  const far = buildEnsemble({ balls: marimba, pads: sparse(48, 1), keys: sparse(64, 3), laser: sparse(72, 4) }, [], [], { style: 'balls' });
+  const toCups = far.passes.cannons.filter((c) => far.instruments[c.receiver].model.row.kind === 'cups');
   assert.ok(toCups.length >= 1, 'au moins un canon vise des coupelles');
-  assert.ok(!e.passes.cannons.some((c) => e.instruments[c.receiver].kind === 'keys'), 'le clavier ne reçoit pas de passes');
+  assert.ok(!far.passes.cannons.some((c) => far.instruments[c.receiver].kind === 'keys'), 'le clavier ne reçoit pas de passes');
   for (const c of toCups) {
-    const row = e.instruments[c.receiver].model.row;
+    const row = far.instruments[c.receiver].model.row;
     const own = new Set(row.shots.map((s) => `${s.index}:${s.time}`));
     for (const s of c.shots) {
       assert.ok(!own.has(`${s.index}:${s.time}`));

@@ -290,7 +290,10 @@ quinconce : chaque tube reste dans l'axe de sa cible, mais peut avancer ou recul
 - **Étagement des tailles** (`sizeSpread` dans `util.js`) : avec deux ou trois notes, les tailles
   restent voisines ; l'écart complet n'apparaît qu'à partir de neuf voix.
 - **Cadres** : la console d'une harpe et la crête d'un orgue suivent une courbe lissée sans
-  dépassement (`smoothLine`, `harpFrame`, `pipeCrest`), au-dessus de toutes les têtes.
+  dépassement (`smoothLine`, `harpFrame`, `pipeCrest`), au-dessus de toutes les têtes. Les
+  cadres des cordes ne sont pas des tubes mais des lames moulurées à filets dorés, terminées en
+  volute, sur des colonnes cannelées (`luthier.js`) ; la même lame, enroulée, fait l'hélice des
+  cordes frottées.
 - **Archets** : l'instrument est circulaire, son estrade est aussi profonde que large.
 
 ### Grand huit du marimba
@@ -445,9 +448,13 @@ intermédiaire visible :
   déjà l'étape intermédiaire.
 - **Vergettes** (coupelles des notes tenues) : la bille posée enfonce le poussoir de sa
   coupelle, qui tire une vergette jusqu'à l'organe qui sonne : la soupape de son tuyau sur le
-  sommier (orgue), la soupape de sa nourrice (cors et anches), le déclencheur de son émetteur
+  sommier (orgue), le déclencheur de son émetteur
   (laser), le levier du doigt de feutre (harmonica de verre, vergettes en éventail : ses lèvres
   sont plus serrées que les coupelles).
+- **Vents** (`winds.js`, `columnPose`) : buses et cornets sont derrière, en métal sombre. Les
+  cuvettes sont sur une même ligne, au-dessus de tous les pavillons et tuyaux : de face, rien ne
+  cache la bille. Sous son poids, une colonne de verre s'emplit de lumière jusqu'au tuyau, qui
+  sonne.
 - **Orgue** : sommier de bois cerclé de laiton, soupapes qui s'ouvrent sur sa face, tuyaux à
   pied conique, bouche à lèvres dorées, coulisse d'accord, planche de maintien et corniche.
 - **Harmonica de verre** (nappes de synthé, `glass.js`) : l'armonica de Franklin. Bols de verre

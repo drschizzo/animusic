@@ -4,7 +4,8 @@ import { bowPose, bowedString, bowedHelix } from '../models/bowed.js';
 import { mat, fx } from '../render/materials.js';
 import { lathe, rod, roundedBox, V, lamp, finial as turnedFinial } from './parts.js';
 import { buildRide, ridePaint } from './circuitView.js';
-import { softCylinder, softTorus, CHUNK } from './machineKit.js';
+import { softCylinder, softTorus } from './machineKit.js';
+import { blade, harpColumn, wrap } from './luthier.js';
 
 /** Rendu des cordes frottées (voir bowed.js). */
 export class BowedView extends InstrumentView {
@@ -17,7 +18,7 @@ export class BowedView extends InstrumentView {
     const chrome = mat.chrome();
     const gold = mat.gold();
     const dark = mat.gunmetal();
-    const wood = mat.wood(0x7a3012);
+    const wood = mat.wood(0x552410);
     const at = (a, r, y) => V(Math.sin(a) * r, y, Math.cos(a) * r);
 
     // Socle circulaire en bois verni, ceinturé de lumière, et cordier doré.
@@ -25,10 +26,16 @@ export class BowedView extends InstrumentView {
       [
         [0, 0],
         [R + 0.62, 0],
-        [R + 0.62, 0.06],
-        [R + 0.5, 0.12],
+        [R + 0.62, 0.045],
+        [R + 0.58, 0.07],
+        [R + 0.52, 0.085],
+        [R + 0.5, 0.11],
         [R + 0.5, 0.26],
-        [R + 0.38, 0.32],
+        [R + 0.52, 0.27],
+        [R + 0.52, 0.29],
+        [R + 0.46, 0.305],
+        [R + 0.43, 0.305],
+        [R + 0.41, 0.32],
         [0, 0.32],
       ],
       72,
@@ -38,34 +45,35 @@ export class BowedView extends InstrumentView {
     const led = new THREE.Mesh(softTorus(R + 0.51, 0.014, 8, 96), this.ledMat);
     led.rotation.x = Math.PI / 2;
     led.position.y = 0.2;
-    const tail = new THREE.Mesh(softTorus(R, 0.035, 10, 96), gold);
+    const tail = new THREE.Mesh(softTorus(R, 0.024, 10, 96), gold);
     tail.rotation.x = Math.PI / 2;
     tail.position.y = o.bottom;
+    // Filets dorés du socle.
+    for (const [r, y] of [[R + 0.505, 0.115], [R + 0.525, 0.28], [R + 0.3, 0.32]]) {
+      const line = new THREE.Mesh(softTorus(r, 0.007, 8, 96), gold);
+      line.rotation.x = Math.PI / 2;
+      line.position.y = y;
+      g.add(line);
+    }
     g.add(base, led, tail);
 
     // Mât central et spirale qui tient le haut des cordes.
     const strings = model.strings;
     const tops = strings.map((s) => at(s.angle, R, o.bottom + s.length));
     const topY = Math.max(...tops.map((p) => p.y));
-    g.add(rod(V(0, 0.3, 0), V(0, topY + 0.25, 0), 0.07, dark, 20));
+    g.add(...harpColumn(0, 0.3, topY + 0.25, { wood, gold, r: 0.06 }));
     const finial = turnedFinial(0.13, gold);
     finial.position.set(0, topY + 0.3, 0);
     g.add(finial);
     const line = bowedHelix(model);
     const turn = line.map(([a, y]) => at(a, R, y));
-    const helix = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(turn), Math.max(24, turn.length * 3), 0.04 * CHUNK, 12), wood);
-    helix.castShadow = true;
-    g.add(helix);
-    // Bouts tournés, et rayons réguliers du mât à l'hélice (bouts compris).
-    for (const p of [turn[0], turn[turn.length - 1]]) {
-      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.075, 18, 12), gold);
-      knob.position.copy(p);
-      g.add(knob);
-    }
+    // La lame de l'hélice : une console de harpe enroulée sur la cage, une volute à chaque bout.
+    g.add(...wrap(blade(line.map(([a, y]) => [a * R, y + 0.012]), { wood, gold, from: { R: 0.07, turn: -1 }, to: { R: 0.07, turn: 1 } }), R));
+    // Rayons réguliers du mât à l'hélice (bouts compris).
     const spokes = Math.max(2, Math.ceil((line[line.length - 1][0] - line[0][0]) / 0.75));
     for (let k = 0; k <= spokes; k++) {
       const p = turn[Math.round((k / spokes) * (turn.length - 1))];
-      g.add(rod(V(0, p.y - 0.05, 0), p, 0.018, chrome, 8));
+      g.add(rod(V(0, p.y - 0.05, 0), p, 0.011, gold, 10));
     }
     // Montants de la cage (entre deux cordes) jusqu'au cordier.
     for (let k = 0; k < 6; k++) {
