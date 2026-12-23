@@ -9,6 +9,8 @@ import { sweepGeometry } from './trunksView.js';
 import { rod, rbox, cylinder, turn, nut, toX } from './machineKit.js';
 import { themed } from '../core/theme.js';
 import { mat } from '../render/materials.js';
+import { nodes } from '../render/gpu.js';
+import { voicedColor, voiceOf } from '../core/voices.js';
 import { SKYWAY } from '../models/skyway.js';
 import { TRUNK_DEFAULTS } from '../models/trunks.js';
 
@@ -148,8 +150,12 @@ export function paintSkyways(list, trackColors) {
     }
     color.needsUpdate = true;
   });
-  const paint = mat.enamel(0xffffff).clone();
-  paint.vertexColors = true;
+  // Rang de la piste : la voie suit sa voix (core/voices.js).
+  const voice = new Float32Array(color.count);
+  let at = 0;
+  for (const { geometry, track } of list) voice.fill(track, at, (at += geometry.attributes.position.count));
+  g.setAttribute('voice', new THREE.BufferAttribute(voice, 1));
+  const paint = nodes.voiced(mat.enamel(0xffffff).clone());
   const mesh = new THREE.Mesh(g, paint);
   mesh.name = 'voie aérienne';
   mesh.castShadow = mesh.receiveShadow = true;
@@ -199,10 +205,8 @@ export class Rockers {
       group.add(mesh);
       this.parts.push(mesh);
     }
-    themed(() => {
-      for (const list of this.lines.values()) for (const r of list) this.parts[0].setColorAt(r.i, trackColors[r.track] ?? WHITE);
-      this.parts[0].instanceColor.needsUpdate = true;
-    });
+    this.trackColors = trackColors;
+    this.c = new THREE.Color();
     this.m = new THREE.Matrix4();
   }
 
@@ -227,8 +231,11 @@ export class Rockers {
         const a = r.since < 1 ? ROCKER.hit * Math.exp(-6 * r.since) * Math.sin(24 * r.since) : 0;
         this.m.makeRotationX(a).premultiply(r.rest);
         for (const mesh of this.parts) mesh.setMatrixAt(r.i, this.m);
+        // Plot : la couleur de sa piste quand elle joue, et sous la bille qui le frappe.
+        this.parts[0].setColorAt(r.i, voicedColor(this.c, this.trackColors[r.track] ?? WHITE, Math.max(voiceOf(r.track), Math.exp(-3 * r.since))));
       }
     for (const mesh of this.parts) mesh.instanceMatrix.needsUpdate = true;
+    this.parts[0].instanceColor.needsUpdate = true;
   }
 }
 

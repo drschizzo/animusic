@@ -102,6 +102,7 @@ function railSaddles(bay, b, railR, group, material) {
 export function ridePaint(trackColors, track) {
   const paint = mat.enamel(0x8a1f1f).clone();
   paint.userData.tinted = true; // d'une piste à l'autre, seule la couleur change : fusionnées ensemble (freeze.js)
+  paint.userData.track = track ?? 0; // sa voix (core/voices.js)
   themed(() => trackColors[track] && paint.color.copy(trackColors[track]).multiplyScalar(0.8));
   return paint;
 }

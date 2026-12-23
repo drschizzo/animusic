@@ -238,7 +238,7 @@ export class ExchangeView {
       this.flashes.setMatrixAt(k, this._m.makeScale(...[1, 1, 1].map(() => (glow > 0.01 ? flash.r * (0.5 + 0.5 * glow) : 0))).setPosition(flash.at));
       for (const { light, delay } of gates) {
         const past = mortarKick(x, t - delay).since;
-        this.shared.lit(light, this._c.copy(this.trackColors[x.balls[0].b]).multiplyScalar(0.35 + 2.2 * Math.exp(-past * 6)));
+        this.shared.lit(light, this._c.copy(this.trackColors[x.balls[0].b]).multiplyScalar(0.12 + 2.2 * Math.exp(-past * 6)));
       }
       for (const { at, bounce } of beds) {
         const d = Math.max(2e-4, sag(bounce, mortarKick(x, t - bounce.delay).since));

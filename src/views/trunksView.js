@@ -7,6 +7,7 @@ import { ExchangeView, Shared } from './exchangeView.js';
 import { ChainView } from './chainView.js';
 import { mat, fx } from '../render/materials.js';
 import { themedColor } from '../core/theme.js';
+import { voicedColor, voiceOf } from '../core/voices.js';
 import { lowerBound, upperBound, drain } from '../core/util.js';
 import { Kit, turn, cylinder, ring, rbox, nut, boltCircle, toX, toZ, between, rod, pillowBlock, spokedPulley, extrude, mirror, beltLoop, softCylinder } from './machineKit.js';
 
@@ -332,6 +333,7 @@ export class TrunksView {
     this.spinners = []; // poulies et rouleaux qui tournent : { group, speed } (rad/s autour de x local)
     this._m = new THREE.Matrix4();
     this._c = new THREE.Color();
+    this._c2 = new THREE.Color();
 
     // Coupe d'un longeron (côté gauche) : caisson à lèvre qui recouvre le bord de la bande.
     const CH = [[W - 0.012, 0.045], [W, 0.045], [W, top + 0.012], [W - 0.003, top + 0.018], [W - 0.018, top + 0.018], [W - 0.018, top + 0.006], [W - 0.012, top + 0.006], [W - 0.012, 0.045]];
@@ -945,7 +947,7 @@ export class TrunksView {
     tracks.forEach((track, k) => {
       const z = zs[k];
       kit.add(M.steel, turn([[0, roof], [0.022, roof], [0.024, roof + 0.003], [0.024, roof + 0.05], [0.021, roof + 0.054], [0.021, roof + 0.058], [0, roof + 0.058]], { segments: 24 }).translate(-0.03, 0, z), m);
-      const label = new THREE.Mesh(ring(0.0245, 0.023, 0.026, 0.001, 24), mat.glow(this.trackColors[track], 0.7));
+      const label = new THREE.Mesh(ring(0.0245, 0.023, 0.026, 0.001, 24), mat.glow(this.trackColors[track], 0.25));
       label.applyMatrix4(m.clone().multiply(new THREE.Matrix4().makeTranslation(-0.03, roof + 0.027, z)));
       g.add(label);
       kit.add(M.steel, ring(0.0255, 0.02, 0.003, 0.001).translate(-0.03, roof + 0.008, z), m);
@@ -1523,7 +1525,9 @@ export class TrunksView {
             if (belt) this.pushers.add(line, p, v);
             this.rockers.add(line, p);
             if (line.channel && !belt && this.inEstrade(p)) return;
-            pool.add(p, v, paint >= 1 ? this.trackColors[ball.track] : paint <= 0 ? RAW : this._c.copy(RAW).lerp(this.trackColors[ball.track], paint), scale, null, pool.skin && beltMood(line, ball, p, paint, belt, woken), t);
+            // Bille en route : elle suit la voix de sa piste, sourde tant que l'instrument se tait.
+            const color = paint <= 0 ? RAW : voicedColor(this._c, this.trackColors[ball.track], voiceOf(ball.track));
+            pool.add(p, v, paint > 0 && paint < 1 ? this._c2.copy(RAW).lerp(color, paint) : color, scale, null, pool.skin && beltMood(line, ball, p, paint, belt, woken), t);
           });
       }
       if (line.stock) stackBalls(tr, line, t, (p) => pool.add(p, ZERO, RAW, tr.options.rawScale, null, STOCKED, t));

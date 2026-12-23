@@ -293,8 +293,8 @@ export function batchStage(content, entries) {
     const tinted = key.startsWith('teinte|');
     if (tinted) {
       material.color.setRGB(1, 1, 1);
-      material.vertexColors = true;
     }
+    if (tinted) nodes.voiced(material);
     nodes.slotPose(material);
     material.addEventListener('dispose', slots.release);
     const glowBase = material.glowBase ?? 0;
@@ -321,11 +321,16 @@ export function batchStage(content, entries) {
     geometry.boundingBox = box.clone();
     geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
     if (tinted) {
-      // Peintures de piste (voir ridePaint) : la couleur de chaque pièce passe dans ses sommets.
+      // Peintures de piste (voir ridePaint) : la couleur de chaque pièce passe dans ses sommets,
+      // avec le rang de sa piste : la peinture suit sa voix (nodes.voiced).
       const color = new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count * 3), 3);
       geometry.setAttribute('color', color);
       const counts = list.map((o) => o.geometry.attributes.position.count);
       const paints = list.map((o) => o.material);
+      const voice = new Float32Array(geometry.attributes.position.count);
+      let at = 0;
+      counts.forEach((n, i) => voice.fill(paints[i].userData.track ?? 0, at, (at += n)));
+      geometry.setAttribute('voice', new THREE.BufferAttribute(voice, 1));
       themed(() => {
         let k = 0;
         counts.forEach((n, i) => {

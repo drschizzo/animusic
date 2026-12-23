@@ -29,6 +29,7 @@ import {
   Fn,
   If,
   uniform,
+  uniformArray,
   uv,
   attribute,
   instancedBufferAttribute,
@@ -99,6 +100,11 @@ import {
   materialReference,
   property,
 } from 'three/tsl';
+
+import { VOICE, VOICES, voiceLevels } from '../core/voices.js';
+
+/** Lueur propre d'une peinture de piste qui joue (part de sa couleur). */
+const VOICE_GLOW = 0.22;
 
 export const standard = (o) => new MeshStandardNodeMaterial(o);
 
@@ -261,6 +267,31 @@ export function installLampModel(minRoughness, specular, minCoatRoughness = minR
       return model;
     };
   }
+}
+
+/** Niveaux des voix (core/voices.js), un par piste : le tableau même que la scène met à jour. */
+const voices = uniformArray(voiceLevels, 'float');
+const voicedColors = new Map(); // graphe de couleur d'origine → le même, assourdi
+
+/**
+ * Peinture à la couleur d'une piste (attributs de sommet `color` et `voice`, le rang de la piste) :
+ * sourde quand la piste se tait, vive et légèrement lumineuse quand elle joue. Un seul maillage
+ * sert donc à toutes les pistes, et rien n'est recopié d'une image à l'autre.
+ */
+export function voiced(material) {
+  const from = material.colorNode;
+  if (!voicedColors.has(from)) {
+    const level = voices.element(mod(attribute('voice', 'float').add(0.5), VOICES).toInt());
+    const c = attribute('color', 'vec3');
+    const gray = vec3(c.dot(vec3(0.2126, 0.7152, 0.0722)));
+    const paint = mix(gray, c, mix(float(VOICE.rest), float(1), level)).mul(mix(float(VOICE.dim), float(1), level));
+    const seen = varying(paint, 'vVoicePaint');
+    voicedColors.set(from, { color: (from ?? materialColor).mul(seen), glow: varying(paint.mul(level.mul(level)).mul(VOICE_GLOW), 'vVoiceGlow') });
+  }
+  const { color, glow } = voicedColors.get(from);
+  material.colorNode = color;
+  material.emissiveNode = glow;
+  return material;
 }
 
 /** Grain de surface (materials.js, `detail`). */

@@ -15,6 +15,8 @@ const _m = new THREE.Matrix4();
 const _r = new THREE.Matrix4();
 const _s = new THREE.Matrix4();
 const _c = new THREE.Color();
+const _w = new THREE.Color();
+const WHITE = new THREE.Color(1, 1, 1);
 
 /**
  * Pièces identiques d'un clavier (touches, lames, marteaux) en un seul maillage
@@ -135,6 +137,7 @@ export class KeysView extends InstrumentView {
     const played = model.keys.filter((k) => k.hits.length > 0);
     // Clavecin : naturelles en ébène, feintes en ivoire.
     const [naturals, sharps] = finish === 1 ? [mat.ebony(), mat.ivory()] : [mat.ivory(), mat.ebony()];
+    this.ebonyNaturals = finish === 1;
     this.whiteKeys = instanced(whiteGeo, naturals, whites.length, { cast: true, receive: true });
     this.blackKeys = instanced(blackGeo, sharps, blacks.length, { cast: true, receive: true });
     const tineMat = mat.steel();
@@ -304,7 +307,9 @@ export class KeysView extends InstrumentView {
       const { amp, since, track } = rest ? { amp: 0, since: 0, track: -1 } : tineVibration(m, v.k, t);
       if (track >= 0) v.color = this.trackColors[track];
       const color = v.color ?? _c.setRGB(0, 0, 0);
-      glowAt(v.keys, v.key, color, depth * (v.k.black ? 1.2 : 0.5));
+      // Touche d'ébène : lueur blanchie, sinon la bille de la même couleur s'y perd.
+      if (v.k.black !== this.ebonyNaturals) glowAt(v.keys, v.key, _w.copy(color).lerp(WHITE, 0.4), depth * 0.42);
+      else glowAt(v.keys, v.key, color, depth * 0.5);
       glowAt(this.tines, v.slot, color, amp * 2.6);
       glowAt(this.tips, v.slot, color, amp * 2.6);
       // Lame : dressée à sa longueur, elle bat autour de son pied ; sa tête la suit.

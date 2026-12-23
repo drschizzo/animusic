@@ -8,6 +8,7 @@ import { buildBowl, ridePaint } from './circuitView.js';
 import { sweepGeometry } from './trunksView.js';
 import { turn, cylinder, rbox, nut, rod, toZ, boltCircle } from './machineKit.js';
 import { mat } from '../render/materials.js';
+import { voicedColor } from '../core/voices.js';
 
 const WHITE = new THREE.Color(1, 1, 1);
 /** Vitesse du repère de la machine à celui de la scène. */
@@ -183,7 +184,8 @@ export class ChainView {
         this._m.scale(this._s.set(d.th, d.h, d.w));
         dominoes.setMatrixAt(i, this._m);
         const c = colors[i % Math.max(1, colors.length)];
-        if (c) dominoes.setColorAt(i, c);
+        // Debout, il est sourd ; il prend sa couleur en tombant.
+        if (c) dominoes.setColorAt(i, voicedColor(this._c, c, Math.min(1, Math.abs(phi[i]) * 2.5)));
       });
       dominoes.instanceMatrix.needsUpdate = dominoes.instanceColor.needsUpdate = true;
       const tau = m.tip(s, phi[phi.length - 1]);
@@ -192,7 +194,7 @@ export class ChainView {
       gong.rotation.z = Math.PI / 2 - m.gong.tilt - (s >= 0 ? 0.16 * Math.exp(-1.1 * s) * Math.sin(8 * s) : 0);
       bronze.emissiveIntensity = 1.8 * ring;
       const past = s - m.times.launch - m.crest;
-      this.shared.lit(halo, this._c.copy(colors[0] ?? WHITE).multiplyScalar(0.3 + (past >= 0 ? 2.4 * Math.exp(-past * 5) : 0)));
+      this.shared.lit(halo, this._c.copy(colors[0] ?? WHITE).multiplyScalar(0.12 + (past >= 0 ? 2.4 * Math.exp(-past * 5) : 0)));
       if (m.ball(s, p, v, tau)) pool().add(m.toWorld(p), turned(m, v), colors[1 % Math.max(1, colors.length)] ?? WHITE, 1, null, { id: m.gong.tilt + 0.4, grounded: true, free: 0, glad: 0.9 }, t);
     }
   }

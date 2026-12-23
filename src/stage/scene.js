@@ -10,6 +10,7 @@ import { Environment } from './environment.js';
 import { theme, noteColor, onRetheme, clearRetheme } from '../core/theme.js';
 import { hitPulse } from '../models/drums.js';
 import { analyzeSong, deployAt, sectionAt } from '../core/sections.js';
+import { updateVoices, voiceOnsets } from '../core/voices.js';
 import { planShow, showAt } from '../core/show.js';
 import { deckTop, floorHalo, riserBlock, roundedBox, rod } from '../views/parts.js';
 import { mat } from '../render/materials.js';
@@ -351,6 +352,7 @@ export class Stage {
     this.kick = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
     this.kickPiece = this.kick?.pieces.find((p) => p.name === 'kick');
     this.song = analyzeSong(ensemble);
+    this.voices = voiceOnsets(ensemble.instruments);
     // Conduite lumière : allumage, montées, coups de lumière, extinction (voir show.js).
     this.showPlan = planShow(ensemble, this.song);
     this.lights = showAt(this.showPlan, ensemble.start, {});
@@ -540,6 +542,7 @@ export class Stage {
     const featured = this.featured;
     this.featured = null;
     const instruments = this.ensemble?.instruments ?? [];
+    if (this.voices) updateVoices(this.voices, t);
     (this.views ?? []).forEach((v, k) => {
       const d = deployAt(this.song, k, t);
       const lift = this.lifts[k];
