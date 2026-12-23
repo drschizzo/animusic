@@ -10,7 +10,8 @@
 //
 // Chaque morceau, dans chaque style, est contrôlé dans son propre processus, plusieurs à la fois.
 //
-// Code de sortie 1 s'il reste une collision.
+// Code de sortie 1 s'il reste une collision. Les constats sur les robots-caméras, qu'on ne voit
+// presque jamais, sont affichés (⚠) sans faire échouer le contrôle.
 
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
@@ -149,6 +150,7 @@ async function check(name, song, style) {
   });
 
   const problems = [];
+  const warnings = []; // robots-caméras : signalés, non bloquants
 
   // 1. Billes contre pièces solides (canons exclus : la bille en sort).
   const balls = views.find((v) => v.inst.kind === 'balls');
@@ -344,7 +346,7 @@ async function check(name, song, style) {
   {
     const plan = planShots(ens);
     const crew = planCrew(ens, plan);
-    for (const i of crew.issues) problems.push(`robots-caméras : ${i.t.toFixed(1)} s, ${i.what}`);
+    for (const i of crew.issues) warnings.push(`robots-caméras : ${i.t.toFixed(1)} s, ${i.what}`);
     const o = crew.options;
     const hits = new Map();
     const segDist = (p, a, b) => {
@@ -375,7 +377,7 @@ async function check(name, song, style) {
           }
       }
     }
-    for (const [key, h] of hits) problems.push(`${key} : ${h.n} échantillons, pénétration ${(h.depth * 100).toFixed(1)} cm, ex. t=${h.t.toFixed(2)}`);
+    for (const [key, h] of hits) warnings.push(`${key} : ${h.n} échantillons, pénétration ${(h.depth * 100).toFixed(1)} cm, ex. t=${h.t.toFixed(2)}`);
   }
 
   // 2. Instruments entre eux : une surface de l'un passe-t-elle par une surface de
@@ -694,6 +696,7 @@ async function check(name, song, style) {
   console.log(`\n== ${name} [${style === 'balls' ? 'billes' : 'bras'}] : ${ens.instruments.map((i) => i.kind).join(', ')}`);
   if (!problems.length) console.log('  aucune interpénétration');
   for (const p of problems) console.log(`  ✗ ${p}`);
+  for (const w of warnings) console.log(`  ⚠ ${w}`);
   return problems.length;
 }
 

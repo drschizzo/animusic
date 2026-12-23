@@ -103,7 +103,7 @@ pour les outils), lui donner une fabrique et une place dans `src/core/arranger.j
 npm install
 npm run dev                      # serveur de développement Vite
 npm test                         # tests unitaires (node --test)
-npm run collide -- morceau.mid   # vérifie qu'aucune pièce ni bille ne se traverse
+npm run collide -- morceau.mid   # vérifie qu'aucune pièce ni bille ne se traverse (robots-caméras : signalés, non bloquants)
 npm run bench -- morceau.mid     # temps de construction et coût par image
 npm run build && npm run smoke   # build, puis chargement dans Chromium
 ```
