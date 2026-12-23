@@ -174,17 +174,40 @@ Les quatre étapes sont en place :
 4. **Élévateurs** (`src/views/circuitView.js`, `riserDuty` dans `src/models/trunks.js`) : vis,
    roues et couronne du moteur ne tournent que pendant qu'une bille passe dans la machine.
 
+### Chargement
+
+- Les essais de tracé du réseau de tapis tournent en parallèle (`src/core/trunkPool.js`, jusqu'à 8
+  fils) ; le gagnant est le premier rang qui fait arriver toutes les lignes, donc toujours le même.
+- La clé d'un programme de rendu comprend la liste des attributs et la réception des ombres : on retire
+  les `uv` que personne ne lit et toute pièce opaque reçoit les ombres (`src/stage/freeze.js`), ce qui
+  fusionne plus de pièces ; les ombres des matières opaques partagent un programme (`plainShadows`).
+- Les repères `performance.mark('charge:…')` donnent la durée de chaque étape.
+
 ### Choix du sujet et variété des plans
 
 Le code est dans `src/core/director.js` ; les plans qui collent au geste, dans `src/core/shots.js`.
 
-- **Sujet** : le volume pèse au cube (`loudness`), corrigé par le temps d'écran déjà reçu et la
-  lassitude. On ne coupe pas vers un instrument qui se tait : son score fond avec l'attente de sa
-  prochaine note.
+- **Écoute** (`src/core/listen.js`) : avant tout, on cherche ce que l'oreille distingue. Chaque note
+  reçoit `heard` (0..1) : sa sonie, contre celles qui sonnent dans le même registre ; la voix du dessus
+  passe devant, la batterie lasse vite. La grille des temps du fichier (`meter`) ne sert que si le
+  morceau la suit. L'intensité est le rang de l'instant dans le morceau.
+- **Sujet** : la présence à l'oreille (`audible`) et le volume (`loudness`), corrigés par le temps
+  d'écran déjà reçu et la lassitude. On ne coupe pas vers un instrument qui se tait, et une première
+  note inaudible n'est pas une entrée. Une voix discrète mais audible a son plan après une minute
+  hors champ (`missed`).
+- **Rythme** : un plan dure `maxShot` s dans les passages calmes, `minShot` au plus fort ; il finit sur
+  l'accent le plus marqué du voisinage, premier temps de mesure d'abord (`bestAccent`). Calme, on
+  glisse volontiers ; intense, on coupe. Le mouvement avance avec la musique (`swellAt`).
+- **Cadre** : il se resserre sur la zone jouée (`tighten`) et penche vers les frappes audibles (`lean`).
+- **Opérateur** (`operate`) : temps de retard, tolérance au milieu de l'image, puis correction amortie
+  d'un seul geste, sans filer ; il anticipe une bille dont il connaît le parcours. Par-dessus, un corps :
+  respiration, changements d'appui, tremblement à l'échelle de la focale (`handheld`).
 - **Échelles** : du gros plan au téléobjectif (`detail`, là où les billes frappent, la visée suit la
   mélodie) au plan au ras de l'estrade (`hero`, grand-angle). Pas deux fois de suite le même type.
   Le gros plan n'est tenté que si l'instrument joue dès la coupe et sans trou (`strikeSpot`), du côté
   où ses propres tuyaux le masquent le moins (`veil`).
+- **Vue dégagée** (`clearAngle`) : l'angle le plus proche de celui voulu où rien ne cache le centre du
+  sujet, puis ses bords ; si aucun n'est parfait, le moins gêné.
 - **Plans d'ensemble** : six places à tour de rôle (`WIDES`) : balcon, parterre, cintres, côté, et le
   quartier de la scène où ça joue le plus fort (deux fois sur six).
 - **Rendez-vous** (`nextShow`) : on coupe juste avant qu'un spectacle de billes commence (gong,
@@ -289,6 +312,20 @@ décalée de son rayon) → **colonne de verre soufflée** par une turbine → c
 puis dévale une voie à sa taille : loopings, sauts, vasques en escalier (`RIDES`), choisis selon la
 largeur libre et le morceau. La batterie a son grand huit (`planKitRide`), les cordes frottées une
 couronne enroulée autour de leur cage (`planCrown`). La peinture est la couleur de la piste.
+
+### Batterie : bouquet et collerette
+
+Rien ne passe devant ni autour du kit : tout vient de derrière et repart au ras du plancher.
+
+- **Bouquet** (`plantJets` dans `drums.js`) : à la place du batteur, un sommier d'érable d'où sortent
+  des trompes de laiton, une par élément, rangées comme leurs cibles (deux jets ne se croisent jamais).
+  Chaque bille part environ une seconde avant sa note, passe en cloche au-dessus du kit et tombe de haut
+  sur la peau. La vitesse horizontale (`JETS`) fixe l'écart le plus court entre deux notes.
+- **Grosse caisse** : une trompe courte devant elle, presque à l'horizontale. Sa bille et celle du bloc
+  tombent dans une cuvette du plancher.
+- **Collerette** (`kitLane.js`) : les autres billes rebondissent dans un cornet posé au-dessus d'une
+  voie de rails, qui fait le tour du kit et rentre dans le sommier. Toutes y roulent à la même vitesse :
+  chaque cornet garde sa bille jusqu'au prochain créneau libre, et deux billes ne se touchent jamais.
 
 ### Voies aériennes et tresses
 

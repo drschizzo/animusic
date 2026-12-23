@@ -306,11 +306,26 @@ export function skyIndex(ensemble) {
     along(x.mortar, [x.mortar[0], 1, x.mortar[2]], 0.3);
     along(x.bowl, [x.bowl[0], x.lip[1] + 1.5, x.bowl[2]], 0.38);
   }
+  // Voisinage d'une case (elle et ses huit voisines) à plat, fait à la première demande : ces tests se comptent par millions.
+  const around = new Map();
+  const gather = (i0, k0) => {
+    const list = [];
+    for (let i = i0 - 1; i <= i0 + 1; i++) for (let k = k0 - 1; k <= k0 + 1; k++) for (const p of cells.get(i * 4096 + k) ?? []) list.push(p[0], p[1], p[2], p[3]);
+    return Float64Array.from(list);
+  };
   return (q, r) => {
-    const n = 1;
-    const [i0, k0] = [Math.floor(q[0] / cell), Math.floor(q[2] / cell)];
-    for (let i = i0 - n; i <= i0 + n; i++)
-      for (let k = k0 - n; k <= k0 + n; k++) for (const [x, y, z, s] of cells.get(i * 4096 + k) ?? []) if ((x - q[0]) ** 2 + (y - q[1]) ** 2 + (z - q[2]) ** 2 < (r + s) ** 2) return false;
+    const i0 = Math.floor(q[0] / cell);
+    const k0 = Math.floor(q[2] / cell);
+    const key = i0 * 4096 + k0;
+    let list = around.get(key);
+    if (!list) around.set(key, (list = gather(i0, k0)));
+    for (let n = 0; n < list.length; n += 4) {
+      const dx = list[n] - q[0];
+      const dy = list[n + 1] - q[1];
+      const dz = list[n + 2] - q[2];
+      const s = r + list[n + 3];
+      if (dx * dx + dy * dy + dz * dz < s * s) return false;
+    }
     return true;
   };
 }
@@ -325,15 +340,16 @@ export function noGo(ensemble) {
     ...(ensemble.trunks.engines ?? []).map((e) => ({ center: [(e.xa + e.xb) / 2, e.z], yaw: 0, halfW: (e.xb - e.xa) / 2, halfD: 0.3, pad: 0.1 })),
     ...(ensemble.air?.compressors ?? []).map((c) => ({ center: c.at, yaw: 0, halfW: 0.6, halfD: 0.6 })),
   ].filter(Boolean);
+  const boxes = rects.map((g) => ({ x: g.center[0], z: g.center[1], c: Math.cos(g.yaw), s: Math.sin(g.yaw), w: g.halfW + (g.pad ?? 0.07), d: g.halfD + (g.pad ?? 0.07) }));
   const R = ensemble.instruments.find((i) => i.kind === 'balls') ? ensemble.radius : 0;
   return (x, z) => {
     if (R && Math.hypot(x, z) < R + 0.75) return true; // sous les lames et leurs vols : à plat
-    return rects.some((g) => {
-      const [dx, dz] = [x - g.center[0], z - g.center[1]];
-      const [c, s] = [Math.cos(g.yaw), Math.sin(g.yaw)];
-      const pad = g.pad ?? 0.07;
-      return Math.abs(c * dx - s * dz) < g.halfW + pad && Math.abs(s * dx + c * dz) < g.halfD + pad;
-    });
+    for (const g of boxes) {
+      const dx = x - g.x;
+      const dz = z - g.z;
+      if (Math.abs(g.c * dx - g.s * dz) < g.w && Math.abs(g.s * dx + g.c * dz) < g.d) return true;
+    }
+    return false;
   };
 }
 
@@ -358,6 +374,18 @@ function runsOf(line, o) {
   return out;
 }
 
+/** Les mêmes points, avec de quoi ne jamais laisser plus de `step` m entre deux. */
+function filled(points, step = 0.08) {
+  const out = [points[0]];
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1], points[i]];
+    const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / step);
+    for (let k = 1; k < n; k++) out.push(a.map((v, c) => v + ((b[c] - v) * k) / n));
+    out.push(b);
+  }
+  return out;
+}
+
 /**
  * Fait décoller les droites du réseau. À appeler une fois tout le reste posé (passes, air,
  * compresseurs) et avant scheduleTrunks. Chaque ligne y gagne `figures` ; son `maze` devient un
@@ -378,6 +406,20 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
     const [i0, k0] = [Math.floor(x / 0.5), Math.floor(z / 0.5)];
     for (let i = i0 - 1; i <= i0 + 1; i++) for (let k = k0 - 1; k <= k0 + 1; k++) out.push(...(map.get(i * 4096 + k) ?? []));
     return out;
+  };
+  // Les tapis ne bougent plus une fois rangés : leur voisinage se garde.
+  const beside = new Map();
+  const beltsNear = (x, z) => {
+    const key = Math.floor(x / 0.5) * 4096 + Math.floor(z / 0.5);
+    return beside.get(key) ?? beside.set(key, near(belts, x, z)).get(key);
+  };
+  // Tous les points passent ? On retente d'abord celui qui a fait échouer l'essai d'avant : le même
+  // obstacle recale presque toujours l'essai suivant.
+  let culprit = 0;
+  const allFit = (n, test) => {
+    if (culprit < n && !test(culprit)) return false;
+    for (let i = 0; i < n; i++) if (!test(i)) return (culprit = i), false;
+    return true;
   };
   const put = (map, x, z, v) => {
     const key = Math.floor(x / 0.5) * 4096 + Math.floor(z / 0.5);
@@ -437,8 +479,9 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
             for (const style of styles) {
               const f = planFigure({ style, h, room, belt: to.beltY, speed: to.speed, b }, o);
               if (!f || f.count < least) continue;
-              const world = f.points.map((p) => place(s0, p));
-              if (world.every((p, i) => fits(p, s0, s0 + f.length, i % 4 === 0))) return { ...f, world, dir: d, across, ups: null };
+              // (Une remontée droite n'a que ses deux bouts pour sommets : on vérifie aussi entre eux.)
+              const dense = filled(f.points);
+              if (allFit(dense.length, (i) => fits(place(s0, dense[i]), s0, s0 + f.length, i % 4 === 0))) return { ...f, world: f.points.map((p) => place(s0, p)), dir: d, across, ups: null };
             }
         return null;
       }
@@ -446,7 +489,7 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
         if (closed(p[0], p[2]) || !clearAt(p, b + o.air)) return false;
         // Ses poteaux aussi doivent trouver la place libre.
         if (posts) for (let y = p[1] - 0.25; y > 0; y -= 0.25) if (!clearAt([p[0], y, p[2]], 0.09)) return false;
-        for (const q of near(belts, p[0], p[2])) {
+        for (const q of beltsNear(p[0], p[2])) {
           if (q.line === line && q.s > a - 0.3 && q.s < z + 0.3) continue; // (elle peut repasser près d'elle-même)
           const [dx, dz] = [Math.abs(p[0] - q.p[0]), Math.abs(p[2] - q.p[2])];
           if (q.box ? p[1] < 0.6 && dx < q.box + w && dz < q.box + w : Math.hypot(dx, dz) < w + q.r) return false;
@@ -517,9 +560,13 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
               const both = figs.map((f, k) => {
                 const x = k ? s : r;
                 const start = !k || same > 0 ? z - D : -(z + L + D);
-                return { ...f, x, start, world: f.points.map((p) => [0, 1, 2].map((c) => (c === 1 ? p[1] : x.A[c] + x.d[c] * (start - x.q + p[0]) + x.across[c] * p[2]))) };
+                const at = (p) => [x.A[0] + x.d[0] * (start - x.q + p[0]) + x.across[0] * p[2], p[1], x.A[2] + x.d[2] * (start - x.q + p[0]) + x.across[2] * p[2]];
+                return { ...f, x, start, at };
               });
-              if (!both.every((f) => f.world.every((p, i) => braidFits(p, f, i, both)))) continue;
+              const n0 = both[0].points.length;
+              const one = (i) => (i < n0 ? braidFits(both[0].at(both[0].points[i]), both[0], i, both) : braidFits(both[1].at(both[1].points[i - n0]), both[1], i - n0, both));
+              if (!allFit(n0 + both[1].points.length, one)) continue;
+              for (const f of both) f.world = f.points.map(f.at);
               found = both;
               break search;
             }
@@ -527,7 +574,7 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
       if (!found) continue;
       for (const f of found) {
         const a = f.x.a + f.start - f.x.q;
-        claimed.get(f.x.line).push({ ...f, x: null, dir: f.x.d, across: f.x.across, s0: a, s1: a + f.length });
+        claimed.get(f.x.line).push({ ...f, at: undefined, x: null, dir: f.x.d, across: f.x.across, s0: a, s1: a + f.length });
         for (const p of f.world) put(sky, p[0], p[2], { p, r: f.x.line.ballRadius + 0.052 });
         built++;
       }
@@ -542,7 +589,7 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
     if (closed(p[0], p[2]) || !clearAt(p, b + o.air)) return false;
     const twisted = f.pieces.some((q) => q.braid && i > q.from && i < q.to);
     const reach = twisted ? b + 0.054 : half(b);
-    for (const q of near(belts, p[0], p[2])) {
+    for (const q of beltsNear(p[0], p[2])) {
       // Dans la tresse, les voies passent par-dessus les tapis voisins.
       const mine = both.find((g) => g.x.line === q.line);
       const s0 = mine && mine.x.a + mine.start - mine.x.q;

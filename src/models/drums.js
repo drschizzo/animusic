@@ -20,21 +20,22 @@ export const DRUM_DEFAULTS = {
 
   // Batterie jouée par des billes (player: 'balls') : une station par élément.
   player: 'arms', // 'arms' = bras robotisés, 'balls' = billes
-  // Taille du kit joué par des billes, rapportée à PIECES : environ 1,3 fois une vraie batterie
-  // (grosse caisse de 70 cm), à l'échelle des micros, retours et amplis grandeur nature qui
-  // l'entourent ; à 1, elle faisait 1,7 fois le réel et semblait perdue sous ses tuyaux.
-  ballKitScale: 0.76,
+  // Taille du kit joué par des billes, rapportée à PIECES : un peu plus grand que nature (grosse caisse
+  // de 80 cm). Rien ne l'entoure plus : il doit tenir son estrade et se lire de loin.
+  ballKitScale: 0.9,
   ballRadius: 0.043, // au-delà, l'écart minimal entre deux frappes dépasse 80 ms (doubles de grosse caisse perdus)
-  ballDrop: 0.8, // hauteur de la bouche du tuyau au-dessus du point de frappe (les tuyaux ne dominent pas le kit)
-  ballFlight: 0.265, // durée du vol de la bouche à la peau
-  ballDrift: 1.5, // vitesse horizontale (m/s) : écarte la bille qui repart de celle qui arrive
-  ballBounce: 0.55, // restitution du rebond
-  catchDrop: 0.2, // le cornet est plus bas que le point de frappe…
-  catchMinY: 0.5, // … sans descendre sous cette hauteur
-  pipeRadius: 0.058, // rayon extérieur des tuyaux
-  pipeFloorY: 0.1, // hauteur de l'axe du tuyau le long du sol
-  hornLength: 0.22, // partie droite du cornet, dans l'axe de la bille
-  nozzleLength: 0.55, // partie droite du tuyau avant la bouche (crosse comprise)
+  ballBounce: 0.55, // restitution du rebond (grosse caisse ; ailleurs, voir JETS)
+  // Bouquet de trompes, derrière la grosse caisse, à la place du batteur : une trompe par élément,
+  // rangées de gauche à droite comme leurs cibles (deux jets ne se croisent jamais).
+  jetZ: -1.48, // ligne des pavillons
+  jetPitch: 0.185, // écart entre deux pavillons
+  jetStem: 0.118, // écart entre deux tiges, à la sortie du sommier
+  jetTop: 1.34, // hauteur du pavillon du milieu ; les autres descendent vers les bords, en crête
+  jetFall: 0.7,
+  chestTop: 0.27, // dessus du sommier
+  pipeRadius: 0.052, // rayon extérieur des tiges
+  portRadius: 0.115, // cuvette au ras du plancher, où tombent les billes de la grosse caisse et du bloc
+  portY: 0.05, // hauteur du centre de la bille quand la cuvette l'avale
 };
 
 // Disposition (repère local du kit : +z vers la caméra). armDir = direction du socle du bras.
@@ -49,6 +50,26 @@ export const PIECES = {
   ride: { kind: 'cymbal', radius: 0.52, y: 1.4, pos: [1.75, -0.35], armDir: [0.8, -0.6] },
   perc: { kind: 'block', radius: 0.18, depth: 0.12, y: 0.85, pos: [0, 0.75], armDir: [0, 1] },
 };
+
+/**
+ * Jets. `speed` : vitesse horizontale (m/s) ; deux billes d'un même élément se croisent à cette
+ * vitesse × l'écart de leurs notes : lente pour les éléments proches du bouquet (leur jet monte plus
+ * haut), vive pour ceux qui jouent serré. `out` : distance du rebond, de la frappe au cornet de la
+ * collerette (la restitution s'en déduit).
+ */
+const JETS = {
+  snare: { speed: 1.62, out: 1.1 },
+  hihat: { speed: 1.68, out: 1.0 },
+  tomHigh: { speed: 1.35, out: 1.12 },
+  tomMid: { speed: 1.35, out: 1.12 },
+  tomLow: { speed: 1.62, out: 1.0 },
+  crash: { speed: 1.15, out: 0.9 },
+  ride: { speed: 1.65, out: 0.98 },
+  perc: { speed: 1.8, out: 1.12 },
+};
+
+/** Fin de chaque branche de la collerette, derrière le kit (à gauche ; à droite, en miroir), avant le sommier. */
+const LANE_BACK = [[-2.12, -0.75], [-1.62, -1.5]];
 
 /** Élément de batterie correspondant à une note General MIDI (canal 10). */
 export function pieceForNote(midi) {
@@ -81,7 +102,8 @@ function upperBound(arr, value) {
 
 import { springSum } from '../core/util.js';
 import { planKitRide } from './ride.js';
-import { planStrike, buildStation, assignShots, buildCircuit, maxConcurrent, fallTime, fillet, GRAVITY } from './ballistics.js';
+import { LANE, planLane, spoutPath, scheduleLane, laneCrowd } from './kitLane.js';
+import { planStrike, buildStation, stationBall, assignShots, maxConcurrent, fallTime, GRAVITY } from './ballistics.js';
 
 const smoothstep = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -127,7 +149,7 @@ export function buildDrumKit(notes, options = {}) {
       const def = { ...ref, radius: ref.radius * k, depth: ref.depth === undefined ? undefined : ref.depth * k, y: ref.y * k, pos: [ref.pos[0] * k, ref.pos[1] * k] };
       const pos = [center[0] + def.pos[0], def.y, center[2] + def.pos[1]];
       const piece = { name, ...def, position: pos, hits: byPiece.get(name) };
-      if (o.player === 'balls') return withStation(piece, o);
+      if (o.player === 'balls') return piece;
 
       if (def.kind === 'kick') {
         // Pédale : batteur pivotant derrière la peau arrière.
@@ -158,17 +180,23 @@ export function buildDrumKit(notes, options = {}) {
       return piece;
     });
 
-  if (o.player === 'balls') separateTubes(pieces, o);
+  const jets = o.player === 'balls' ? plantJets(pieces, center, o) : null;
   const kit = { options: o, center, pieces, player: o.player, lead: o.strikeTime };
   if (o.player === 'balls') {
     // Toutes les billes du kit, triées par instant de frappe (réservoir de rendu).
     kit.shots = pieces.flatMap((p, i) => p.shots.map((h) => ({ time: h.time, track: h.track, velocity: h.velocity, piece: i, station: p.station }))).sort((a, b) => a.time - b.time);
-    // Circuits fermés : chaque élément garde ses billes, en vol ou dans son tuyau.
-    kit.maxBalls = pieces.reduce((sum, p) => sum + p.circuit.balls, 0);
+    kit.jets = jets;
+    // Collerette : les billes rebondies font le tour du kit et rentrent au bouquet (voir kitLane.js).
+    kit.lanes = jets?.lanes ?? [];
+    for (const lane of kit.lanes) {
+      const caught = lane.taps.flatMap((tap) => tap.piece.shots.map((h) => ({ time: h.time + tap.piece.station.flightOut, track: h.track, tap }))).sort((a, b) => a.time - b.time);
+      lane.balls = scheduleLane(lane, caught, o.ballRadius);
+    }
+    kit.maxBalls = maxConcurrent(kit.shots) + kit.lanes.reduce((n, lane) => n + laneCrowd(lane), 0);
     kit.before = Math.max(...pieces.map((p) => p.station.before));
     kit.after = Math.max(...pieces.map((p) => p.station.after));
     kit.lead = kit.before;
-    kit.extent = extentOf(pieces, center, o);
+    kit.extent = extentOf(pieces, center, o, kit.lanes);
     // Grand huit au-dessus et derrière le kit (voir ride.js) : l'estrade le porte aussi.
     kit.ride = planKitRide(kit.extent, center, o.ballRadius);
     const w = kit.ride.zone;
@@ -183,120 +211,125 @@ const unit3 = (a) => {
   const l = Math.hypot(a[0], a[1], a[2]) || 1;
   return [a[0] / l, a[1] / l, a[2] / l];
 };
+const len3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const along = (p, d, s) => [p[0] + d[0] * s, p[1] + d[1] * s, p[2] + d[2] * s];
 
 /**
- * Station de billes d'un élément. Fûts, cymbales et bloc : un tuyau en crosse crache la
- * bille de haut, elle frappe, rebondit vers l'extérieur du kit et tombe dans un cornet ;
- * cornet et crosse sont les deux bouts d'un même tuyau, qui descend au sol et remonte.
- * Grosse caisse (peau verticale) : la bille est lancée du sol, devant, frappe presque
- * à l'horizontale et retombe dans un cornet ; le tuyau fait une boucle au sol.
+ * Plante les trompes et donne sa station à chaque élément. Rend le sommier du bouquet
+ * ({ x0, x1, z, top }), ou null s'il n'y a que la grosse caisse.
  */
-function withStation(piece, o) {
+function plantJets(pieces, center, o) {
+  const aim = (p) => p.position[0] - center[0];
+  // Du bouquet, chaque élément est vu sous un azimut : c'est l'ordre des trompes.
+  const azimuth = (p) => Math.atan2(aim(p), p.position[2] - center[2] - o.jetZ);
+  const fan = pieces.filter((p) => p.kind !== 'kick').sort((a, b) => azimuth(a) - azimuth(b));
+  const mid = (fan.length - 1) / 2;
+  fan.forEach((p, i) => {
+    const x = (i - mid) * o.jetPitch;
+    const mouth = [center[0] + x, o.jetTop - o.jetFall * x * x, center[2] + o.jetZ];
+    withStation(p, mouth, [center[0] + (i - mid) * o.jetStem, o.chestTop, center[2] + o.jetZ - 0.06], o);
+  });
+  for (const p of pieces) if (p.kind === 'kick') withStation(p, null, null, o);
+  if (!fan.length) return null;
+  const chest = { x: center[0], z: center[2] + o.jetZ - 0.06, half: Math.max(0.3, mid * o.jetStem + 0.14), top: o.chestTop };
+  chest.lanes = [-1, 1].flatMap((side) => {
+    const mine = fan.filter((p) => !p.station.well && Math.sign(aim(p)) === side);
+    if (side < 0) mine.reverse(); // dans le sens de la marche : du devant du kit vers l'arrière
+    if (!mine.length) return [];
+    const drops = mine.map((piece) => ({ piece, at: piece.station.port }));
+    const way = [...LANE_BACK.map(([x, z]) => [center[0] - side * x, center[2] + z]), [center[0] + side * (chest.half + 0.25), chest.z], [center[0] + side * (chest.half - 0.1), chest.z]];
+    const lane = planLane(drops, way);
+    lane.side = side;
+    for (const tap of lane.taps) {
+      const st = tap.piece.station;
+      const neck = spoutPath(lane, tap, st.catch);
+      tap.piece.station = buildStation(st, { ballRadius: o.ballRadius, feed: st.feed.points, drain: neck, hide: 0.2, hideOut: 0.13 });
+      tap.piece.station.lane = tap;
+      tap.piece.shots = assignShots(tap.piece.station, tap.piece.hits);
+    }
+    return [lane];
+  });
+  return chest;
+}
+
+/** Tige d'une trompe : sort du sommier (ou du plancher) à la verticale, finit dans l'axe du tir. */
+function stem(root, mouth, dir, bow, straight) {
+  const tip = mouth;
+  mouth = along(tip, dir, -straight); // le pavillon coulisse sur ce bout droit
+  const L = len3(mouth, root);
+  const p1 = [root[0], root[1] + L * bow, root[2]];
+  const p2 = along(mouth, dir, -L * bow);
+  const n = 28;
+  const bend = Array.from({ length: n + 1 }, (_, i) => {
+    const t = i / n;
+    const u = 1 - t;
+    return root.map((v, k) => u * u * u * v + 3 * u * u * t * p1[k] + 3 * u * t * t * p2[k] + t * t * t * mouth[k]);
+  });
+  return [...bend, tip];
+}
+
+/**
+ * Station de billes d'un élément. Fûts, cymbales et bloc : une trompe du bouquet lance la bille
+ * en cloche, par-dessus le kit ; elle tombe de haut sur la peau, rebondit dans le même sens et
+ * tombe dans un cornet de la collerette, au ras du plancher (voir kitLane.js).
+ * Grosse caisse (peau verticale) : une trompe courte, plantée devant elle, tire presque à
+ * l'horizontale ; sa bille retombe dans une cuvette du plancher.
+ */
+function withStation(piece, mouth, root, o) {
   const r = o.ballRadius;
   const pos = piece.position;
-  let strike;
-  let corners;
-  let bar; // tronçon horizontal du tuyau où se raccorde le réseau
+  let hit;
+  let normal;
+  let T;
+  let v0;
+  let flightOut;
+  let restitution = o.ballBounce;
+  // Au milieu, grosse caisse et bloc : une cuvette du plancher, pour laisser le devant du kit ouvert.
+  const well = piece.kind === 'kick' || piece.kind === 'block';
   if (piece.kind === 'kick') {
     // Frappe sur la peau avant, côté caméra : par derrière, le fût cachait la bille au
-    // moment du coup et la grosse caisse semblait sonner seule. La bille part du sol devant
-    // le fût, un peu sur la droite, et frappe le haut de la peau, loin de l'évent (en bas à droite).
+    // moment du coup et la grosse caisse semblait sonner seule. La bille part devant le fût,
+    // un peu sur la droite, et frappe le haut de la peau, loin de l'évent (en bas à droite).
     const front = pos[2] + piece.depth / 2;
-    const hit = [pos[0] - 0.06, pos[1] + 0.12, front + r];
+    hit = [pos[0] - 0.06, pos[1] + 0.12, front + r];
+    normal = [0, 0, 1];
     piece.hitPoint = [hit[0], hit[1], front];
-    const T = 0.26;
-    const v0 = [-0.3 / T, (0.25 + 0.5 * GRAVITY * T * T) / T, -0.8 / T];
-    const vIn = [v0[0], v0[1] - GRAVITY * T, v0[2]];
-    // La vitesse verticale est conservée par la peau verticale. Le cornet reste à 32 cm du sol au
-    // moins (assez de place pour son coude), même sur une grosse caisse plus petite.
-    const flightOut = fallTime(vIn[1], Math.min(0.25, hit[1] - 0.32));
-    strike = planStrike({ hit, normal: [0, 0, 1], vIn, flightIn: T, restitution: o.ballBounce, flightOut });
-    const m = unit3(strike.vCatch);
-    const n = unit3(strike.v0);
-    const y = o.pipeFloorY;
-    const cb = along(strike.catch, m, (strike.catch[1] - y) / -m[1]);
-    const c1 = along(strike.mouth, n, -(strike.mouth[1] - y) / n[1]);
-    const h = unit3([n[0], 0, n[2]]);
-    const cd = along(c1, h, -0.3);
-    corners = [strike.catch, cb, [cb[0], y, cd[2]], cd, c1, strike.mouth];
-    bar = [corners[2], cd]; // tronçon au sol, devant le fût
+    T = 0.26;
+    mouth = [hit[0] + 0.3, hit[1] - 0.25, hit[2] + 0.8];
+    v0 = [-0.3 / T, (0.25 + 0.5 * GRAVITY * T * T) / T, -0.8 / T];
+    root = [mouth[0] + 0.05, 0, mouth[2] + 0.13];
+    flightOut = fallTime(v0[1] - GRAVITY * T, hit[1] - o.portY); // une peau verticale garde la vitesse verticale
   } else {
-    const d = norm2(piece.armDir);
-    const D = [d[0], 0, d[1]];
+    const d = norm2([pos[0] - mouth[0], pos[2] - mouth[2]]);
+    piece.armDir = d; // sens du jet : le fût penche et le micro s'écarte d'après lui (voir la vue)
     const cymbal = piece.kind === 'cymbal';
     const offset = cymbal ? piece.radius * 0.75 : piece.radius * 0.35;
     // Surface réellement frappée : la peau, le dessus du bloc, ou le bronze (profil de la cymbale).
     const surface = cymbal ? pos[1] - 0.02 + 0.013 * (1 - (0.75 - 0.6) / 0.4) : pos[1];
     piece.hitPoint = [pos[0] + d[0] * offset, surface, pos[2] + d[1] * offset];
-    const hit = [piece.hitPoint[0], surface + r * 1.004, piece.hitPoint[2]];
-    const T = o.ballFlight;
-    const down = (o.ballDrop - 0.5 * GRAVITY * T * T) / T + GRAVITY * T; // vitesse verticale à l'impact
-    const vIn = [D[0] * o.ballDrift, -down, D[2] * o.ballDrift];
-    const catchY = Math.max(hit[1] - o.catchDrop, o.catchMinY);
-    const flightOut = fallTime(o.ballBounce * down, hit[1] - catchY);
-    strike = planStrike({ hit, normal: [0, 1, 0], vIn, flightIn: T, restitution: o.ballBounce, flightOut });
-    const m = unit3(strike.vCatch);
-    const n = unit3(strike.v0);
-    const cb = along(strike.catch, m, o.hornLength);
-    const cc = [cb[0], o.pipeFloorY, cb[2]];
-    const cd = along(cc, D, 0.3);
-    const c1 = along(strike.mouth, n, -o.nozzleLength);
-    corners = [strike.catch, cb, cc, cd, [cd[0], c1[1], cd[2]], c1, strike.mouth];
-    bar = [corners[4], c1]; // traverse en haut de la crosse
+    hit = [piece.hitPoint[0], surface + r * 1.004, piece.hitPoint[2]];
+    normal = [0, 1, 0];
+    T = Math.hypot(hit[0] - mouth[0], hit[2] - mouth[2]) / JETS[piece.name].speed;
+    v0 = [(hit[0] - mouth[0]) / T, (hit[1] - mouth[1] + 0.5 * GRAVITY * T * T) / T, (hit[2] - mouth[2]) / T];
+    flightOut = JETS[piece.name].out / JETS[piece.name].speed;
+    restitution = (0.5 * GRAVITY * flightOut - (hit[1] - (well ? o.portY : LANE.lip)) / flightOut) / (GRAVITY * T - v0[1]);
   }
-  // Axe du tuyau, du cornet à la bouche. La bille le parcourt en entier (voir buildCircuit) :
-  // elle n'y naît ni n'y disparaît, d'où une station sans partie cachée.
-  const tube = fillet(corners, 0.17);
-  piece.station = buildStation(strike, { ballRadius: r, feed: tube, drain: tube, hide: 0 });
-  piece.station.tube = tube;
-  piece.station.bar = bar;
-  // Pieds : sous le milieu de chaque tronçon posé au sol (là où l'arrondi des coudes ne l'a pas décollé).
-  const low = (c) => Math.abs(c[1] - o.pipeFloorY) < 1e-6;
-  piece.station.feet = corners.slice(1).flatMap((c, i) => (low(c) && low(corners[i]) ? [[(c[0] + corners[i][0]) / 2, 0, (c[2] + corners[i][2]) / 2]] : []));
-  // Deux tirs assez espacés pour que la bille suivante, en tête de file, ne touche pas celle qui part.
-  const spacing = 2 * r + 0.01;
-  piece.station.minGap = Math.max(piece.station.minGap, spacing / piece.station.speedIn + 0.01);
-  piece.shots = assignShots(piece.station, piece.hits);
-  piece.circuit = buildCircuit(piece.station, piece.shots, { spacing });
+  const vIn = [v0[0], v0[1] - GRAVITY * T, v0[2]];
+  const strike = planStrike({ hit, normal, vIn, flightIn: T, restitution, flightOut });
+  const feed = stem(root, mouth, unit3(strike.v0), piece.kind === 'kick' ? 0.42 : 0.38, piece.kind === 'kick' ? 0.13 : 0.25);
+  const down = unit3(strike.vCatch);
+  const drain = [strike.catch, along(strike.catch, down, 0.2)]; // sous le plancher : cachée par la cuvette
+  const st = (piece.station = buildStation(strike, { ballRadius: r, feed, drain, hide: 0.2 }));
+  st.well = well;
+  // Point de chute : là où la bille passe sous le bord de sa cuvette ; ailleurs, l'axe du col.
+  const s = (well ? o.portY - r * 0.4 : LANE.lip - LANE.y - LANE.drop) / -down[1];
+  st.port = [strike.catch[0] + down[0] * s, strike.catch[2] + down[2] * s];
+  piece.shots = assignShots(st, piece.hits);
   return piece;
 }
 
-/** Plus courte distance entre les axes de deux tuyaux (échantillonnés tous les 2 cm). */
-function tubeGap(a, b) {
-  const sample = (path) => Array.from({ length: Math.ceil(path.length / 0.02) + 1 }, (_, i) => path.pointAt(i * 0.02));
-  const pa = sample(a.station.feed);
-  const pb = sample(b.station.feed);
-  let best = Infinity;
-  for (const p of pa) for (const q of pb) best = Math.min(best, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
-  return best;
-}
-
-/**
- * Tuyaux qui se croisent : les traverses hautes de deux éléments voisins peuvent passer
- * l'une dans l'autre. On allonge alors la crosse du second (sa traverse remonte le long de
- * l'axe de tir, la bouche et le vol de la bille ne changent pas), jusqu'à ce que les deux
- * tuyaux, colliers compris, ne se touchent plus. Les billes circulent dans tout le tuyau
- * (voir buildCircuit) et le tuyau peut être transparent : un croisement se verrait.
- */
-function separateTubes(pieces, o) {
-  const clearance = 2 * o.pipeRadius + 0.035; // deux rayons de tuyau, colliers et un jour
-  const extra = new Map();
-  for (let pass = 0; pass < 12; pass++) {
-    let moved = false;
-    for (let i = 0; i < pieces.length; i++)
-      for (let j = 0; j < i; j++) {
-        if (pieces[i].kind === 'kick' || tubeGap(pieces[i], pieces[j]) >= clearance) continue;
-        extra.set(i, (extra.get(i) ?? 0) + 0.12);
-        withStation(pieces[i], { ...o, nozzleLength: o.nozzleLength + extra.get(i) });
-        moved = true;
-      }
-    if (!moved) return;
-  }
-}
-
-/** Encombrement du kit à billes autour de son centre (tuyaux et éléments compris). */
-function extentOf(pieces, center, o) {
+/** Encombrement du kit à billes autour de son centre (jets, trompes et cuvettes compris). */
+function extentOf(pieces, center, o, lanes) {
   const e = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity, top: 0 };
   const grow = (x, y, z, pad) => {
     e.minX = Math.min(e.minX, x - center[0] - pad);
@@ -305,9 +338,13 @@ function extentOf(pieces, center, o) {
     e.maxZ = Math.max(e.maxZ, z - center[2] + pad);
     e.top = Math.max(e.top, y + pad);
   };
+  for (const lane of lanes) for (const q of lane.path.points) grow(q[0], q[1], q[2], 0.2);
   for (const p of pieces) {
     grow(p.position[0], p.position[1], p.position[2], p.radius + 0.35);
-    for (const q of p.station.tube) grow(q[0], q[1], q[2], o.pipeRadius + 0.2);
+    for (const q of p.station.feed.points) grow(q[0], q[1], q[2], o.pipeRadius + 0.15);
+    grow(p.station.port[0], 0, p.station.port[1], o.portRadius + 0.15);
+    const q = [0, 0, 0];
+    for (let dt = -p.station.flightIn; dt < p.station.flightOut; dt += 0.02) if (stationBall(p.station, dt, q)) grow(q[0], q[1], q[2], o.ballRadius + 0.06);
   }
   return e;
 }

@@ -64,6 +64,23 @@ function createDrumSynths() {
 }
 
 /**
+ * Suite d'événements posés un à un sur le transport. Tone.Part fait la même chose, mais y met un
+ * objet et une copie d'options par note : plus d'une seconde de chargement pour un long morceau.
+ */
+class Score {
+  constructor(transport, events, play) {
+    this.transport = transport;
+    this.mute = false;
+    this.ids = events.map((ev) => transport.schedule((time) => this.mute || play(time, ev), ev.time));
+  }
+
+  dispose() {
+    for (const id of this.ids) this.transport.clear(id);
+    this.ids = [];
+  }
+}
+
+/**
  * Lecteur audio. L'horloge du transport Tone.js est la référence de temps
  * pour toute l'animation : la scène est dessinée à player.currentTime().
  */
@@ -163,14 +180,14 @@ export class Player {
     this.applyGains();
     this.parts = [
       this.soundfontPart(),
-      new Tone.Part((time, ev) => {
+      new Score(this.transport, melodic, (time, ev) => {
         if (this.soundfontOn) return;
         const synth = this.voices[ev.voice] ?? this.synth;
         const dur = ev.voice === 'mallet' ? 0.4 : Math.max(0.05, ev.duration);
         const velocity = Math.min(1, ev.velocity * this.trackGain(ev.track));
         if (velocity > 0) synth.triggerAttackRelease(Tone.Frequency(ev.midi, 'midi').toFrequency(), dur, time, velocity);
-      }, melodic).start(0),
-      new Tone.Part((time, ev) => {
+      }),
+      new Score(this.transport, drums, (time, ev) => {
         // Si le navigateur prend du retard, Tone ramène les attaques passées à « maintenant » :
         // on décale légèrement pour garder des instants strictement croissants par synthé.
         if (this.soundfontOn) return;
@@ -183,15 +200,15 @@ export class Player {
         } catch (err) {
           console.warn('Frappe ignorée :', err.message);
         }
-      }, drums).start(0),
+      }),
     ];
     this.setListenOriginal(!!audio);
   }
 
   soundfontPart() {
-    const part = new Tone.Part((time, frame) => {
+    const part = new Score(this.transport, this.sf.frames, (time, frame) => {
       if (this.soundfontOn) this.soundfont.send(frame.msgs, time);
-    }, this.sf.frames).start(0);
+    });
     part.mute = !!this.listenOriginal;
     return part;
   }

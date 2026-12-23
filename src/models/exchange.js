@@ -188,6 +188,21 @@ export function* planExchangeSteps(ensemble, options = {}) {
   }
   const taken = []; // [x, z, rayon, hauteur]
   const arcs = [];
+  const rings = []; // cerceaux déjà posés : seul leur propre vol les traverse
+  // Tapis et rigoles, par cases de 1 m : seuls ceux d'à côté comptent (rayons de moins de 80 cm).
+  const cells = new Map();
+  for (const p of belts) {
+    const [ci, ck] = [Math.floor(p[0]), Math.floor(p[2])];
+    for (let i = ci - 1; i <= ci + 1; i++)
+      for (let k = ck - 1; k <= ck + 1; k++) {
+        const key = i * 4096 + k;
+        (cells.get(key) ?? cells.set(key, []).get(key)).push(p);
+      }
+  }
+  const onBelt = (x, z, R) => {
+    for (const p of R < 1 ? cells.get(Math.floor(x) * 4096 + Math.floor(z)) ?? [] : belts) if ((p[0] - x) ** 2 + (p[2] - z) ** 2 < R * R) return true;
+    return false;
+  };
   const free = (x, z, r, top) => {
     for (let i = -2; i <= 2; i++)
       for (let j = -2; j <= 2; j++) {
@@ -196,7 +211,7 @@ export function* planExchangeSteps(ensemble, options = {}) {
         const [ci, cj] = grid.toCell(px, pz);
         if (!grid.inside(ci, cj) || grid.blocked[grid.index(ci, cj)] || closed(px, pz)) return false;
       }
-    if (belts.some((p) => Math.hypot(p[0] - x, p[2] - z) < r + 0.16)) return false;
+    if (onBelt(x, z, r + 0.16)) return false;
     if (taken.some((q) => Math.hypot(q[0] - x, q[1] - z) < r + q[2] + 0.1)) return false;
     if (arcs.some((a) => a.some((p) => p[1] < top + 0.2 && Math.hypot(p[0] - x, p[2] - z) < r + 0.12))) return false;
     for (let y = 0.1; y <= top; y += 0.15) if (!clearAt([x, y, z], r)) return false;
@@ -232,6 +247,7 @@ export function* planExchangeSteps(ensemble, options = {}) {
       for (const q of boxes) if (p[1] < q.top && (outside(q.g, p[0], p[2]) < 0.15 || (q.ride && outside(q.ride, p[0], p[2]) < 0.15))) return false;
       for (const q of batteries) if (p[1] < 3.4 && outside(q, p[0], p[2]) < 0.2) return false;
       for (const q of taken) if (p[1] < q[3] && Math.hypot(p[0] - q[0], p[2] - q[1]) < q[2] + b + 0.05) return false;
+      for (const q of rings) if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < o.gateR + b + 0.08) return false;
       for (const other of arcs) for (const r of other) if (Math.abs(p[0] - r[0]) < 0.2 && Math.abs(p[1] - r[1]) < 0.2 && Math.abs(p[2] - r[2]) < 0.2) return false;
     }
     return true;
@@ -267,6 +283,7 @@ export function* planExchangeSteps(ensemble, options = {}) {
   const bounced = (A, B, b) => {
     places.clear();
     let tries = 0;
+    const [from, to] = [spotsOf('m', A), spotsOf('c', B)]; // (rien ne se pose pendant la recherche)
     const ways = [
       [[0.36, 1], [0.7, -1]],
       [[0.33, 1], [0.66, 1]],
@@ -275,8 +292,8 @@ export function* planExchangeSteps(ensemble, options = {}) {
       [[0.58, 1]],
     ];
     for (const way of ways)
-      for (const m of spotsOf('m', A))
-        for (const c of spotsOf('c', B)) {
+      for (const m of from)
+        for (const c of to) {
           const D = Math.hypot(c[0] - m[0], c[1] - m[1]);
           if (D < o.reach[0] - 1 || (way.length > 1 && D < o.far)) continue;
           const d = [(c[0] - m[0]) / D, (c[1] - m[1]) / D];
@@ -323,13 +340,19 @@ export function* planExchangeSteps(ensemble, options = {}) {
       const p = found.arc.points[i];
       const [a, z] = [found.arc.points[i - 1], found.arc.points[i + 1]];
       const ring = (k) => clearAt([p[0], p[1] - o.gateR * k, p[2]], 0.16);
-      if (gates.some((q) => Math.abs(q.f - f) < (found.pads.length ? 0.17 : 0.3)) || p[1] < 2 || p[1] > 5 || !free(p[0], p[2], 0.16, p[1] - o.gateR) || !ring(1) || !ring(-1)) continue;
+      // Le mât tient le bas du cerceau, que son inclinaison écarte de l'aplomb du centre.
+      const h = [z[0] - a[0], z[1] - a[1], z[2] - a[2]];
+      const [flat, all] = [Math.hypot(h[0], h[2]), Math.hypot(...h)];
+      const foot = [p[0] + (h[0] / flat) * o.gateR * (h[1] / all), p[1] - (o.gateR * flat) / all, p[2] + (h[2] / flat) * o.gateR * (h[1] / all)];
+      if (gates.some((q) => Math.abs(q.f - f) < (found.pads.length ? 0.17 : 0.3)) || p[1] < 2 || p[1] > 5 || !free(foot[0], foot[2], 0.16, foot[1]) || !ring(1) || !ring(-1)) continue;
       if (Math.hypot(p[0] - found.m[0], p[2] - found.m[1]) < o.mortarR + 0.25 || Math.hypot(p[0] - found.c[0], p[2] - found.c[1]) < o.catchR + 0.2 || gates.length > found.pads.length + 1) continue;
       const across = [-(z[2] - a[2]), z[0] - a[0]].map((v) => v / Math.hypot(z[0] - a[0], z[2] - a[2]));
       const side = [1, -1].every((k) => clearAt([p[0] + across[0] * o.gateR * k, p[1], p[2] + across[1] * o.gateR * k], 0.12));
       if (!side || boxes.some((q) => p[1] - o.gateR < q.top && outside(q.g, p[0], p[2]) < 0.3)) continue;
-      gates.push({ f, at: p, heading: [z[0] - a[0], z[1] - a[1], z[2] - a[2]], delay: clock[i] });
-      taken.push([p[0], p[2], 0.16, p[1] - o.gateR]);
+      if (arcs.some((a2) => a2.some((r) => Math.hypot(p[0] - r[0], p[1] - r[1], p[2] - r[2]) < o.gateR + b + 0.1))) continue;
+      gates.push({ f, at: p, heading: h, foot, delay: clock[i] });
+      taken.push([foot[0], foot[2], 0.16, foot[1]]);
+      rings.push(p);
     }
     taken.push([found.m[0], found.m[1], o.mortarR, 1.1], [found.c[0], found.c[1], o.catchR, o.bowlY + 0.1]);
     arcs.push(found.arc.points.slice(0, found.arc.fly + 1).filter((_, i) => i % 3 === 0));

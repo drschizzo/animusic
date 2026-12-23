@@ -169,10 +169,9 @@ export const THEMES = {
     glass: { opacity: 0.3, env: 2.7 },
     // Peu opaque de face : une matière claire (bois cérusé) diffuse la lumière, plus opaque elle
     // paraît laiteuse au lieu de transparente.
-    // Les tuyaux des billes de la batterie aussi : on y voit les billes circuler (buildCircuit).
     // Cristal teinté (bleu glacier, bleu pâle pour les cloches) : incolore, il prenait le blanc
     // cérusé du bois et se lisait en gris laiteux.
-    crystal: { bars: { opacity: 0.16, env: 3, tint: 0x8ccaff }, bells: { opacity: 0.16, env: 3, tint: 0xb8e0ff }, tubes: { opacity: 0.18, env: 3.5 } },
+    crystal: { bars: { opacity: 0.16, env: 3, tint: 0x8ccaff }, bells: { opacity: 0.16, env: 3, tint: 0xb8e0ff } },
     haze: 0x050a18,
     // Lumière principale chaude mais moins orangée que celle par défaut, rampe presque blanche,
     // plancher ardoise : le froid vient des ambiances et du cristal, pas de tout l'image.

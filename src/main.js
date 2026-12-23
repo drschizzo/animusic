@@ -8,6 +8,7 @@ import { ensembleSteps, assignRoles, groupParts } from './core/arranger.js';
 import { INSTRUMENTS, ROLES } from './core/instruments.js';
 import { planShots, cameraAt } from './core/director.js';
 import { planCrew } from './core/crew.js';
+import { TrunkPool } from './core/trunkPool.js';
 import { showLead } from './core/show.js';
 import { THEMES, setTheme, retheme, noteColor } from './core/theme.js';
 import { parseMidi, demoSong } from './core/midi.js';
@@ -122,6 +123,7 @@ function refresh(apply) {
  * Mémoire du réseau de tapis (voir planTrunkSteps) : l'essai de tracé gagnant de chaque scène,
  * d'une visite à l'autre. Un morceau déjà ouvert se recharge sans refaire toute la recherche.
  */
+const trunkPool = typeof Worker === 'undefined' ? null : new TrunkPool();
 const trunkMemo = {
   get: (key) => JSON.parse(load(`trunks.${key}`) ?? 'null'),
   set: (key, value) => save(`trunks.${key}`, JSON.stringify(value)),
@@ -140,17 +142,22 @@ async function construct() {
   welcoming = false;
   await loader.show(song.name, 'model');
   loader.progress(0, 'model');
+  performance.mark('charge:début');
   try {
     await breathe();
     // Expression (pédale de sustain, pitch bend, modulation) de chaque piste.
     const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
-    const built = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style: $('style').value, passes: { trunkOptions: { memo: trunkMemo } } }));
+    const built = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style: $('style').value, passes: { trunkOptions: { memo: trunkMemo, pool: trunkPool } } }));
+    performance.mark('charge:ensemble');
     loader.progress(0.15, 'machines');
+    built.meter = song.meter; // temps et mesures du fichier (voir listen.js)
     // Plans du réalisateur, et les robots qui les tournent (montés avec la scène).
     const plan = planShots(built);
     await breathe();
     const crew = planCrew(built, plan);
+    performance.mark('charge:plans');
     await stage.build(built, trackColors(), (f, step) => loader.progress(0.15 + 0.85 * f, step), { crew });
+    performance.mark('charge:fin');
     ensemble = built;
     shotPlan = plan;
     prepareSound(parts);

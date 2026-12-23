@@ -1,31 +1,18 @@
 import * as THREE from 'three';
 import { armAngles, hitPulse } from '../models/drums.js';
-import { circuitBalls } from '../models/ballistics.js';
 import { BallPool, VELOCITY_STEP } from './ballPool.js';
-import { mat, twoSided, glassy } from '../render/materials.js';
+import { mat, twoSided } from '../render/materials.js';
 import { nodes, shared as uniforms } from '../render/gpu.js';
 import { lathe, ringOf, rod, roundedBox, V } from './parts.js';
 import { upperBound, springSum } from '../core/util.js';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { drumClipMic, clipMicMaterials } from './electronics.js';
 import { softCylinder, softBox, softTorus } from './machineKit.js';
-import { buildRide, ridePaint } from './circuitView.js';
+import { buildRide, ridePaint, railPair } from './circuitView.js';
+import { sweepGeometry } from './trunksView.js';
+import { laneBall, laneBalls } from '../models/kitLane.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
-
-/** Axe d'un tuyau (polyligne du modèle) vu comme une courbe Three, de l'abscisse s0 à s1. */
-class PathCurve extends THREE.Curve {
-  constructor(path, s0, s1) {
-    super();
-    Object.assign(this, { path, s0, s1 });
-    this._p = [0, 0, 0];
-  }
-
-  getPoint(u, target = new THREE.Vector3()) {
-    this.path.pointAt(this.s0 + (this.s1 - this.s0) * u, this._p);
-    return target.set(this._p[0], this._p[1], this._p[2]);
-  }
-}
 
 /** Boulon d'ancrage des colonnes. */
 const anchorGeo = softCylinder(0.014, 0.014, 0.01, 6);
@@ -275,10 +262,9 @@ export class DrumKitView {
       maple: mat.paleWood(),
       chrome: mat.chrome(),
       robot: mat.shell(),
-      // Tubes et pavillons ouverts : vus des deux faces, mais seules les faces arrière (vues de la
-      // lumière) vont dans les cartes d'ombres (voir twoSided dans materials.js).
-      pipe: glassy(twoSided(mat.steel()), 'tubes'), // verre sous Verre et cristal : on y voit circuler les billes
+      // Pavillons et cuvettes : vus des deux faces (voir twoSided dans materials.js).
       horn: twoSided(mat.brass()),
+      bore: mat.bore(),
       joint: mat.gunmetal(),
       rubber: mat.rubber(),
       felt: mat.felt(0xe6dccb),
@@ -287,6 +273,8 @@ export class DrumKitView {
     });
     const lugGeo = new THREE.CapsuleGeometry(0.012, 0.05, 4, 8);
 
+    if (kit.jets) this.buildChest(kit.jets);
+    for (const lane of kit.lanes ?? []) this.buildLane(lane, kit);
     if (kit.ride) buildRide(kit.ride, this.group, ridePaint(trackColors, kit.shots[0]?.track));
 
     this.views = kit.pieces.map((p) => {
@@ -484,94 +472,226 @@ export class DrumKitView {
   }
 
   /**
-   * Station de billes d'un élément : un seul tuyau, du cornet qui avale la bille à la
-   * bouche qui la crache (voir drums.js). Les deux anneaux lumineux signalent le tir et
-   * la capture.
+   * Sommier du bouquet : une caisse d'érable cerclée de laiton, sur quatre pieds, d'où sortent
+   * les tiges des trompes (voir plantJets dans drums.js).
+   */
+  buildChest({ x, z, half, top }) {
+    const m = this.mats;
+    const foot = 0.05;
+    const h = top - foot;
+    const depth = 0.22;
+    const box = roundedBox(2 * half, h, depth, 0.02, m.maple);
+    box.position.set(x, foot + h / 2, z);
+    this.group.add(box);
+    for (const y of [foot + 0.028, top - 0.028]) {
+      const band = roundedBox(2 * half + 0.012, 0.018, depth + 0.012, 0.005, m.brass);
+      band.position.set(x, y, z);
+      this.group.add(band);
+    }
+    for (const sx of [-1, 1])
+      for (const sz of [-1, 1]) {
+        const leg = new THREE.Mesh(softCylinder(0.026, 0.02, foot + 0.004, 16), m.joint);
+        leg.position.set(x + sx * (half - 0.06), foot / 2, z + sz * (depth / 2 - 0.045));
+        this.group.add(leg);
+      }
+  }
+
+  /**
+   * Station de billes d'un élément : une trompe de laiton (tige, pavillon qui coulisse dessus et
+   * recule au tir) et le cornet où tombe la bille après son rebond (cuvette du plancher
+   * pour la grosse caisse et le bloc ; voir drums.js). Leurs deux anneaux lumineux signalent le tir et la capture.
    */
   buildStation(p) {
     const m = this.mats;
     const st = p.station;
-    const R = this.kit.options.pipeRadius;
-    const hornDepth = 0.17;
+    const { pipeRadius: R, portRadius } = this.kit.options;
     const path = st.feed;
-    const tubeLen = path.length - hornDepth;
-    const tube = new THREE.Mesh(new THREE.TubeGeometry(new PathCurve(path, hornDepth, path.length), Math.ceil(tubeLen / 0.035), R, 14), m.pipe);
-    tube.castShadow = tube.receiveShadow = true;
-    this.group.add(tube);
-
     const at = (s) => V(...path.pointAt(s));
     const dirAt = (s) => V(...path.tangentAt(s));
+    const add = (mesh) => {
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.group.add(mesh);
+      return mesh;
+    };
     const ringAt = (s, radius, thickness, material) => {
-      const ring = new THREE.Mesh(softTorus(radius, thickness, 8, 32), material);
+      const ring = new THREE.Mesh(softTorus(radius, thickness, 8, 36), material);
       ring.position.copy(at(s));
       ring.quaternion.setFromUnitVectors(V(0, 0, 1), dirAt(s));
       this.group.add(ring);
       return ring;
     };
-    // Cornet : pavillon de laiton dans l'axe d'arrivée de la bille, qui se resserre sur le tuyau.
-    const horn = lathe(
-      [
-        [R, -hornDepth],
-        [R + 0.004, -0.11],
-        [R + 0.027, -0.05],
-        [R + 0.067, 0],
-        [R + 0.077, 0.012],
-      ],
-      36,
-      m.horn,
+    // Tige : elle s'arrête dans le pavillon, qui coulisse sur elle.
+    const L = path.length;
+    const slide = p.kind === 'kick' ? 0.12 : 0.24; // longueur du pavillon
+    const n = Math.ceil(L / 0.03);
+    add(new THREE.Mesh(sweepGeometry(Array.from({ length: n + 1 }, (_, i) => path.pointAt(((L - 0.11) * i) / n)), R, 18), m.horn));
+    // Embase : bride tournée, sur le sommier ou sur le plancher.
+    const root = at(0);
+    const base = add(lathe([[R, 0.05], [R + 0.008, 0.048], [R + 0.01, 0.02], [R + 0.024, 0.01], [R + 0.026, 0]], 32, m.horn));
+    base.position.copy(root);
+    // Pavillon de trompe, dans l'axe du tir : long col, puis lèvre largement évasée.
+    const bell = add(
+      lathe(
+        [
+          [R + 0.004, -slide],
+          [R + 0.012, -slide + 0.004],
+          [R + 0.012, -slide + 0.022],
+          [R + 0.005, -slide + 0.028],
+          [R + 0.005, -slide * 0.55],
+          [R + 0.011, -0.095],
+          [R + 0.022, -0.052],
+          [R + 0.041, -0.02],
+          [R + 0.062, -0.004],
+          [R + 0.068, 0.002],
+          [R + 0.066, 0.007],
+        ],
+        44,
+        m.horn,
+      ),
     );
-    horn.position.copy(at(0));
-    horn.quaternion.setFromUnitVectors(UP, dirAt(0).negate());
-    this.group.add(horn);
-    const catchMat = mat.glow(0xffc46b, 0.2);
-    const catchRing = ringAt(0, R + 0.079, 0.01, catchMat);
-    catchRing.position.addScaledVector(dirAt(0), -0.012);
-    // Bouche : collier d'acier et anneau lumineux.
+    bell.position.copy(at(L));
+    const axis = dirAt(L);
+    bell.quaternion.setFromUnitVectors(UP, axis);
     const nozzleMat = mat.glow(0xffc46b, 0.2);
-    const nozzleRing = ringAt(path.length - 0.004, R + 0.006, 0.012, nozzleMat);
-    ringAt(path.length - 0.09, R + 0.004, 0.009, m.chrome);
-    // Colliers réguliers sur les parties droites et hautes, et pieds boulonnés au sol.
-    for (let s = hornDepth + 0.5; s < path.length - 0.6; s += 0.8) ringAt(s, R + 0.004, 0.008, m.chrome);
-    const floorY = this.kit.options.pipeFloorY;
-    for (const [x, , z] of st.feet) {
-      const foot = new THREE.Mesh(softCylinder(0.13, 0.15, floorY - R, 20), m.joint);
-      foot.position.set(x, (floorY - R) / 2, z);
-      foot.castShadow = foot.receiveShadow = true;
-      const bolts = ringOf(5, 0.115, anchorGeo, m.chrome, floorY - R + 0.004);
-      bolts.position.set(x, 0, z);
-      this.group.add(foot, bolts);
+    const nozzleRing = ringAt(L - 0.04, R + 0.021, 0.0045, nozzleMat); // dans la gorge du pavillon
+    const catchMat = mat.glow(0xffc46b, 0.2);
+    const catchRing = new THREE.Mesh(softTorus(st.lane ? R + 0.066 : portRadius - 0.004, 0.0045, 8, 44), catchMat);
+    if (st.lane) this.buildSpout(st, catchRing);
+    else {
+      // Cuvette : anneau de laiton posé sur le plancher, qui plonge vers un puits noir.
+      const q = portRadius;
+      const port = add(lathe([[q + 0.03, 0], [q + 0.028, 0.012], [q + 0.014, 0.024], [q, 0.026], [q - 0.012, 0.02], [q - 0.028, 0.006]], 48, m.horn));
+      const [px, pz] = st.port;
+      port.position.set(px, 0, pz);
+      const well = new THREE.Mesh(new THREE.CircleGeometry(q - 0.02, 40), m.bore);
+      well.rotation.x = -Math.PI / 2;
+      well.position.set(px, 0.008, pz);
+      catchRing.rotation.x = Math.PI / 2;
+      catchRing.position.set(px, 0.028, pz);
+      this.group.add(well);
     }
-    // Pièces qui réagissent (voir react) : les anneaux ont déjà leur propre matériau (un appel de
-    // rendu chacun), animer leur taille ne coûte rien ; le cornet, un appel de plus par élément.
-    return { nozzleMat, catchMat, catchRing, nozzleRing, horn, hornAxis: dirAt(0), hornRest: horn.position.clone() };
+    this.group.add(catchRing);
+    return { nozzleMat, catchMat, catchRing, nozzleRing, bell, axis, bellRest: bell.position.clone(), ringRest: nozzleRing.position.clone() };
+  }
+
+  /** Cornet de la collerette : pavillon dans l'axe de chute, col coudé qui relâche la bille sur la voie. */
+  buildSpout(st, ring) {
+    const m = this.mats;
+    const R = this.kit.options.pipeRadius + 0.005; // le coude est serré
+    const neck = st.drain;
+    const tube = new THREE.Mesh(sweepGeometry(Array.from({ length: 61 }, (_, i) => neck.pointAt(0.05 + ((neck.length - 0.05) * i) / 60)), R, 16), m.horn);
+    const down = V(...neck.tangentAt(0));
+    const horn = lathe([[R, -0.075], [R + 0.008, -0.07], [R + 0.008, -0.056], [R + 0.004, -0.05], [R + 0.012, -0.03], [R + 0.036, -0.006], [R + 0.062, 0.006], [R + 0.07, 0.008], [R + 0.07, 0.014]], 40, m.horn);
+    horn.position.set(...neck.pointAt(0));
+    horn.quaternion.setFromUnitVectors(UP, down.clone().negate());
+    const lip = new THREE.Mesh(softTorus(R + 0.002, 0.006, 8, 32), m.horn);
+    lip.position.set(...neck.pointAt(neck.length));
+    lip.quaternion.setFromUnitVectors(V(0, 0, 1), V(...neck.tangentAt(neck.length)));
+    ring.position.copy(horn.position).addScaledVector(down, -0.014);
+    ring.quaternion.setFromUnitVectors(V(0, 0, 1), down);
+    for (const o of [tube, horn, lip]) {
+      o.castShadow = o.receiveShadow = true;
+      this.group.add(o);
+    }
   }
 
   /**
-   * Mouvement secondaire d'une station : l'anneau de la bouche sursaute au tir ; quand la bille
-   * tombe dans le cornet, son anneau s'élargit et le pavillon « avale » (il gonfle un instant et
-   * plonge de quelques millimètres dans l'axe d'arrivée), puis tout revient en oscillant.
+   * Voie de la collerette (voir kitLane.js) : deux rails d'acier sur des selles de laiton, qui
+   * entrent dans le sommier par une bouche cerclée. Les cornets se tiennent à leur propre pied,
+   * à l'extérieur de la voie.
+   */
+  buildLane(lane, kit) {
+    const m = this.mats;
+    const b = kit.options.ballRadius;
+    const R = kit.options.pipeRadius;
+    const rail = 0.0085;
+    const { path } = lane;
+    const face = kit.jets.x + lane.side * kit.jets.half; // flanc du sommier
+    const shown = path.points.filter((p) => (p[0] - face) * lane.side > 0 || Math.abs(p[2] - kit.jets.z) > 0.2);
+    for (const pts of railPair(shown, b, rail)) {
+      const mesh = new THREE.Mesh(sweepGeometry(pts, rail, 8), m.collar);
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.group.add(mesh);
+      for (const p of [pts[0]]) {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(rail * 1.5, 12, 8), m.horn);
+        cap.position.set(...p);
+        this.group.add(cap);
+      }
+    }
+    const off = (b + rail + 0.002) * Math.SQRT1_2;
+    const y = lane.options.y - off - rail; // dessous des rails
+    const n = Math.max(2, Math.round((path.length - 0.5) / 0.42));
+    for (let i = 0; i <= n; i++) {
+      const s = 0.06 + ((path.length - 0.42) * i) / n;
+      const [x, , z] = path.pointAt(s);
+      const t = path.tangentAt(s);
+      const at = (k, h) => V(x - t[2] * k, h, z + t[0] * k);
+      this.group.add(rod(at(-off - 0.012, y - 0.007), at(off + 0.012, y - 0.007), 0.008, m.horn, 10));
+      this.group.add(rod(V(x, 0.01, z), V(x, y - 0.006, z), 0.009, m.horn, 10));
+      const foot = lathe([[0.034, 0], [0.034, 0.006], [0.022, 0.012], [0.012, 0.024]], 20, m.horn);
+      foot.position.set(x, 0, z);
+      this.group.add(foot);
+    }
+    for (const tap of lane.taps) {
+      // Pied du cornet : du plancher au coude, du côté du public (l'extérieur de la voie).
+      const [x, , z] = path.pointAt(tap.s - lane.options.spout);
+      const t = path.tangentAt(tap.s - lane.options.spout);
+      const cy = lane.options.y + lane.options.drop + 0.03;
+      let k = [-t[2], t[0]];
+      if (k[0] * (x - kit.center[0]) + k[1] * (z - kit.center[2]) < 0) k = k.map((v) => -v);
+      const p = (d, h) => V(x + k[0] * d, h, z + k[1] * d);
+      const D = b + R + 0.03;
+      this.group.add(rod(p(D, 0.01), p(D, cy), 0.01, m.collar, 12), rod(p(D, cy), p(R * 0.96, cy), 0.008, m.collar, 10));
+      const foot = lathe([[0.045, 0], [0.045, 0.008], [0.026, 0.014], [0.014, 0.03]], 24, m.joint);
+      foot.position.copy(p(D, 0));
+      this.group.add(foot);
+    }
+    // Bouche du sommier : bague de laiton sur un fond noir.
+    const mouth = new THREE.Mesh(softTorus(b + 0.02, 0.01, 10, 36), m.horn);
+    mouth.rotation.y = Math.PI / 2;
+    mouth.position.set(face + lane.side * 0.002, lane.options.y, kit.jets.z);
+    const dark = new THREE.Mesh(new THREE.CircleGeometry(b + 0.018, 32), m.bore);
+    dark.rotation.y = (lane.side * Math.PI) / 2;
+    dark.position.set(face + lane.side * 0.0025, lane.options.y, kit.jets.z);
+    this.group.add(mouth, dark);
+  }
+
+  /** Billes qui roulent sur la collerette, à la couleur de la note qu'elles viennent de jouer. */
+  drawLanes(t, pool) {
+    const v = (this._lv ??= [0, 0, 0]);
+    const q = (this._lq ??= [0, 0, 0]);
+    for (const lane of this.kit.lanes)
+      laneBalls(lane, t, (p, ball) => {
+        const moving = laneBall(lane, ball, t - VELOCITY_STEP, q);
+        for (let i = 0; i < 3; i++) v[i] = moving ? (p[i] - q[i]) / VELOCITY_STEP : 0;
+        pool.add(p, v, this.trackColors[ball.track]);
+      });
+  }
+
+  /**
+   * Mouvement secondaire d'une station : la trompe recule sur sa tige au tir, puis revient en
+   * oscillant ; l'anneau du cornet s'élargit quand la bille y plonge.
    */
   react(v, t) {
     const st = v.piece.station;
     const shots = v.piece.shots;
-    const pop = (offset, gain) => {
+    const since = (offset) => {
       const i = upperBound(shots, t - offset, (s) => s.time) - 1;
-      if (i < 0) return 0;
-      const since = t - offset - shots[i].time;
-      return since < 0.4 ? gain * (0.4 + 0.6 * shots[i].velocity) * Math.exp(-since * 11) * Math.cos(since * 38) : 0;
+      return i < 0 ? null : { s: t - offset - shots[i].time, gain: 0.4 + 0.6 * shots[i].velocity };
     };
-    const fire = pop(-st.flightIn, 0.3);
-    v.nozzleRing.scale.set(1 + fire, 1 + fire, 1);
-    const gulp = pop(st.flightOut, 0.3);
+    const fire = since(-st.flightIn);
+    const kick = fire && fire.s < 0.5 ? -0.03 * fire.gain * Math.min(1, fire.s / 0.02) * Math.exp(-fire.s * 9) * Math.cos(fire.s * 20) : 0;
+    v.bell.position.copy(v.bellRest).addScaledVector(v.axis, kick);
+    v.nozzleRing.position.copy(v.ringRest).addScaledVector(v.axis, kick);
+    const drop = since(st.flightOut);
+    const gulp = drop && drop.s < 0.4 ? 0.12 * drop.gain * Math.exp(-drop.s * 11) * Math.cos(drop.s * 38) : 0;
     v.catchRing.scale.set(1 + gulp, 1 + gulp, 1);
-    v.horn.scale.set(1 + 0.4 * gulp, 1, 1 + 0.4 * gulp);
-    v.horn.position.copy(v.hornRest).addScaledVector(v.hornAxis, 0.012 * gulp);
   }
 
-  /** Billes en vie à l'instant t, et éclat des bouches et des cornets. */
+  /** Billes en vie à l'instant t, et éclat des trompes et des cornets. */
   updateBalls(t) {
     const kit = this.kit;
-    this.pool.drawStations(t, kit.shots, kit, this.trackColors, (pool) => this.drawTubes(t, pool));
+    this.pool.drawStations(t, kit.shots, kit, this.trackColors, (pool) => this.drawLanes(t, pool));
     for (const v of this.views) {
       const st = v.piece.station;
       const shots = v.piece.shots;
@@ -584,38 +704,6 @@ export class DrumKitView {
       glow(v.nozzleMat, -st.flightIn);
       glow(v.catchMat, st.flightOut);
       this.react(v, t);
-    }
-  }
-
-  /**
-   * Billes dans les tuyaux (circuit fermé, voir buildCircuit) : elles y circulent du cornet à la
-   * bouche, en file. Leur couleur passe de la piste de la frappe qu'elles viennent de jouer à
-   * celle de la prochaine, au fil du tuyau.
-   */
-  drawTubes(t, pool) {
-    const p = (this._tp ??= [0, 0, 0]);
-    const v = (this._tv ??= [0, 0, 0]);
-    const c = (this._tc ??= new THREE.Color());
-    const back = (this._tb ??= new Map());
-    for (const view of this.views) {
-      const circuit = view.piece.circuit;
-      if (!circuit) continue;
-      const shots = circuit.shots;
-      // Vitesse : abscisses un peu plus tôt (même calcul), pour le flou de mouvement.
-      back.clear();
-      circuitBalls(circuit, t - VELOCITY_STEP, (s, k) => back.set(k, s));
-      circuitBalls(circuit, t, (s, k, from, to) => {
-        circuit.tube.pointAt(s, p);
-        const before = back.get(k);
-        if (before === undefined) v[0] = v[1] = v[2] = 0;
-        else {
-          const d = circuit.tube.tangentAt(s);
-          const speed = (s - before) / VELOCITY_STEP;
-          for (let i = 0; i < 3; i++) v[i] = d[i] * speed;
-        }
-        c.copy(this.trackColors[shots[from].track]).lerp(this.trackColors[shots[to].track], Math.min(1, s / circuit.length));
-        pool.add(p, v, c);
-      });
     }
   }
 

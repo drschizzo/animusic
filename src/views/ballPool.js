@@ -55,7 +55,7 @@ export class BallPool {
    * Pose les billes de stations (voir ballistics.js) en vie à l'instant t.
    * @param shots [{ time, station, track }] triées par instant de frappe
    * @param span { before, after } vie maximale d'une bille autour de sa frappe
-   * @param more(pool) pose d'autres billes avant la fin (billes dans les tuyaux, par exemple)
+   * @param more(pool) pose d'autres billes avant la fin (billes qui roulent sur une voie, par exemple)
    */
   drawStations(t, shots, span, trackColors, more = null) {
     this.begin();

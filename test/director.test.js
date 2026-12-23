@@ -181,8 +181,9 @@ test('style « billes » : l\'écran se partage entre tous les instruments qui j
   }
   ens.instruments.forEach((ins, k) => {
     const share = time[k] / framed;
-    assert.ok(share >= 0.1, `${ins.kind} : ${(share * 100).toFixed(0)} % de l'écran`);
-    assert.ok(share <= 0.5, `${ins.kind} : ${(share * 100).toFixed(0)} % de l'écran`);
+    // La mélodie est ce qu'on entend d'abord ; des accords posés toutes les quatre secondes ont moins à montrer.
+    assert.ok(share >= (ins.kind === 'pads' ? 0.04 : 0.1), `${ins.kind} : ${(share * 100).toFixed(0)} % de l'écran`);
+    assert.ok(share <= 0.6, `${ins.kind} : ${(share * 100).toFixed(0)} % de l'écran`);
   });
 });
 

@@ -585,7 +585,7 @@ const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]]; // vers la droite, la gauche, 
 // si une entrée date du tracé en cours (sans quoi il faudrait tout remettre à l'infini).
 let work = null;
 function workspace(states) {
-  if (!work || work.cost.length < states) work = { cost: new Float32Array(states), prev: new Int32Array(states), stamp: new Uint32Array(states), jump: new Uint8Array(states), gen: 0, keys: new Float64Array(1 << 16), vals: new Int32Array(1 << 16) };
+  if (!work || work.cost.length < states) work = { accept: new Uint32Array(states >> 2), cost: new Float32Array(states), prev: new Int32Array(states), stamp: new Uint32Array(states), jump: new Uint8Array(states), gen: 0, keys: new Float64Array(1 << 16), vals: new Int32Array(1 << 16) };
   work.gen++;
   return work;
 }
@@ -602,6 +602,12 @@ function route(grid, from, to, heading, pipes, o, jam = null, zone = null, noCro
   const W = workspace(size * size * 4);
   const { cost, prev, stamp, jump, gen } = W;
   const costAt = (s) => (stamp[s] === gen ? cost[s] : Infinity);
+  // Arrivées acceptées, en table : testées à chaque case visitée.
+  const { accept } = W;
+  if (zone) for (const k of zone) accept[k] = gen;
+  const { stepCost, turnCost, bundle } = o;
+  const costCap = o.costCap ?? Infinity;
+  const [ti, tj] = [to.i, to.j];
   // Tas binaire sur tableaux typés (clé, état), agrandi au besoin.
   let keys = W.keys;
   let vals = W.vals;
@@ -650,7 +656,7 @@ function route(grid, from, to, heading, pipes, o, jam = null, zone = null, noCro
   // Pendant la négociation, l'estimation est majorée (A* pondéré) : un tracé un peu moins court,
   // trouvé bien plus vite, suffit tant que les lignes se cherchent encore.
   const greed = jam ? o.greed : 1;
-  const ahead = (i, j) => greed * ((Math.abs(i - to.i) + Math.abs(j - to.j)) * o.stepCost + (i !== to.i && j !== to.j ? o.turnCost : 0));
+  const ahead = (i, j) => greed * ((Math.abs(i - ti) + Math.abs(j - tj)) * stepCost + (i !== ti && j !== tj ? turnCost : 0));
   const start = index(from.i, from.j);
   for (let d = 0; d < 4; d++) {
     if (heading >= 0 && d !== heading) continue;
@@ -672,13 +678,13 @@ function route(grid, from, to, heading, pipes, o, jam = null, zone = null, noCro
     const j = Math.floor(at / size) - half;
     const here = costAt(state);
     if (f > here + ahead(i, j) + 1e-4) continue; // entrée périmée
-    if (f > (o.costCap ?? Infinity)) break; // au-delà du coût admis : pas de chemin
-    if (at === goal || (zone && zone.has(at))) {
+    if (f > costCap) break; // au-delà du coût admis : pas de chemin
+    if (at === goal || accept[at] === gen) {
       end = state;
       break;
     }
     // Arrivée hors d'atteinte : on retiendra la case atteinte la plus proche de l'instrument.
-    const away = Math.hypot(i - to.i, j - to.j);
+    const away = (i - ti) * (i - ti) + (j - tj) * (j - tj);
     if (away < nearest) {
       nearest = away;
       fallback = state;
@@ -688,14 +694,13 @@ function route(grid, from, to, heading, pipes, o, jam = null, zone = null, noCro
       const ni = i + STEPS[d][0];
       const nj = j + STEPS[d][1];
       if (ni < -half || ni > half || nj < -half || nj > half) continue;
-      const next = index(ni, nj);
+      const next = (nj + half) * size + ni + half;
       if (blocked[next] && next !== goal) continue;
       // Voisine d'un tuyau, de part ou d'autre du sens de marche : pas moins cher (hors de la
       // scène, il n'y a pas de tuyau : les voisines hors grille comptent pour vides).
-      const [s1, s2] = d < 2 ? [nj + 1 <= half ? next + size : -1, nj - 1 >= -half ? next - size : -1] : [ni + 1 <= half ? next + 1 : -1, ni - 1 >= -half ? next - 1 : -1];
-      const beside = (s1 >= 0 && pipes[s1]) || (s2 >= 0 && pipes[s2]) ? o.bundle : 0;
+      const beside = (d < 2 ? (nj < half && pipes[next + size]) || (nj > -half && pipes[next - size]) : (ni < half && pipes[next + 1]) || (ni > -half && pipes[next - 1])) ? bundle : 0;
       const step = jam ? (1 + jam.history[next]) * (1 + jam.pressure * jam.usage[next]) : 1;
-      const c = here + step - beside + (d !== dir ? o.turnCost : 0);
+      const c = here + step - beside + (d !== dir ? turnCost : 0);
       const ns = next * 4 + d;
       if (c >= costAt(ns)) continue;
       cost[ns] = c;
@@ -857,8 +862,8 @@ function smoothJoints(points, radius) {
  * @returns les lignes tracées (avec leurs cases), et une note : le nombre de lignes
  *   arrivées au pied de leur estrade, puis la brièveté de l'ensemble
  */
-function* layoutSteps(ensemble, banks, sequence, o) {
-  const grid = floorGrid(ensemble, o);
+function* layoutSteps(footprints, floor, banks, sequence, o) {
+  const grid = { ...floor, blocked: floor.blocked.slice(), low: floor.low.slice() };
   const pipes = new Uint8Array(grid.blocked.length); // cases occupées par un tuyau
   const mark = (cells) => {
     for (const [i, j] of cells) grid.blocked[grid.index(i, j)] = pipes[grid.index(i, j)] = 1;
@@ -876,7 +881,7 @@ function* layoutSteps(ensemble, banks, sequence, o) {
       const stub = Array.from({ length: o.lead + 1 }, (_, q) => [i, j0 - q]);
       // (Les machines du départ dépassent 80 cm : pas sous une lame ni sous le grand huit.)
       if (stub.every(([a, b]) => grid.inside(a, b) && !grid.blocked[grid.index(a, b)] && !grid.low[grid.index(a, b)])) stubs.set(l, stub);
-      else o.debug?.(`départ bouché : ${ensemble.instruments[l.instrument].kind} ${l.kind}`);
+      else o.debug?.(`départ bouché : #${l.instrument} ${l.kind}`);
     });
   }
   for (const stub of stubs.values()) mark(stub);
@@ -927,7 +932,7 @@ function* layoutSteps(ensemble, banks, sequence, o) {
   }
   const reachable = (zone) => [...zone].some((k) => open[k]);
   for (const l of todo) {
-    const rect = l.zone ?? ensemble.instruments[l.instrument].footprint;
+    const rect = l.zone ?? footprints[l.instrument];
     let full = zoneOf(grid, rect, o);
     for (let band = 4; rect && !reachable(full) && band <= 64; band *= 2) full = zoneOf(grid, rect, o, band);
     zones.set(l, full);
@@ -1010,7 +1015,7 @@ function* layoutSteps(ensemble, banks, sequence, o) {
     let rest = paths.get(l);
     rest = !rest || rest.slice(1).some((c) => grid.blocked[at(c)] && !(c[0] === to.i && c[1] === to.j)) ? to && bridged(l, (nc) => route(grid, tipOf(l), to, 3, pipes, o, null, zones.get(l), nc)) : rest;
     if (!rest || rest.length < 2) {
-      o.debug?.(`sans tracé : ${ensemble.instruments[l.instrument].kind}#${l.instrument} ${l.kind}, départ ${JSON.stringify(tipOf(l))}, arrivée ${JSON.stringify(to)}`);
+      o.debug?.(`sans tracé : #${l.instrument} ${l.kind}, départ ${JSON.stringify(tipOf(l))}, arrivée ${JSON.stringify(to)}`);
       continue;
     }
     mark(rest);
@@ -1143,8 +1148,7 @@ function placeEngine(grid, iMin, iMax, j0, o, prefer = 1) {
  * Sans place, un seul banc derrière la tourelle, comme une salle des machines centrale.
  * @returns [{ lines, i0, j0, side }] (i0, j0 : case du milieu de la rangée des départs)
  */
-function placeBanks(ensemble, all, o, shift = 0, spread = 0) {
-  const grid = floorGrid(ensemble, o);
+function placeBanks(ensemble, grid, all, o, shift = 0, spread = 0) {
   const cell = o.cell;
   const R = ensemble.radius ?? 6;
   // Répartition : instruments rangés de gauche à droite (abscisse moyenne de leurs pieds).
@@ -1203,8 +1207,7 @@ function placeBanks(ensemble, all, o, shift = 0, spread = 0) {
  * d'un instrument restent voisines (le retour recycle ses billes dans la réserve de
  * l'alimentation, voir recycle).
  */
-function departureOrder(ensemble, all, o, i0 = 0, j0 = 0) {
-  const grid = floorGrid(ensemble, o);
+function departureOrder(grid, all, o, i0 = 0, j0 = 0) {
   const none = new Uint8Array(grid.blocked.length);
   const stub = Array.from({ length: o.lead + 1 }, (_, q) => [i0, j0 - q]);
   const tip = { i: i0, j: j0 - o.lead };
@@ -1257,35 +1260,92 @@ export function planTrunks(ensemble, options = {}) {
   return drain(planTrunkSteps(ensemble, options));
 }
 
+/** Réglages de négociation candidats (voir planTrunkSteps). */
+const TUNINGS = [{}, { greed: 1.2 }, { pressureGrowth: 1.3, negotiate: 40, patience: 8 }];
+
+/** Numéro d'une case, et appartenance à la scène : les fonctions de la grille, perdues par un passage entre fils. */
+export function gridOf({ cell, half, size, blocked, low }) {
+  return {
+    cell,
+    half,
+    size,
+    blocked,
+    low,
+    index: (i, j) => (j + half) * size + (i + half),
+    inside: (i, j) => Math.abs(i) <= half && Math.abs(j) <= half && Math.hypot(i, j) <= half,
+    toCell: (x, z) => [Math.round(x / cell), Math.round(z / cell)],
+  };
+}
+
+/**
+ * Un essai de tracé : un ordre de départ et un réglage. `job` ne contient que des données (ni
+ * fonctions ni vues), pour passer d'un fil à l'autre.
+ * @param job { floor, lines, footprints, orders: [{ banks, sort }], options }
+ * @returns { ti, oi, score, arrived, lines: [{ port, cells, bridges, arrived }], blocked, pipes, engines }
+ */
+export function* exploreSteps(job, ti, oi) {
+  const { floor, lines: all, footprints } = job;
+  const { given, ...base } = job.options;
+  const { banks, sort } = job.orders[oi];
+  const far = (l) => Math.hypot(...l.foot);
+  const byFoot = (b) => [...b.lines].sort((p, q) => Math.atan2(p.foot[0] - b.i0 * base.cell, -(p.foot[1] - b.j0 * base.cell)) - Math.atan2(q.foot[0] - b.i0 * base.cell, -(q.foot[1] - b.j0 * base.cell))); // foot = [x, z]
+  const order = banks.map((b) => ({ ...b, order: sort === 'angle' ? byFoot(b) : departureOrder(floor, b.lines, base, b.i0, b.j0) }));
+  yield;
+  // Un tuyau posé ne se franchit pas : l'ordre du tracé décide de qui passe. Tant qu'une ligne n'arrive pas au pied de son estrade, on
+  // recommence en la traçant avant les autres, et on garde le meilleur essai.
+  // Premier essai, des bords vers le centre : la ligne la plus à droite tourne la première, sa
+  // voisine la contourne par l'extérieur, et ainsi de suite (idem à gauche).
+  const bankOf = (l) => order.find((b) => b.order.includes(l)).order;
+  const edge = (l) => Math.min(bankOf(l).indexOf(l), bankOf(l).length - 1 - bankOf(l).indexOf(l));
+  let sequence = [...all].sort((a, b) => edge(a) - edge(b) || far(b) - far(a));
+  let best = null;
+  for (let round = 0; round < base.rounds; round++) {
+    const attempt = yield* layoutSteps(footprints, floor, order, sequence, { ...base, ...TUNINGS[ti], ...given });
+    if (!best || attempt.score > best.score) best = attempt;
+    const done = new Set(attempt.lines.filter((l) => l.arrived).map((l) => l.port));
+    if (done.size === all.length) break;
+    const late = sequence.filter((l) => !done.has(l));
+    const next = [...late, ...sequence.filter((l) => done.has(l))];
+    if (next.every((l, k) => l === sequence[k])) break; // même ordre : rien de nouveau à essayer
+    sequence = next;
+  }
+  const { lines, grid, pipes, engines, score } = best;
+  return {
+    ti,
+    oi,
+    score,
+    arrived: lines.filter((l) => l.arrived).length,
+    lines: lines.map((l) => ({ port: all.indexOf(l.port), cells: [...l.cells], bridges: l.cells.bridges, arrived: l.arrived })),
+    blocked: grid.blocked,
+    pipes,
+    engines,
+  };
+}
+
 /** Le même tracé, par étapes (voir `sliced` dans util.js) : une ligne à la fois. */
 export function* planTrunkSteps(ensemble, options = {}) {
   const o = { ...TRUNK_DEFAULTS, ...options };
   const all = ports(ensemble, o).filter((l) => !o.only || o.only(ensemble.instruments[l.instrument], l));
-  const far = (l) => Math.hypot(...l.foot);
-  // Bancs de départ, puis ordres de départ candidats dans chaque banc : aucun ne gagne à tous
-  // les coups, on garde le meilleur tracé.
-  const byFoot = (b) => [...b.lines].sort((p, q) => Math.atan2(p.foot[0] - b.i0 * o.cell, -(p.foot[1] - b.j0 * o.cell)) - Math.atan2(q.foot[0] - b.i0 * o.cell, -(q.foot[1] - b.j0 * o.cell))); // foot = [x, z]
+  const floor = floorGrid(ensemble, o); // la même pour tous les essais, qui en prennent une copie
   // Répartitions candidates entre les deux bancs : au milieu, puis l'instrument du milieu passé
   // d'un banc à l'autre (un passage entre estrades saturé d'un côté se libère ainsi). Chacune
   // aussi avec des bancs dégagés devant leurs départs (`spread`, voir placeBanks).
   const orders = [];
   const seen = new Set();
   for (const [shift, spread] of [[0, 0], [0, 1], [1, 0], [1, 1], [-1, 0], [-1, 1]]) {
-    const banks = placeBanks(ensemble, all, o, shift, spread);
+    const banks = placeBanks(ensemble, floor, all, o, shift, spread);
     const key = banks.map((b) => `${b.i0},${b.j0}:` + b.lines.map((l) => all.indexOf(l)).sort((x, y) => x - y).join(',')).join('|');
     if (seen.has(key)) continue;
     seen.add(key);
-    orders.push(banks.map((b) => ({ ...b, order: departureOrder(ensemble, b.lines, o, b.i0, b.j0) })), banks.map((b) => ({ ...b, order: byFoot(b) })));
+    for (const sort of ['tracé', 'angle']) orders.push({ banks, sort });
   }
   // Salle des machines centrale (faute de place sur un côté) : essayée en dernier.
   const central = (banks) => (banks.length === 1 && banks[0].i0 === 0 ? 1 : 0);
-  orders.sort((a, b) => central(a) - central(b));
-  let best = null;
+  orders.sort((a, b) => central(a.banks) - central(b.banks));
   // Réglages de négociation essayés tour à tour : le résultat en dépend beaucoup, et aucun ne
   // l'emporte sur tous les morceaux. On s'arrête dès que toutes les lignes arrivent (ou qu'il en
   // manque au plus `missing`), ou passé le budget de temps.
-  const tunings = [{}, { greed: 1.2 }, { pressureGrowth: 1.3, negotiate: 40, patience: 8 }];
-  const candidates = tunings.flatMap((tuning, ti) => orders.map((order, oi) => ({ tuning, order, ti, oi })));
+  const candidates = TUNINGS.flatMap((_, ti) => orders.map((_, oi) => ({ ti, oi })));
   // Mémoire (`o.memo`, voir main.js) : l'essai gagnant d'un précédent chargement de la même
   // scène est rejoué en premier ; s'il fait aussi bien, la recherche s'arrête là. Sans elle,
   // un morceau dont une ligne n'arrive jamais épuise le budget à chaque chargement.
@@ -1298,38 +1358,28 @@ export function* planTrunkSteps(ensemble, options = {}) {
   }
   const first = hint && candidates.findIndex((c) => c.ti === hint.ti && c.oi === hint.oi);
   if (first > 0) candidates.unshift(...candidates.splice(first, 1));
-  let winner = null;
-  const arrivedOf = (attempt) => attempt.lines.filter((l) => l.arrived).length;
-  const started = performance.now();
-  const missing = o.missing ?? 0;
-  const enough = () => best && (arrivedOf(best) >= all.length - missing || (hint && arrivedOf(best) >= hint.arrived) || performance.now() - started > o.budget);
-  for (const { tuning, order, ti, oi } of candidates) {
-    if (enough()) break;
-    // Un tuyau posé ne se franchit pas : l'ordre du tracé décide de qui passe. Tant qu'une ligne n'arrive pas au pied de son estrade, on
-    // recommence en la traçant avant les autres, et on garde le meilleur essai.
-    // Premier essai, des bords vers le centre : la ligne la plus à droite tourne la première, sa
-    // voisine la contourne par l'extérieur, et ainsi de suite (idem à gauche).
-    const bankOf = (l) => order.find((b) => b.order.includes(l)).order;
-    const edge = (l) => Math.min(bankOf(l).indexOf(l), bankOf(l).length - 1 - bankOf(l).indexOf(l));
-    let sequence = [...all].sort((a, b) => edge(a) - edge(b) || far(b) - far(a));
-    for (let round = 0; round < o.rounds; round++) {
-      const attempt = yield* layoutSteps(ensemble, order, sequence, { ...o, ...tuning, ...options });
-      if (!best || attempt.score > best.score) [best, winner] = [attempt, { ti, oi, arrived: arrivedOf(attempt) }];
-      const done = new Set(attempt.lines.filter((l) => l.arrived).map((l) => l.port));
-      if (done.size === all.length) break;
-      const late = sequence.filter((l) => !done.has(l));
-      const next = [...late, ...sequence.filter((l) => done.has(l))];
-      if (next.every((l, k) => l === sequence[k])) break; // même ordre : rien de nouveau à essayer
-      sequence = next;
+  const job = { floor, lines: all, footprints: ensemble.instruments.map((ins) => ins.footprint), orders, options: { ...o, given: options } };
+  const target = hint ? Math.min(hint.arrived, all.length - (o.missing ?? 0)) : all.length - (o.missing ?? 0);
+  // Essais confiés à d'autres fils quand il y en a (voir trunkPool.js), sinon l'un après l'autre ici.
+  let best = o.pool ? yield o.pool.search(job, candidates, target) : null;
+  if (!best) {
+    const started = performance.now();
+    for (const { ti, oi } of candidates) {
+      if (best && (best.arrived >= target || performance.now() - started > o.budget)) break;
+      const attempt = yield* exploreSteps(job, ti, oi);
+      if (!best || attempt.score > best.score) best = attempt;
     }
   }
+  const winner = { ti: best.ti, oi: best.oi, arrived: best.arrived };
   if (key && winner && !(hint && hint.ti === winner.ti && hint.oi === winner.oi && hint.arrived === winner.arrived))
     try {
       o.memo.set(key, winner);
     } catch {
       /* non mémorisé */
     }
-  const { lines, grid, pipes, engines } = best;
+  const { pipes, engines } = best;
+  const grid = { ...floor, blocked: best.blocked };
+  const lines = best.lines.map(({ port, cells, bridges, arrived }) => ({ ...all[port], cells: withBridges(cells, bridges, 0), arrived }));
   for (const l of lines) {
     const m = trace(l.cells, grid, o);
     // Alimentation : de la tourelle vers l'instrument ; retour : dans l'autre sens. La bande
@@ -1381,7 +1431,7 @@ export function* planTrunkSteps(ensemble, options = {}) {
     });
   const occupied = (x, z, r = 0) => lines.some((l) => near(l.maze.points, x, z, r + 0.12));
   void pipes;
-  return { options: o, lines, engines, engine: engines[0] ?? null, banks: best.banks.map(({ i0, j0, side }) => ({ x: i0 * o.cell, z: j0 * o.cell, side })), dropped: all.length - lines.length, arrived: lines.filter((l) => l.arrived).length, segments, occupied };
+  return { options: o, lines, engines, engine: engines[0] ?? null, banks: orders[best.oi].banks.map(({ i0, j0, side }) => ({ x: i0 * o.cell, z: j0 * o.cell, side })), dropped: all.length - lines.length, arrived: lines.filter((l) => l.arrived).length, segments, occupied };
 }
 
 /**

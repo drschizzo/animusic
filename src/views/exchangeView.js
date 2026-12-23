@@ -170,8 +170,7 @@ export class ExchangeView {
       const axis = new THREE.Vector3(...q.heading).normalize();
       const m = new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis), new THREE.Vector3(1, 1, 1));
       kit.add(M.brass, new THREE.TorusGeometry(o.gateR, 0.013, 12, 56), m);
-      const low = o.gateR * Math.hypot(axis.x, axis.z);
-      const foot = at.clone().add(new THREE.Vector3(axis.x, 0, axis.z).normalize().multiplyScalar(o.gateR * axis.y)).setY(at.y - low);
+      const foot = new THREE.Vector3(...q.foot);
       kit.add(M.iron, rod([foot.x, 0.01, foot.z], [foot.x, foot.y - 0.01, foot.z], 0.014, 14));
       kit.add(M.iron, turn([[0, 0], [0.13, 0], [0.13, 0.01], [0.05, 0.022], [0.024, 0.06], [0, 0.06]], { segments: 32 }), new THREE.Matrix4().setPosition(foot.x, 0, foot.z));
       kit.add(M.brass, turn([[0, -0.03], [0.026, -0.03], [0.03, -0.012], [0.022, 0], [0, 0]], { segments: 24 }), new THREE.Matrix4().setPosition(foot.x, foot.y - 0.008, foot.z));

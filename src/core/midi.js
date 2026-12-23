@@ -1,11 +1,12 @@
 import * as midiPkg from '@tonejs/midi';
+import { meterOf } from './listen.js';
 
 // Vite charge la version ES module (export nommé), Node la version CommonJS (export par défaut).
 const Midi = midiPkg.Midi ?? midiPkg.default?.Midi;
 
 /**
  * Convertit un fichier MIDI en structure interne :
- * { name, tracks: [{ name, percussion, enabled, notes: [{midi,time,duration,velocity}] }] }
+ * { name, tracks: [{ name, percussion, enabled, notes: [{midi,time,duration,velocity}] }], meter: [{time, bar}] }
  */
 export function parseMidi(arrayBuffer, fileName = 'MIDI') {
   const midi = new Midi(arrayBuffer);
@@ -26,7 +27,7 @@ export function parseMidi(arrayBuffer, fileName = 'MIDI') {
         ...controlsOf(t),
       };
     });
-  return { name: midi.name || fileName, tracks };
+  return { name: midi.name || fileName, tracks, meter: meterOf(midi.header, midi.duration) };
 }
 
 /**

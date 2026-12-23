@@ -15,7 +15,7 @@ import { deckTop, floorHalo, riserBlock, roundedBox, rod } from '../views/parts.
 import { mat } from '../render/materials.js';
 import { buildProps, buildTape } from '../views/backstage.js';
 import { lowerBound, drain, sliced, spreadOf } from '../core/util.js';
-import { freezeStatic, batchStage } from './freeze.js';
+import { freezeStatic, batchStage, dropUnusedUV } from './freeze.js';
 import { ClippingGroup } from 'three/webgpu';
 import { gpuRenderer, NodePostFX } from '../render/gpu.js';
 import { withAsyncPipelines, checkInternals } from '../render/threeInternals.js';
@@ -356,6 +356,8 @@ export class Stage {
     this.lights = showAt(this.showPlan, ensemble.start, {});
     onProgress(0, 'machines');
     Object.assign(this, await sliced(mountSteps(ensemble, trackColors, this.content, { ceiling: this.environment.grilY, battens: this.environment.rigging.battens, rig: { at: this.environment.rigging.at, cz: this.environment.rig.position.z } })));
+    dropUnusedUV(this.scene);
+    performance.mark('charge:montage');
     // Robots-caméras du réalisateur (voir crew.js), montés avant le rodage (shaders prêts).
     this.setCrew(crew);
     // En dernier, une fois toutes les pièces recolorées : la sonde de reflets refaite d'un coup
@@ -418,8 +420,8 @@ export class Stage {
    * qu'ils le soient tous.
    *
    * Chaque étape (décor seul, chaque instrument seul, tout ensemble) passe par toutes les
-   * variantes : trois images pour les trois cartes d'ombres qui se relaient, les six faces
-   * de la sonde, et rien d'écarté hors du champ (la caméra du réalisateur ira partout).
+   * variantes : trois images pour les trois cartes d'ombres qui se relaient, la sonde
+   * de reflets, et rien d'écarté hors du champ (la caméra du réalisateur ira partout).
    */
   async compileAll(onProgress) {
     const pending = [];
@@ -450,24 +452,27 @@ export class Stage {
         requestAnimationFrame(() => resolve());
         setTimeout(resolve, 100);
       });
-    const pass = async () => {
+    const pass = async (faces = 6) => {
       for (let i = 0; i < 3; i++) {
         await nextFrame();
         this.render();
       }
-      this.environment.renderProbe(6);
+      this.environment.renderProbe(faces);
     };
     try {
       await withAsyncPipelines(this.renderer, pending, async () => {
         const lifts = this.lifts ?? [];
         for (let k = -1; k < lifts.length; k++) {
           lifts.forEach((lift, i) => (lift.visible = i === k));
-          await pass();
+          await pass(1); // (rien n'est écarté hors du champ : une face de la sonde demande toutes les variantes)
           onProgress(0.4 + (0.2 * (k + 2)) / (lifts.length + 1), 'scène');
         }
+        performance.mark('charge:pièces rendues');
         lifts.forEach((lift) => (lift.visible = true));
         await pass();
+        performance.mark('charge:tout rendu');
         await settle(0.6, 0.95);
+        performance.mark('charge:compilé');
         // Une fois tout dessiné pour de bon, quelques variantes peuvent encore apparaître
         // (sonde refaite, environnement remplacé) : un dernier tour, attendu lui aussi.
         await pass();

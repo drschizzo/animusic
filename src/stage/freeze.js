@@ -29,6 +29,77 @@ function look(m, glow = true) {
   return (glow ? [...base, hex(m.emissive), m.emissiveIntensity] : base).join('|');
 }
 
+const TEXTURES = ['map', 'alphaMap', 'roughnessMap', 'metalnessMap', 'normalMap', 'bumpMap', 'emissiveMap', 'aoMap', 'lightMap', 'displacementMap', 'clearcoatMap', 'clearcoatNormalMap', 'clearcoatRoughnessMap', 'transmissionMap', 'thicknessMap', 'specularColorMap', 'specularIntensityMap', 'sheenColorMap', 'sheenRoughnessMap', 'iridescenceMap', 'iridescenceThicknessMap', 'anisotropyMap'];
+const unwrapped = new WeakMap(); // nœud → vrai s'il lit les coordonnées de texture
+
+/** Parcours d'un graphe de nœuds, chaque nœud une fois (il est partagé : ses chemins sont innombrables). */
+function graphReadsUV(root) {
+  const seen = new Set([root]);
+  for (const node of seen) {
+    if (/^uv\d?$/.test(node._attributeName ?? '') || (node.isTextureNode && !node.uvNode)) return true;
+    for (const child of node.getChildren()) seen.add(child);
+  }
+  return false;
+}
+
+/** Vrai si la matière lit les coordonnées de texture : une image, ou un nœud qui demande `uv`. */
+function readsUV(m) {
+  if (TEXTURES.some((k) => m[k])) return true;
+  if (!m.isNodeMaterial) return m.isShaderMaterial === true;
+  for (const key of Object.keys(m)) {
+    const node = m[key];
+    if (!node?.isNode) continue;
+    if (!unwrapped.has(node)) {
+      unwrapped.set(node, graphReadsUV(node));
+    }
+    if (unwrapped.get(node)) return true;
+  }
+  return false;
+}
+
+/**
+ * Retire les coordonnées de texture que personne ne lit. La liste des attributs d'une géométrie
+ * entre dans la clé de son programme : la même matière, avec et sans `uv`, en faisait deux.
+ * @returns nombre de géométries allégées
+ */
+export function dropUnusedUV(root) {
+  const uses = new Map();
+  root.traverse((o) => {
+    if (!o.isMesh || !o.geometry?.attributes.uv) return;
+    if (!uses.get(o.geometry)) uses.set(o.geometry, [].concat(o.material).some(readsUV));
+  });
+  let n = 0;
+  for (const [g, used] of uses)
+    if (!used) {
+      g.deleteAttribute('uv');
+      n++;
+    }
+  return n;
+}
+
+/** Attributs qui comptent pour fusionner une pièce : sans ses coordonnées de texture si rien ne les lit. */
+const attributesOf = (o) =>
+  Object.keys(o.geometry.attributes)
+    .filter((name) => name !== 'uv' || readsUV(o.material))
+    .sort();
+
+/** Copie d'une géométrie réduite aux attributs de son groupe (voir attributesOf). */
+function trimmed(o) {
+  const g = o.geometry.clone();
+  if (g.attributes.uv && !readsUV(o.material)) g.deleteAttribute('uv');
+  return g;
+}
+
+/**
+ * Toute pièce opaque éclairée reçoit les ombres. Celles qui l'avaient oublié ne fusionnaient pas
+ * avec leurs semblables, demandaient un programme à elles, et restaient claires dans l'ombre des autres.
+ */
+function shade(root) {
+  root.traverse((o) => {
+    if (o.isMesh && !o.isInstancedMesh && !o.userData.fx && o.material.isMeshStandardMaterial && !o.material.transparent) o.receiveShadow = true;
+  });
+}
+
 /** Ce qu'une vue peut changer d'un matériau, lueur (émissif) mise à part. */
 const state = (o) => [o.material.color?.getHex(), o.material.roughness, o.material.metalness, o.material.opacity, o.material.visible, o.visible].join('|');
 
@@ -66,6 +137,7 @@ function referenced(view) {
 export function freezeStatic(lift, view, root, probe, times = []) {
   const refs = referenced(view);
   refs.delete(root);
+  shade(lift);
   lift.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(lift.matrixWorld).invert();
   const local = (o) => new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
@@ -98,8 +170,7 @@ export function freezeStatic(lift, view, root, probe, times = []) {
   const groups = new Map();
   for (const c of candidates) {
     if (moved.has(c)) continue;
-    const g = c.o.geometry;
-    const attrs = Object.keys(g.attributes).sort().join(',');
+    const attrs = attributesOf(c.o).join(',');
     const m = c.o.material;
     const kind = glowOnly.has(c) && !m.emissiveNode ? `lueur|${look(m, false)}` : refs.has(m) ? m.uuid : look(m);
     const key = `${kind}|${c.o.castShadow}|${c.o.receiveShadow}|${c.o.layers.mask}|${attrs}`;
@@ -117,7 +188,7 @@ export function freezeStatic(lift, view, root, probe, times = []) {
     // Première case du maillage dans la texture de lueurs (commune à tous).
     const base = material.glowBase ?? 0;
     const geos = list.map(({ o, m }) => {
-      let g = o.geometry.clone();
+      const g = trimmed(o);
       if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
       for (const name of Object.keys(g.morphAttributes)) delete g.morphAttributes[name];
       g.applyMatrix4(m);
@@ -165,6 +236,7 @@ export function batchStage(content, entries) {
   if (!nodes) return null;
   const pieces = [];
   for (const { root, view, probe, times = [] } of entries) {
+    shade(root);
     const refs = view ? referenced(view) : new Set();
     const list = [];
     const visit = (o) => {
@@ -198,7 +270,7 @@ export function batchStage(content, entries) {
     // Fusionnés à lueurs (slotGlow) : leurs cases sont déjà dans la texture commune.
     const tinted = m.userData.tinted && !m.syncGlow; // (peinture : jamais de lueur)
     const kind = tinted ? 'teinte' : m.syncGlow ? `cases|${look(m, false)}` : glowsBySlot(m) ? `lueur|${look(m, false)}` : look(m);
-    const attrs = Object.keys(o.geometry.attributes).sort().join(',');
+    const attrs = attributesOf(o).join(',');
     const key = `${kind}|${tinted || o.castShadow}|${o.receiveShadow}|${o.layers.mask}|${attrs}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(o);
@@ -228,7 +300,7 @@ export function batchStage(content, entries) {
     const glowBase = material.glowBase ?? 0;
     box.makeEmpty();
     const geos = list.map((o, i) => {
-      const g = o.geometry.clone();
+      const g = trimmed(o);
       if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
       for (const name of Object.keys(g.morphAttributes)) delete g.morphAttributes[name];
       const n = g.attributes.position.count;

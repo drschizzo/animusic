@@ -252,30 +252,54 @@ function cupPassStation(pivot, receiver, target, o, obstacles) {
   const hit = f.toWorld(target.hit);
   const ramp = row.loop[row.loop.length - 1];
   const nozzle = target.mouth;
-  let best = null;
+  const hitZ = f.toLocal(hit)[2] * row.sign;
+  // Lobs possibles, du mieux incliné (45° environ) au moins bon : le premier dégagé est le bon.
+  // (Calcul à plat, sans tableaux : il se répète des centaines de milliers de fois.)
+  const lobs = [];
+  const [hx, hy, hz] = hit;
+  const [ux, uy, uz] = unit(sub(hit, pivot));
   for (let T = 0.55; T <= 2.6; T += 0.05) {
-    let dir = unit(sub(hit, pivot));
-    let v0;
-    let mouth;
+    let [dx, dy, dz] = [ux, uy, uz];
+    let [mx, my, mz, vx, vy, vz] = [0, 0, 0, 0, 0, 0];
     for (let it = 0; it < 4; it++) {
-      mouth = add(pivot, dir, o.barrel);
-      v0 = [(hit[0] - mouth[0]) / T, (hit[1] - mouth[1] + 0.5 * GRAVITY * T * T) / T, (hit[2] - mouth[2]) / T];
-      dir = unit(v0);
+      mx = pivot[0] + dx * o.barrel;
+      my = pivot[1] + dy * o.barrel;
+      mz = pivot[2] + dz * o.barrel;
+      vx = (hx - mx) / T;
+      vy = (hy - my + 0.5 * GRAVITY * T * T) / T;
+      vz = (hz - mz) / T;
+      const l = Math.sqrt(vx * vx + vy * vy + vz * vz) || 1;
+      dx = vx / l;
+      dy = vy / l;
+      dz = vz / l;
     }
-    const vIn = [v0[0], v0[1] - GRAVITY * T, v0[2]];
-    const slope = Math.atan2(Math.hypot(vIn[0], vIn[2]), -vIn[1]); // angle d'arrivée, depuis la verticale
-    if (slope < 0.2 || slope > 1.0 || f.toLocal(add(hit, vIn, -0.1))[2] * row.sign < f.toLocal(hit)[2] * row.sign) continue;
-    let ok = true;
-    const p = [0, 0, 0];
-    for (let s = 0.02; s < T && ok; s += 0.01) {
-      p[0] = hit[0] - vIn[0] * s;
-      p[1] = hit[1] - vIn[1] * s - 0.5 * GRAVITY * s * s;
-      p[2] = hit[2] - vIn[2] * s;
-      const q = f.toLocal(p);
-      if (tooLow(p, obstacles) || underDeck(p, receiver.inst) || (obstacles.dome && overRow(q, row, target.hit[0])) || (q[1] - ramp[1]) ** 2 + (q[2] - ramp[2]) ** 2 < 0.26 ** 2 || (q[1] - nozzle[1]) ** 2 + (q[2] - nozzle[2]) ** 2 < 0.19 ** 2) ok = false;
-    }
-    if (ok && (!best || Math.abs(slope - 0.78) < Math.abs(best.slope - 0.78))) best = { T, v0, mouth, vIn, dir, slope };
+    const down = vy - GRAVITY * T; // vitesse verticale à l'arrivée
+    const slope = Math.atan2(Math.sqrt(vx * vx + vz * vz), -down); // angle d'arrivée, depuis la verticale
+    if (slope < 0.2 || slope > 1.0 || f.toLocal([hx - vx * 0.1, hy - down * 0.1, hz - vz * 0.1])[2] * row.sign < hitZ) continue;
+    lobs.push({ T, v0: [vx, vy, vz], mouth: [mx, my, mz], vIn: [vx, down, vz], dir: [dx, dy, dz], slope });
   }
+  lobs.sort((a, b) => Math.abs(a.slope - 0.78) - Math.abs(b.slope - 0.78));
+  const p = [0, 0, 0];
+  const bad = ({ vIn }, s) => {
+    p[0] = hx - vIn[0] * s;
+    p[1] = hy - vIn[1] * s - 0.5 * GRAVITY * s * s;
+    p[2] = hz - vIn[2] * s;
+    const q = f.toLocal(p);
+    return (
+      (q[1] - ramp[1]) ** 2 + (q[2] - ramp[2]) ** 2 < 0.26 ** 2 ||
+      (q[1] - nozzle[1]) ** 2 + (q[2] - nozzle[2]) ** 2 < 0.19 ** 2 ||
+      underDeck(p, receiver.inst) ||
+      (obstacles.dome && overRow(q, row, target.hit[0])) ||
+      tooLow(p, obstacles)
+    );
+  };
+  // Ce qui a gêné le lob d'avant gêne presque toujours le suivant : on y regarde d'abord.
+  let culprit = 0;
+  const best = lobs.find((lob) => {
+    if (culprit && culprit < lob.T && bad(lob, culprit)) return false;
+    for (let s = 0.02; s < lob.T; s += 0.01) if (bad(lob, s)) return (culprit = s), false;
+    return true;
+  });
   if (!best) return o.debug?.('coupelle hors d\'atteinte') ?? null;
   const strike = {
     hit,

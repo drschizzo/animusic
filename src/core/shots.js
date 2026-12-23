@@ -10,6 +10,19 @@ const NEAR = 1.15; // (m) demi-hauteur de champ autour d'une bille suivie : elle
 const mix = (a, b, f) => a.map((v, k) => v + (b[k] - v) * f);
 const ease = (x) => ((x = Math.min(1, Math.max(0, x))), x * x * (3 - 2 * x));
 
+/** Poids d'une frappe pour l'opérateur : ce qu'on entend d'elle (voir listen.js) ; 1 si on ne sait pas. */
+const audible = (s) => s.heard ?? 1;
+
+/** Marque chaque frappe de ce qu'on en entend : la note de l'instrument attaquée au même instant. */
+export function hearStrikes(strikes, notes) {
+  if (!notes?.length) return strikes;
+  for (const s of strikes) {
+    s.heard = 0.03;
+    for (let i = lowerBound(notes, s.time - 0.03, (n) => n.time); i < notes.length && notes[i].time <= s.time + 0.03; i++) s.heard = Math.max(s.heard, notes[i].heard);
+  }
+  return strikes;
+}
+
 /** Frappes d'un instrument, en coordonnées de la scène : [{ time, p }], dans l'ordre. */
 export function strikesOf(ensemble, k) {
   const ins = ensemble.instruments[k];
@@ -32,28 +45,83 @@ export function strikesOf(ensemble, k) {
   return out.sort((a, b) => a.time - b.time);
 }
 
-/** Là où ça joue à l'instant t : moyenne des frappes voisines, un peu en avance (l'opérateur anticipe). */
+/** Là où ça joue à l'instant t : moyenne des frappes voisines, les plus audibles d'abord, un peu en avance (l'opérateur anticipe). */
 export function strikeAim(strikes, t, fallback) {
   const at = t + 0.2;
   let w = 1e-3;
   const p = fallback.map((v) => v * w);
   for (let i = lowerBound(strikes, at - 1.8, (s) => s.time); i < strikes.length && strikes[i].time < at + 1.8; i++) {
-    const g = Math.exp(-(((strikes[i].time - at) / 0.7) ** 2));
+    const g = Math.exp(-(((strikes[i].time - at) / 0.7) ** 2)) * audible(strikes[i]);
     for (let k = 0; k < 3; k++) p[k] += strikes[i].p[k] * g;
     w += g;
   }
   return p.map((v) => v / w);
 }
 
-/** Point moyen et étendue (m) des frappes de [a, b) ; null s'il y en a trop peu pour un gros plan. */
+/** Point moyen et étendue (m) des frappes qu'on entend dans [a, b) ; null s'il y en a trop peu pour un gros plan. */
 export function strikeSpot(strikes, a, b) {
-  const list = strikes.slice(lowerBound(strikes, a, (s) => s.time), lowerBound(strikes, b, (s) => s.time));
+  const list = strikes.slice(lowerBound(strikes, a, (s) => s.time), lowerBound(strikes, b, (s) => s.time)).filter((s) => audible(s) >= 0.15);
   // Dès l'ouverture du plan, et sans trou : un gros plan sur un clavier muet ne montre rien.
   if (list.length < 4 || list[0].time > a + 0.7) return null;
   for (let i = 1; i <= list.length; i++) if ((list[i]?.time ?? b) - list[i - 1].time > 1.3) return null;
-  const center = [0, 1, 2].map((k) => list.reduce((s, q) => s + q.p[k], 0) / list.length);
-  const spread = Math.sqrt(list.reduce((s, q) => s + (q.p[0] - center[0]) ** 2 + (q.p[2] - center[2]) ** 2, 0) / list.length);
+  return zone(list);
+}
+
+/** Zone jouée : point moyen et étendue (m) de ces frappes, pesées par ce qu'on en entend. */
+function zone(list) {
+  const sum = list.reduce((s, q) => s + audible(q), 0);
+  const center = [0, 1, 2].map((k) => list.reduce((s, q) => s + q.p[k] * audible(q), 0) / sum);
+  const spread = Math.sqrt(list.reduce((s, q) => s + ((q.p[0] - center[0]) ** 2 + (q.p[2] - center[2]) ** 2) * audible(q), 0) / sum);
   return { center, spread };
+}
+
+/** Zone jouée dans [a, b), même en pointillés ; null si rien ne s'y entend. */
+export function strikeZone(strikes, a, b) {
+  const list = strikes.slice(lowerBound(strikes, a, (s) => s.time), lowerBound(strikes, b, (s) => s.time));
+  return list.length ? zone(list) : null;
+}
+
+const RATE = 30; // (Hz) pas du geste de l'opérateur
+
+/**
+ * Le geste d'un opérateur : ce que vise son cadre quand il suit `want(t)`. Il réagit avec un temps
+ * de retard, laisse le sujet bouger au milieu de l'image sans y toucher (`slack`, m), puis corrige
+ * d'un mouvement amorti qui dépasse à peine, sans jamais filer (`speed`, m/s).
+ * @returns { t0, points } à lire avec trackAt
+ */
+export function operate(want, t0, t1, { slack = 0.1, speed = 1.2, delay = 0.12, pull = 3.4, damping = 0.82 } = {}) {
+  const x = [...want(t0)];
+  const v = [0, 0, 0];
+  const points = [[...x]];
+  const dt = 1 / RATE;
+  const n = Math.ceil((t1 - t0) * RATE);
+  let moving = false;
+  for (let i = 1; i <= n; i++) {
+    const w = want(t0 + i * dt - delay);
+    const e = w.map((c, k) => c - x[k]);
+    const far = Math.hypot(...e);
+    // Une fois parti, il va jusqu'à recentrer le sujet ; il ne s'arrête pas au bord de sa tolérance.
+    if (far > slack) moving = true;
+    else if (far < slack * 0.25) moving = false;
+    const g = moving ? 1 : 0.12;
+    for (let k = 0; k < 3; k++) v[k] += (pull * pull * g * e[k] - 2 * damping * pull * v[k]) * dt;
+    const s = Math.hypot(...v);
+    if (s > speed) for (let k = 0; k < 3; k++) v[k] *= speed / s;
+    for (let k = 0; k < 3; k++) x[k] += v[k] * dt;
+    points.push([...x]);
+  }
+  return { t0, points };
+}
+
+/** Visée de l'opérateur à l'instant t (courbe lisse entre deux pas). */
+export function trackAt(track, t) {
+  const P = track.points;
+  const u = Math.min(P.length - 1, Math.max(0, (t - track.t0) * RATE));
+  const i = Math.min(P.length - 2, Math.floor(u));
+  if (i < 0) return [...P[0]];
+  const f = u - i;
+  const [a, b, c, d] = [P[Math.max(0, i - 1)], P[i], P[i + 1], P[Math.min(P.length - 1, i + 2)]];
+  return b.map((_, k) => b[k] + 0.5 * f * (c[k] - a[k] + f * (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k] + f * (3 * (b[k] - c[k]) + d[k] - a[k]))));
 }
 
 /**

@@ -60,7 +60,25 @@ async function createRenderer() {
     ...(WEBGPU && { requiredLimits: { maxColorAttachmentBytesPerSample: attachmentBytes } }),
   });
   await renderer.init();
+  plainShadows(renderer);
   return renderer;
+}
+
+/**
+ * Ombres sans couleur. Pour découper l'ombre des matières trouées, three évalue dans la carte
+ * d'ombres le canal alpha de `colorNode` : chaque matière opaque y traînait donc tout son graphe
+ * (grain, patine, usure), avec un programme à elle. La moitié des programmes d'une scène, et du
+ * calcul à chaque carte d'ombres, pour un alpha toujours égal à 1.
+ */
+function plainShadows(renderer) {
+  const nodesOf = renderer._getShadowNodes;
+  if (typeof nodesOf !== 'function') return; // (interne à three : absent, on garde le comportement d'origine)
+  renderer._getShadowNodes = function (material) {
+    const made = nodesOf.call(this, material);
+    const cut = material.transparent || material.alphaTest > 0 || material.alphaTestNode || material.alphaHash || material.maskNode || material.maskShadowNode || material.castShadowNode;
+    if (!cut) made.colorNode = null;
+    return made;
+  };
 }
 
 /**

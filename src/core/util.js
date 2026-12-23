@@ -229,11 +229,21 @@ export function breathe() {
   });
 }
 
-/** Exécute un générateur d'étapes par tranches d'au plus `budget` ms ; renvoie sa valeur finale. */
+/**
+ * Exécute un générateur d'étapes par tranches d'au plus `budget` ms ; renvoie sa valeur finale.
+ * Une étape peut rendre une promesse (calcul confié à d'autres fils) : son résultat lui revient.
+ */
 export async function sliced(steps, budget = 8) {
   let since = performance.now();
   let r;
-  while (!(r = steps.next()).done) {
+  let answer;
+  while (!(r = steps.next(answer)).done) {
+    answer = undefined;
+    if (r.value instanceof Promise) {
+      answer = await r.value;
+      since = performance.now();
+      continue;
+    }
     if (performance.now() - since < budget) continue;
     await breathe();
     since = performance.now();

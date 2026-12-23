@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planStrike, buildStation, stationBall, shotClearance, assignShots, bounce, fillet, polyline, fallTime, circuitBalls, GRAVITY } from '../src/models/ballistics.js';
+import { planStrike, buildStation, stationBall, shotClearance, assignShots, bounce, fillet, polyline, fallTime, GRAVITY } from '../src/models/ballistics.js';
+import { laneBall, laneBalls } from '../src/models/kitLane.js';
 import { buildDrumKit, PIECES } from '../src/models/drums.js';
 import { buildEnsemble } from '../src/core/arranger.js';
 
@@ -81,46 +82,56 @@ test('batterie à billes : une station par élément, la bille touche la surface
     assert.ok(Math.abs(gap - r) < 0.001, `${piece.name} : bille à ${gap} de la surface`);
     // Une bille par frappe (aucune n'est assez rapprochée ici pour être écartée).
     assert.equal(piece.shots.length, piece.hits.length);
-    assert.ok(st.minGap <= 0.08, `${piece.name} : écart minimal ${st.minGap}`);
-    // La bille repart vers l'extérieur et le cornet l'attend sur sa trajectoire.
+    assert.ok(st.minGap <= 0.09, `${piece.name} : écart minimal ${st.minGap}`);
+    // Le rebond perd de l'énergie, et le cornet (ou la cuvette) attend la bille sur sa trajectoire.
+    assert.ok(st.restitution > 0.15 && st.restitution < 0.85, `${piece.name} : restitution ${st.restitution}`);
     stationBall(st, st.flightOut - 1e-6, p);
     close(p, st.catch, 1e-4);
-    // Tuyau continu du cornet à la bouche, jamais sous le sol.
-    close(st.tube[0], st.catch);
-    close(st.tube[st.tube.length - 1], st.mouth);
-    for (const q of st.tube) assert.ok(q[1] >= kit.options.pipeFloorY - 1e-9);
+    // Trompe : de sa base à la bouche, dans l'axe du tir.
+    const feed = st.feed.points;
+    close(feed[feed.length - 1], st.mouth);
+    const t = st.feed.tangentAt(st.feed.length);
+    const v = Math.hypot(...st.v0);
+    close(t, st.v0.map((x) => x / v), 0.02);
+    // Rien au-dessus du kit que des billes : aucune trompe devant lui, sauf celle de la grosse caisse, à ras.
+    if (piece.kind !== 'kick') for (const q of feed) assert.ok(q[2] < kit.pieces.find((p) => p.kind === 'kick').position[2] - 0.3);
+    else for (const q of feed) assert.ok(q[1] < 0.4);
   }
-  // Circuits fermés : toutes les billes du kit, en vol ou dans les tuyaux, au moins une par élément.
-  assert.equal(kit.maxBalls, kit.pieces.reduce((n, p) => n + p.circuit.balls, 0));
-  assert.ok(kit.maxBalls >= kit.pieces.length);
+  // Toutes les billes ont une place dans le réservoir de rendu.
+  for (let t = 0; t < 12; t += 0.01) {
+    let n = kit.shots.filter((s) => t - s.time >= -s.station.before && t - s.time < s.station.after).length;
+    for (const lane of kit.lanes) laneBalls(lane, t, () => n++);
+    assert.ok(n <= kit.maxBalls);
+  }
 });
 
-test('batterie à billes : les billes circulent dans tout le tuyau, en file, sans se toucher', () => {
-  // Frappes serrées sur deux éléments : files d'attente dans les tuyaux.
+test('batterie à billes : la collerette ramène chaque bille au bouquet, sans que deux billes se touchent', () => {
+  // Frappes serrées sur tous les éléments.
   const hits = [];
-  for (let i = 0; i < 64; i++) hits.push({ midi: 42, time: 1 + i * 0.12, velocity: 1, track: 0 }, { midi: 38, time: 1.06 + i * 0.25, velocity: 1, track: 1 });
+  for (let i = 0; i < 96; i++) hits.push({ midi: 42, time: 1 + i * 0.12, velocity: 1, track: 0 }, { midi: 38, time: 1.06 + i * 0.25, velocity: 1, track: 1 }, { midi: [45, 48, 41, 51, 49, 56][i % 6], time: 1 + i * 0.12, velocity: 1, track: 1 });
   const kit = buildDrumKit(hits.sort((a, b) => a.time - b.time), { player: 'balls' });
-  for (const piece of kit.pieces) {
-    const c = piece.circuit;
-    const st = piece.station;
-    assert.ok(c.balls >= 1 && c.balls < c.shots.length, `${piece.name} : ${c.balls} billes`);
-    const seen = new Map();
-    for (let t = -2; t < 25; t += 1 / 480) {
-      let ahead = null;
-      circuitBalls(c, t, (s, k) => {
-        assert.ok(s >= -1e-9 && s <= c.length + 1e-9, `${piece.name} : bille ${k} hors du tuyau (${s})`);
-        if (ahead !== null) assert.ok(ahead - s >= c.spacing - 1e-9, `${piece.name} : billes ${k - 1} et ${k} trop proches`);
-        assert.ok(!seen.has(k) || s >= seen.get(k) - 1e-9, `${piece.name} : bille ${k} recule`);
-        seen.set(k, s);
-        ahead = s;
-      });
+  assert.equal(kit.lanes.length, 2);
+  const played = kit.pieces.filter((p) => p.station.lane).reduce((n, p) => n + p.shots.length, 0);
+  assert.equal(kit.lanes.reduce((n, l) => n + l.balls.length, 0), played);
+  const r = kit.options.ballRadius;
+  for (const lane of kit.lanes) {
+    for (const b of lane.balls) assert.ok(b.wait >= lane.options.hold - 1e-9 && b.wait < 1, `attente ${b.wait}`);
+    // Elle finit dans le sommier, à bonne hauteur.
+    const end = lane.path.pointAt(lane.path.length);
+    assert.ok(Math.abs(end[0] - kit.jets.x) < kit.jets.half && Math.abs(end[2] - kit.jets.z) < 0.02);
+    for (let t = 0; t < 22; t += 1 / 120) {
+      const on = [];
+      laneBalls(lane, t, (p) => on.push([...p]));
+      for (let i = 0; i < on.length; i++) for (let j = 0; j < i; j++) assert.ok(Math.hypot(...on[i].map((v, k) => v - on[j][k])) >= 2 * r, `t = ${t}`);
     }
-    // Chaque bille arrive à la bouche à l'instant de son tir, et entre au cornet à l'instant de la capture.
-    c.shots.forEach((shot, k) => {
-      let at = null;
-      circuitBalls(c, shot.time - st.flightIn - 1e-6, (s, j) => j === k && (at = s));
-      assert.ok(at !== null && c.length - at < 1e-3, `${piece.name} : bille ${k} pas à la bouche (${at})`);
-    });
+  }
+  // La bille sort du bec là où son col la mène.
+  for (const p of kit.pieces) {
+    if (!p.station.lane) continue;
+    const lane = kit.lanes.find((l) => l.taps.includes(p.station.lane));
+    const q = [0, 0, 0];
+    assert.ok(laneBall(lane, { out: 0, s: p.station.lane.s }, 0, q));
+    close(q, p.station.drain.pointAt(p.station.drain.length), 1e-6);
   }
 });
 
@@ -141,7 +152,7 @@ test('batterie à billes : les billes de deux éléments ne se croisent pas', ()
     }
 });
 
-test('style « billes » : l\'estrade de la batterie couvre ses tuyaux', () => {
+test('style « billes » : l\'estrade de la batterie couvre ses trompes et sa collerette', () => {
   const balls = Array.from({ length: 20 }, (_, i) => ({ midi: 60 + (i % 5), time: 1 + i * 0.5, duration: 0.2, velocity: 0.8, track: 0 }));
   const drums = notes.map((n) => ({ ...n, duration: 0.1, track: 1 }));
   const e = buildEnsemble({ balls, drums }, [], [], { style: 'balls' });
@@ -149,15 +160,15 @@ test('style « billes » : l\'estrade de la batterie couvre ses tuyaux', () => {
   const kit = inst.model;
   assert.equal(kit.player, 'balls');
   const f = inst.footprint;
-  for (const piece of kit.pieces)
-    for (const q of piece.station.tube) {
-      assert.ok(Math.abs(q[0] - f.center[0]) <= f.halfW && Math.abs(q[2] - f.center[1]) <= f.halfD, `${piece.name} déborde de l'estrade`);
+  for (const path of [...kit.pieces.flatMap((p) => [p.station.feed, p.station.drain]), ...kit.lanes.map((l) => l.path)])
+    for (const q of path.points) {
+      assert.ok(Math.abs(q[0] - f.center[0]) <= f.halfW && Math.abs(q[2] - f.center[1]) <= f.halfD, `déborde de l'estrade en ${q}`);
       assert.ok(inst.riser + q[1] <= f.top);
     }
   // Sans option, rien ne change : bras robotisés.
   assert.equal(buildEnsemble({ balls, drums }).instruments.find((i) => i.kind === 'drums').model.player, 'arms');
   assert.equal(GRAVITY, 9.8);
-  assert.ok(polyline(kit.pieces[0].station.tube).length > 1);
+  assert.ok(polyline(kit.lanes[0].path.points).length > 1);
 });
 
 // --- Rangées de stations : carillon et cordes

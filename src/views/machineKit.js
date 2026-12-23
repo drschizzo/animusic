@@ -55,17 +55,36 @@ export class Kit {
  * alignés (moins de `smooth` degrés) sont lissés ensemble (congés, calottes).
  */
 export function turn(profile, { segments = 32, smooth = 32, start = 0, length = Math.PI * 2 } = {}) {
-  const pos = [];
-  const nor = [];
   const segN = [];
+  let faces = 0;
   for (let j = 0; j < profile.length - 1; j++) {
     const [ra, ya] = profile[j];
     const [rb, yb] = profile[j + 1];
     const l = Math.hypot(rb - ra, yb - ya);
     segN.push(l > 1e-9 ? [(yb - ya) / l, -(rb - ra) / l] : null);
+    if (l > 1e-9) faces++;
   }
   const cosLimit = Math.cos((smooth * Math.PI) / 180);
-  const blend = (n, m) => (m && n[0] * m[0] + n[1] * m[1] > cosLimit ? [(n[0] + m[0]) / 2, (n[1] + m[1]) / 2] : n);
+  // Normale commune à deux segments voisins (unitaire), si leur angle est faible.
+  const blend = (n, m) => {
+    if (!m || n[0] * m[0] + n[1] * m[1] <= cosLimit) return n;
+    const l = Math.hypot(n[0] + m[0], n[1] + m[1]) || 1;
+    return [(n[0] + m[0]) / l, (n[1] + m[1]) / l];
+  };
+  const pos = new Float32Array(faces * segments * 18);
+  const nor = new Float32Array(faces * segments * 18);
+  const cos = Array.from({ length: segments + 1 }, (_, k) => Math.cos(start + (length * k) / segments));
+  const sin = Array.from({ length: segments + 1 }, (_, k) => Math.sin(start + (length * k) / segments));
+  let at = 0;
+  const vertex = (r, y, n, k) => {
+    pos[at] = r * cos[k];
+    pos[at + 1] = y;
+    pos[at + 2] = r * sin[k];
+    nor[at] = n[0] * cos[k];
+    nor[at + 1] = n[1];
+    nor[at + 2] = n[0] * sin[k];
+    at += 3;
+  };
   for (let j = 0; j < profile.length - 1; j++) {
     const n = segN[j];
     if (!n) continue;
@@ -74,25 +93,17 @@ export function turn(profile, { segments = 32, smooth = 32, start = 0, length = 
     const [ra, ya] = profile[j];
     const [rb, yb] = profile[j + 1];
     for (let k = 0; k < segments; k++) {
-      const t0 = start + (length * k) / segments;
-      const t1 = start + (length * (k + 1)) / segments;
-      const P = (r, y, t) => [r * Math.cos(t), y, r * Math.sin(t)];
-      const N = (m, t) => {
-        const v = [m[0] * Math.cos(t), m[1], m[0] * Math.sin(t)];
-        const l = Math.hypot(...v) || 1;
-        return v.map((x) => x / l);
-      };
-      const A0 = P(ra, ya, t0);
-      const A1 = P(ra, ya, t1);
-      const B0 = P(rb, yb, t0);
-      const B1 = P(rb, yb, t1);
-      pos.push(...A0, ...B0, ...A1, ...A1, ...B0, ...B1);
-      nor.push(...N(na, t0), ...N(nb, t0), ...N(na, t1), ...N(na, t1), ...N(nb, t0), ...N(nb, t1));
+      vertex(ra, ya, na, k);
+      vertex(rb, yb, nb, k);
+      vertex(ra, ya, na, k + 1);
+      vertex(ra, ya, na, k + 1);
+      vertex(rb, yb, nb, k);
+      vertex(rb, yb, nb, k + 1);
     }
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   return g;
 }
 
@@ -148,7 +159,18 @@ export const ring = (rOut, rIn, h, c, segments = 32) => {
 
 /** Boîte aux arêtes arrondies (congé d'au moins ROUND × la plus petite demi-dimension). */
 // (Un arrondi de moins de 3 mm n'est qu'un éclat de lumière : un seul pan suffit, 5 fois moins de triangles.)
-export const rbox = (w, h, d, r = 0.006) => new RoundedBoxGeometry(w, h, d, r <= 0.003 ? 1 : 3, fillet(r, w / 2, h / 2, d / 2));
+// Les mêmes boîtes reviennent par dizaines (un caisson par coude, un chevalet par mètre) : chaque
+// taille n'est construite qu'une fois, puis copiée.
+const boxes = new Map();
+export function rbox(w, h, d, r = 0.006) {
+  const key = `${w} ${h} ${d} ${r}`;
+  let box = boxes.get(key);
+  if (!box) {
+    if (boxes.size > 500) boxes.clear();
+    boxes.set(key, (box = new RoundedBoxGeometry(w, h, d, r <= 0.003 ? 1 : 3, fillet(r, w / 2, h / 2, d / 2))));
+  }
+  return new THREE.BufferGeometry().copy(box);
+}
 
 /**
  * Remplaçant de THREE.CylinderGeometry, mêmes paramètres, arêtes arrondies : pièce tournée

@@ -28,10 +28,12 @@ globalThis.document ??= {
 };
 
 const { parseMidi, demoSong } = await import('../src/core/midi.js');
-const { assignRoles, buildEnsemble, groupParts } = await import('../src/core/arranger.js');
+const { assignRoles, ensembleSteps, groupParts } = await import('../src/core/arranger.js');
+const { exploreSteps } = await import('../src/models/trunks.js');
 const { ballPosition, ballScale, activeBallRange } = await import('../src/models/choreography.js');
-const { stationBall, circuitBalls } = await import('../src/models/ballistics.js');
-const { lowerBound, upperBound } = await import('../src/core/util.js');
+const { laneBall, laneBalls } = await import('../src/models/kitLane.js');
+const { stationBall } = await import('../src/models/ballistics.js');
+const { lowerBound, upperBound, sliced, drain } = await import('../src/core/util.js');
 const { mountInstruments } = await import('../src/stage/scene.js');
 const { SHEAF_HUB, BRIDGE, REVOLVER, RAMP, RELAY } = await import('../src/models/passes.js');
 const { planShots } = await import('../src/core/director.js');
@@ -114,12 +116,26 @@ function sphereHit(grid, c, r, skip) {
   return worst;
 }
 
-function check(name, song, style) {
+/** Le même choix de tracé que l'application (core/trunkPool.js), sans ses fils : on contrôle ce qui s'affiche. */
+const appRouting = {
+  async search(job, candidates, target) {
+    let best = null;
+    for (const { ti, oi } of candidates.filter((c, k) => c.ti === 0 || k === 0)) {
+      const attempt = drain(exploreSteps(job, ti, oi));
+      if (attempt.arrived >= target) return attempt;
+      if (!best || attempt.score > best.score) best = attempt;
+    }
+    return best;
+  },
+};
+
+async function check(name, song, style) {
   const roles = assignRoles(song.tracks);
   song.tracks.forEach((t, i) => (t.role = roles[i]));
   const parts = groupParts(song.tracks);
-  const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod }));
-  const ens = buildEnsemble(parts, controls, song.tracks.map((t) => t.program ?? -1), { style, ...(process.env.KINDS ? { passes: { kinds: process.env.KINDS.split(',') } } : {}) });
+  const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
+  const ens = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style, passes: { trunkOptions: { pool: appRouting }, ...(process.env.KINDS ? { kinds: process.env.KINDS.split(',') } : {}) } }));
+  ens.meter = song.meter;
   const colors = song.tracks.map(() => new THREE.Color(1, 1, 1));
   const scene = new THREE.Group();
   const mounted = mountInstruments(ens, colors, scene, { freeze: !process.env.NO_FREEZE });
@@ -173,7 +189,7 @@ function check(name, song, style) {
     const m = v.inst.model;
     const matrix = (v.view.group ?? v.view.content).matrixWorld; // l'instrument est posé sur son estrade
     if (v.inst.kind === 'drums' && m.player === 'balls')
-      return [{ name: 'batterie', matrix, shots: m.shots, before: m.before, after: m.after, stations: m.pieces.map((p) => [p.name, p.station]), circuits: m.pieces.flatMap((p) => (p.circuit ? [[p.name, p.circuit]] : [])) }];
+      return [{ name: 'batterie', matrix, shots: m.shots, before: m.before, after: m.after, stations: m.pieces.map((p) => [p.name, p.station]), under: true, lanes: m.lanes }];
     // Rangée jouée de loin (remoteRow) : ses buses ne tirent plus, leurs trajectoires ne sont suivies par aucune bille.
     if (m.row) return [{ name: `${v.inst.kind}#${views.indexOf(v)}`, matrix, shots: m.row.shots, before: m.row.before, after: m.row.after, stations: m.row.remote ? [] : m.row.stations.map((st, i) => [`${v.inst.kind} n° ${i + 1}`, st]) }];
     return [];
@@ -204,6 +220,8 @@ function check(name, song, style) {
         const hits = new Map();
         for (let dt = -st.before; dt < st.after; dt += 1 / 960) {
           if (!stationBall(st, dt, tmp)) continue;
+          // Cuvettes au ras du plancher (grosse caisse, bloc) : la bille y passe sous l'estrade, par le puits noir.
+          if (source.under && st.well && dt >= st.flightOut) continue;
           c.set(...tmp).applyMatrix4(source.matrix);
           const hit = sphereHit(grid, c, r0 * 0.97, source.skip);
           if (!hit) continue;
@@ -215,18 +233,20 @@ function check(name, song, style) {
         }
         for (const [key, h] of hits) problems.push(`bille de ${label} ↔ ${key} : pénétration ${(h.depth * 100).toFixed(1)} cm, ex. ${h.dt.toFixed(3)} s après la frappe ${h.at}`);
       }
-    // Circuits fermés (batterie) : la bille parcourt tout le tuyau, du cornet à la bouche.
+    // Collerette de la batterie : du bec de chaque cornet jusqu'à la bouche du sommier.
     for (const source of sources)
-      for (const [label, circuit] of source.circuits ?? []) {
-        const r0 = circuit.station.ballRadius;
-        let worst = null;
-        for (let s = 0; s <= circuit.length; s += 0.01) {
-          c.set(...circuit.tube.pointAt(s, tmp)).applyMatrix4(source.matrix);
-          const hit = sphereHit(grid, c, r0 * 0.97, source.skip);
-          if (hit && (!worst || r0 - hit.d > worst.depth)) worst = { depth: r0 - hit.d, name: `${hit.e.name} [${hit.e.mesh.material?.userData?.recipe ?? hit.e.mesh.geometry.type}]`, s };
+      for (const lane of source.lanes ?? [])
+        for (const tap of lane.taps) {
+          const found = new Map();
+          const end = (lane.path.length - 0.24 - tap.s) / lane.options.speed;
+          for (let dt = 0; dt < end; dt += 1 / 480) {
+            if (!laneBall(lane, { out: 0, s: tap.s }, dt, tmp)) continue;
+            c.set(...tmp).applyMatrix4(source.matrix);
+            const hit = sphereHit(grid, c, tap.piece.station.ballRadius * 0.97, source.skip);
+            if (hit && !found.has(hit.e.name)) found.set(hit.e.name, `${fmt(c)}, ${dt.toFixed(2)} s après le bec`);
+          }
+          for (const [key, at] of found) problems.push(`bille de la collerette (${tap.piece.name}) ↔ ${key}, ex. ${at}`);
         }
-        if (worst) problems.push(`bille dans le tuyau de ${label} ↔ ${worst.name} : pénétration ${(worst.depth * 100).toFixed(1)} cm, à ${worst.s.toFixed(2)} m du cornet`);
-      }
   }
 
   // 1 ter. Billes entre elles, à chaque 1/240 s du morceau.
@@ -258,10 +278,10 @@ function check(name, song, style) {
           lifted.set(...tmp).applyMatrix4(source.matrix);
           active.push([lifted.x, lifted.y, lifted.z, shot.station.ballRadius, source.name]);
         }
-        for (const [label, circuit] of source.circuits ?? [])
-          circuitBalls(circuit, t, (s) => {
-            lifted.set(...circuit.tube.pointAt(s, tmp)).applyMatrix4(source.matrix);
-            active.push([lifted.x, lifted.y, lifted.z, circuit.station.ballRadius, `${source.name} (tuyau ${label})`]);
+        for (const lane of source.lanes ?? [])
+          laneBalls(lane, t, (p) => {
+            lifted.set(...p).applyMatrix4(source.matrix);
+            active.push([lifted.x, lifted.y, lifted.z, lane.taps[0].piece.station.ballRadius, `${source.name} (collerette)`]);
           });
       });
       return active;
@@ -668,7 +688,7 @@ if (args[0] === '--job') {
   // Un seul contrôle (morceau, style), lancé par le processus principal ci-dessous.
   const [, file, style] = args;
   const [name, song] = loadSong(file || null);
-  process.exitCode = check(name, song, style) ? 1 : 0;
+  process.exitCode = (await check(name, song, style)) ? 1 : 0;
 } else {
   // Chaque (morceau, style) dans son propre processus, plusieurs à la fois ; les rapports
   // s'affichent dans l'ordre de la ligne de commande.

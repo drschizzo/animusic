@@ -266,7 +266,7 @@ function loudnessOf(notes, controls) {
   return notes
     .map((n) => {
       const gain = (at(curve(n.track, 7), n.time, 100) / 127) ** 2 * (at(curve(n.track, 11), n.time, 127) / 127) ** 2 * (n.velocity ?? 0.8) ** 2;
-      return { time: n.time, end: n.time + Math.max(0.15, n.duration ?? 0), energy: gain * gain };
+      return { time: n.time, end: n.time + Math.max(0.15, n.duration ?? 0), energy: gain * gain, midi: n.midi };
     })
     .sort((a, b) => a.time - b.time);
 }

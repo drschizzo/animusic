@@ -69,6 +69,24 @@ export function sweepGeometry(points, radius, sides = 12) {
   return g;
 }
 
+/** Un tracé, relevé tous les centimètres (x, z), 10 cm avant et après ses bouts ; gardé d'une fois sur l'autre. */
+const relieved = new WeakMap();
+function centimetres(path) {
+  let out = relieved.get(path);
+  if (!out) {
+    const n = Math.floor((path.length + 0.2) / 0.01) + 1;
+    out = new Float64Array(2 * n);
+    const p = [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      path.pointAt(-0.1 + i * 0.01, p);
+      out[2 * i] = p[0];
+      out[2 * i + 1] = p[2];
+    }
+    relieved.set(path, out);
+  }
+  return out;
+}
+
 /** Polyligne à coude adouci (quelques points intermédiaires de part et d'autre du coude). */
 function fillet3([a, b, c], k0 = 0.05) {
   const lerp = (p, q, f) => p.map((v, i) => v + (q[i] - v) * f);
@@ -383,11 +401,14 @@ export class TrunksView {
       const crowded = (b) =>
         others.some((l) => {
           const n = l.maze.length;
-          for (let u = -0.1; u <= n + 0.1; u += 0.01) {
-            const p = l.maze.pointAt(u);
+          const at = centimetres(l.maze);
+          for (let q = 0; q < at.length; q += 2) {
+            // (Bouts de la ligne : prolongés de 10 cm, leurs capots dépassent.)
+            const u = -0.1 + q * 0.005;
+            if (u >= 0 && u <= n && (Math.abs(at[q] - b.at[0]) > reach + W + 0.01 || Math.abs(at[q + 1] - b.at[2]) > reach + W + 0.01)) continue;
             const d = l.maze.tangentAt(Math.min(n, Math.max(0, u)));
             const e = u < 0 ? u : u > n ? u - n : 0;
-            const [px, pz] = [p[0] + d[0] * e - b.at[0], p[2] + d[2] * e - b.at[2]];
+            const [px, pz] = [at[q] + d[0] * e - b.at[0], at[q + 1] + d[2] * e - b.at[2]];
             if (Math.abs(px) > reach + W + 0.01 || Math.abs(pz) > reach + W + 0.01) continue;
             for (let k = -1; k <= 1; k += 0.25) {
               const w = k * (W + 0.004);
