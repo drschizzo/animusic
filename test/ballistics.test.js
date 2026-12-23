@@ -218,7 +218,7 @@ test('carillon et cordes à billes : frappe sur le tube ou la corde, sans martea
 });
 
 test('style « billes » : carillon et cordes ont leur rampe sur l\'estrade', () => {
-  const e = buildEnsemble({ balls: melody, bells: melody.map((n) => ({ ...n, track: 1 })), bass: melody.map((n) => ({ ...n, midi: n.midi - 24, track: 2 })), plucked: melody.map((n) => ({ ...n, track: 3 })) }, [], [], { style: 'balls' });
+  const e = buildEnsemble({ balls: melody, bells: melody.map((n) => ({ ...n, track: 1 })), bass: melody.map((n) => ({ ...n, midi: n.midi - 23, track: 2 })), plucked: melody.map((n) => ({ ...n, track: 3 })) }, [], [], { style: 'balls' });
   for (const kind of ['bells', 'bass', 'plucked']) {
     const inst = e.instruments.find((i) => i.kind === kind);
     assert.ok(inst.model.row, kind);

@@ -3,6 +3,7 @@
 import { BallsView } from './ballsView.js';
 import { DrumKitView } from './drumsView.js';
 import { StringsView } from './stringsView.js';
+import { StringTowerView } from './stringTowerView.js';
 import { PipesView } from './pipesView.js';
 import { BellsView } from './bellsView.js';
 import { LaserView } from './laserView.js';
@@ -17,9 +18,12 @@ import { SteelpanView } from './steelpanView.js';
 import { KalimbaView } from './kalimbaView.js';
 import { FoleyView } from './foleyView.js';
 
-/** Vents : une rangée, ou une tour quand plusieurs jouent la même ligne (voir windTower.js). */
-const Winds = function (model, ...rest) {
-  return new (model.tiers ? WindTowerView : WindsView)(model, ...rest);
-};
+/** Une rangée, ou une machine à étages quand plusieurs instruments jouent la même ligne (voir doublings.js). */
+const tiered = (Row, Tower) =>
+  function (model, ...rest) {
+    return new (model.tiers ? Tower : Row)(model, ...rest);
+  };
+const Winds = tiered(WindsView, WindTowerView);
+const Strings = tiered(StringsView, StringTowerView);
 
-export const VIEWS = { balls: BallsView, drums: DrumKitView, bass: StringsView, plucked: StringsView, pads: PipesView, bells: BellsView, laser: LaserView, bowed: BowedView, winds: Winds, keys: KeysView, glass: GlassView, choir: ChoirView, tesla: TeslaView, steelpan: SteelpanView, kalimba: KalimbaView, foley: FoleyView };
+export const VIEWS = { balls: BallsView, drums: DrumKitView, bass: Strings, plucked: Strings, pads: PipesView, bells: BellsView, laser: LaserView, bowed: BowedView, winds: Winds, keys: KeysView, glass: GlassView, choir: ChoirView, tesla: TeslaView, steelpan: SteelpanView, kalimba: KalimbaView, foley: FoleyView };

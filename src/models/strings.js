@@ -85,7 +85,8 @@ export function buildBassStrings(notes, options = {}) {
   const variant = options.variant ?? 0;
   const o = { ...STRING_DEFAULTS, ...STRING_VARIANTS[variant % STRING_VARIANTS.length], ...options };
   const { sorted, pitches } = byPitch(notes);
-  const { spacing, slots } = pitchRow(pitches, o);
+  // Gradin d'une machine à étages (voir stringTower.js) : ses colonnes lui sont données.
+  const { spacing, slots } = o.slots ? o : pitchRow(pitches, o);
   const n = slots.length;
   // Éventail et lyre n'ont de sens qu'avec assez de cordes (une couronne demande trois têtes).
   let form = o.player === 'balls' ? (o.form ?? 'harp') : 'harp';
@@ -180,7 +181,7 @@ export function buildBassStrings(notes, options = {}) {
   if (o.player === 'balls') {
     model.carriers = [];
     model.strikeY = strikeY;
-    model.row = buildBallRow(strings, { y: strikeY, z: 0.022 }, spacing, { drop: 0.5, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'bass', variant), ...(o.vIn ? { vIn: o.vIn } : {}), ...(o.flightIn ? { flightIn: o.flightIn } : {}) });
+    if (o.tier === undefined) model.row = buildBallRow(strings, { y: strikeY, z: 0.022 }, spacing, { drop: 0.5, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'bass', variant), ...(o.vIn ? { vIn: o.vIn } : {}), ...(o.flightIn ? { flightIn: o.flightIn } : {}) });
   }
   return model;
 }

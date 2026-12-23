@@ -382,7 +382,7 @@ export function planCircuit({ feedEnd, feedSide, backStart, backSide, ballRadius
   const back = placeRide(trip, backStart[0], -backSide);
 
   // Encombrement : tracés, rayon des tubes compris, et pièces (panneaux, roues, mâts).
-  const e = { minX: Infinity, maxX: -Infinity, maxZ: 0, minZ: 0, top: 0, rideTop: 0 }; // rideTop : crête du parcours, derrière l'instrument
+  const e = { minX: Infinity, maxX: -Infinity, maxZ: 0, minZ: Infinity, frontZ: -Infinity, top: 0, rideTop: 0 }; // rideTop : crête du parcours, derrière l'instrument
   let level = 'top';
   // Emprise du parcours de retour (repère de la rangée) : le reste de l'estrade est plus bas que lui.
   const zone = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity, top: 0 };
@@ -390,6 +390,7 @@ export function planCircuit({ feedEnd, feedSide, backStart, backSide, ballRadius
     e.minX = Math.min(e.minX, x - pad);
     e.maxX = Math.max(e.maxX, x + pad);
     e.maxZ = Math.max(e.maxZ, Math.abs(z) + pad);
+    e.frontZ = Math.max(e.frontZ, z + pad);
     e.minZ = Math.min(e.minZ, z - pad); // côté arrière (z < 0), signé
     e[level] = Math.max(e[level], y + pad);
   };

@@ -361,23 +361,31 @@ export class BallRowView {
     this.holdRings.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
     this.holdRings.frustumCulled = false;
     group.add(this.holdRings);
-    const [, y0, z0] = row.stations[0].hit;
-    const railY = y0 - b - 0.2;
     const sleeveGeo = softCylinder(0.022, 0.026, 0.12, 12);
     const m = new THREE.Matrix4();
     const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
     row.stations.forEach((st, i) => {
+      const [, y0, z0] = st.hit;
+      const railY = y0 - b - 0.2;
       const sleeve = new THREE.Mesh(sleeveGeo, dark);
       sleeve.position.set(st.hit[0], railY + 0.04, z0);
       group.add(sleeve);
       this.holdRings.setMatrixAt(i, m.compose(new THREE.Vector3(st.hit[0], railY + 0.11, z0), flat, new THREE.Vector3(1, 1, 1)));
     });
-    // Traverse des fourreaux, sur deux pieds.
+    // Traverse des fourreaux, sur deux pieds (une par rang).
+    for (const rank of new Set(row.stations.map((st) => st.tier ?? 0))) this.buildCupRail(group, row.stations.filter((st) => (st.tier ?? 0) === rank), dark);
+    this._m = new THREE.Matrix4();
+  }
+
+  buildCupRail(group, stations, dark) {
+    const row = this.row;
+    const [, y0, z0] = stations[0].hit;
+    const railY = y0 - row.ballRadius - 0.2;
     const ends = [row.loop[0][0], row.posts[1][0]];
     const x0 = Math.min(...ends) + 0.12;
     const x1 = Math.max(...ends) - 0.12;
     // La traverse va jusqu'au dernier fourreau, même s'il est au-delà des pieds.
-    const xs = row.stations.map((st) => st.hit[0]);
+    const xs = stations.map((st) => st.hit[0]);
     group.add(rod(V(Math.min(x0, ...xs.map((x) => x - 0.05)), railY, z0), V(Math.max(x1, ...xs.map((x) => x + 0.05)), railY, z0), 0.028, dark, 12));
     for (const x of [x0, x1]) {
       group.add(rod(V(x, 0, z0), V(x, railY, z0), 0.03, dark, 12));
@@ -385,7 +393,6 @@ export class BallRowView {
       foot.position.set(x, 0.02, z0);
       group.add(foot);
     }
-    this._m = new THREE.Matrix4();
   }
 
   /** Bas de la tige du poussoir d'une coupelle (repère de l'instrument) : là où s'accroche une vergette. */

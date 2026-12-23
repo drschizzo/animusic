@@ -48,14 +48,18 @@ export class StringsView extends InstrumentView {
 
     // Avec les billes, le socle s'avance jusque sous la rampe des buses.
     const row = model.row;
-    const front = row ? row.extent.maxZ + 0.25 : 0.95;
+    const front = row?.extent ? row.extent.maxZ + 0.25 : 0.95;
     // Avec les billes, le socle s'arrête aux montants : les machines de bout de rangée sont à côté.
     const baseW = row ? x1 - x0 + 0.1 : model.width + 0.5;
-    const base = plinth(baseW, front + 0.55, 0.12, { color: [0x3dc6ff, 0x8f7bff, 0x49d8ff][finish] });
-    base.group.position.x = row ? (x0 + x1) / 2 : 0;
-    base.group.position.z = (front - 0.55) / 2;
-    this.led = base.led;
-    g.add(base.group);
+    // (Gradin d'une machine à étages : le bâti porte le socle et le circuit, voir stringTowerView.js.)
+    const tier = o.tier !== undefined;
+    if (!tier) {
+      const base = plinth(baseW, front + 0.55, 0.12, { color: [0x3dc6ff, 0x8f7bff, 0x49d8ff][finish] });
+      base.group.position.x = row ? (x0 + x1) / 2 : 0;
+      base.group.position.z = (front - 0.55) / 2;
+      this.led = base.led;
+      g.add(base.group);
+    }
 
     const form = model.form ?? 'harp';
     if (form === 'fan') this.buildFan(g, strings, { frame, gold });
@@ -122,7 +126,7 @@ export class StringsView extends InstrumentView {
     this._c = new THREE.Color();
     if (row) {
       this.carrierViews = [];
-      this.attachRow([{}, { pipe: 'gunmetal', horn: 'chrome' }, { pipe: 'copper', horn: 'brass' }][finish]);
+      if (!tier) this.attachRow([{}, { pipe: 'gunmetal', horn: 'chrome' }, { pipe: 'copper', horn: 'brass' }][finish]);
       return;
     }
 
@@ -430,8 +434,11 @@ export class StringsView extends InstrumentView {
       glow = Math.max(glow, amp);
     }
     // Le voyant garde la couleur de la dernière piste jouée : sa couleur par référence (elle suit le thème).
-    if (this._lit) this.led.emissive.copy(this._lit);
-    this.led.emissiveIntensity = 0.25 + 3 * glow;
+    this.energy = glow;
+    if (this.led) {
+      if (this._lit) this.led.emissive.copy(this._lit);
+      this.led.emissiveIntensity = 0.25 + 3 * glow;
+    }
     this.rowView?.update(t);
     // Étouffoirs : levés (bascule vers l'arrière, le feutre quitte la corde) pendant la note.
     for (const d of this.dampers ?? []) d.pivot.rotation.x = -0.8 * damperLift(d.s, t);

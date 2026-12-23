@@ -75,7 +75,7 @@ export function buildBallRow(targets, face, spacing, options = {}) {
     maxBalls: maxConcurrent(shots),
     before: Math.max(...stations.map((st) => st.before)),
     after: Math.max(...stations.map((st) => st.after)),
-    ...circuit(first, targets[0].x - o.margin, targets[targets.length - 1].x + o.margin, o.pipeRadius, o, ballRadius),
+    ...circuit(first, ...(o.span ?? [targets[0].x - o.margin, targets[targets.length - 1].x + o.margin]), o.pipeRadius, o, ballRadius),
   };
 }
 
@@ -272,7 +272,11 @@ export function buildCupRow(targets, place, spacing, options = {}) {
  * @returns une rangée ordinaire : stations et billes de tous les étages (`station.tier`)
  */
 export function buildTieredRow(tiers, spacing, options) {
-  const rows = tiers.map((t) => buildCupRow(t.targets, t, spacing, options));
+  return joinRows(tiers.map((t) => buildCupRow(t.targets, t, spacing, options)));
+}
+
+/** Réunit des rangées de même largeur en une seule : celle du bas porte les machines du réseau. */
+export function joinRows(rows) {
   const base = rows[0];
   rows.forEach((r, k) => r.stations.forEach((st) => (st.tier = k)));
   const stations = rows.flatMap((r) => r.stations);
@@ -300,6 +304,8 @@ export function buildTieredRow(tiers, spacing, options) {
       ...e,
       maxZ: Math.max(...rows.map((r) => r.extent.maxZ)),
       backZ: Math.min(...rows.map((r) => r.extent.backZ)),
+      minZ: Math.min(...rows.map((r) => r.extent.minZ)),
+      frontZ: Math.max(...rows.map((r) => r.extent.frontZ)),
       top: Math.max(...rows.map((r) => r.extent.top)),
     },
   };
@@ -423,6 +429,8 @@ function circuit(first, W0, W1, R, o, ballRadius) {
       maxX: Math.max(W1 + R, e.maxX),
       maxZ: Math.max(Math.abs(zm), Math.abs(zc)) + R,
       machineZ: e.maxZ,
+      minZ: Math.min(zm - R, zc - R, e.minZ), // encombrement signé, de l'arrière…
+      frontZ: Math.max(zm + R, zc + R, e.frontZ), // … à l'avant
       // Ce qui dépasse le plus à l'arrière de la rangée (z < 0) : collecteur, rampe ou machines.
       backZ: Math.min(zm - R, zc - R, e.minZ),
       ride: e.ride,

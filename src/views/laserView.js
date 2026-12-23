@@ -20,22 +20,24 @@ export class LaserView extends InstrumentView {
     const dark = mat.gunmetal();
     const half = model.width / 2;
     const focus = (this.focusAt = new THREE.Vector3(...model.focus));
-    const depth = 1.4 + o.curve * half * half;
+    const depth = model.ranks ? 1.2 + 2 * o.curve * half * half : 1.4 + o.curve * half * half;
 
     const base = plinth(model.width + 1.2, depth + 0.8, model.origin[1] + 0.001, { bottom: -model.origin[1], color: 0xff4fa3 });
     this.led = base.led;
-    base.group.position.z = (o.curve * half * half) / 2;
+    base.group.position.z = focus.z + (model.ranks ? 0 : (o.curve * half * half) / 2);
     g.add(base.group);
 
     // Potence : deux mâts et un anneau qui porte le cristal.
+    // (Deux rangs : les mâts sont entre eux, dans le plan du cristal.)
+    const zm = focus.z - (model.ranks ? 0 : 0.45);
     for (const x of [-half, half]) {
-      g.add(rod(V(x, 0, -0.45), V(x, focus.y + 0.2, -0.45), 0.055, dark));
-      g.add(rod(V(x, focus.y + 0.2, -0.45), V(Math.sign(x) * (GIMBAL.outer + 0.012), focus.y, 0), 0.03, mat.steel()));
+      g.add(rod(V(x, 0, zm), V(x, focus.y + 0.2, zm), 0.055, dark));
+      g.add(rod(V(x, focus.y + 0.2, zm), V(Math.sign(x) * (GIMBAL.outer + 0.012), focus.y, focus.z), 0.03, mat.steel()));
       const foot = new THREE.Mesh(softCylinder(0.14, 0.18, 0.06, 24), dark);
-      foot.position.set(x, 0.03, -0.45);
+      foot.position.set(x, 0.03, zm);
       // Rotule en tête de mât, d'où part le bras : l'articulation se lit.
       const knuckle = new THREE.Mesh(new THREE.SphereGeometry(0.095, 20, 14), chrome);
-      knuckle.position.set(x, focus.y + 0.2, -0.45);
+      knuckle.position.set(x, focus.y + 0.2, zm);
       knuckle.castShadow = true;
       g.add(foot, knuckle);
     }
@@ -140,7 +142,7 @@ export class LaserView extends InstrumentView {
       head.add(body, iris);
       const ball = new THREE.Mesh(new THREE.SphereGeometry(0.09 * s, 16, 12), chrome);
       ball.position.copy(head.position);
-      const stem = rod(V(p.x, 0, p.z - 0.05), head.position, 0.03 * s, chrome, 10);
+      const stem = rod(V(p.x, 0, p.z - 0.05 * (e.rank ?? 1)), head.position, 0.03 * s, chrome, 10);
       g.add(head, ball, stem);
 
       const coreMat = bendable(mat.light(0x000000));
@@ -164,15 +166,16 @@ export class LaserView extends InstrumentView {
       const paths = this.emitterViews.map((v, i) => {
         const st = model.row.stations[i];
         const [x, gy, gz] = this.rowView.cupGrip(st);
-        const zt = v.p.z + 0.12 * v.s + 0.02;
+        const side = v.e.rank ?? 1; // rang du fond : tout est tourné vers l'arrière
+        const zt = v.p.z + side * (0.12 * v.s + 0.02);
         const box = new THREE.Mesh(trig, dark);
-        box.position.set(v.p.x, 0.4, zt - 0.02);
+        box.position.set(v.p.x, 0.4, zt - side * 0.02);
         // Console : du fût incliné de la tourelle au boîtier.
         const ty = v.p.y - 0.4;
         const slope = (this.focusAt.z - v.p.z) / (this.focusAt.y - v.p.y);
         const lean = (this.focusAt.x - v.p.x) / (this.focusAt.y - v.p.y);
-        g.add(box, rod(V(v.p.x - lean * ty, 0.4, v.p.z - slope * ty), V(v.p.x, 0.4, zt - 0.03), 0.009, dark, 10));
-        return [[x, gy, gz], [x, gy, zt + 0.05], [x, 0.43, zt + 0.05], [x, 0.43, zt]];
+        g.add(box, rod(V(v.p.x - lean * ty, 0.4, v.p.z - slope * ty), V(v.p.x, 0.4, zt - side * 0.03), 0.009, dark, 10));
+        return [[x, gy, gz], [x, gy, zt + side * 0.05], [x, 0.43, zt + side * 0.05], [x, 0.43, zt]];
       });
       this.rowView.linkCups(g, paths);
     }

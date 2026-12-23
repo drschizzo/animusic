@@ -38,7 +38,7 @@ export function doubling(a, b) {
  * notes. `gap` : écart d'octaves avec la ligne qui mène, si bien que midi − gap donne la colonne.
  * @returns [[{ part, gap }, …], …], chaque groupe du plus grave au plus aigu
  */
-export function doubledGroups(parts, can = () => true) {
+export function doubledGroups(parts, can = () => true, { tiers = MAX_TIERS } = {}) {
   const pool = parts.filter((p) => can(p) && p.notes.length >= ENOUGH).sort((a, b) => b.notes.length - a.notes.length);
   const sorted = new Map(pool.map((p) => [p, byTime(p.notes)]));
   const mean = ({ part }) => part.notes.reduce((s, n) => s + n.midi, 0) / part.notes.length;
@@ -49,7 +49,7 @@ export function doubledGroups(parts, can = () => true) {
     const group = [{ part: lead, gap: 0 }];
     const columns = new Set(lead.notes.map((n) => n.midi));
     for (const p of pool) {
-      if (p === lead || taken.has(p) || group.length >= MAX_TIERS) continue;
+      if (p === lead || taken.has(p) || group.length >= tiers) continue;
       const link = group.map((g) => ({ g, ...doubling(sorted.get(p), sorted.get(g.part)) })).find((d) => d.share >= DOUBLED);
       if (!link) continue;
       const gap = link.g.gap - link.gap;

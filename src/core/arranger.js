@@ -17,7 +17,7 @@ import { planAir, addCompressors } from '../models/air.js';
 import { buildBassStrings, buildStringMix, harpFrame, STRING_FORMS } from '../models/strings.js';
 import { buildPipes, pipeCrest, PIPE_BASE } from '../models/pipes.js';
 import { buildBells } from '../models/bells.js';
-import { buildLaserHarp } from '../models/laser.js';
+import { buildLaserHarp, buildDoubleLaser } from '../models/laser.js';
 import { buildGlassHarmonica } from '../models/glass.js';
 import { buildChoir, vowelOf } from '../models/choir.js';
 import { buildTesla } from '../models/tesla.js';
@@ -27,6 +27,7 @@ import { buildFoley, effectOf } from '../models/foley.js';
 import { buildKeyboard, KEY_FORMS } from '../models/keys.js';
 import { buildBowed } from '../models/bowed.js';
 import { buildWindTower } from '../models/windTower.js';
+import { buildStringTower } from '../models/stringTower.js';
 import { doubledGroups } from './doublings.js';
 import { buildWinds, windStyle } from '../models/winds.js';
 import { mergeEvents, clamp, drain, lowerBound } from './util.js';
@@ -432,11 +433,13 @@ const fused = (kind) => (notes, ctx) => {
 
 const FACTORIES = {
   bass: (notes, ctx) => {
+    if (ctx.voices) return stringTower(notes, ctx);
     if (ctx.segments) return fused('bass')(notes, ctx);
     const model = buildBassStrings(notes, { variant: ctx.variant, form: STRING_FORMS[ctx.form % STRING_FORMS.length], hybrid: ctx.hybrid, player: playedBy(ctx, 'picks') });
     return { model, focusY: 1.6, ...rowSeat(model, 'bass'), ...timing(model, notes, { lead: 0.3, after: 1 }) };
   },
   plucked: (notes, ctx) => {
+    if (ctx.voices) return stringTower(notes, ctx);
     if (ctx.segments) return fused('plucked')(notes, ctx);
     // Guitare, shamisen, harpe : cordes plus courtes, autant de médiators que d'accords serrés.
     const carriers = clamp(Math.ceil(trackStats(notes).polyphony) + 1, 2, 4);
@@ -512,6 +515,10 @@ const FACTORIES = {
     };
   },
   laser: (notes, ctx) => {
+    if (ctx.voices) {
+      const model = buildDoubleLaser(ctx.voices, { controls: ctx.controlsFor(['bends', 'mod']) });
+      return { ...towerLook(model, 'laser', {}, { aim: 0.5, air: 1.2 }), camera: { distScale: 1.5, minHeight: 0.6, allowLow: false }, ...sustained(model, notes) };
+    }
     const model = buildLaserHarp(notes, { controls: ctx.controlsFor(['bends', 'mod']), player: playedBy(ctx, 'iris') });
     return { model, ...rowSeat(model, 'laser'), focusY: 1.9, camera: { distScale: 1.5, minHeight: 0.6, allowLow: false }, ...sustained(model, notes) };
   },
@@ -519,8 +526,7 @@ const FACTORIES = {
     if (ctx.voices) {
       // Vents qui se doublent : une tour au gradin haut, à côté de la batterie, au-dessus de tous.
       const model = buildWindTower(ctx.voices.map((v) => ({ ...v, style: windStyle(v.program) })), { controls: ctx.controlsFor(['mod']) });
-      const { seat } = rowSeat(model, 'winds');
-      return { model, seat: { ...seat, tier: 1, order: 0.5 }, focusY: model.height * 0.48, focusR: model.height * 0.5, tall: model.height, camera: { distScale: 1.5, minHeight: 0.7, allowLow: false, noBack: true }, ...sustained(model, notes) };
+      return { ...towerLook(model, 'winds', { tier: 1, order: 0.5 }), camera: { distScale: 1.5, minHeight: 0.7, allowLow: false, noBack: true }, ...sustained(model, notes) };
     }
     const model = buildWinds(notes, { variant: ctx.variant, style: windStyle(ctx.program), hybrid: ctx.hybrid, controls: ctx.controlsFor(['mod']), player: playedBy(ctx, 'valves') });
     return { model, ...rowSeat(model, 'winds'), focusY: 1.2, camera: { distScale: 1.4, minHeight: 0.7, allowLow: false }, ...sustained(model, notes) };
@@ -551,7 +557,7 @@ const FUSIBLE = new Set(['bass', 'plucked', 'bells']);
  * raisonnable (56 hauteurs au plus, chaque section dans sa largeur). Une fois sur trois environ, la paire reste séparée.
  */
 function fuseParts(list) {
-  const cand = list.filter((p) => FUSIBLE.has(p.kind) && p.notes.length && !p.segments).sort((a, b) => b.notes.length - a.notes.length);
+  const cand = list.filter((p) => FUSIBLE.has(p.kind) && p.notes.length && !p.segments && !p.voices).sort((a, b) => b.notes.length - a.notes.length);
   if (cand.length < 2) return;
   const pitches = (p) => new Set(p.notes.map((n) => n.midi)).size;
   // Toutes les paires, les plus fournies d'abord, de familles différentes avant les autres.
@@ -582,22 +588,62 @@ function fuseParts(list) {
 }
 
 /**
- * Vents qui jouent la même ligne (voir doublings.js) : une seule partie, donc une seule machine à
- * étages (modifie `list` en place). Deux machines au plus, les plus fournies.
+ * Familles dont les instruments se réunissent quand ils jouent la même ligne (voir doublings.js) :
+ * vents en tour, cordes en gradins, harpes laser à deux rangs. `split` : une partie qui réunit
+ * plusieurs pistes peut céder celle qui double une autre partie.
  */
+const STACKS = [
+  { kinds: ['winds'], tiers: 4 },
+  { kinds: ['bass', 'plucked'], tiers: 3, split: true },
+  { kinds: ['laser'], tiers: 2 },
+];
+
+/** Réunit les parties qui se doublent (modifie `list` en place) : deux machines au plus par famille. */
 function stackParts(list, programs) {
   const count = (g) => g.reduce((n, { part }) => n + part.notes.length, 0);
-  const groups = doubledGroups(list, (p) => p.kind === 'winds').sort((a, b) => count(b) - count(a));
-  for (const group of groups.slice(0, 2)) {
-    for (const { part } of group) list.splice(list.indexOf(part), 1);
-    list.push({
-      kind: 'winds',
-      notes: group.flatMap(({ part }) => part.notes),
-      tracks: group.flatMap(({ part }) => part.tracks ?? tracksOf(part.notes)),
-      voices: group.map(({ part, gap }) => ({ notes: part.notes, gap, program: programs[mainTrack(part.notes)] ?? -1 })),
+  for (const { kinds, tiers, split } of STACKS) {
+    const own = list.filter((p) => kinds.includes(p.kind));
+    const units = own.flatMap((p) => {
+      const tracks = tracksOf(p.notes);
+      if (!split || tracks.length < 2) return [{ ...p, tracks: p.tracks ?? tracks, from: p }];
+      return tracks.map((tr) => ({ kind: p.kind, tracks: [tr], notes: p.notes.filter((n) => n.track === tr), from: p }));
     });
+    const groups = doubledGroups(units, () => true, { tiers })
+      // Deux pistes d'un même instrument qui se doublent restent un seul instrument.
+      .filter((g) => new Set(g.map(({ part }) => part.from)).size === g.length)
+      .sort((a, b) => count(b) - count(a))
+      .slice(0, 2);
+    const gone = new Set(groups.flat().map(({ part }) => part));
+    for (const p of own) {
+      const mine = units.filter((u) => u.from === p);
+      const rest = mine.filter((u) => !gone.has(u));
+      if (rest.length === mine.length) continue;
+      const i = list.indexOf(p);
+      if (!rest.length) list.splice(i, 1);
+      else list[i] = { ...p, notes: rest.flatMap((u) => u.notes).sort((a, b) => a.time - b.time), tracks: rest.flatMap((u) => u.tracks) };
+    }
+    for (const group of groups)
+      list.push({
+        // Une corde pincée porte la mélodie : la machine en prend le rôle.
+        kind: group.some(({ part }) => part.kind === 'plucked') ? 'plucked' : group[0].part.kind,
+        notes: group.flatMap(({ part }) => part.notes),
+        tracks: group.flatMap(({ part }) => part.tracks),
+        voices: group.map(({ part, gap }) => ({ notes: part.notes, gap, kind: part.kind, program: programs[mainTrack(part.notes)] ?? -1 })),
+      });
   }
 }
+
+/** Ce qu'une machine à étages demande au placement et au réalisateur : on la montre en entier. */
+// (`aim` : centre du cadre, en part de la hauteur ; `air` : hauteur montrée. Une machine profonde
+// demande plus de champ : son devant, plus près de la caméra, sort sinon par le bas.)
+const towerLook = (model, kind, seat, { aim = 0.48, air = 1 } = {}) => {
+  const { seat: size } = rowSeat(model, kind);
+  return { model, seat: { ...size, height: Math.max(size.height, model.height + 0.1), ...seat }, focusY: model.height * aim, focusR: model.height * 0.5, tall: model.height * air };
+};
+const stringTower = (notes, ctx) => {
+  const model = buildStringTower(ctx.voices);
+  return { ...towerLook(model, 'bass', { tier: 1, order: 0.6 }, { aim: 0.42, air: 1.2 }), camera: { distScale: 1.4, minHeight: 0.7, allowLow: false }, ...timing(model, notes, { lead: 0.3, after: 1 }) };
+};
 
 /**
  * Places d'orchestre. La scène est un amphithéâtre de gradins derrière l'arc de lames,
@@ -882,7 +928,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
         controlsFor: (keys) => Object.fromEntries(tracks.map((tr) => [tr, Object.fromEntries(keys.map((k) => [k, controls[tr]?.[k]]))])),
       };
       const made = FACTORIES[p.kind](p.notes, ctx);
-      others.push({ kind: p.kind, tracks, mainTrack: main, ...made, width: made.model.width, onsets: made.model.onsets, n: p.notes.length, line: lineOf(p.notes), loud: loudnessOf(p.notes, controls) });
+      others.push({ kind: p.kind, voices: p.voices?.map((v) => v.notes.map((n) => n.time).sort((a, b) => a - b)), tracks, mainTrack: main, ...made, width: made.model.width, onsets: made.model.onsets, n: p.notes.length, line: lineOf(p.notes), loud: loudnessOf(p.notes, controls) });
     }
     yield;
   }
@@ -1074,6 +1120,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       model: it.model,
       tracks: it.tracks,
       mainTrack: it.mainTrack,
+      ...(it.voices ? { voices: it.voices } : {}), // attaques de chaque voix d'une machine à étages
       onsets: it.onsets,
       line: it.line ?? [],
       loud: it.loud ?? [],

@@ -948,7 +948,7 @@ export function planShots(ensemble, options = {}) {
     return Math.min(deck, radius * (inst[k].kind === 'drums' ? 1.9 : 2.8));
   };
   /** Nombre d'étages d'une tour qui jouent dans [a, b). */
-  const voicesIn = (k, a, b) => (inst[k].model.tiers ?? []).filter((v) => countOnsets(v.onsets, a, b) > 1).length;
+  const voicesIn = (k, a, b) => (inst[k].voices ?? []).filter((onsets) => countOnsets(onsets, a, b) > 1).length;
   /**
    * Grosseur du plan. `whole` : l'instrument entier tient dans l'image. Sinon le cadre se resserre
    * sur la zone jouée (un grand clavier dont on n'entend qu'une octave), mais il garde assez de

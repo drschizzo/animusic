@@ -456,6 +456,17 @@ solo n'anime que son étage. Quatre étages au plus par tour, deux tours au plus
   et collecteurs (`buildTieredRow`). La tour n'est donc jamais jouée de loin.
 - Le réalisateur la montre entière dès que deux voix jouent ; en solo, il vise l'étage qui joue.
 
+### Cordes en gradins, harpe laser à deux rangs
+
+La même règle de doublure vaut pour deux autres familles (`STACKS` dans l'arrangeur) :
+
+- **basses et cordes pincées** (`stringTower.js`) : une harpe par instrument, les grosses cordes
+  devant et en bas, les autres au-dessus et en retrait. La rampe d'un gradin passe derrière les
+  cordes de celui de devant. Quand une partie réunit plusieurs pistes et qu'une seule double un
+  autre instrument, cette piste le rejoint et les autres gardent leur machine ;
+- **harpes laser** (`buildDoubleLaser`) : deux rangs d'émetteurs dos à dos et un seul cristal ;
+  une note doublée y envoie deux rayons, un de chaque couleur.
+
 ### Même niveau de détail partout
 
 Chaque instrument montre le chemin de la bille jusqu'au son, avec au moins une étape

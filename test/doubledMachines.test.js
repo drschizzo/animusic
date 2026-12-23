@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { doubling, doubledGroups } from '../src/core/doublings.js';
 import { buildWindTower, TOWER } from '../src/models/windTower.js';
+import { buildStringTower } from '../src/models/stringTower.js';
+import { buildDoubleLaser } from '../src/models/laser.js';
 import { stationBall } from '../src/models/ballistics.js';
 import { buildEnsemble, groupParts } from '../src/core/arranger.js';
 
@@ -68,4 +70,48 @@ test('ensemble : vents doublés sur une seule machine, avec toutes leurs pistes,
   assert.ok(tower.riser + tower.model.row.extent.top <= tower.footprint.top + 1e-9);
   assert.equal(parts.length, 5, 'les parties de l\'appelant ne bougent pas');
   assert.equal(buildEnsemble(parts, [], programs).instruments.filter((i) => i.model.tiers).length, 0, 'seulement en style billes');
+});
+
+/** Une volée : autant de billes que de voix, à la même colonne et au même instant. */
+const together = (m, n) => {
+  const first = m.row.shots.filter((s) => s.time === 1);
+  assert.equal(first.length, n);
+  assert.equal(new Set(first.map((s) => s.station.hit[0].toFixed(6))).size, 1);
+  for (const s of m.row.shots) assert.equal(m.row.stations[s.index], s.station);
+};
+
+test('cordes en gradins : la basse devant et en bas, la rampe du haut derrière ses cordes', () => {
+  const m = buildStringTower([{ notes: line(48, 0), gap: 0, kind: 'plucked' }, { notes: line(48, 1), gap: 0, kind: 'bass' }]);
+  together(m, 2);
+  assert.equal(m.tiers[1].style, 'plucked');
+  const [[, y0, z0], [, y1, z1]] = m.places;
+  assert.ok(y1 > y0 && z1 < z0);
+  const upper = m.row.stations.filter((st) => st.tier === 1);
+  for (const st of upper) {
+    assert.ok(st.feed.points[0][2] + m.row.options.pipeRadius < z0 - 0.1, 'rampe derrière les chevilles');
+    assert.ok(st.feed.points[0][1] > m.tiers[0].strikeY + 0.5, '… et au-dessus des étouffoirs');
+  }
+  m.tiers.forEach((t) => t.row.stations.forEach((st, i) => assert.ok(Math.abs(st.hit[1] - t.origin[1] - t.strikeY) < 1e-9 && st.hit[0] === t.strings[i].x)));
+  assert.ok(Math.abs(m.row.extent.frontZ + m.row.extent.minZ) < 1e-6, 'centrée sur son estrade');
+});
+
+test('harpe laser à deux rangs : deux rayons par note doublée, un seul cristal entre les rangs', () => {
+  const m = buildDoubleLaser([{ notes: line(48, 0), gap: -12 }, { notes: line(60, 1), gap: 0 }]);
+  together(m, 2);
+  for (const e of m.emitters) assert.ok(e.rank * (e.position[2] - m.focus[2]) > 0.2);
+  for (const [i, st] of m.row.stations.entries()) {
+    assert.equal(st.hit[0], m.emitters[i].position[0], 'chaque coupelle dans la colonne de son émetteur');
+    assert.ok(m.emitters[i].rank * (st.hit[2] - m.emitters[i].position[2]) > 0, 'et du côté extérieur');
+  }
+});
+
+test('une piste quitte sa partie pour rejoindre l\'instrument qu\'elle double ; l\'autre reste', () => {
+  const other = line(31, 2, { late: 0.3 });
+  const tracks = [{ role: 'balls', program: 12, notes: line(60, 0) }, { role: 'bass', program: 38, notes: line(48, 1) }, { role: 'bass', program: 38, notes: other }, { role: 'plucked', program: 105, notes: line(48, 3) }];
+  const e = buildEnsemble(groupParts(tracks), [], tracks.map((t) => t.program), { style: 'balls' });
+  const tower = e.instruments.find((i) => i.voices);
+  assert.equal(tower.kind, 'plucked');
+  assert.deepEqual([...tower.tracks].sort(), [1, 3]);
+  assert.equal(tower.voices.length, 2);
+  assert.deepEqual(e.instruments.find((i) => i.kind === 'bass').tracks, [2]);
 });
