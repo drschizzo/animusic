@@ -517,7 +517,8 @@ export function* planPassSteps(ensemble, options = {}) {
   for (const [k, recv] of inst.entries()) {
     const row = recv.model.row;
     // Rangs du fond seulement (servis par l'arrière, voir arranger.js), et pas les claviers (touches plates).
-    if (!row || row.kind === 'keys' || recv.footSide !== -1) continue;
+    // … ni les vents à étages : leurs rampes sont dans leur bâti.
+    if (!row || row.kind === 'keys' || row.columns || recv.footSide !== -1) continue;
     const frame = frameOf(recv);
     const receiver = { inst: recv, frame };
     const obstacles = inst.filter((other, i) => other.footprint && i !== k).map((other) => other.footprint);

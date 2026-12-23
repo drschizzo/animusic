@@ -55,7 +55,8 @@ export function buildWinds(notes, options = {}) {
   // Vents mêlés (instrument hybride) : cuivres dans le grave, anches dans l'aigu, sur la même
   // rangée (ils prennent tous deux la bille par l'arrière, voir cupBack).
   const { sorted, pitches } = byPitch(notes);
-  const { spacing, slots } = pitchRow(pitches, o);
+  // Étage d'une machine à étages (voir windTower.js) : ses colonnes lui sont données.
+  const { spacing, slots } = o.slots ? o : pitchRow(pitches, o);
   const n = slots.length;
   const style = o.style ?? 'brass';
   // Flûte de Pan : tuyaux plus courts, la ligne des billes passe au-dessus.
@@ -105,7 +106,9 @@ export function buildWinds(notes, options = {}) {
       p.key = flute ? columnPose([p.x, WIND_DECK + 0.01, o.fluteKeyZ], ballRadius, hitY) : pistonPose(p.horn, ballRadius, hitY, o.keyZ);
       return { x: p.x, notes: p.notes, hit: p.key.hit };
     });
-    model.row = buildCupRow(targets, { y: o.cupY, z: o.cupBack }, spacing, { sign: -1, mirror: o.mirror, recipe: recipeFor('winds', variant) });
+    // Un étage n'a pas de circuit à lui : le bâti fait celui de tous les étages.
+    if (o.tier !== undefined) model.targets = targets;
+    else model.row = buildCupRow(targets, { y: o.cupY, z: o.cupBack }, spacing, { sign: -1, mirror: o.mirror, recipe: recipeFor('winds', variant) });
   }
   return model;
 }
@@ -128,12 +131,12 @@ function hornPose(model, p) {
   return {
     // Rangée serrée : un cor sur deux monte d'un étage (fitBells), pour que les pavillons voisins
     // ne soient plus côte à côte.
-    base: [p.x, WIND_DECK + 0.38 + 0.2 * (1 - p.u) + (model.stagger ?? 0) * (p.index % 2), -0.3],
+    base: [p.x, WIND_DECK + (o.lift ?? 0.38) + (o.rise ?? 0.2) * (1 - p.u) + (model.stagger ?? 0) * (p.index % 2), -0.3],
     dir: [Math.cos(tilt) * Math.sin(turn), Math.sin(tilt), Math.cos(tilt) * Math.cos(turn)],
     L: p.length,
     tubeLen: p.length * 0.62,
     r0: (0.034 - 0.01 * p.u) * 1.2, // tube un peu charnu : il porte le pavillon
-    rb: 0.17 - 0.07 * p.u,
+    rb: (0.17 - 0.07 * p.u) * (o.bellSize ?? 1),
   };
 }
 

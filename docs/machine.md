@@ -442,6 +442,20 @@ toujours deux parties distinctes.
 Même idée pour les vents mêlés : les cuivres pointent leur pavillon vers le public, les anches
 se dressent presque à la verticale.
 
+### Vents à étages
+
+Quand plusieurs vents jouent la même ligne (à l'unisson ou à l'octave, au même instant, pour au
+moins 70 % des notes du moins fourni : `doublings.js`), ils ne font qu'**une machine**
+(`windTower.js`) : un étage par instrument, du plus grave au plus aigu, et une colonne par note.
+Chaque étage a sa rampe, ses billes et sa couleur ; une note doublée allume toute sa colonne, un
+solo n'anime que son étage. Quatre étages au plus par tour, deux tours au plus par morceau.
+
+- Un étage est à 30 cm en retrait de celui d'en dessous, et posé juste au-dessus du vol de ses
+  billes : sa hauteur est calculée, pas choisie.
+- Un seul circuit : une alimentation, un retour, et deux colonnes montantes qui relient rampes
+  et collecteurs (`buildTieredRow`). La tour n'est donc jamais jouée de loin.
+- Le réalisateur la montre entière dès que deux voix jouent ; en solo, il vise l'étage qui joue.
+
 ### Même niveau de détail partout
 
 Chaque instrument montre le chemin de la bille jusqu'au son, avec au moins une étape

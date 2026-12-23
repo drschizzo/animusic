@@ -26,6 +26,8 @@ import { buildKalimba } from '../models/kalimba.js';
 import { buildFoley, effectOf } from '../models/foley.js';
 import { buildKeyboard, KEY_FORMS } from '../models/keys.js';
 import { buildBowed } from '../models/bowed.js';
+import { buildWindTower } from '../models/windTower.js';
+import { doubledGroups } from './doublings.js';
 import { buildWinds, windStyle } from '../models/winds.js';
 import { mergeEvents, clamp, drain, lowerBound } from './util.js';
 import { mergeSpans } from './sections.js';
@@ -514,6 +516,12 @@ const FACTORIES = {
     return { model, ...rowSeat(model, 'laser'), focusY: 1.9, camera: { distScale: 1.5, minHeight: 0.6, allowLow: false }, ...sustained(model, notes) };
   },
   winds: (notes, ctx) => {
+    if (ctx.voices) {
+      // Vents qui se doublent : une tour au gradin haut, à côté de la batterie, au-dessus de tous.
+      const model = buildWindTower(ctx.voices.map((v) => ({ ...v, style: windStyle(v.program) })), { controls: ctx.controlsFor(['mod']) });
+      const { seat } = rowSeat(model, 'winds');
+      return { model, seat: { ...seat, tier: 1, order: 0.5 }, focusY: model.height * 0.48, focusR: model.height * 0.5, tall: model.height, camera: { distScale: 1.5, minHeight: 0.7, allowLow: false, noBack: true }, ...sustained(model, notes) };
+    }
     const model = buildWinds(notes, { variant: ctx.variant, style: windStyle(ctx.program), hybrid: ctx.hybrid, controls: ctx.controlsFor(['mod']), player: playedBy(ctx, 'valves') });
     return { model, ...rowSeat(model, 'winds'), focusY: 1.2, camera: { distScale: 1.4, minHeight: 0.7, allowLow: false }, ...sustained(model, notes) };
   },
@@ -571,6 +579,24 @@ function fuseParts(list) {
   list.splice(list.indexOf(a), 1);
   list.splice(list.indexOf(b), 1);
   list.push(merged);
+}
+
+/**
+ * Vents qui jouent la même ligne (voir doublings.js) : une seule partie, donc une seule machine à
+ * étages (modifie `list` en place). Deux machines au plus, les plus fournies.
+ */
+function stackParts(list, programs) {
+  const count = (g) => g.reduce((n, { part }) => n + part.notes.length, 0);
+  const groups = doubledGroups(list, (p) => p.kind === 'winds').sort((a, b) => count(b) - count(a));
+  for (const group of groups.slice(0, 2)) {
+    for (const { part } of group) list.splice(list.indexOf(part), 1);
+    list.push({
+      kind: 'winds',
+      notes: group.flatMap(({ part }) => part.notes),
+      tracks: group.flatMap(({ part }) => part.tracks ?? tracksOf(part.notes)),
+      voices: group.map(({ part, gap }) => ({ notes: part.notes, gap, program: programs[mainTrack(part.notes)] ?? -1 })),
+    });
+  }
 }
 
 /**
@@ -828,7 +854,10 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   // Instruments mêlés (style « billes ») : deux parties frappées (basse, cordes pincées,
   // cloches) peuvent fusionner en une seule machine, une rangée commune à deux sections (voir
   // buildStringMix). Tiré d'après le morceau : chaque musique a sa scène.
-  if (style === 'balls') fuseParts(list);
+  if (style === 'balls') {
+    stackParts(list, programs);
+    fuseParts(list);
+  }
   const variants = {};
   const family = (kind) => (kind === 'bass' || kind === 'plucked' ? 'strings' : kind);
   for (const p of list.filter((p) => FACTORIES[p.kind] && p.notes.length).sort((a, b) => b.notes.length - a.notes.length)) {
@@ -844,6 +873,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
         // Instrument mêlé (deux familles sur une même rangée, voir strings.js, winds.js) :
         // seulement quand la partie réunit deux pistes de timbres différents, séparées en hauteur.
         segments: p.segments,
+        voices: p.voices,
         layout: p.layout,
         hybrid: style === 'balls' && !p.segments ? trackSplit(p.notes, programs) : null,
         tracks,
@@ -1050,7 +1080,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       busy: it.busy,
       riser: it.riser,
       estrade: style === 'balls' ? handPlaced(it.index).estrade : 0,
-      focus: { center: [o[0], it.riser + it.focusY, o[2]], radius: Math.max(2, it.width * 0.6) },
+      focus: { center: [o[0], it.riser + it.focusY, o[2]], radius: Math.max(2, it.width * 0.6, it.focusR ?? 0), ...(it.tall ? { tall: it.tall } : {}) },
       footprint: { center: [o[0], o[2]], yaw: it.yaw, halfW: it.seatW / 2, halfD: it.seatD / 2, top: it.riser + seat.height, ride: rideZone(it) },
       footSide: it.footSide,
       overhang: it.overhang,

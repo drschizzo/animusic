@@ -43,17 +43,21 @@ export class WindsView extends InstrumentView {
     const mixed = { reed: { body: finish === 2 ? mat.wood(0x3a1a0c) : mat.ebony(), bell: reedBell }, brass: { body: metal, bell: metal } };
 
     // Socle (jusqu'au sol s'il est sur estrade) et nourrice d'air commune à l'arrière.
-    const base = plinth(model.width, 1.1, riser + 0.14, { bottom: -riser, color: [0xffc46b, 0x49d8ff, 0xff4fa3][finish] });
-    this.led = base.led;
-    g.add(base.group);
+    // (Étage d'une tour : le bâti porte la tablette et le circuit, voir windTowerView.js.)
+    const tier = o.tier !== undefined;
+    if (!tier) {
+      const base = plinth(model.width, 1.1, riser + 0.14, { bottom: -riser, color: [0xffc46b, 0x49d8ff, 0xff4fa3][finish] });
+      this.led = base.led;
+      g.add(base.group);
+    }
     const deck = WIND_DECK;
-    const half = model.width / 2 - 0.25;
+    const half = o.halfWidth ?? model.width / 2 - 0.25;
     const manifoldY = deck + 0.12;
     g.add(rod(V(-half, manifoldY, -0.38), V(half, manifoldY, -0.38), 0.05, dark, 16));
-    this.buildManifoldStands(g, { half, y: manifoldY, z: -0.38, dark, chrome });
+    this.buildManifoldStands(g, { half, y: manifoldY, z: -0.38, dark, chrome, inlet: !tier });
     // Avec les billes : la palette renvoie la bille droit sur le piston du tuyau
     // (voir pistonPose, winds.js), en haut de sa colonne ; ni coupelle ni vergette.
-    if (model.row) this.attachRow({ pipe: 'gunmetal', horn: 'gunmetal' }); // sombre : le métal vif est aux pavillons
+    if (model.row && !tier) this.attachRow({ pipe: 'gunmetal', horn: 'gunmetal' }); // sombre : le métal vif est aux pavillons
     const ballR = model.row?.ballRadius ?? 0;
     // Cuvette du piston : même profil que les coupelles (la bille repose au fond).
     const Rc = 1.6 * ballR;
@@ -224,7 +228,7 @@ export class WindsView extends InstrumentView {
    * un collier serré sur le tube ; à gauche, l'arrivée d'air sort du socle et s'y raccorde par
    * derrière, bride au pied.
    */
-  buildManifoldStands(g, { half, y, z, dark, chrome }) {
+  buildManifoldStands(g, { half, y, z, dark, chrome, inlet = true }) {
     const k = new Kit();
     const top = WIND_DECK + 0.027; // dessus du parquet du socle (voir plinth, parts.js)
     const R = 0.065; // rayon de la nourrice (tige de 5 cm, épaissie par rod)
@@ -246,6 +250,10 @@ export class WindsView extends InstrumentView {
     for (const s of [-1, 1]) k.add(chrome, toX(ring(R + 0.009, R - 0.003, 0.022, 0.004)).translate(s * (half - 0.035), y, z));
     // Arrivée d'air : un tube sort du socle derrière la nourrice et s'y coude, bride au pied et
     // bague au raccord.
+    if (!inlet) {
+      for (const mesh of k.build(g, 'appuis de la nourrice')) mesh.userData.mergeable = true;
+      return;
+    }
     const xi = -reach + reach / (n - 1);
     const zi = z - 0.098;
     const bend = 0.055;
@@ -310,6 +318,8 @@ export class WindsView extends InstrumentView {
     this.lamp.color.copy(this._c);
     this.lamp.intensity = 8 * energy;
     // Le voyant garde la couleur de la dernière piste jouée : sa couleur par référence (elle suit le thème).
+    this.energy = energy;
+    if (!this.led) return;
     if (this._lit) this.led.emissive.copy(this._lit);
     this.led.emissiveIntensity = 0.25 + 3 * energy;
   }

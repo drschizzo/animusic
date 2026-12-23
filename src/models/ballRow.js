@@ -198,6 +198,7 @@ export const CUP_DEFAULTS = {
   minGap: 0.24, // écart minimal entre deux billes d'une même coupelle
   exitMargin: 0.16, // la bille précédente est éjectée au moins ce délai avant la suivante
   minHold: 0.05,
+  slope: 0.35, // (rad) coupelle portée par l'instrument : arrivée préférée, écart à la verticale
 };
 
 /**
@@ -258,7 +259,49 @@ export function buildCupRow(targets, place, spacing, options = {}) {
     maxBalls: maxConcurrent(shots),
     before: Math.max(...stations.map((st) => st.before)),
     after: Math.max(...stations.map((st) => st.after)) + Math.max(0, ...shots.map((s) => s.hold)),
-    ...circuit(first, targets[0].x - o.margin, targets[targets.length - 1].x + o.margin, o.pipeRadius, o, ballRadius),
+    ...circuit(first, ...(o.span ?? [targets[0].x - o.margin, targets[targets.length - 1].x + o.margin]), o.pipeRadius, o, ballRadius),
+  };
+}
+
+/**
+ * Coupelles à étages (voir windTower.js) : une rampe et un collecteur par étage, un seul
+ * circuit. L'étage du bas porte les machines du réseau ; du côté du coude, une colonne monte
+ * de rampe en rampe et une autre de collecteur en collecteur.
+ * @param tiers [{ targets, y, z }] de bas en haut, chacun comme pour buildCupRow ; tous de
+ *   même largeur (`options.span`) et régulièrement en retrait, si bien que les colonnes sont droites
+ * @returns une rangée ordinaire : stations et billes de tous les étages (`station.tier`)
+ */
+export function buildTieredRow(tiers, spacing, options) {
+  const rows = tiers.map((t) => buildCupRow(t.targets, t, spacing, options));
+  const base = rows[0];
+  rows.forEach((r, k) => r.stations.forEach((st) => (st.tier = k)));
+  const stations = rows.flatMap((r) => r.stations);
+  const index = new Map(stations.map((st, i) => [st, i]));
+  const shots = rows.flatMap((r) => r.shots.map((s) => ({ ...s, index: index.get(s.station) }))).sort((a, b) => a.time - b.time);
+  const Out = base.backAt;
+  const In = base.loop[0][0];
+  const ramp = (r) => r.stations[0].feed.points[0];
+  const drain = (r) => r.stations[0].drain.points.at(-1);
+  const upper = rows.slice(1);
+  const pipes = upper.flatMap((r) => [ramp(r), drain(r)].map(([, y, z]) => [[In, y, z], [Out, y, z]]));
+  const columns = [ramp, drain].map((end) => rows.map((r) => [Out, end(r)[1], end(r)[2]]));
+  for (const c of upper.length ? columns : []) for (let k = c.length - 1; k > 0; k--) pipes.push([c[k], c[k - 1]]);
+  const e = base.extent;
+  return {
+    ...base,
+    stations,
+    shots,
+    pipes,
+    columns,
+    maxBalls: maxConcurrent(shots),
+    before: Math.max(...rows.map((r) => r.before)),
+    after: Math.max(...rows.map((r) => r.after)),
+    extent: {
+      ...e,
+      maxZ: Math.max(...rows.map((r) => r.extent.maxZ)),
+      backZ: Math.min(...rows.map((r) => r.extent.backZ)),
+      top: Math.max(...rows.map((r) => r.extent.top)),
+    },
   };
 }
 
@@ -284,11 +327,11 @@ function onTarget(ref, H, lift, o, ballRadius) {
       const vIn = [0, v0[1] - g * T, v0[2]];
       // Arrivée dans la coupelle : plongeante (au plus 30° de la verticale).
       const slope = Math.atan2(Math.abs(vIn[2]), -vIn[1]);
-      if (vIn[1] >= 0 || slope > 0.52) continue;
+      if (vIn[1] >= 0 || slope > Math.max(0.52, o.slope + 0.05)) continue;
       // La palette doit vraiment dévier la bille (voir withKick).
       const s = Math.hypot(v0[1], v0[2]);
       if (Math.hypot(v0[1] - s, v0[2]) < 0.3 * s) continue;
-      const score = -Math.abs(slope - 0.35) - 0.4 * Math.abs(rise - o.kick) - 0.2 * T;
+      const score = -Math.abs(slope - o.slope) - 0.4 * Math.abs(rise - o.kick) - 0.2 * T;
       if (!best || score > best.score) best = { score, D, v0, vIn, T, rise };
     }
   if (!best) return ref;
@@ -348,7 +391,7 @@ function circuit(first, W0, W1, R, o, ballRadius) {
   const [, ym, zm] = first.feed.points[0];
   // In : côté de l'alimentation ; Out : côté du coude et du retour ; dir : de l'un vers l'autre.
   const [In, Out, dir] = mirror ? [W1, W0, -1] : [W0, W1, 1];
-  const machines = planCircuit({ feedEnd: [In, ym, zm], feedSide: -dir, backStart: [Out, yc, zc], backSide: dir, ballRadius, recipe: o.recipe ?? CIRCUIT_RECIPES[0], ride: o.ride });
+  const machines = planCircuit({ feedEnd: [In, ym, zm], feedSide: -dir, backStart: [Out, yc, zc], backSide: dir, ballRadius, recipe: o.recipe ?? CIRCUIT_RECIPES[0], ride: o.ride, rear: o.rear });
   const e = machines.extent;
   return {
     loop: fillet(

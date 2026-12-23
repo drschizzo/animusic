@@ -359,7 +359,7 @@ const FEEDS = { cascade: feedCascade, helix: feedHelix, wheel: feedWheel, vortex
  * @param recipe { feed: [élévateur, descente], back: parcours de retour } ; ride { z, lane, top } : ligne, hauteur et crête du parcours
  * @returns tracés (`feed`, `back`, en x local), pièces de décor de chaque baie et encombrement
  */
-export function planCircuit({ feedEnd, feedSide, backStart, backSide, ballRadius, recipe, ride }, options = {}) {
+export function planCircuit({ feedEnd, feedSide, backStart, backSide, ballRadius, recipe, ride, rear = backStart[2] < 0 }, options = {}) {
   const o = { ...CIRCUIT_DEFAULTS, ...options, ballR: ballRadius };
   const lip = o.tube + 0.012;
   const bay = (x0, side, build, anchor) => {
@@ -376,7 +376,7 @@ export function planCircuit({ feedEnd, feedSide, backStart, backSide, ballRadius
   const width = Math.abs(backStart[0] - feedEnd[0]);
   // Rangée basse aux coupelles à l'arrière : la voie passe au-dessus et derrière elle ; sinon, dans
   // le vide derrière l'instrument, visible à travers lui.
-  const r = backStart[2] < 0 ? { z: backStart[2] - 0.55, lane: 1.75, top: 3.5, loopR: 0.42, helixR: 0.25, bowlR: 0.28, ...ride } : { z: -1.05, lane: 0.85, top: 3.2, ...ride };
+  const r = rear ? { z: backStart[2] - 0.55, lane: 1.75, top: 3.5, loopR: 0.42, helixR: 0.25, bowlR: 0.28, ...ride } : { z: -1.05, lane: 0.85, top: 3.2, ...ride };
   const nearest = Math.min(...feed.points.map((p) => p[2]), ...feed.parts.flatMap((p) => [p.at, p.center, p.min, p.a, p.b].filter(Boolean).map((q) => q[2] - (p.lip?.[0] ?? 0.05))));
   const trip = planRide({ S: [0, backStart[1], backStart[2]], end: nearest > r.z + 0.45 ? width + 1.1 : width - 0.1, z: r.z, lane: r.lane, top: Math.max(r.top, backStart[1] + 0.6), ball: ballRadius, style: recipe.back }, r);
   const back = placeRide(trip, backStart[0], -backSide);

@@ -947,12 +947,17 @@ export function planShots(ensemble, options = {}) {
     const deck = 2 * (f.halfW * Math.abs(Math.cos(d)) + f.halfD * Math.abs(Math.sin(d)));
     return Math.min(deck, radius * (inst[k].kind === 'drums' ? 1.9 : 2.8));
   };
+  /** Nombre d'étages d'une tour qui jouent dans [a, b). */
+  const voicesIn = (k, a, b) => (inst[k].model.tiers ?? []).filter((v) => countOnsets(v.onsets, a, b) > 1).length;
   /**
    * Grosseur du plan. `whole` : l'instrument entier tient dans l'image. Sinon le cadre se resserre
    * sur la zone jouée (un grand clavier dont on n'entend qu'une octave), mais il garde assez de
    * l'instrument pour qu'on le reconnaisse.
    */
   const size = (shot, a, b, whole) => {
+    // Machine à étages : dès que deux voix se doublent, on montre la colonne entière.
+    const { tall } = inst[shot.subject].focus;
+    if (tall && voicesIn(shot.subject, a, b) > 1) whole = true;
     if (!['close', 'crane', 'dolly', 'low', 'hero'].includes(shot.type)) return;
     const wide = breadth(shot.subject, shot.angle);
     const { radius } = inst[shot.subject].focus;
@@ -960,13 +965,13 @@ export function planShots(ensemble, options = {}) {
     for (const q of [shot, shot.fallback]) {
       if (!q) continue;
       const now = half(q.fov ?? REFERENCE_FOV);
-      const least = ((whole ? o.whole : o.part) * wide) / (q.dist * (32 / 9));
+      const least = Math.max(((whole ? o.whole : o.part) * wide) / (q.dist * (32 / 9)), tall ? ((whole ? o.whole : o.part * 0.7) * tall) / (2 * q.dist) : 0);
       const need = whole || !spot ? 1 : clamp((spot.spread * 1.9 + 0.7) / Math.max(1, radius), 0.5, 1);
       let t = whole ? Math.max(now * 0.85, least) : Math.max(now * need, least);
       // Au-delà d'un objectif de 46°, on recule plutôt que de déformer.
       const most = half(46);
       if (t > most) {
-        q.dist *= Math.min(1.35, t / most);
+        q.dist *= Math.min(tall ? 1.8 : 1.35, t / most);
         t = most;
       }
       q.fov = (Math.atan(t) * 360) / Math.PI;
@@ -1919,7 +1924,7 @@ export function planShots(ensemble, options = {}) {
     const list = s.partner >= 0 ? [...strikes(s.subject), ...strikes(s.partner)].sort((a, b) => a.time - b.time) : strikes(s.subject);
     if (!list.length) continue;
     // À quel point il penche : tout entier sur un gros plan, à peine dans un dialogue (les deux restent dans le champ).
-    const lean = s.type === 'detail' ? 1 : s.type === 'duo' ? 0.25 : s.entry || s.whole ? 0.25 : s.type === 'dolly' ? 0.35 : o.lean;
+    const lean = s.type === 'detail' ? 1 : s.type === 'duo' ? 0.25 : s.entry || s.whole ? 0.25 : inst[s.subject]?.focus.tall ? 0.85 : s.type === 'dolly' ? 0.35 : o.lean;
     const field = half(s.fov ?? REFERENCE_FOV) * s.dist;
     const want = (t) => strikeAim(list, t, s.center).map((v, k) => lerp(s.center[k], v, lean));
     s.track = operate(want, s.start - 0.4, s.end + o.blendMax + 0.2, { slack: field * 0.16, speed: Math.max(0.5, field * 1.1) });
