@@ -223,7 +223,7 @@ export function planJourney(m, { free, sees, random }) {
             const w = Math.max(3.2, D * back) * side;
             const a = [p[0] + d[0] * D * along - d[1] * w, y, p[2] + d[1] * D * along + d[0] * w];
             // La caméra accompagne un peu : elle glisse d'un sixième du trajet.
-            const j = { t0: 0, span, a, b: [a[0] + (d[0] * D) / 6, y, a[2] + (d[1] * D) / 6], at, fov: 38 };
+            const j = { t0: 0, span, a, b: [a[0] + (d[0] * D) / 6, y, a[2] + (d[1] * D) / 6], at, fov: 32 };
             if (works(j)) return { journey: j, times: x.balls.map((b) => b.fire) };
           }
     return null;
@@ -240,7 +240,7 @@ export function planJourney(m, { free, sees, random }) {
         for (const side of sides) {
           const off = (r, k) => [r[0] + f.across[0] * w * side + f.dir[0] * k, y, r[2] + f.across[2] * w * side + f.dir[2] * k];
           // Devant la bille au départ, à sa hauteur à l'arrivée : elle vient vers nous puis nous dépasse.
-          const j = { t0: 0, span: c, a: off(p, 0.9), b: off(q, -0.5), at, fov: 42 };
+          const j = { t0: 0, span: c, a: off(p, 0.9), b: off(q, -0.5), at, fov: 34 };
           if (works(j)) return { journey: j, times: [...times].sort((x, y) => x - y) };
         }
   }

@@ -193,7 +193,7 @@ export class ChainView {
       bronze.emissiveIntensity = 1.8 * ring;
       const past = s - m.times.launch - m.crest;
       this.shared.lit(halo, this._c.copy(colors[0] ?? WHITE).multiplyScalar(0.3 + (past >= 0 ? 2.4 * Math.exp(-past * 5) : 0)));
-      if (m.ball(s, p, v, tau)) pool().add(m.toWorld(p), turned(m, v), colors[1 % Math.max(1, colors.length)] ?? WHITE);
+      if (m.ball(s, p, v, tau)) pool().add(m.toWorld(p), turned(m, v), colors[1 % Math.max(1, colors.length)] ?? WHITE, 1, null, { id: m.gong.tilt + 0.4, grounded: true, free: 0, glad: 0.9 }, t);
     }
   }
 }

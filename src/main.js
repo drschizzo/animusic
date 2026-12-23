@@ -18,6 +18,7 @@ import { Stage } from './stage/scene.js';
 import { sustainedEnd, sliced, breathe } from './core/util.js';
 import { Loader } from './ui/loader.js';
 import { $, toast, fillRange, toggleFullscreen, Shell } from './ui/shell.js';
+import { creatures } from './views/creatureSkin.js';
 import { load, save, persistCheckbox } from './ui/settings.js';
 import { Playlist, isMidi } from './ui/playlist.js';
 import { VideoRecorder, exportScene, safeName } from './ui/capture.js';
@@ -559,6 +560,15 @@ $('theme').addEventListener('change', (e) => {
 $('style').value = load('style') === 'arms' ? 'arms' : 'balls';
 $('style').addEventListener('change', (e) => {
   save('style', e.target.value);
+  if (ensemble) rebuild();
+});
+
+// Billes de chrome ou billotes (creatureSkin.js) : lu à la construction des vues.
+$('balls').value = load('balls') === 'chrome' ? 'chrome' : 'creatures';
+creatures.on = $('balls').value === 'creatures';
+$('balls').addEventListener('change', (e) => {
+  save('balls', e.target.value);
+  creatures.on = e.target.value === 'creatures';
   if (ensemble) rebuild();
 });
 

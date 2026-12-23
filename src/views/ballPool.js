@@ -3,6 +3,7 @@ import { mat, fx, ballMaterial } from '../render/materials.js';
 import { stationBall } from '../models/ballistics.js';
 import { lowerBound, upperBound } from '../core/util.js';
 import { ballMatrix, flightEase, stationImpacts } from './squash.js';
+import { CreatureSkin, creatures } from './creatureSkin.js';
 
 const TRAIL_STEP = 0.012; // écart (s) entre deux fantômes d'une bille
 export const VELOCITY_STEP = 1 / 120; // pas (s) de la différence qui donne la vitesse d'une bille
@@ -17,16 +18,17 @@ const TRAIL = 5; // fantômes lumineux derrière chaque bille (qualité moyenne 
 export class BallPool {
   /**
    * @param options comet : traînée un peu plus longue que celle des billes ordinaires (billes de
-   *   passe, vues de loin), mais discrète : la bille doit se lire, pas sa queue lumineuse
+   *   passe, vues de loin), mais discrète : la bille doit se lire, pas sa queue lumineuse ; creature : les billes sont des billotes
+   *   (creatureSkin.js) ; limbs : avec houppe, bras et pieds
    */
-  constructor(parent, radius, count, { comet = false } = {}) {
+  constructor(parent, radius, count, { comet = false, creature = creatures.on, limbs = true } = {}) {
     this.trailStep = comet ? 0.016 : TRAIL_STEP;
     this.trailGain = comet ? 0.45 : 0.22;
     this.trailSize = comet ? 1.05 : 1;
     const pool = Math.max(1, count);
-    const material = ballMaterial();
-    const balls = (this.balls = new THREE.InstancedMesh(new THREE.SphereGeometry(radius, 16, 10), material, pool));
-    balls.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(pool * 3), 3);
+    this.skin = creature ? new CreatureSkin(radius, pool, { limbs }) : null;
+    const balls = (this.balls = this.skin?.mesh ?? new THREE.InstancedMesh(new THREE.SphereGeometry(radius, 16, 10), ballMaterial(), pool));
+    if (!creature) balls.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(pool * 3), 3);
     // Vitesse de chaque bille (m/s), lue par le tampon géométrique pour le flou de mouvement.
     this.velocity = new THREE.InstancedBufferAttribute(new Float32Array(pool * 3), 3);
     balls.geometry.setAttribute('instanceVelocity', this.velocity);
@@ -71,7 +73,8 @@ export class BallPool {
       // Vitesse exacte : écart de trajectoire sur 1/120 s (nulle à la naissance).
       if (stationBall(st, dt - VELOCITY_STEP, this._q, hold)) for (let c = 0; c < 3; c++) this._v[c] = (this._p[c] - this._q[c]) / VELOCITY_STEP;
       else this._v[0] = this._v[1] = this._v[2] = 0;
-      this.add(this._p, this._v, color, 1, this.stationDeform(st, dt, hold));
+      const deform = this.stationDeform(st, dt, hold);
+      this.add(this._p, this._v, color, 1, deform, this.skin && this.stationMood(shot, st, dt, hold, deform, this._p), t);
       // Pas de fantôme dans les tuyaux : il brillerait à travers le métal.
       if (dt >= hold + st.flightOut || (dt >= 0 && dt < hold)) continue;
       for (let j = 1; j <= TRAIL; j++) {
@@ -109,19 +112,39 @@ export class BallPool {
     return out;
   }
 
+  /** Situation d'une billote de station à dt s de sa frappe (voir mood, models/creature.js). */
+  stationMood(shot, st, dt, hold, deform, p) {
+    const o = (this._mood ??= {});
+    o.id = shot.time + shot.track * 0.37;
+    o.since = dt >= 0 ? dt : Infinity;
+    o.until = dt < 0 ? -dt : Infinity;
+    o.force = Math.min(1, stationImpacts(st).hit.dv / 12);
+    // Dans une coupelle, ni bras ni pieds.
+    o.free = !deform || (dt >= 0 && dt < hold) ? 0 : dt >= hold && hold > 0 ? dt - hold : dt + st.flightIn + (st.kick ? st.kick.T : 0);
+    o.freeUntil = deform ? hold + st.flightOut - dt : 0;
+    // Les bras ne s'ouvrent qu'à distance de la buse, de la pièce frappée et du cornet.
+    let near = Infinity;
+    for (const q of (st._pieces ??= [st.mouth, st.hit, st.kick?.from, st.drain.pointAt(0, [0, 0, 0])].filter(Boolean)))
+      near = Math.min(near, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
+    o.room = (near / st.ballRadius - 3.4) / 1.8;
+    o.steady = deform ? deform.flight : 1; // la vitesse saute au choc : le regard revient au centre
+    return o;
+  }
+
   begin() {
     this.n = 0;
     this.k = 0;
   }
 
-  /** Bille au point p (tableau), de vitesse v (m/s), dans la couleur donnée (et à l'échelle donnée), déformée selon `deform` (voir stationDeform). */
-  add(p, v, color, scale = 1, deform = null) {
+  /** Bille au point p (tableau), de vitesse v (m/s), dans la couleur donnée (et à l'échelle donnée), déformée selon `deform` (voir stationDeform). Billote : `mood` donne sa situation à l'instant t. */
+  add(p, v, color, scale = 1, deform = null, mood = null, t = 0) {
     if (this.n >= this.balls.instanceMatrix.count) return;
     if (deform) ballMatrix(this._m, p, this.radius, v, deform.flight, deform.hit, scale);
     else if (scale === 1) this._m.makeTranslation(p[0], p[1], p[2]);
     else this._m.makeScale(scale, scale, scale).setPosition(p[0], p[1], p[2]);
     this.balls.setMatrixAt(this.n, this._m);
-    this.balls.setColorAt(this.n, color);
+    if (this.skin) this.skin.set(this.n, p, v, color, t, mood);
+    else this.balls.setColorAt(this.n, color);
     this.velocity.setXYZ(this.n, v[0], v[1], v[2]);
     this.n++;
   }
@@ -139,7 +162,8 @@ export class BallPool {
   end() {
     this.balls.count = this.n;
     this.balls.instanceMatrix.needsUpdate = true;
-    this.balls.instanceColor.needsUpdate = true;
+    if (this.skin) this.skin.flush(this.n);
+    else this.balls.instanceColor.needsUpdate = true;
     this.velocity.needsUpdate = true;
     this.trails.count = this.k;
     this.trails.instanceMatrix.needsUpdate = true;

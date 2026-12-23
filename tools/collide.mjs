@@ -39,6 +39,9 @@ const { SHEAF_HUB, BRIDGE, REVOLVER, RAMP, RELAY } = await import('../src/models
 const { planShots } = await import('../src/core/director.js');
 const { planCrew, robotAt } = await import('../src/core/crew.js');
 
+const { BallPool } = await import('../src/views/ballPool.js');
+const { mood } = await import('../src/models/creature.js');
+
 const CELL = 0.5;
 const tmpP = [0, 0, 0];
 
@@ -230,6 +233,33 @@ async function check(name, song, style) {
           const h = hits.get(key) ?? { depth: 0, at: fmt(c), dt };
           h.depth = Math.max(h.depth, r0 - hit.d);
           hits.set(key, h);
+        }
+        // Membres des billotes (creatureSkin.js) : le corps fait face à la caméra, donc les mains sont
+        // essayées tout autour, à trois hauteurs ; la houppe et les pieds, à la verticale.
+        const p2 = new THREE.Vector3();
+        const probe = { _mood: {}, stationMood: BallPool.prototype.stationMood, stationDeform: BallPool.prototype.stationDeform, _hit: {} };
+        const face = {};
+        for (let dt = -st.flightIn - 0.1; dt < st.flightOut; dt += 1 / 240) {
+          if (!stationBall(st, dt, tmp)) continue;
+          mood(face, 1, 0, probe.stationMood({ time: 0, track: 0 }, st, dt, 0, probe.stationDeform(st, dt, 0), tmp));
+          c.set(...tmp).applyMatrix4(source.matrix);
+          const test = (x, y, z, r, what) => {
+            const hit = sphereHit(grid, p2.set(c.x + x * r0, c.y + y * r0, c.z + z * r0), r * r0, source.skip);
+            if (!hit) return;
+            const key = `${what} ↔ ${hit.e.name}`;
+            const h = hits.get(key) ?? { depth: 0, at: fmt(c), dt };
+            h.depth = Math.max(h.depth, r * r0 - hit.d);
+            hits.set(key, h);
+          };
+          const out = (k) => 0.5 + 0.5 * k;
+          // Rien à portée de bras : inutile d'essayer chaque main.
+          if ((face.limbs <= 0.1 && face.tuft <= 0.1) || !sphereHit(grid, c, 1.9 * r0, source.skip)) continue;
+          if (face.limbs > 0.1)
+            for (let i = 0; i < 12; i++) {
+              const [x, z] = [Math.cos((i * Math.PI) / 6), Math.sin((i * Math.PI) / 6)];
+              for (const y of [-0.13, 0.35, 0.85]) if (1.6 * out(face.limbs) > 1) test(1.52 * x * out(face.limbs), y * out(face.limbs), 1.52 * z * out(face.limbs), 0.13, 'main');
+            }
+          if (face.tuft > 0.1 && 1.4 * out(face.tuft) > 1) test(0, 1.4 * out(face.tuft), 0, 0.06, 'houppe');
         }
         for (const [key, h] of hits) problems.push(`bille de ${label} ↔ ${key} : pénétration ${(h.depth * 100).toFixed(1)} cm, ex. ${h.dt.toFixed(3)} s après la frappe ${h.at}`);
       }

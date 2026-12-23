@@ -213,6 +213,21 @@ const hash = (a, b) => {
 const BELT_PERIOD = 0.12; // longueur de bande couverte par la texture (deux chevrons)
 export const RAW = new THREE.Color(0.3, 0.31, 0.34); // bille brute, pas encore peinte
 const ZERO = [0, 0, 0];
+const STOCKED = { id: 1, asleep: 1, grounded: true, free: 0 }; // billote brute, endormie dans la réserve
+
+/** Billote sur le réseau (voir mood, models/creature.js) : elle se dandine sur les bandes ; `woken` : temps depuis la cabine de peinture. */
+const beltMood = (() => {
+  const o = { grounded: true, free: 0 };
+  return (line, ball, p, paint, belt, woken) => {
+    o.id = ball.time + ball.track * 0.37;
+    o.asleep = 1 - paint;
+    o.woken = woken;
+    o.glad = line.kind === 'feed' ? 0.12 : 0.85;
+    // Le pas suit le chemin parcouru : à l'arrêt, elle ne bouge plus.
+    o.roll = belt && paint > 0 ? 0.14 * Math.sin((p[0] + p[2]) * 14 + o.id) : 0;
+    return o;
+  };
+})();
 const Y = new THREE.Vector3(0, 1, 0);
 
 /** Repère posé à l'abscisse s d'une ligne : x = travers (à gauche du sens de marche), y = haut, z = sens de marche. */
@@ -610,7 +625,7 @@ export class TrunksView {
         while (line.balls[i].time - line.balls[j].time > life) j++;
         most = Math.max(most, i - j + 1);
       }
-      view.pool = new BallPool(g, line.ballRadius, most + 2 + (line.stock?.slots ?? 0));
+      view.pool = new BallPool(g, line.ballRadius, most + 2 + (line.stock?.slots ?? 0), { limbs: false });
       view.pool.trails.visible = false; // pas de traînée sur un tapis
       return view;
     };
@@ -1504,14 +1519,14 @@ export class TrunksView {
       if (line.balls.length) {
         const first = lowerBound(line.balls, t - line.after, (b) => b.time);
         if (first < line.balls.length && upperBound(line.balls, t + line.before, (b) => b.time) > first)
-          lineBalls(tr, line, t, (ball, p, v, paint, belt, scale) => {
+          lineBalls(tr, line, t, (ball, p, v, paint, belt, scale, woken = Infinity) => {
             if (belt) this.pushers.add(line, p, v);
             this.rockers.add(line, p);
             if (line.channel && !belt && this.inEstrade(p)) return;
-            pool.add(p, v, paint >= 1 ? this.trackColors[ball.track] : paint <= 0 ? RAW : this._c.copy(RAW).lerp(this.trackColors[ball.track], paint), scale);
+            pool.add(p, v, paint >= 1 ? this.trackColors[ball.track] : paint <= 0 ? RAW : this._c.copy(RAW).lerp(this.trackColors[ball.track], paint), scale, null, pool.skin && beltMood(line, ball, p, paint, belt, woken), t);
           });
       }
-      if (line.stock) stackBalls(tr, line, t, (p) => pool.add(p, ZERO, RAW, tr.options.rawScale));
+      if (line.stock) stackBalls(tr, line, t, (p) => pool.add(p, ZERO, RAW, tr.options.rawScale, null, STOCKED, t));
       pool.end();
       if (view.hinge) {
         view.hinge.rotation.x = -1.25 * gateOpening(line, t);

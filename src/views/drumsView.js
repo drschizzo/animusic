@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { armAngles, hitPulse } from '../models/drums.js';
+import { creatures } from './creatureSkin.js';
 import { BallPool, VELOCITY_STEP } from './ballPool.js';
 import { mat, twoSided } from '../render/materials.js';
 import { nodes, shared as uniforms } from '../render/gpu.js';
@@ -664,8 +665,20 @@ export class DrumKitView {
       laneBalls(lane, t, (p, ball) => {
         const moving = laneBall(lane, ball, t - VELOCITY_STEP, q);
         for (let i = 0; i < 3; i++) v[i] = moving ? (p[i] - q[i]) / VELOCITY_STEP : 0;
-        pool.add(p, v, this.trackColors[ball.track]);
+        pool.add(p, v, this.trackColors[ball.track], 1, null, creatures.on && this.laneMood(lane, ball, t), t);
       });
+  }
+
+  /** Billote sur la collerette : elle se dandine, contente, houppe rentrée au bec et au sommier. */
+  laneMood(lane, ball, t) {
+    const o = (this._lm ??= { grounded: true });
+    const { speed } = lane.options;
+    o.id = ball.out + ball.track * 0.37;
+    o.since = 0.25 + t - ball.out;
+    o.free = t - ball.out - 0.08;
+    o.freeUntil = (lane.path.length - ball.s) / speed - (t - ball.out) - 0.12;
+    o.roll = 0.16 * Math.sin(20 * (t - ball.out)) * Math.min(1, 4 * (t - ball.out));
+    return o;
   }
 
   /**

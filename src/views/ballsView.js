@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { activeBallRange, ballPosition, ballScale, barPulse, launcherPose, barFrame } from '../models/choreography.js';
 import { ballMatrix, flightEase } from './squash.js';
+import { CreatureSkin, creatures } from './creatureSkin.js';
 import { lowerBound, upperBound } from '../core/util.js';
 import { mat, fx, ballMaterial, glassy } from '../render/materials.js';
 import { roundedBox, lathe, rod, ringOf, footShadow, channelGeometry, V, lamp } from './parts.js';
@@ -36,6 +37,10 @@ function marimbaDeform(ch, b, t, hit) {
   const out = (b._deform ??= { flight: 0, hit: null });
   out.flight = flightEase(t - segs[k].t0, end - t);
   out.hit = null;
+  out.since = k > 0 ? t - segs[k].t0 : Infinity;
+  out.until = k + 1 < segs.length ? end - t : Infinity;
+  out.free = t - b.launch;
+  out.freeUntil = b.path ? b.path.t0 - t : Infinity;
   if (k > 0) {
     // Changement de vitesse au choc (calculé une fois par segment).
     const s = segs[k];
@@ -49,6 +54,19 @@ function marimbaDeform(ch, b, t, hit) {
     out.hit = Object.assign(hit, { since: t - s.t0, normal: s.squash.normal, dv: s.squash.dv, max: undefined });
   }
   return out;
+}
+
+/** Situation d'une billote du marimba (voir mood, models/creature.js) ; d : sa déformation, null une fois dans la gouttière. */
+function marimbaMood(b, t, d) {
+  const o = (b._mood ??= { id: b.launch + b.track * 0.37 });
+  o.since = d ? d.since : Infinity;
+  o.until = d ? d.until : Infinity;
+  o.force = b.velocity ?? 0.6;
+  // Houppe, bras et pieds hors du fût seulement, et rentrés avant la gouttière.
+  o.free = d ? d.free - 0.06 : 0;
+  o.freeUntil = d ? d.freeUntil - 0.03 : 0;
+  o.steady = d ? d.flight : 1;
+  return o;
 }
 
 /** Rendu des canons, des billes et de l'arc de lames de marimba. */
@@ -252,9 +270,9 @@ export class BallsView {
 
     // --- Billes (pool instancié) : chrome teinté, légèrement lumineux
     const pool = Math.max(1, ch.maxConcurrent);
-    const ballMat = ballMaterial();
-    const balls = new THREE.InstancedMesh(new THREE.SphereGeometry(o.ballRadius, 32, 20), ballMat, pool);
-    balls.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(pool * 3), 3);
+    this.skin = creatures.on ? new CreatureSkin(o.ballRadius, pool) : null;
+    const balls = this.skin?.mesh ?? new THREE.InstancedMesh(new THREE.SphereGeometry(o.ballRadius, 32, 20), ballMaterial(), pool);
+    if (!this.skin) balls.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(pool * 3), 3);
     // Vitesse de chaque bille (m/s), lue par le tampon géométrique pour le flou de mouvement :
     // les billes changent de rang dans le réservoir, on ne peut pas comparer deux images.
     this.velocity = new THREE.InstancedBufferAttribute(new Float32Array(pool * 3), 3);
@@ -505,7 +523,7 @@ export class BallsView {
       const color = this.trackColors[b.track];
       ballPosition(ch, b, t, this._tmp);
       this._v.set(this._tmp[0], this._tmp[1], this._tmp[2]);
-      this.balls.setColorAt(n, color);
+      if (!this.skin) this.balls.setColorAt(n, color);
       // Vitesse exacte : écart de trajectoire sur 1/120 s (nulle avant le tir).
       const before = t - VELOCITY_STEP;
       const vel = this._vel;
@@ -521,6 +539,7 @@ export class BallsView {
       if (d) ballMatrix(this._m, this._v.toArray(this._pos), o.ballRadius, vel, d.flight, d.hit, sc);
       else this._m.compose(this._v, this._q, this._s.setScalar(sc));
       this.balls.setMatrixAt(n, this._m);
+      if (this.skin) this.skin.set(n, this._v.toArray(this._pos), vel, color, t, marimbaMood(b, t, d));
       n++;
       for (let j = 1; j <= TRAIL && k < maxTrail; j++) {
         const tj = t - j * TRAIL_STEP;
@@ -537,7 +556,8 @@ export class BallsView {
     }
     this.balls.count = n;
     this.balls.instanceMatrix.needsUpdate = true;
-    this.balls.instanceColor.needsUpdate = true;
+    if (this.skin) this.skin.flush(n);
+    else this.balls.instanceColor.needsUpdate = true;
     this.velocity.needsUpdate = true;
     this.trails.count = k;
     this.trails.instanceMatrix.needsUpdate = true;

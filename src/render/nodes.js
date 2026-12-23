@@ -63,6 +63,12 @@ import {
   fwidth,
   floatBitsToUint,
   positionGeometry,
+  cameraPosition,
+  modelWorldMatrixInverse,
+  normalize,
+  cross,
+  dot,
+  mat3,
   positionLocal,
   positionWorld,
   positionViewDirection,
@@ -444,6 +450,131 @@ export function ballGlow(material) {
   }));
   material.emissiveNode = r.emissive;
   return overrideVelocity(material, r.velocity);
+}
+
+/**
+ * Billotes (creatureSkin.js) : le corps est tourné vers la caméra et un peu vers là où il va,
+ * toujours debout, avant l'écrasement et la position de l'instance. Le visage est dessiné
+ * dans le repère du corps (x à droite, y en haut, z devant, rayon 1).
+ */
+export function creature(material, r) {
+  const setupPosition = material.setupPosition;
+  material.setupPosition = function (builder) {
+    const look = attribute('creatureLean', 'vec4');
+    const center = attribute('creatureCenter', 'vec4');
+    const roll = attribute('creatureMood', 'vec4').w;
+    const kind = uv().x;
+    const { right, up, front } = creatureFrame(look, center);
+    const tilted = up.mul(cos(roll)).add(right.mul(sin(roll)));
+    const turn = mat3(cross(tilted, front), tilted, front);
+    // Repliés, houppe, bras et pieds rentrent dans le corps ; la houppe traîne derrière le mouvement.
+    const hair = kind.greaterThan(0.5).and(kind.lessThan(1.5));
+    const out = select(kind.greaterThan(1.5), center.w, select(hair, look.w, float(1)));
+    const g = positionGeometry;
+    // Bras levés qui moulinent, chacun à son rythme.
+    const swing = sin(attribute('creatureQuirk', 'vec4').w.add(sign(g.x).mul(1.1))).mul(0.75).add(0.55);
+    const lifted = select(kind.greaterThan(2.5), vec3(g.x, g.y.add(g.x.abs().sub(r * 0.85).mul(swing)), g.z), g);
+    const p = turn.mul(lifted.mul(mix(float(0.5), float(1), out)));
+    const drag = select(hair, smoothstep(r * 0.9, r * 1.45, g.y).mul(look.w).mul(0.5 * r), float(0));
+    positionLocal.assign(p.sub(look.xyz.mul(drag)));
+    normalLocal.assign(turn.mul(normalGeometry));
+    setupPosition.call(this, builder);
+    return positionLocal;
+  };
+  const n = recipe('creature', creatureFace);
+  material.colorNode = n.color;
+  material.roughnessNode = n.roughness;
+  material.emissiveNode = n.emissive;
+  return material;
+}
+
+function creatureFrame(look, center) {
+  const eye = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz;
+  const toEye = normalize(eye.sub(center.xyz));
+  const front = normalize(toEye.mul(vec3(1, 0.7, 1)).add(look.xyz.mul(vec3(0.5, 0.35, 0.5))));
+  const right = normalize(cross(vec3(0, 1, 0), front));
+  return { right, up: cross(front, right), front };
+}
+
+function creatureFace() {
+  const look = attribute('creatureLean', 'vec4');
+  const { right, up } = creatureFrame(look, attribute('creatureCenter', 'vec4'));
+  const gaze = varying(vec2(dot(look.xyz, right), dot(look.xyz, up)));
+  const m = varying(attribute('creatureMood', 'vec4'));
+  const quirk = varying(attribute('creatureQuirk', 'vec4'));
+  const eyes = varying(attribute('creatureEyes', 'vec4'));
+  const grin = m.y;
+  const wide = m.z;
+  const kind = varying(uv().x);
+  const own = varying(attribute('creatureColor', 'vec3'));
+  const q = normalize(normalGeometry);
+  const x = q.x;
+  const y = q.y;
+  const side = select(x.greaterThan(0), float(1), float(-1));
+  const lid = select(x.greaterThan(0), eyes.x, m.x);
+  const px = max(fwidth(q.x), fwidth(q.y)).clamp(0.002, 0.2); // un pixel, en rayons
+  // Intérieur d'une forme de distance signée d (en rayons), au pixel près.
+  const inside = (d) => smoothstep(px.negate(), px, d).oneMinus();
+  const oval = (cx, cy, rx, ry) => length(vec2(cx.div(rx), cy.div(ry))).sub(1).mul(min(rx, ry));
+
+  // Deux gros yeux ronds, presque collés, l'un plus gros que l'autre.
+  const big = side.mul(quirk.x); // −1..1
+  const rad = big.mul(0.055).add(0.3).add(wide.mul(0.045));
+  const ex = x.sub(side.mul(0.335));
+  const ey = y.sub(big.mul(0.03).add(0.2));
+  const ball = oval(ex, ey, rad, rad.mul(1.06));
+  const eye = inside(ball);
+  const ring = inside(ball.sub(0.045)); // cerne : l'œil sort de la tête
+  // Petite pupille : regard, loucherie propre à chacune, tournis après le choc.
+  const reach = rad.mul(0.5);
+  const gx = ex.sub(gaze.x.mul(0.13)).sub(side.mul(eyes.y).mul(0.07)).sub(quirk.y.mul(reach));
+  const gy = ey.sub(gaze.y.mul(0.12)).sub(big.mul(0.02)).sub(quirk.z.mul(side).mul(reach));
+  const dot0 = wide.mul(-0.03).add(0.14);
+  const pupil = inside(oval(gx, gy, dot0, dot0.mul(1.08)));
+  const glint = inside(oval(gx.add(0.04), gy.sub(0.05), float(0.04), float(0.04)));
+  // Paupière lourde, au bord marqué ; tout à fait fermée, l'œil se plisse en « > < ».
+  // Elle tombe vers l'extérieur et s'arrondit : l'air ahuri, jamais méchant.
+  const eo = ex.mul(side);
+  const edge = ey.sub(rad.mul(lid.mul(-2.15).add(1.1))).add(eo.mul(0.34)).add(ex.mul(ex).mul(0.9)).sub(0.03);
+  const covered = smoothstep(px.negate(), px, edge);
+  const shut = step(0.92, lid);
+  const crease = inside(edge.abs().sub(0.013)).mul(eye).mul(shut.oneMinus()).mul(smoothstep(0.03, 0.12, lid));
+  const w = eo.add(rad.mul(0.6));
+  const squeeze = inside(max(ey.abs().sub(w.mul(0.55)).abs().mul(0.88).sub(0.036), max(w.negate().sub(0.03), w.sub(rad.mul(1.25)))));
+  // Endormie : deux arcs paisibles au lieu des plis.
+  const nap = inside(max(ey.add(rad.mul(0.42)).sub(ex.mul(ex).mul(1.6)).abs().sub(0.026), ex.abs().sub(rad.mul(0.8))));
+  const closed = mix(squeeze, nap, step(0.5, eyes.z)).mul(shut);
+
+  // Bouche : sourire béat, ou grand cri ; deux dents écartées et la langue.
+  const cry = smoothstep(0.1, 0.6, wide);
+  const mw = mix(grin.mul(0.12).add(0.2), float(0.21), cry);
+  const mh = max(grin.mul(0.27), wide.mul(0.36)).add(0.02);
+  const mx = x.sub(quirk.x.mul(0.05));
+  const top = float(-0.2).add(mx.mul(mx).mul(mix(float(1.3), float(-1.2), cry))).add(mx.mul(quirk.x).mul(0.18));
+  const my = y.sub(top);
+  const mouth = inside(max(oval(mx, my, mw, mh), my.sub(0.012)));
+  const lip = inside(max(my.abs().sub(0.024), mx.abs().sub(mw.add(0.04))));
+  const tooth = inside(max(mx.abs().sub(0.065).abs().sub(0.045), max(my.sub(0.004), my.negate().sub(0.105))));
+  const tongue = inside(oval(mx, my.add(mh.mul(0.95)), mw.mul(0.62), mh.mul(0.5)));
+
+  const front = smoothstep(0, 0.12, q.z).mul(step(kind, 0.5));
+  const ink = vec3(0.012, 0.01, 0.018);
+  const coat = own.mul(own.mul(0.35).add(0.42)); // l'émail diffuse plus que le chrome : teinte plus profonde
+  const cream = own.mul(0.22).add(vec3(0.6, 0.5, 0.36));
+  let c = mix(coat, cream, inside(oval(x, y.add(1), float(0.62), float(0.42))).mul(front).mul(0.8));
+  // Houppe et pieds foncés.
+  c = select(kind.greaterThan(0.5).and(kind.lessThan(2.5)), coat.mul(0.3), c);
+  c = mix(c, coat.mul(0.5), ring.mul(front));
+  const white = mix(vec3(0.92, 0.9, 0.86), mix(ink, vec3(1), glint), max(pupil, glint));
+  c = mix(c, mix(white, coat.mul(0.82), max(covered, shut)), eye.mul(front));
+  c = mix(c, ink, max(crease, closed).mul(front));
+  c = mix(c, ink, lip.mul(front));
+  const inner = mix(vec3(0.13, 0.012, 0.02), vec3(0.75, 0.2, 0.24), tongue);
+  c = mix(c, inner, mouth.mul(front));
+  // Les dents dépassent même la bouche fermée.
+  c = mix(c, vec3(0.93, 0.9, 0.8), tooth.mul(front));
+  const wet = eye.mul(max(covered, shut).oneMinus()).mul(front);
+  return { color: c, roughness: mix(float(0.3), float(0.08), wet), emissive: diffuseColor.rgb.mul(0.05) };
 }
 
 /** Lueur par instance (materials.js, `instanceGlow`) : attribut `instanceGlow` ajouté à l'émissif. */

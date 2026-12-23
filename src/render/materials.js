@@ -969,6 +969,12 @@ export function ballMaterial() {
   return nodes.ballGlow(material);
 }
 
+/** Émail des billotes, avec leur visage (creatureSkin.js), pour un corps de rayon r. */
+export function creatureMaterial(r) {
+  const material = S({ color: 0xffffff, metalness: 0, roughness: 0.3, envMapIntensity: 0.9 });
+  return nodes.creature(nodes.ballGlow(material), r);
+}
+
 /** Couleur vive poussée au-delà de 1 pour déclencher le halo (bloom). */
 export const hdr = (color, gain) => color.clone().multiplyScalar(gain);
 

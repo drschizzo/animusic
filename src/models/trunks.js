@@ -1691,7 +1691,7 @@ export function lineBalls(trunks, line, t, emit) {
       prevMoving = moving;
       if (x <= line.maze.length) {
         onBelt(x, moving);
-        emit(b, p, vel, x >= line.paintAt ? 1 : 0, true, x < line.grindAt ? o.rawScale : 1);
+        emit(b, p, vel, x >= line.paintAt ? 1 : 0, true, x < line.grindAt ? o.rawScale : 1, (x - line.paintAt) / v);
         continue;
       }
       // Passée la porte : la rigole et sa colonne de montée, puis le réservoir et la colonne de

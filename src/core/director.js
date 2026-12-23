@@ -856,7 +856,7 @@ export function planShots(ensemble, options = {}) {
       if (spot) {
         const reach = clamp(framing * 0.85, 4, 7);
         const h = Math.max(0.7, cam.minHeight - 0.4) + random() * 0.8;
-        const field = clamp(0.35 + spot.spread * 0.35, 0.45, 1); // demi-hauteur du champ, selon l'étendue de ce qui se joue
+        const field = clamp(0.22 + spot.spread * 0.34, 0.3, 0.95); // demi-hauteur du champ, selon l'étendue de ce qui se joue : assez serré pour lire une mine
         // De l'autre côté qu'au plan d'avant, et là où les tuyaux de l'instrument masquent le moins.
         const sign = prev?.angle !== undefined ? -Math.sign(wrap(prev.angle - front) || 1) : random() < 0.5 ? -1 : 1;
         const best = [0.2, 0.4, 0.6, 0.8, 1, -0.3, -0.6, -0.9]

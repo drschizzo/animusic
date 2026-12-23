@@ -72,6 +72,28 @@ export class Shared {
   }
 }
 
+/** Billote d'un échange : elle crie en vol, se plisse sur chaque toile, passe les portiques membres rentrés, finit sonnée dans la vasque. */
+const _fly = {};
+function flyerMood(x, ball, t) {
+  const u = t - ball.fire;
+  const land = x.path.clock[x.fly];
+  const o = _fly;
+  o.id = ball.fire + ball.a * 0.37;
+  o.since = u > land ? u - land : Infinity;
+  o.until = u < land ? land - u : Infinity;
+  o.free = u - 0.06;
+  o.freeUntil = land - u;
+  o.force = 1;
+  for (const { delay } of x.bounces) {
+    if (u >= delay) o.since = u - delay;
+    else o.until = Math.min(o.until, delay - u);
+    o.freeUntil = Math.min(o.freeUntil, Math.abs(u - delay) - 0.05);
+  }
+  for (const { delay } of x.gates) o.freeUntil = Math.min(o.freeUntil, Math.abs(u - delay) - 0.06);
+  o.glad = 0.9;
+  return o;
+}
+
 export class ExchangeView {
   /** `kit`, `M` : pièces fixes, dans le lot du réseau ; `shared` : ce qui se dessine d'un coup (Shared). */
   constructor(parent, exchanges, kit, M, trackColors, shared) {
@@ -222,7 +244,10 @@ export class ExchangeView {
         const d = Math.max(2e-4, sag(bounce, mortarKick(x, t - bounce.delay).since));
         this.cloths.setMatrixAt(n++, this._m.copy(at).scale(this._s.set(1, d, 1)));
       }
-      exchangeBalls(x, t, (ball, p, v, paint) => pool().add(p, v, this._c.copy(this.trackColors[ball.a]).lerp(this.trackColors[ball.b], paint)));
+      exchangeBalls(x, t, (ball, p, v, paint) => {
+        const to = pool();
+        to.add(p, v, this._c.copy(this.trackColors[ball.a]).lerp(this.trackColors[ball.b], paint), 1, null, to.skin && flyerMood(x, ball, t), t);
+      });
     });
     if (this.flashes) this.flashes.instanceMatrix.needsUpdate = true;
     if (this.cloths) this.cloths.instanceMatrix.needsUpdate = true;
