@@ -7,7 +7,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { tex, mat, fx, base } from '../render/materials.js';
 import { RAW, nodes, shared } from '../render/gpu.js';
-import { theme } from '../core/theme.js';
+import { moodFor, moodGain, theme } from '../core/theme.js';
 // Préfiltrage d'environnement en une passe pour tous les niveaux (three en fait une par
 // face et par niveau) : la sonde de reflets le refait toutes les six images.
 import { SlicedPMREMGenerator as PMREM } from '../render/vendor/three-advanced-techniques/rendering/environment-lighting/SlicedPMREMGenerator.js';
@@ -15,7 +15,7 @@ import { softCylinder, softTorus, CHUNK } from '../views/machineKit.js';
 
 const HAZE_TINT = 0.2; // part de la couleur d'horizon de la section dans la brume
 
-// Ambiances successives des sections : elles viennent du thème du morceau (core/theme.js).
+// Ambiances des sections : leur rôle vient du morceau (core/colorScript.js), leur couleur du thème (core/theme.js).
 // Chacune tient en une température dominante et un seul accent : horizon (a, b) sombre et
 // peu saturé, `key` = blanc des poursuites qui éclairent les instruments, `accent` = couleur
 // des faisceaux d'ambiance, du contre-jour et de la bordure du plateau. Les couleurs vives
@@ -715,11 +715,15 @@ export class Environment {
     const down = new THREE.Vector3(0, -1, 0);
     const dir = new THREE.Vector3();
     const energy = mood?.energy ?? 0.5;
+    // Éclat de la section (colorScript.js) : palette sobre et salle en retrait aux passages
+    // calmes, plein feu au sommet. Les poursuites n'en dépendent pas : elles désignent ce qui joue.
+    const vivid = mood?.vivid ?? 0.6;
+    const house = 0.7 + 0.2 * vivid + 0.6 * vivid * vivid;
+    let tone = 1; // clarté propre de l'ambiance, compensée
     // Ambiance de la section : palette (fondu depuis la section précédente) et énergie.
     if (mood) {
-      const moods = this.theme.moods;
-      const a = moods[mood.from % moods.length];
-      const b = moods[mood.index % moods.length];
+      const a = moodFor(this.theme, mood.fromRole);
+      const b = moodFor(this.theme, mood.role);
       const u = this.backdrop.material.uniforms;
       u.uA.value.setHex(a.a).lerp(this._tmpColor.setHex(b.a), mood.blend);
       u.uB.value.setHex(a.b).lerp(this._tmpColor.setHex(b.b), mood.blend);
@@ -740,7 +744,9 @@ export class Environment {
       const g = this.grade;
       g.shadow.fromArray(a.grade.shadow).lerp(_p.fromArray(b.grade.shadow), mood.blend);
       g.high.fromArray(a.grade.high).lerp(_p.fromArray(b.grade.high), mood.blend);
-      g.sat = a.grade.sat + (b.grade.sat - a.grade.sat) * mood.blend;
+      g.sat = (a.grade.sat + (b.grade.sat - a.grade.sat) * mood.blend) * (0.76 + 0.24 * vivid);
+      const from = moodGain(this.theme, mood.fromRole);
+      tone = from + (moodGain(this.theme, mood.role) - from) * mood.blend;
     }
     // Les instruments les plus actifs sont suivis par une tête sur deux. Une tête garde son
     // instrument un moment (HOLD) tant qu'il joue : suivre le classement image par image la
@@ -800,18 +806,17 @@ export class Environment {
       f.light.intensity = this.followGain * scale('follow') * (0.4 + 0.6 * x * x * (3 - 2 * x)) * Math.min(1.4, lit.beams);
     }
     // Base du plateau : en retrait dans les plans d'ensemble (voir SCALE_LIGHT).
-    for (const l of this.washes) l.intensity = this.frontGain * scale('front') * lit.base;
-    this.key.intensity = scale('key') * lit.base;
-    this.fill.intensity = scale('fill') * lit.base;
+    for (const l of this.washes) l.intensity = this.frontGain * scale('front') * house * lit.base;
+    this.key.intensity = scale('key') * house * lit.base;
+    this.fill.intensity = scale('fill') * house * lit.base;
     this.sky.intensity = 0.2 * (0.15 + 0.85 * lit.base);
-    this.scene.environmentIntensity = scale('env') * (this.theme.light?.env ?? 1) * (0.12 + 0.88 * lit.base);
+    this.scene.environmentIntensity = scale('env') * house * (this.theme.light?.env ?? 1) * (0.12 + 0.88 * lit.base);
     // Contre-jours : stables (un liseré qui clignote se lirait comme une panne), à peine animés.
     for (const l of this.rims) l.intensity = this.rimGain * scale('rim') * (this.theme.light?.rim ?? 1) * (0.85 + 0.25 * energy + 0.15 * pulse) * lit.rims;
     // Découpe : stable, un peu plus franche en plan serré (le liseré y fait le modelé) ; couleur
     // froide du thème teintée par l'accent de la section, pour l'opposer à la face chaude.
     if (mood) {
-      const moods = this.theme.moods;
-      this._tmpColor.setHex(moods[mood.from % moods.length].accent).lerp(_c2.setHex(moods[mood.index % moods.length].accent), mood.blend);
+      this._tmpColor.setHex(moodFor(this.theme, mood.fromRole).accent).lerp(_c2.setHex(moodFor(this.theme, mood.role).accent), mood.blend);
       this.kickColor.setHex(this.theme.rimCool).lerp(this._tmpColor, 0.3);
     }
     const kick = this.kickGain * (this.theme.light?.rim ?? 1) * scale('kick') * (0.9 + 0.2 * energy) * lit.rims;
@@ -833,7 +838,7 @@ export class Environment {
       du[`uTint${i}`].value.set(c.r, c.g, c.b).multiplyScalar(gain);
     });
     this.backdrop.material.uniforms.uPulse.value = (pulse + 0.6 * energy) * lit.house;
-    this.shell.uniforms.uWash.value = this.washGain * scale('wall') * (0.55 + 0.6 * energy + 0.35 * pulse) * (lit.house + 0.6 * lit.surge);
+    this.shell.uniforms.uWash.value = this.washGain * scale('wall') * tone * (0.45 + 0.45 * vivid + 0.6 * vivid * vivid + 0.35 * pulse) * (lit.house + 0.6 * lit.surge);
     // Les liserés des estrades sont les veilleuses de la machine : ils restent faiblement allumés dans le noir.
     this.edgeMat.emissiveIntensity = (0.4 + 0.8 * energy + 2 * pulse) * (0.25 + 0.75 * lit.house);
   }

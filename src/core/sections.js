@@ -2,6 +2,7 @@
 // refrain…) à partir de l'activité de chaque instrument, et calcule quand chaque
 // instrument entre en scène (il sort du sol avant sa première note s'il arrive tard).
 
+import { colorScript } from './colorScript.js';
 import { upperBound, smoothstep, clamp, easeBack } from './util.js';
 
 export const SECTION_DEFAULTS = {
@@ -39,7 +40,7 @@ export function mergeSpans(spans, gap = 0) {
 
 /**
  * @param ensemble résultat de buildEnsemble (chaque instrument a `onsets` et `busy`)
- * @returns { sections: [{start, end, energy, index}], deploy: [[start, end]…] par instrument, options }
+ * @returns { sections: [{start, end, energy, index, role, vivid}] (rôle et éclat : colorScript.js), deploy: [[start, end]…] par instrument, options }
  */
 export function analyzeSong(ensemble, options = {}) {
   const o = { ...SECTION_DEFAULTS, ...options };
@@ -102,6 +103,10 @@ export function analyzeSong(ensemble, options = {}) {
     end: t0 + bounds[k + 1] * o.step,
     energy: clamp(mean(total, b, bounds[k + 1]) / peak, 0, 1),
   }));
+  // Orchestration de chaque section : activité de chaque instrument, rapportée à sa plus forte.
+  const played = grid.map((a) => sections.map((_, k) => mean(a, bounds[k], bounds[k + 1])));
+  const prints = sections.map((_, k) => played.map((p) => p[k] / Math.max(1e-6, ...p)));
+  colorScript(sections, prints).forEach((c, k) => Object.assign(sections[k], c));
 
   // Déploiement : un instrument est sur scène pendant ses périodes d'activité (les
   // silences courts ne comptent pas), et reste en place après sa dernière note.
@@ -136,10 +141,10 @@ export function deployAt(song, k, t) {
   return 1 - smoothstep((t - e) / o.fall);
 }
 
-/** Section en cours à l'instant t, avec le fondu vers la suivante : { index, next, blend, energy }. */
+/** Section en cours à l'instant t, avec le fondu vers la suivante : { index, blend, energy, vivid, role et fromRole (couleur en cours et précédente) }. */
 export function sectionAt(song, t, fade = 1.5) {
   const secs = song.sections;
-  if (!secs.length) return { index: 0, next: 0, blend: 0, energy: 0.5 };
+  if (!secs.length) return { index: 0, from: 0, role: 1, fromRole: 1, blend: 1, energy: 0.5, vivid: 0.6 };
   let i = upperBound(secs, t, (s) => s.start) - 1;
   i = clamp(i, 0, secs.length - 1);
   const cur = secs[i];
@@ -150,7 +155,10 @@ export function sectionAt(song, t, fade = 1.5) {
   return {
     index: cur.index,
     from: from.index,
+    role: cur.role,
+    fromRole: from.role,
     blend,
+    vivid: from.vivid + (cur.vivid - from.vivid) * blend,
     energy: from.energy + (cur.energy - from.energy) * blend,
     since: t - cur.start,
   };

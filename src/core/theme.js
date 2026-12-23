@@ -15,10 +15,11 @@ const CURRENT_MOODS = [
   { a: 0x40230f, b: 0x2c1524, key: 0xfff2e0, accent: 0xf0a550, grade: { shadow: [0.008, 0.002, -0.006], high: [1.05, 1, 0.9], sat: 1.22 } },
   { a: 0x0d3234, b: 0x151d3c, key: 0xffecd6, accent: 0x58d0a8, grade: { shadow: [-0.01, 0.006, 0.007], high: [1, 1.02, 0.98], sat: 1.04 } },
   { a: 0x281746, b: 0x111e40, key: 0xf3eeff, accent: 0x8a78f0, grade: { shadow: [0.004, -0.004, 0.014], high: [1.02, 0.99, 1], sat: 1.12 } },
-  { a: 0x401016, b: 0x200e2e, key: 0xffe4cf, accent: 0xf06058, grade: { shadow: [0.011, -0.003, 0.003], high: [1.04, 0.98, 0.93], sat: 1.2 } },
+  { a: 0x641e18, b: 0x46162a, key: 0xffe8d2, accent: 0xff7058, grade: { shadow: [0.014, 0.003, 0.004], high: [1.05, 1, 0.93], sat: 1.14 } },
 ];
 
-// Champs d'un thème : notes (couleurs des pistes), moods (ambiances de section : horizon a/b,
+// Champs d'un thème : notes (couleurs des pistes), script (ambiance de chaque rôle du scénario de
+// couleurs, voir colorScript.js : souffle ; trois couleurs de corps ; sommet), moods (ambiances : horizon a/b,
 // blanc des poursuites `key`, `accent`, étalonnage `grade`), haze, accents (lentilles des têtes),
 // rimCool/rimWarm (contre-jours), sky/fill, keyLight/wash (lumière principale et rampe de face, facultatifs), studio (boîtes à lumière vues dans les reflets),
 // shell (essence des lattes de la conque), floor (plancher, facultatif), deck (clarté du parquet des estrades, facultatif), recolor, wood, metals, et `light` : multiplicateurs
@@ -35,6 +36,7 @@ export const THEMES = {
    */
   kaleidoscope: {
     name: 'Kaléidoscope',
+    script: [0, 1, 2, 3, 4], // nuit bleue ; ambre, sarcelle, violet ; rouge
     notes: ['#ff8a3d', '#3dc6ff', '#b56bff', '#5cff8f', '#ff5c8a', '#ffe14d', '#4dffe1', '#ff4d4d'],
     moods: CURRENT_MOODS,
     haze: 0x070a14,
@@ -58,6 +60,7 @@ export const THEMES = {
    */
   laiton: {
     name: 'Laiton et ambre',
+    script: [2, 0, 1, 3, 4], // vert bouteille ; miel, champagne, vieil or ; or plein
     notes: ['#ffd25a', '#fff4d6', '#e8a830', '#8fd0b4', '#ffe9a0', '#c8962e', '#b8e0a0', '#f5c878'],
     moods: [
       // Miel : doré, poursuites crème.
@@ -145,6 +148,7 @@ export const THEMES = {
    */
   verre: {
     name: 'Verre et cristal',
+    script: [2, 0, 3, 1, 4], // abysse ; glacier, améthyste, givre ; champagne, la seule chaude
     // Trois notes chaudes sur huit (abricot, corail, champagne), réparties un rang sur trois :
     // quel que soit le morceau, des instruments chauds jouent parmi les froids.
     notes: ['#ffffff', '#ffb27a', '#2fc8ff', '#a77dff', '#ff8a80', '#2f6dff', '#3dffd8', '#ffc070'],
@@ -157,7 +161,7 @@ export const THEMES = {
       { a: 0x06184a, b: 0x0c0a3a, key: 0xffecd6, accent: 0x2f6dff, grade: { shadow: [-0.007, -0.001, 0.016], high: [0.99, 1, 1.04], sat: 1.26 } },
       // Améthyste : la nuance violette.
       { a: 0x1a144e, b: 0x200e40, key: 0xfff0e4, accent: 0xa77dff, grade: { shadow: [0, -0.003, 0.014], high: [1.01, 0.99, 1.03], sat: 1.22 } },
-      // Champagne : la respiration chaude, sur fond bleu.
+      // Champagne : la chaleur, gardée pour le sommet du morceau.
       { a: 0x142446, b: 0x2a1c22, key: 0xfff4e4, accent: 0xffc070, grade: { shadow: [0.002, 0, 0.006], high: [1.04, 1.01, 0.98], sat: 1.14 } },
     ],
     shell: [0.035, 0.05, 0.1], // lattes laquées bleu nuit
@@ -234,6 +238,7 @@ export const THEMES = {
    */
   chrome: {
     name: 'Chrome et néon',
+    script: [3, 1, 2, 0, 4], // noir chrome ; cyan, violet, magenta ; rose électrique
     notes: ['#ff3d9a', '#3df0ff', '#b06bff', '#ff7ad8', '#7af7ff', '#ffffff', '#6a5cff', '#ffa8d8'],
     moods: [
       // Magenta : noirs pourpres.
@@ -304,6 +309,7 @@ export const THEMES = {
    */
   fonte: {
     name: 'Fonte et braise',
+    script: [1, 0, 4, 2, 3], // fumée ; forge, trempe, braise ; coulée
     notes: ['#fff1c8', '#ffb03a', '#ff5a1f', '#9fbcd8', '#e02c14', '#ff8a50', '#d8e4f0', '#b83a1c'],
     moods: [
       // Forge : rouge orangé sur noir, verrière froide.
@@ -372,6 +378,23 @@ let active = THEMES.kaleidoscope;
 
 /** Thème actif. */
 export const theme = () => active;
+
+/** Ambiance du thème `t` pour un rôle du scénario de couleurs. */
+export const moodFor = (t, role) => t.moods[t.script[role]];
+
+const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+const luminance = (hex) => 0.2126 * linear((hex >> 16) / 255) + 0.7152 * linear(((hex >> 8) & 255) / 255) + 0.0722 * linear((hex & 255) / 255);
+
+/**
+ * Gain qui rapproche les ambiances d'une même clarté : un rouge ou un violet est bien plus sombre
+ * qu'un ambre de même valeur, et c'est l'éclat de la section, pas la teinte, qui doit faire la
+ * lumière. Compensation partielle : une ambiance sombre le reste un peu. Un souffle n'est jamais
+ * rehaussé, un sommet jamais retenu.
+ */
+export const moodGain = (t, role) => {
+  const g = (0.023 / luminance(moodFor(t, role).a)) ** 0.7;
+  return Math.min(role === 0 ? 1 : 1.6, Math.max(role === 4 ? 1 : 0.75, g));
+};
 
 /** Couleur de la piste `i` (chaîne CSS) : palette des notes du thème actif. */
 export const noteColor = (i) => active.notes[i % active.notes.length];

@@ -65,7 +65,9 @@ Les grandes étapes :
    tenues, accords…), puis les instruments sont placés sur des estrades en gradins (`src/core/arranger.js`).
 3. **Chorégraphie** : les mouvements de chaque instrument et de chaque bille, calculés en fonction du
    temps, sans Three.js (`src/models/`).
-4. **Mise en scène** : sections du morceau et éclairage (`src/core/sections.js`), conduite lumière
+4. **Mise en scène** : sections du morceau et éclairage (`src/core/sections.js`), scénario de couleurs
+   (`src/core/colorScript.js` : un passage qui revient retrouve sa couleur, la plus vive est gardée
+   pour le sommet), conduite lumière
    (`src/core/show.js` : allumage de la salle avant la première note, montées et coups de lumière
    sur les sections les plus intenses, extinction après la dernière note), plans de caméra
    (`src/core/director.js`).
