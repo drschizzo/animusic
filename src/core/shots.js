@@ -1,11 +1,10 @@
 // Plans qui collent au geste (style « billes » surtout), module pur :
 //  - gros plan : au téléobjectif, là où les billes frappent ; l'opérateur suit la mélodie ;
-//  - voyage : une bille suivie d'un bout à l'autre, du mortier d'un instrument à la vasque d'un
-//    autre, ou tout le long d'une voie aérienne, la caméra roulant à côté d'elle.
+//  - vol : une bille lancée de loin, suivie jusqu'à la note qu'elle joue ; l'instrument entre dans
+//    le cadre avant l'impact, la note sonne à l'image.
 
 import { lowerBound } from './util.js';
-
-const NEAR = 1.15; // (m) demi-hauteur de champ autour d'une bille suivie : elle reste grosse à l'image
+import { stationBall } from '../models/ballistics.js';
 
 const mix = (a, b, f) => a.map((v, k) => v + (b[k] - v) * f);
 const ease = (x) => ((x = Math.min(1, Math.max(0, x))), x * x * (3 - 2 * x));
@@ -23,6 +22,14 @@ export function hearStrikes(strikes, notes) {
   return strikes;
 }
 
+/** Du repère d'un instrument à la scène. */
+function placing(ins) {
+  const { origin: o, yaw = 0 } = ins.model;
+  const up = ins.riser ?? 0;
+  const [c, s] = [Math.cos(yaw), Math.sin(yaw)];
+  return ([x, y, z]) => (o ? [o[0] + c * x + s * z, y + up, o[2] - s * x + c * z] : [x, y + up, z]);
+}
+
 /** Frappes d'un instrument, en coordonnées de la scène : [{ time, p }], dans l'ordre. */
 export function strikesOf(ensemble, k) {
   const ins = ensemble.instruments[k];
@@ -34,12 +41,10 @@ export function strikesOf(ensemble, k) {
     for (const i of b.launchers) for (const s of ensemble.passes.cannons[i].shots ?? []) if (s.station?.hit) out.push({ time: s.time, p: [...s.station.hit] });
   }
   if (!out.length) {
-    const o = m.origin;
-    const [c, s] = [Math.cos(m.yaw ?? 0), Math.sin(m.yaw ?? 0)];
+    const place = placing(ins);
     for (const q of m.row?.shots ?? m.shots ?? []) {
       if (!q.station?.hit) continue;
-      const [x, y, z] = q.station.hit;
-      out.push({ time: q.time, p: o ? [o[0] + c * x + s * z, y + (ins.riser ?? 0), o[2] - s * x + c * z] : [x, y + (ins.riser ?? 0), z] });
+      out.push({ time: q.time, p: place(q.station.hit) });
     }
   }
   return out.sort((a, b) => a.time - b.time);
@@ -164,85 +169,116 @@ export function veil(points, p, q, field) {
   return sum;
 }
 
-/** Trajet d'une bille : points et instants (relatifs), et sa position lissée comme la suit un opérateur. */
-function travel(points, clock) {
-  const at = (u) => {
-    const i = Math.min(points.length - 1, Math.max(1, lowerBound(clock, u)));
-    const d = clock[i] - clock[i - 1] || 1;
-    return mix(points[i - 1], points[i], Math.min(1, Math.max(0, (u - clock[i - 1]) / d)));
-  };
-  return (u) => {
-    const p = [0, 0, 0];
-    for (let k = -3; k <= 3; k++) at(u + k * 0.07).forEach((v, q) => (p[q] += v / 7));
-    return p;
-  };
+const LONG = 0.95; // (s) en deçà, un vol est trop bref pour être suivi…
+const FAR = 3; // (m) … ou trop court : au-dessus de la batterie, dix billes pareilles se croisent
+
+/**
+ * Notes d'un instrument jouées par une bille lancée d'assez loin, avec ce que chacune vaut pour un
+ * plan qui la suit : on l'entend bien, elle tombe sur un accent, elle ouvre une phrase, et peu
+ * d'autres billes volent en même temps (sinon on ne sait plus laquelle regarder).
+ * @returns [{ time, span, station, path(u), hit, score }] ; u : secondes depuis le départ
+ */
+export function flightsOf(ensemble, k, { heard = [], accents = [] } = {}) {
+  const found = [];
+  for (const b of ensemble.passes?.batteries ?? []) {
+    if (b.receiver !== k) continue;
+    for (const i of b.launchers) for (const s of ensemble.passes.cannons[i].shots ?? []) if (s.station?.hit) found.push({ time: s.time, station: s.station });
+  }
+  found.sort((a, b) => a.time - b.time);
+  const times = found.map((f) => f.time);
+  const strikes = hearStrikes(times.map((time) => ({ time })), heard);
+  const out = [];
+  found.forEach((f, i) => {
+    const span = f.station.flightIn;
+    const { hit, mouth } = f.station;
+    if (span < LONG || Math.hypot(...hit.map((v, q) => v - mouth[q])) < FAR) return;
+    // Billes en l'air avec elle ; silence de l'instrument avant sa note.
+    const crowd = lowerBound(times, f.time + span * 0.6) - lowerBound(times, f.time - span * 0.6) - 1;
+    const gap = Math.min(2, f.time - (times[lowerBound(times, f.time - 0.02) - 1] ?? -Infinity));
+    let accent = 0;
+    for (let j = lowerBound(accents, f.time - 0.04, (a) => a.time); j < accents.length && accents[j].time < f.time + 0.04; j++) accent = Math.max(accent, accents[j].weight);
+    const h = strikes[i].heard ?? 0.5;
+    if (h < 0.15) return; // une note que personne n'entend n'explique rien
+    const q = [0, 0, 0];
+    const path = (u) => [...(stationBall(f.station, Math.min(0, Math.max(0, u) - span) - 1e-6, q) ? q : hit)];
+    out.push({ time: f.time, span, station: f.station, path, hit: [...hit], score: h + 0.3 * accent + 0.2 * gap + 0.12 * Math.min(1, span - 1) - 0.05 * Math.min(8, crowd) });
+  });
+  return out;
 }
 
-/** Pose d'un voyage à l'instant t. */
-export function journeyPose(j, t) {
-  const u = Math.min(j.span, Math.max(0, t - j.t0));
-  const position = mix(j.a, j.b, ease(u / j.span));
-  const target = j.at(u);
-  // Le zoom suit (un peu plus large quand elle monte haut, devant le mur nu) : la bille garde à peu près sa taille, qu'elle vienne vers nous ou s'éloigne.
+const PAN = 1.2; // (rad/s) au-delà, la caméra filerait
+const FLY = 0.85; // (m) demi-hauteur de champ autour de la bille en vol : elle reste grosse à l'image
+
+/**
+ * Pose d'un vol à l'instant t : le cadre accompagne la bille en regardant déjà vers où elle va, et
+ * s'ouvre pour que l'instrument soit entré dans l'image avant l'impact ; puis il se pose sur lui.
+ */
+export function flightPose(j, t) {
+  const u = t - j.t0;
+  const x = ease(u / j.span);
+  const position = mix(j.a, j.b, ease((u + 0.6) / (j.span + 1.8)));
+  const settle = ease((u - j.span) / 1.4);
+  const field = FLY + (j.field - FLY) * ease((u / j.span - 0.25) / 0.65);
+  // Il regarde vers où elle va, sans jamais la pousser au bord du cadre.
+  const ball = j.path(Math.min(j.span, Math.max(0, u)));
+  const left = Math.hypot(...ball.map((v, k) => j.hit[k] - v));
+  const ahead = mix(ball, j.hit, Math.min(0.4 * x, (0.45 * field) / Math.max(1e-3, left)));
+  const target = mix(ahead, j.rest, 0.45 * settle);
   const d = Math.hypot(...target.map((v, k) => v - position[k]));
-  return { position, target, aperture: 0.6, fov: Math.min(j.fov, Math.max(13, (Math.atan((NEAR + 0.2 * Math.max(0, target[1] - 2.4)) / d) * 360) / Math.PI)) };
+  return { position, target, aperture: 1 - 0.5 * ease((u / j.span - 0.5) / 0.5), fov: Math.min(46, (Math.atan(field / d) * 360) / Math.PI) };
 }
 
 /**
- * Voyages possibles sur la machine m (échange ou faisceau de voies) : le même mouvement de caméra
- * convient à toutes ses billes, seul l'instant change.
- * @param free (position) → vrai si la caméra peut s'y tenir ; sees (position, cible) → vue dégagée
- * @returns { journey (sans t0), times } ; `times` : départs des billes ; ou null
+ * Place de la caméra pour suivre les billes d'un lanceur : du côté du public, d'où l'on voit le
+ * départ et la frappe sans que rien ne les cache.
+ * @param side côté (±1) d'où l'on filme de préférence ; front, center, breadth(angle) l'instrument ; free(position), sees(position, cible), veiled(position, cible)
+ * @returns un voyage (sans t0), ou null
  */
-export function planJourney(m, { free, sees, random }) {
-  const sides = random() < 0.5 ? [1, -1] : [-1, 1];
-  const works = (j) => {
-    let hidden = 0;
-    for (let i = 0; i <= 10; i++) {
-      const pose = journeyPose(j, (j.span * i) / 10);
-      if (!free(pose.position)) return false;
-      // Une bille qui passe un instant derrière quelque chose reste suivie, pas plus.
-      if (!sees(pose.position, pose.target) && ++hidden > 1) return false;
+export function planFlight(f, { front, center, side = 1, breadth, free, sees, veiled }) {
+  const from = f.path(0);
+  const { hit, span, path } = f;
+  const mid = mix(from, hit, 0.6);
+  const rest = mix(hit, center, 0.5);
+  const D = Math.hypot(hit[0] - from[0], hit[2] - from[2]) || 1;
+  const dir = [(hit[0] - from[0]) / D, (hit[2] - from[2]) / D];
+  const places = [];
+  for (const y of [1.3, 2.2, 3.2, 4.4, 5.6]) {
+    // De côté : on voit passer la bille.
+    for (const da of [0.35, -0.35, 0.7, -0.7, 0, 1.05, -1.05]) for (const d of [5, 6.5, 8, 9.5, 11.5]) places.push([mid[0] + Math.sin(front + da) * d, y, mid[2] + Math.cos(front + da) * d]);
+    // Derrière le lanceur, un peu décalé : elle s'éloigne vers sa note, la caméra tourne à peine.
+    for (const back of [1.5, 3, 4.5]) for (const w of [1.5, -1.5, 3, -3, 4.5, -4.5]) places.push([from[0] - dir[0] * back - dir[1] * w, y, from[2] - dir[1] * back + dir[0] * w]);
+  }
+  let best = null;
+  for (const p of places) {
+    const a = bearing(hit, p);
+    const da = Math.atan2(Math.sin(a - front), Math.cos(a - front));
+    if (Math.abs(da) > 1.2) continue; // l'instrument se lit de face ou de trois quarts
+    const b = p.map((v, k) => (k === 1 ? v : v + (hit[k] - from[k]) * 0.1));
+    // Vitesse à laquelle la caméra devra tourner, et la bille qui frôlerait l'objectif.
+    let near = Infinity;
+    let rate = 0;
+    let last = null;
+    for (let i = 0; i <= 12; i++) {
+      const v = path((span * i) / 12).map((x, k) => x - p[k]);
+      const l = Math.hypot(...v);
+      near = Math.min(near, l);
+      const n = v.map((x) => x / l);
+      if (last) rate = Math.max(rate, (Math.acos(Math.min(1, n[0] * last[0] + n[1] * last[1] + n[2] * last[2])) * 12) / span);
+      last = n;
     }
-    return true;
-  };
-  if (m.exchange) {
-    const x = m.exchange;
-    let c = 0;
-    const clock = x.times.map((d) => (c += d));
-    const span = clock[x.fly] + 0.9; // jusqu'aux premiers tours dans la vasque
-    if (span > 6.5) return null;
-    const at = travel(x.points, clock);
-    const [p, q] = [x.points[0], x.points[x.fly]];
-    const D = Math.hypot(q[0] - p[0], q[2] - p[2]);
-    const d = [(q[0] - p[0]) / D, (q[2] - p[2]) / D];
-    for (const back of [0.35, 0.5, 0.25, 0.7])
-      for (const y of [1.5, 2.6, 3.6, 4.8])
-        for (const side of sides)
-          for (const along of [0.15, 0.35, 0.55, 0]) {
-            const w = Math.max(3.2, D * back) * side;
-            const a = [p[0] + d[0] * D * along - d[1] * w, y, p[2] + d[1] * D * along + d[0] * w];
-            // La caméra accompagne un peu : elle glisse d'un sixième du trajet.
-            const j = { t0: 0, span, a, b: [a[0] + (d[0] * D) / 6, y, a[2] + (d[1] * D) / 6], at, fov: 32 };
-            if (works(j)) return { journey: j, times: x.balls.map((b) => b.fire) };
-          }
-    return null;
+    if (near < 2.6 || rate > PAN) continue;
+    const far = Math.hypot(...p.map((v, k) => v - hit[k]));
+    const cost0 = Math.max(0, rate - 0.45) * 1.6 + Math.abs(da) * 0.4 + (da * side < 0 ? 0.35 : 0) + Math.max(0, far - 9) * 0.06 + Math.abs(p[1] - hit[1] + 0.6) * 0.08;
+    if (best && cost0 >= best.cost) continue;
+    if (!free(p) || !free(b) || !sees(b, hit)) continue;
+    let hidden = 0;
+    for (let i = 0; i < 8; i++) if (!sees(p, path((span * i) / 8))) hidden++;
+    if (hidden > 2) continue;
+    const cost = cost0 + hidden * 0.5 + 0.35 * veiled(b, hit);
+    const field = Math.min(2.3, Math.max(1.15, (breadth(a) * 0.8 * 9) / 32));
+    if (!best || cost < best.cost) best = { cost, j: { a: p, b, path, hit, rest, span, field, fov: 40 } };
   }
-  for (const { f, times } of m.rides ?? []) {
-    let c = 0;
-    const points = f.world.slice(f.lift);
-    const clock = points.map((_, i) => (i ? (c += f.times[f.lift + i]) : 0));
-    if (c < 1.4 || c > 5.5) continue;
-    const at = travel(points, clock);
-    const [p, q] = [points[0], points[points.length - 1]];
-    for (const w of [1.9, 2.5, 3.2, 4])
-      for (const y of [0.7, 1.2, 1.8, 2.6])
-        for (const side of sides) {
-          const off = (r, k) => [r[0] + f.across[0] * w * side + f.dir[0] * k, y, r[2] + f.across[2] * w * side + f.dir[2] * k];
-          // Devant la bille au départ, à sa hauteur à l'arrivée : elle vient vers nous puis nous dépasse.
-          const j = { t0: 0, span: c, a: off(p, 0.9), b: off(q, -0.5), at, fov: 34 };
-          if (works(j)) return { journey: j, times: [...times].sort((x, y) => x - y) };
-        }
-  }
-  return null;
+  return best?.j ?? null;
 }
+
+const bearing = (p, q) => Math.atan2(q[0] - p[0], q[2] - p[2]);

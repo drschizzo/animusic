@@ -198,26 +198,33 @@ Le code est dans `src/core/director.js` ; les plans qui collent au geste, dans `
 - **Rythme** : un plan dure `maxShot` s dans les passages calmes, `minShot` au plus fort ; il finit sur
   l'accent le plus marqué du voisinage, premier temps de mesure d'abord (`bestAccent`). Calme, on
   glisse volontiers ; intense, on coupe. Le mouvement avance avec la musique (`swellAt`).
-- **Cadre** : il se resserre sur la zone jouée (`tighten`) et penche vers les frappes audibles (`lean`).
+- **Grosseurs** (`size`) : du large au serré. Un instrument pas vu en entier depuis `wholeEvery` s l'est
+  d'abord ; les plans suivants se resserrent sur la zone jouée, sans jamais descendre sous `part` de sa
+  largeur. Le cadre penche vers les frappes audibles (`lean`), à peine dans un plan entier.
 - **Opérateur** (`operate`) : temps de retard, tolérance au milieu de l'image, puis correction amortie
   d'un seul geste, sans filer ; il anticipe une bille dont il connaît le parcours. Par-dessus, un corps :
   respiration, changements d'appui, tremblement à l'échelle de la focale (`handheld`).
 - **Échelles** : du gros plan au téléobjectif (`detail`, là où les billes frappent, la visée suit la
   mélodie) au plan au ras de l'estrade (`hero`, grand-angle). Pas deux fois de suite le même type.
-  Le gros plan n'est tenté que si l'instrument joue dès la coupe et sans trou (`strikeSpot`), du côté
+  Le gros plan est réservé aux solos et aux moments forts (`detailHeat`), jamais à moins de 2,5 m de
+  large ; il faut que l'instrument joue dès la coupe et sans trou (`strikeSpot`), et on se place du côté
   où ses propres tuyaux le masquent le moins (`veil`).
 - **Vue dégagée** (`clearAngle`) : l'angle le plus proche de celui voulu où rien ne cache le centre du
   sujet, puis ses bords ; si aucun n'est parfait, le moins gêné.
 - **Plans d'ensemble** : six places à tour de rôle (`WIDES`) : balcon, parterre, cintres, côté, et le
   quartier de la scène où ça joue le plus fort (deux fois sur six).
-- **Rendez-vous** (`nextShow`) : on coupe juste avant qu'un spectacle de billes commence (gong,
-  échange, voie), le moins montré d'abord, à `showGap` s au moins d'intervalle ; le même parcours ne
+- **Rendez-vous** (`nextShow`) : on coupe juste avant qu'un spectacle de billes commence (gong),
+  le moins montré d'abord, à `showGap` s au moins d'intervalle ; le même parcours ne
   revient pas avant `rideRest` s.
-- **Bille suivie** (`planJourney`) : un même mouvement de caméra accompagne une bille du mortier à la
-  vasque, ou tout le long d'une voie ; le zoom lui garde sa taille. La place et la vue sont vérifiées
-  sur tout le trajet, colonnes lointaines comprises.
+- **Bille suivie jusqu'à sa note** (`flightsOf`, `planFlight`, `flightPose`) : le plan se construit à
+  rebours, depuis une note jouée par une bille lancée à plus de 3 m. On choisit la note qu'on entend le
+  mieux, sur un accent, après un silence, avec peu d'autres billes en l'air. Le plan s'ouvre
+  `flightLead` s avant le départ, le cadre s'élargit pour que l'instrument y entre avant l'impact, et on
+  reste au moins `flightHold` s sur lui. Les échanges et les voies, dont les billes ne jouent que bien
+  plus tard, ne sont plus suivis : ce sont de brefs plans de décor. Au-dessus de la batterie, trop de
+  billes pareilles se croisent : on ne les suit pas non plus.
 - **Robots-caméras** : celui dont le mât passerait devant l'objectif est caché pour tout le plan
-  (`CrewView.offstage`), décidé à la coupe.
+  (`CrewView.offstage`), décidé à la coupe ; quand on suit une bille, jusqu'à elle.
 
 ### Raccords
 

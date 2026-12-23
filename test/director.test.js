@@ -333,3 +333,21 @@ test('un instrument qui joue pour la première fois est à l\'image', () => {
     });
   }
 });
+
+test('style « billes » : on suit des billes jusqu\'à leur note, et chaque instrument se montre en entier', () => {
+  const D = 150;
+  const seq = (m0, track, step, dur) => Array.from({ length: Math.floor(D / step) }, (_, i) => ({ midi: m0 + ((i * 5) % 12), time: i * step, duration: dur, velocity: 0.8, track }));
+  const e = buildEnsemble({ balls: seq(60, 0, 0.8, 0.4), bass: seq(36, 1, 1.5, 1), plucked: seq(64, 2, 1.2, 0.5), keys: seq(67, 3, 0.6, 0.3) }, [], [], { style: 'balls' });
+  const plan = planShots(e);
+  const flights = plan.shots.filter((s) => s.type === 'flight');
+  assert.ok(flights.length >= 2, `${flights.length} vols`);
+  for (const s of flights) {
+    assert.ok(s.start <= s.journey.t0, 'le plan s\'ouvre avant le départ');
+    assert.ok(s.end >= s.strike + 1, 'on reste après la note');
+    assert.ok(e.instruments[s.subject].onsets.some((t) => Math.abs(t - s.strike) < 0.03), 'c\'est une note du morceau');
+  }
+  const framed = plan.shots.filter((s) => s.subject >= 0 && s.type !== 'flight');
+  const time = (l) => l.reduce((a, s) => a + s.end - s.start, 0);
+  assert.ok(time(framed.filter((s) => s.whole)) > 0.3 * time(framed), 'des plans entiers');
+  assert.ok(time(plan.shots.filter((s) => s.type === 'detail')) < 0.1 * D, 'peu de très gros plans');
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { strikeAim, strikeSpot, hearStrikes, operate, trackAt, veil, journeyPose, planJourney } from '../src/core/shots.js';
+import { strikeAim, strikeSpot, hearStrikes, operate, trackAt, veil, flightsOf, planFlight, flightPose } from '../src/core/shots.js';
 import { listen, bestAccent, meterOf, swellAt } from '../src/core/listen.js';
 
 const run = (times, x = () => 0) => times.map((time, i) => ({ time, p: [x(i), 1, 0] }));
@@ -29,19 +29,32 @@ test('un tube entre l\'objectif et le sujet masque, un tube derrière non', () =
   assert.equal(veil([[2, 1, 3]], p, q, 0.6), 0);
 });
 
-test('bille suivie : le voyage couvre tout le vol, bille au centre, caméra à une place libre', () => {
-  const points = Array.from({ length: 21 }, (_, i) => [i * 0.4, 1 + 2 * Math.sin((Math.PI * i) / 20), 0]);
-  const m = { exchange: { points, times: points.map((_, i) => (i ? 0.1 : 0)), fly: 20, balls: [{ fire: 12 }] } };
-  const plan = planJourney(m, { free: (p) => p[2] > 1, sees: () => true, random: () => 0.9 });
-  assert.deepEqual(plan.times, [12]);
-  const j = { ...plan.journey, t0: 12 };
-  for (let t = 12; t < 14; t += 0.1) {
-    const pose = journeyPose(j, t);
-    assert.ok(pose.position[2] > 1);
-    const ball = points[Math.min(20, Math.round((t - 12) / 0.1))];
-    assert.ok(Math.hypot(...pose.target.map((v, k) => v - ball[k])) < 0.35, 'la visée tient la bille');
+test('bille suivie : du départ à la note, et la note sonne à l\'image', () => {
+  const span = 1.5;
+  const [mouth, hit] = [[0, 2, 0], [0, 3, -6]];
+  const v0 = [0, (hit[1] - mouth[1]) / span + 4.9 * span, -6 / span];
+  const station = { mouth, v0, hit, flightIn: span, before: span, after: 1, flightOut: 0.3 };
+  // Une rafale, puis une note seule et bien audible ; un lanceur tout près ne compte pas.
+  const shots = [1, 1.1, 1.2, 1.3, 1.4, 1.5, 9].map((time) => ({ time, station }));
+  const near = { time: 5, station: { ...station, mouth: [0, 3, -4.5] } };
+  const e = { instruments: [{ model: {} }], passes: { batteries: [{ receiver: 0, launchers: [0, 1] }], cannons: [{ shots }, { shots: [near] }] } };
+  const list = flightsOf(e, 0, { heard: [...shots, near].map((s) => ({ time: s.time, heard: 0.5 })) });
+  assert.ok(list.every((f) => f.time !== 5), 'trop court pour être suivi');
+  const f = list.sort((a, b) => b.score - a.score)[0];
+  assert.equal(f.time, 9);
+  const view = { front: 0, center: [1, 3, -6], breadth: () => 6, free: (p) => p[2] > -5, sees: () => true, veiled: () => 0 };
+  const j = { ...planFlight(f, view), t0: f.time - span };
+  for (let t = j.t0; t < f.time + 1; t += 0.05) {
+    const pose = flightPose(j, t);
+    const ball = t < f.time ? f.path(t - j.t0) : hit;
+    const [a, b] = [pose.target, ball].map((q) => q.map((v, k) => v - pose.position[k]));
+    const off = Math.acos(Math.min(1, a.reduce((s, v, k) => s + v * b[k], 0) / Math.hypot(...a) / Math.hypot(...b)));
+    assert.ok(off < (0.75 * pose.fov * Math.PI) / 360, `bille au bord du cadre à ${t.toFixed(2)} s`);
   }
-  assert.equal(planJourney(m, { free: () => false, sees: () => true, random: () => 0.9 }), null);
+  assert.equal(planFlight(f, { ...view, free: () => false }), null);
+  // Une bille trois fois plus rapide ferait filer la caméra : on ne la suit pas.
+  const fast = { ...f, span: span / 3, path: (u) => f.path(u * 3) };
+  assert.equal(planFlight(fast, view), null);
 });
 
 test('l\'opérateur laisse vivre le sujet dans son cadre, puis le rattrape sans filer', () => {

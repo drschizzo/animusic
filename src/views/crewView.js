@@ -144,7 +144,9 @@ export class CrewView {
         const ahead = (x * d[0] + z * d[2]) / L;
         const aside = Math.abs(x * d[2] - z * d[0]) / L;
         const low = p.elbowY - 0.6 < cam.position[1] + 0.35 * Math.max(1, ahead);
-        if (low && (Math.hypot(x, z) < 1.5 || (ahead > 0 && ahead < 5 && aside < 0.6 + 0.6 * ahead))) this.away.add(k);
+        // Une bille suivie : rien entre elle et l'objectif, si loin qu'elle soit.
+        const crossing = shot.journey && ahead > 0 && ahead < L + 1 && aside < 1.8;
+        if (low && (crossing || Math.hypot(x, z) < 1.5 || (ahead > 0 && ahead < 5 && aside < 0.6 + 0.6 * ahead))) this.away.add(k);
       });
     }
     return this.away;

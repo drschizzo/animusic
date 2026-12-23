@@ -12,8 +12,12 @@
 //
 // Types de plans : large, rapproché, contre-plongée, travelling latéral, grue
 // (montée ou descente), entrée (l'instrument qui sort du sol est cadré avant sa
-// première note), dialogue (deux instruments qui se répondent) et poursuite (la
-// caméra suit une bille d'un rebond à l'autre).
+// première note), dialogue (deux instruments qui se répondent), poursuite (la
+// caméra suit une bille d'un rebond à l'autre) et vol (une bille lancée de loin est suivie
+// jusqu'à la note qu'elle joue, qui sonne à l'image).
+//
+// Grosseurs : un instrument se montre d'abord en entier ; les plans suivants s'en approchent.
+// Le très gros plan sur la frappe est réservé aux solos et aux moments forts.
 //
 // Main d'opérateur : le sujet est cadré sur un tiers de l'image, l'espace libre ouvert vers
 // le reste de l'orchestre ; la caméra avance quand la musique monte, recule quand elle
@@ -27,7 +31,7 @@
 
 import { countOnsets, smoothstep, lerp, clamp, lowerBound, spreadOf } from './util.js';
 import { ballPosition } from '../models/choreography.js';
-import { strikesOf, hearStrikes, strikeAim, strikeSpot, strikeZone, operate, trackAt, plumbingOf, veil, planJourney, journeyPose } from './shots.js';
+import { strikesOf, hearStrikes, strikeAim, strikeSpot, strikeZone, operate, trackAt, plumbingOf, veil, flightsOf, planFlight, flightPose } from './shots.js';
 import { skyIndex } from '../models/skyway.js';
 import { listen, swellAt, heatAt, bestAccent } from './listen.js';
 import { SECTION_DEFAULTS, introGrace, analyzeSong } from './sections.js';
@@ -38,9 +42,20 @@ import { TRUNK_DEFAULTS } from '../models/trunks.js';
 
 export const DIRECTOR_DEFAULTS = {
   heroChance: 0.24, // part des plans au ras de l'estrade, au grand-angle
-  detailChance: 0.75, // part des gros plans sur la frappe, quand l'instrument joue assez
+  detailChance: 0.35, // part des gros plans sur la frappe, dans un solo ou un moment fort (voir detailHeat)
+  detailHeat: 0.62, // intensité de la musique à partir de laquelle un gros plan est permis hors d'un solo
+  detailField: 0.72, // (m) demi-hauteur du champ, au moins : ≈ 2,6 m de large
+  wholeEvery: 35, // (s) un instrument pas vu en entier depuis ce temps-là l'est d'abord
+  whole: 1.12, // largeur du champ d'un plan entier, en largeurs apparentes de l'instrument
+  part: 0.62, // … et d'un plan rapproché, au moins
   rideRest: 50, // (s) le même parcours ne revient pas à l'image avant
-  showGap: 27, // (s) au moins entre deux rendez-vous avec un spectacle de billes (voir nextShow)
+  showGap: 27, // (s) au moins entre deux réactions en chaîne ou un insert (voir nextShow)
+  // Vols : une bille suivie jusqu'à la note qu'elle joue.
+  flightGap: 20, // (s) au moins entre deux
+  flightRest: 32, // (s) au moins avant de revoir voler les billes du même instrument
+  flightLead: 0.6, // (s) le plan s'ouvre ce temps avant le départ de la bille…
+  flightHold: 1.2, // … et reste au moins cela sur l'instrument après la note
+  flightScore: 0.32, // qualité minimale de la note choisie (voir flightsOf)
   minShot: 3.6, // durée d'un plan au plus fort du morceau…
   maxShot: 8.5, // … et dans ses passages les plus calmes (voir listen.js)
   blend: 1.4, // durée du fondu de mouvement entre deux plans
@@ -832,7 +847,7 @@ export function planShots(ensemble, options = {}) {
    * de type ; si l'axe ne peut pas changer assez (un instrument masque l'autre côté), il
    * change de grosseur.
    */
-  const framed = (k, duration, solo = false, prev = null, revisit = false) => {
+  const framed = (k, duration, solo = false, prev = null, revisit = false, whole = false) => {
     const ins = inst[k];
     const { center, radius } = ins.focus;
     const cam = { distScale: 1.7, minHeight: 0, allowLow: true, ...ins.camera };
@@ -851,12 +866,12 @@ export function planShots(ensemble, options = {}) {
     const height = Math.max(cam.minHeight, radius * 0.45 + 0.8);
     const front = ins.front ?? 0;
     // Gros plan : au téléobjectif depuis le pied de l'estrade, sur l'endroit où les billes frappent.
-    if (prev?.type !== 'detail' && lastType !== 'detail' && random() < o.detailChance * (solo ? 1.4 : 1)) {
+    if (!whole && (solo || drive(t) >= o.detailHeat) && prev?.type !== 'detail' && lastType !== 'detail' && random() < o.detailChance * (solo ? 1.4 : 1)) {
       const spot = strikeSpot(strikes(k), t, t + duration);
       if (spot) {
         const reach = clamp(framing * 0.85, 4, 7);
         const h = Math.max(0.7, cam.minHeight - 0.4) + random() * 0.8;
-        const field = clamp(0.22 + spot.spread * 0.34, 0.3, 0.95); // demi-hauteur du champ, selon l'étendue de ce qui se joue : assez serré pour lire une mine
+        const field = clamp(0.45 + spot.spread * 0.4, o.detailField, 1.3); // demi-hauteur du champ, selon l'étendue de ce qui se joue
         // De l'autre côté qu'au plan d'avant, et là où les tuyaux de l'instrument masquent le moins.
         const sign = prev?.angle !== undefined ? -Math.sign(wrap(prev.angle - front) || 1) : random() < 0.5 ? -1 : 1;
         const best = [0.2, 0.4, 0.6, 0.8, 1, -0.3, -0.6, -0.9]
@@ -872,7 +887,7 @@ export function planShots(ensemble, options = {}) {
       }
     }
     // Au ras de l'estrade, au grand-angle : l'instrument se dresse, ou file en perspective.
-    if (ensemble.trunks && !cam.allowLow && prev?.type !== 'hero' && lastType !== 'hero' && random() < o.heroChance) {
+    if (!whole && ensemble.trunks && !cam.allowLow && prev?.type !== 'hero' && lastType !== 'hero' && random() < o.heroChance) {
       const y = (ins.riser ?? 0) + 0.45;
       const sign = prev?.angle !== undefined ? -Math.sign(wrap(prev.angle - front) || 1) : random() < 0.5 ? -1 : 1;
       for (const da of random() < 0.5 ? [1.05, 0.55, -1.05, -0.55] : [0.5, 1, -0.5, -1])
@@ -904,7 +919,7 @@ export function planShots(ensemble, options = {}) {
       // Une rangée se lit de face ou de trois quarts : par la tranche, ses frappes se cachent les unes les autres.
       const open = options.filter((a) => Math.abs(wrap(a - front)) < o.edgeOn);
       angle = (open.length ? open : options).sort((a, b) => apart(b) - apart(a))[0] ?? clearAngle(k, center, last + Math.sign(wrap(front - last)) * o.reframe * 0.5, dist, height, duration);
-      if (apart(angle) < o.reframe * 0.75) tight = !prev.tight;
+      if (apart(angle) < o.reframe * 0.75) tight = !whole && !prev.tight;
     } else angle = clearAngle(k, center, front + (random() - 0.5) * 1.1, dist, height, duration);
     if (tight) dist *= 0.7;
     const base = { subject: k, center, angle, type, dist, fov: LENS[type], ...(tight ? { tight } : {}), ...(behind(angle) ? { behind: true } : {}) };
@@ -921,15 +936,42 @@ export function planShots(ensemble, options = {}) {
     return { ...base, height };
   };
 
-  /** Le cadre se resserre sur la zone jouée : un grand clavier dont on n'entend qu'une octave ne se filme pas en entier. */
-  const tighten = (shot, a, b) => {
+  /**
+   * Largeur apparente d'un instrument vu sous cet angle, parcours des billes compris. Une batterie est au milieu d'une couronne de rails : on cadre les fûts.
+   */
+  const breadth = (k, angle) => {
+    const f = inst[k].footprint;
+    const { radius } = inst[k].focus;
+    if (!f) return radius * 2;
+    const d = angle - f.yaw;
+    const deck = 2 * (f.halfW * Math.abs(Math.cos(d)) + f.halfD * Math.abs(Math.sin(d)));
+    return Math.min(deck, radius * (inst[k].kind === 'drums' ? 1.9 : 2.8));
+  };
+  /**
+   * Grosseur du plan. `whole` : l'instrument entier tient dans l'image. Sinon le cadre se resserre
+   * sur la zone jouée (un grand clavier dont on n'entend qu'une octave), mais il garde assez de
+   * l'instrument pour qu'on le reconnaisse.
+   */
+  const size = (shot, a, b, whole) => {
     if (!['close', 'crane', 'dolly', 'low', 'hero'].includes(shot.type)) return;
-    const spot = strikeZone(strikes(shot.subject), a, b);
-    if (!spot) return;
+    const wide = breadth(shot.subject, shot.angle);
     const { radius } = inst[shot.subject].focus;
-    const need = clamp((spot.spread * 1.9 + 0.7) / Math.max(1, radius), 0.5, 1);
-    shot.fov = (Math.atan(half(shot.fov ?? REFERENCE_FOV) * need) * 360) / Math.PI;
-    if (shot.fallback) shot.fallback.fov = (Math.atan(half(shot.fallback.fov) * need) * 360) / Math.PI;
+    const spot = strikeZone(strikes(shot.subject), a, b);
+    for (const q of [shot, shot.fallback]) {
+      if (!q) continue;
+      const now = half(q.fov ?? REFERENCE_FOV);
+      const least = ((whole ? o.whole : o.part) * wide) / (q.dist * (32 / 9));
+      const need = whole || !spot ? 1 : clamp((spot.spread * 1.9 + 0.7) / Math.max(1, radius), 0.5, 1);
+      let t = whole ? Math.max(now * 0.85, least) : Math.max(now * need, least);
+      // Au-delà d'un objectif de 46°, on recule plutôt que de déformer.
+      const most = half(46);
+      if (t > most) {
+        q.dist *= Math.min(1.35, t / most);
+        t = most;
+      }
+      q.fov = (Math.atan(t) * 360) / Math.PI;
+    }
+    if (whole) shot.whole = true;
   };
 
   /** Dialogue : deux instruments cadrés ensemble, de face, à mi-chemin. */
@@ -1141,14 +1183,14 @@ export function planShots(ensemble, options = {}) {
     // Parcours d'une rangée : assez de recul pour que la crête et les figures tiennent dans l'image.
     const fit = m.kind === 'ride' || m.kind === 'skyway' || m.kind === 'chain' ? clamp((m.half + 0.3) / (half(LENS.machine) * (16 / 9)), m.kind === 'ride' ? 4.6 : 3.4, 9) : 0;
     const looks = {
-      gate: [[1.1, 0.38], [1.6, 0.5], [2.2, 0.65], [2.8, 0.85]],
-      paint: [[1.25, 0.75], [1.8, 0.9], [2.4, 1.05]],
+      gate: [[2.2, 0.65], [2.8, 0.85], [1.8, 0.55]],
+      paint: [[2.4, 1.05], [3, 1.2], [1.9, 0.95]],
       engine: [[2.3, 0.8], [2.9, 1.0], [3.6, 1.3]],
       coaster: [[5.6, 0.7], [6.2, 1.3], [5.2, 1.0], [6.2, 2.0], [5.4, 2.6], [4.6, 0.9], [4.6, 1.8]] /* la crête et le looping tiennent dans l'image */,
       ride: [[fit, 0.35], [fit * 1.15, 0.9], [fit * 0.85, 0.6], [fit * 1.15, 1.6], [fit * 0.8, 1.5], [fit * 1.3, 2.4]],
       chain: [[fit, 0.35], [fit * 1.1, 0.8], [fit * 0.9, 1.1], [fit * 1.2, 1.6]],
-      exchange: [[2.9, 0.15], [3.5, 0.5], [2.6, 0.7], [4.2, 0.9]],
-      skyway: [[fit * 0.8, 0.35], [fit, 0.6], [fit * 0.75, 0.9], [fit, 1.3], [fit * 1.2, 1.9]] /* de trois quarts : l'enfilade des loopings */,
+      exchange: [[5.2, 0.6], [6, 1], [4.4, 0.7], [4, 1.1]],
+      skyway: [[fit * 1.2, 0.8], [fit * 1.2, 1.9], [fit, 0.6], [fit, 1.3]] /* de trois quarts : l'enfilade des loopings */,
     }[m.kind].map(([d, h]) => [d * grow, h * grow]);
     // De côté, un peu en aval : on voit la file de billes arriver vers la machine.
     const sideAngle = Math.atan2(m.along[1], -m.along[0]);
@@ -1217,7 +1259,7 @@ export function planShots(ensemble, options = {}) {
     const [e0, e1] = [energy(start, mid), energy(mid, end)];
     const side = random() < 0.5 ? -1 : 1;
     shot.spin = 0;
-    if (shot.type === 'dolly' || shot.type === 'crane' || shot.type === 'reveal' || shot.type === 'follow' || shot.type === 'through' || shot.type === 'machine' || shot.type === 'detail') return;
+    if (shot.type === 'dolly' || shot.type === 'crane' || shot.type === 'reveal' || shot.type === 'follow' || shot.type === 'through' || shot.type === 'machine' || shot.type === 'flight' || shot.type === 'detail') return;
     const busy = 0.6 + 0.9 * drive(start); // > 1 : plus intense que d'habitude
     const r = random();
     if (e0 > 0 && e1 > e0 * o.swell) shot.move = 'push';
@@ -1270,6 +1312,7 @@ export function planShots(ensemble, options = {}) {
   let sinceMachine = 0;
   let lastSubject = -2;
   let repeat = 0; // plans consécutifs sur le même sujet
+  const wholeAt = inst.map(() => -Infinity); // fin de son dernier plan entier
   const seen = inst.map(() => t0); // dernier passage à l'écran de chaque instrument
   const recent = inst.map(() => 0); // temps d'écran récent (s), qui s'oublie avec fatigueTau
   let recentAt = t0;
@@ -1317,19 +1360,53 @@ export function planShots(ensemble, options = {}) {
   // Spectacles de billes et leurs départs : coups de gong, billes tirées, billes en haut d'une côte.
   const shows = o.machineOnly ? [] : machines.flatMap((m) => {
     if (m.kind === 'chain') return [{ m, starts: m.passes.map((x) => x - o.chainLead) }];
-    const j = m.kind === 'exchange' || m.kind === 'skyway' ? planJourney(m, { free: standing, sees: (p, q) => !blocked(obstacles, p, q) && !columned(p, q), random }) : null;
-    return j ? [{ m, journey: j.journey, starts: j.times.map((x) => x - 0.45) }] : [];
+    return [];
   });
+  // Vols : les notes jouées par une bille lancée d'assez loin pour qu'on la suive.
+  const flights = o.machineOnly ? [] : inst.flatMap((ins, k) => flightsOf(ensemble, k, { heard: ear.heard[k], accents: ear.accents }).map((f) => ({ ...f, k })));
+  const places = new Map(); // place de la caméra pour chaque lanceur (la même pour toutes ses billes)
+  const placeOf = (f) => {
+    if (places.has(f.station)) return places.get(f.station);
+    const ins = inst[f.k];
+    const around = obstacles.filter((q) => q !== own[f.k]);
+    const place = planFlight(f, {
+      front: ins.front ?? 0,
+      center: ins.focus.center,
+      side: flown[f.k].n % 2 ? -1 : 1, // pas deux fois de suite du même côté
+      breadth: (a) => breadth(f.k, a),
+      free: standing,
+      sees: (p, q) => !blocked(around, p, q) && !columned(p, q),
+      veiled: (p, q) => veil(plumbing(f.k), p, q, 0.8),
+    });
+    places.set(f.station, place);
+    return place;
+  };
+  const filmed = new Map(); // lanceurs déjà filmés : le même, de la même place, ferait le même plan
+  let lastFlight = -Infinity;
+  const flown = inst.map(() => ({ at: -Infinity, n: 0 }));
+  /** Le plus beau vol qui commence dans [a, b), hors de l'instrument `skip`. */
+  const nextFlight = (a, b, skip) => {
+    const list = [];
+    for (const f of flights) {
+      const start = f.time - f.span - o.flightLead;
+      if (start < a || start >= b || f.k === skip || a - flown[f.k].at < o.flightRest) continue;
+      const score = f.score - 0.12 * Math.min(4, flown[f.k].n) - 0.5 * (filmed.get(f.station) ?? 0);
+      if (score >= o.flightScore) list.push({ flight: f, start, score });
+    }
+    list.sort((p, q) => q.score - p.score);
+    for (const x of list.slice(0, 40)) {
+      const journey = placeOf(x.flight);
+      if (journey) return { ...x, journey };
+    }
+    return null;
+  };
   const kindShown = new Map();
-  const journeys = []; // places des billes suivies déjà filmées
   let booking = null; // rendez-vous du plan qui commence
   const nextShow = (a, b) => {
     const list = [];
     for (const x of shows) {
       if (x.m.kind === 'chain' && a < lastChain + o.chainGap) continue;
       if (!rested(x.m, a)) continue;
-      // Deux parcours voisins filmés de la même place font le même plan.
-      if (x.journey && journeys.some((q) => a - q.t < o.rideRest * 1.5 && Math.hypot(...q.a.map((v, k) => v - x.journey.a[k])) < 4)) continue;
       const start = x.starts[lowerBound(x.starts, a)];
       // Le moins montré, d'abord par genre, puis par machine ; la réaction en chaîne à égalité.
       if (start < b) list.push({ ...x, start, rank: (kindShown.get(x.m.kind) ?? 0) + (rideShown.get(rideKey(x.m)) ?? 0) * 2 - (x.m.kind === 'chain' ? 0.5 : 0) });
@@ -1507,12 +1584,23 @@ export function planShots(ensemble, options = {}) {
       const insertOk =
         machines.length && best >= 0 && !solo && !imminent && !debut && !(first[best] >= t && first[best] < end) && t - lastMachine >= (fresh ? o.rideGap : o.machineGap) && sinceMachine >= (fresh ? 2 : o.machineEvery) && t > t0 + 12;
       const ranked = scores.map((sc, k) => [sc, k]).filter(([sc]) => sc > 0).sort((a, b) => b[0] - a[0]).map(([, k]) => k);
-      const booked = booking && best >= 0 && !debut ? (booking.journey ? { type: 'machine', machine: booking.m.kind, subject: -1, owner: rideKey(booking.m), center: booking.m.center, journey: { ...booking.journey, t0: booking.start + 0.45 }, fov: booking.journey.fov } : machineShot([], o.machineMax, t, false, new Set(machines.filter((x) => x !== booking.m)))) : null;
+      const booked = booking && best >= 0 && !debut ? (booking.flight ? { type: 'flight', subject: booking.flight.k, strike: booking.flight.time, center: inst[booking.flight.k].focus.center, journey: { ...booking.journey, t0: booking.flight.time - booking.flight.span }, fov: booking.journey.fov } : machineShot([], o.machineMax, t, false, new Set(machines.filter((x) => x !== booking.m)))) : null;
       const insert = booked ? booked : insertOk && (random() < (fresh ? 2.7 * o.machineChance : o.machineChance) || (o.machineChance > 0 && !coasterShown && ridingAt(t, o.machineMax).length)) ? machineShot(ranked, o.machineMax, t) : null;
       // Pendant un solo, le plan d'ensemble attendra que la caméra quitte le soliste.
       if (best < 0 || (!debut && !booked && ((sinceWide >= o.wideEvery && !onSoloist) || (sectionTurn && sinceWide >= o.sectionWide && !onSoloist) || (shots.length === 0 && inst.length > 1)))) {
         shot = wide();
         sinceWide = 0;
+      } else if (insert?.type === 'flight') {
+        // La bille part, vole, frappe ; on reste sur l'instrument qui sonne, puis on coupe sur un temps.
+        shot = insert;
+        const least = shot.strike + o.flightHold;
+        end = Math.min(t1, bestAccent(ear.accents, least + 0.5, 0.9, least, least + 1.4) ?? least + 0.4);
+        shot.held = Math.min(least, end);
+        lastFlight = t;
+        filmed.set(booking.flight.station, (filmed.get(booking.flight.station) ?? 0) + 1);
+        flown[shot.subject] = { at: t, n: flown[shot.subject].n + 1 };
+        cutPending = true;
+        sinceWide++;
       } else if (insert) {
         shot = insert;
         if (insert.machine === 'coaster') coasterShown = true;
@@ -1524,8 +1612,6 @@ export function planShots(ensemble, options = {}) {
         const near = [beats[i - 1], beats[i]].filter((b) => b !== undefined && Math.abs(b - end) <= 0.5 && b > t + o.machineMin * 0.8);
         if (near.length) end = near.sort((a, b) => Math.abs(a - end) - Math.abs(b - end))[0];
         // Réaction en chaîne : jusqu'après le coup de gong.
-        if (insert.journey) journeys.push({ t, a: insert.journey.a });
-        if (insert.journey) end = Math.min(t1, insert.journey.t0 + insert.journey.span + 0.15);
         kindShown.set(insert.machine, (kindShown.get(insert.machine) ?? 0) + 1);
         if (insert.machine === 'chain') {
           lastChain = t;
@@ -1566,7 +1652,7 @@ export function planShots(ensemble, options = {}) {
         if (ball >= 0) {
           const b = ballsModel.balls[ball];
           shot = { type: 'follow', subject: best, ball, center: inst[best].focus.center, side: random() < 0.5 ? -1 : 1 };
-          end = Math.min(t1, Math.max(t + 1.8, b.lastImpact + 0.8)); // la bille partie, il n'y a plus rien à suivre
+          end = Math.min(t1, Math.max(t + 1.8, b.lastImpact + 1.1)); // la bille partie, il n'y a plus rien à suivre
           cutPending = false;
         } else if (partner >= 0) {
           shot = duo(best, partner, end - t);
@@ -1581,8 +1667,10 @@ export function planShots(ensemble, options = {}) {
           const recentLast = last && t - last.end < o.revisit ? last : null;
           const throughOk = !(recentLast?.type === 'through');
           const reference = recentLast && recentLast.partner === undefined && recentLast.type !== 'through' && recentLast.angle !== undefined ? recentLast : null;
-          shot = (throughOk && random() < o.throughChance && through(best, t, end - t)) || framed(best, end - t, onSoloist, reference, Boolean(reference) && !again);
-          tighten(shot, t, end);
+          // Du large au serré : l'instrument entier d'abord, puis on s'approche.
+          const whole = t - wholeAt[best] > o.wholeEvery;
+          shot = (throughOk && random() < o.throughChance && through(best, t, end - t)) || framed(best, end - t, onSoloist, reference, Boolean(reference) && !again, whole);
+          size(shot, t, end, whole);
         }
         if (onSoloist) shot.solo = true;
         if (debut) shot.debut = first[best];
@@ -1591,7 +1679,7 @@ export function planShots(ensemble, options = {}) {
     }
     // Un coup de lumière ou la finale imposent la fin du plan : coupe franche sur le temps fort.
     const hit = drops.find((d) => d > t + 1.2 && d < end + 1);
-    if (!shot.drop && shot.type !== 'reveal' && hit !== undefined) {
+    if (!shot.drop && shot.type !== 'reveal' && hit !== undefined && !(hit < shot.held)) {
       end = hit;
       cutPending = true;
     }
@@ -1599,7 +1687,7 @@ export function planShots(ensemble, options = {}) {
     // proche), et la section suivante s'ouvre sur un autre plan.
     sectionTurn = false;
     const turn = sectionStarts.find((b) => b > t + o.minShot * 0.6 && b < end + 1);
-    if (turn !== undefined && hit === undefined && !shot.drop && shot.type !== 'reveal' && !shot.entry && !shot.solo && shot.type !== 'machine' && !(turn < shot.debut + o.debutHold)) {
+    if (turn !== undefined && hit === undefined && !shot.drop && shot.type !== 'reveal' && !shot.entry && !shot.solo && shot.type !== 'machine' && shot.type !== 'flight' && !(turn < shot.debut + o.debutHold)) {
       const j = lowerBound(beats, turn);
       const near = [beats[j - 1], beats[j]].filter((b) => b !== undefined && Math.abs(b - turn) <= 0.5 && b > t + o.minShot * 0.6);
       end = Math.min(t1, near.length ? near.sort((a, b) => Math.abs(a - turn) - Math.abs(b - turn))[0] : turn);
@@ -1617,9 +1705,9 @@ export function planShots(ensemble, options = {}) {
     // Rendez-vous avec un spectacle de billes (réaction en chaîne, échange, voie) : on coupe juste
     // avant qu'il commence. Chacun son tour, le moins montré d'abord.
     booking = null;
-    if (shot.type !== 'reveal' && shot.type !== 'machine' && !shot.entry && !shot.solo && !shot.drop && o.machineChance > 0) {
-      const from = Math.max(t + o.minShot * 0.7, lastMachine + o.showGap, t0 + 12.5);
-      const next = nextShow(from, end + 1.5);
+    if (shot.type !== 'reveal' && shot.type !== 'machine' && shot.type !== 'flight' && !shot.entry && !shot.solo && !shot.drop && o.machineChance > 0) {
+      const soon = Math.max(t + o.minShot * 0.7, t0 + 12.5);
+      const next = nextShow(Math.max(soon, lastMachine + o.showGap, lastFlight + 10), end + 1.5) ?? nextFlight(Math.max(soon, lastFlight + o.flightGap, lastMachine + 8), end + 1.5, shot.subject);
       if (next && next.start < finaleAt - 6 && nextDebut(t + 1.9, next.start + 5 + o.debutLead, [shot.subject, shot.partner]) === Infinity) {
         booking = next;
         end = next.start;
@@ -1647,9 +1735,10 @@ export function planShots(ensemble, options = {}) {
     shot.end = end;
     motion(shot);
     compose(shot);
-    shot.cut = cut || shot.type === 'machine';
+    shot.cut = cut || shot.type === 'machine' || shot.type === 'flight';
+    if (shot.whole) wholeAt[shot.subject] = end;
     shots.push(shot);
-    if (shot.subject >= 0 && shot.partner === undefined && shot.type !== 'follow') lastFramed[shot.subject] = shot;
+    if (shot.subject >= 0 && shot.partner === undefined && shot.type !== 'follow' && shot.type !== 'flight') lastFramed[shot.subject] = shot;
     if (shot.subject >= 0) lastSubject = shot.subject;
     t = end;
   }
@@ -1663,7 +1752,7 @@ export function planShots(ensemble, options = {}) {
   // sursaut de montage : le plan précédent le garde.
   for (let i = shots.length - 1; i > 0; i--) {
     const [prev, cur] = [shots[i - 1], shots[i]];
-    if (cur.end - cur.start >= 2 || cur.entry || cur.debut !== undefined || cur.type === 'machine' || prev.type === 'machine' || prev.type === 'follow') continue;
+    if (cur.end - cur.start >= 2 || cur.entry || cur.debut !== undefined || cur.type === 'machine' || prev.type === 'machine' || prev.type === 'follow' || prev.type === 'flight' || cur.type === 'flight') continue;
     if (prev.behind && cur.end - prev.start > o.backMax + 1) continue; // un plan de dos reste bref
     prev.end = cur.end;
     shots.splice(i, 1);
@@ -1734,7 +1823,7 @@ export function planShots(ensemble, options = {}) {
       // Une coupe tombe sur l'accent le plus marqué du voisinage (premier temps, coup de caisse, tutti).
       // Une première note ou un parcours de bille à attraper n'attendent pas : là, on ne coupe que plus tôt.
       const waits = cur.debut === undefined && !cur.entry && !cur.journey && cur.machine !== 'chain';
-      const at = bestAccent(ear.accents, cur.start, o.cutSnap, Math.max(prev.start + 2, cur.journey ? cur.end - 7 : -Infinity), Math.min(cur.end - 2, waits ? Infinity : cur.start));
+      const at = bestAccent(ear.accents, cur.start, o.cutSnap, Math.max(prev.start + 2, prev.held ?? -Infinity, cur.journey ? cur.end - 7 : -Infinity), Math.min(cur.end - 2, waits ? Infinity : cur.start));
       if (at !== null) prev.end = cur.start = at;
       // Coupe entre deux cadrages presque pareils (vérifiée à l'instant retenu) : elle ferait
       // sauter l'image. On glisse.
@@ -1811,7 +1900,7 @@ export function planShots(ensemble, options = {}) {
   for (const s of shots) {
     if (s.cut) {
       camera++;
-      if (s.type !== 'wide' && s.type !== 'follow' && random() < o.settleChance) {
+      if (s.type !== 'wide' && s.type !== 'follow' && s.type !== 'flight' && random() < o.settleChance) {
         const a = random() * Math.PI * 2;
         s.settle = [Math.cos(a) * o.settle, Math.sin(a) * o.settle * 0.6];
       }
@@ -1823,14 +1912,14 @@ export function planShots(ensemble, options = {}) {
   for (const s of shots) {
     if (s.journey) {
       // Il connaît le parcours, il anticipe ; mais la bille accélère, rebondit, et bouge dans son cadre.
-      s.track = operate((t) => journeyPose(s.journey, t).target, s.start - 0.4, s.end + 0.2, { slack: 0.08, speed: 14, delay: -0.2, pull: 11, damping: 0.8 });
+      s.track = operate((t) => flightPose(s.journey, t).target, s.start - 0.4, s.end + 0.2, { slack: 0.08, speed: 14, delay: -0.12, pull: 11, damping: 0.9 });
       continue;
     }
     if (s.dist === undefined || s.subject < 0 || s.type === 'reveal' || s.type === 'follow') continue;
     const list = s.partner >= 0 ? [...strikes(s.subject), ...strikes(s.partner)].sort((a, b) => a.time - b.time) : strikes(s.subject);
     if (!list.length) continue;
     // À quel point il penche : tout entier sur un gros plan, à peine dans un dialogue (les deux restent dans le champ).
-    const lean = s.type === 'detail' ? 1 : s.type === 'duo' ? 0.25 : s.entry ? 0.3 : s.type === 'dolly' ? 0.35 : o.lean;
+    const lean = s.type === 'detail' ? 1 : s.type === 'duo' ? 0.25 : s.entry || s.whole ? 0.25 : s.type === 'dolly' ? 0.35 : o.lean;
     const field = half(s.fov ?? REFERENCE_FOV) * s.dist;
     const want = (t) => strikeAim(list, t, s.center).map((v, k) => lerp(s.center[k], v, lean));
     s.track = operate(want, s.start - 0.4, s.end + o.blendMax + 0.2, { slack: field * 0.16, speed: Math.max(0.5, field * 1.1) });
@@ -1925,6 +2014,7 @@ const SHAKE = {
   through: { pos: 0.03, rot: 0.004, jitter: 0.2 },
   hero: { pos: 0.03, rot: 0.005, jitter: 0.25 },
   detail: { pos: 0.02, rot: 0.005, jitter: 0.22 },
+  flight: { pos: 0.03, rot: 0.004, jitter: 0.2 },
 };
 
 /** Bruit lisse et déterministe (somme de sinus de fréquences sans rapport simple), ≈ −1..1. */
@@ -2024,7 +2114,7 @@ function shotPose(plan, shot, t, aspect = 16 / 9) {
     return { position, target, aperture: 1, fov: LENS.follow };
   }
   if (shot.journey) {
-    const pose = journeyPose(shot.journey, t);
+    const pose = flightPose(shot.journey, t);
     pose.position[1] += (shot.lift ?? 0) + (shot.duck ?? 0);
     if (shot.track) pose.target = trackAt(shot.track, t);
     return pose;
