@@ -460,6 +460,10 @@ export function ballGlow(material) {
 export function creature(material, r) {
   const setupPosition = material.setupPosition;
   material.setupPosition = function (builder) {
+    // Pas de matrice d'instance de l'image précédente : la vitesse est écrite à la main (ballGlow),
+    // et ces quatre attributs de plus dépasseraient les seize permis (18 avec le reste) dès que le
+    // réservoir ne tient plus dans un bloc d'uniformes.
+    builder.needsPreviousData = () => false;
     const look = attribute('creatureLean', 'vec4');
     const center = attribute('creatureCenter', 'vec4');
     const roll = attribute('creatureMood', 'vec4').w;

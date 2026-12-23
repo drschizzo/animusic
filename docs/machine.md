@@ -329,7 +329,7 @@ Rien ne passe devant ni autour du kit : tout vient de derrière et repart au ras
 
 ### Billotes
 
-Réglage « Billes » : toutes les billes de la machine deviennent de petites créatures un peu nigaudes. Trajectoires et instants de frappe sont ceux des billes de chrome.
+Réglage « Billes » (chrome par défaut) : toutes les billes de la machine deviennent de petites créatures un peu nigaudes. Trajectoires et instants de frappe sont ceux des billes de chrome.
 
 - **Humeur** (`models/creature.js`, pur) : lue dans la chorégraphie. Bras qui moulinent et grand cri
   avant la note, yeux plissés au choc, pupilles qui tournent et sourire ensuite ; au repos, paupières
@@ -338,6 +338,8 @@ Réglage « Billes » : toutes les billes de la machine deviennent de petites cr
   sursaut ; après la note elle rentre avec le sourire, et se rendort quand le bac la décape.
 - **Apparence** (`views/creatureSkin.js`, `nodes.creature`) : un seul maillage instancié par réservoir,
   sans appel de rendu de plus. Le shader tourne le corps vers la caméra et y dessine le visage. Sur les tapis (plus de mille billotes), le corps seul, sans membres.
+  WebGL 2 n'accepte que seize attributs de sommets : la matière en lit dix, et la matrice d'instance
+  quatre de plus dans les grands réservoirs. Il en reste deux.
 - **Contacts** : houppe, bras et pieds rentrent dans le corps dans les tuyaux, sur les voies, juste
   avant un choc et à l'approche d'une autre billote ; les bras ne s'ouvrent qu'à distance de la buse, de
   la pièce frappée et du cornet. `npm run collide` essaie les mains tout autour du corps.

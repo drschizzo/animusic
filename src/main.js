@@ -563,8 +563,8 @@ $('style').addEventListener('change', (e) => {
   if (ensemble) rebuild();
 });
 
-// Billes de chrome ou billotes (creatureSkin.js) : lu à la construction des vues.
-$('balls').value = load('balls') === 'chrome' ? 'chrome' : 'creatures';
+// Billes de chrome (par défaut) ou billotes (creatureSkin.js) : lu à la construction des vues.
+$('balls').value = load('balls') === 'creatures' ? 'creatures' : 'chrome';
 creatures.on = $('balls').value === 'creatures';
 $('balls').addEventListener('change', (e) => {
   save('balls', e.target.value);
