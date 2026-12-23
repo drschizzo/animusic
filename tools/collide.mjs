@@ -41,7 +41,8 @@ const { planShots } = await import('../src/core/director.js');
 const { planCrew, robotAt } = await import('../src/core/crew.js');
 
 const { BallPool } = await import('../src/views/ballPool.js');
-const { mood } = await import('../src/models/creature.js');
+const { mood, TROUPE } = await import('../src/models/creature.js');
+const TUMBLER = TROUPE.findIndex((c) => c.name === 'casse-cou');
 
 const CELL = 0.5;
 const tmpP = [0, 0, 0];
@@ -243,7 +244,11 @@ async function check(name, song, style) {
         const face = {};
         for (let dt = -st.flightIn - 0.1; dt < st.flightOut; dt += 1 / 240) {
           if (!stationBall(st, dt, tmp)) continue;
-          mood(face, 1, 0, probe.stationMood({ time: 0, track: 0 }, st, dt, 0, probe.stationDeform(st, dt, 0), tmp));
+          const at = probe.stationMood({ time: 0, track: 0 }, st, dt, 0, probe.stationDeform(st, dt, 0), tmp);
+          // Le casse-cou se retourne : coiffure et membres passent alors tout autour du corps.
+          const flipped = Math.sin(mood(face, 1, 0, { ...at, who: TUMBLER }).flip / 2) > 0.05;
+          const upside = face.tuft;
+          mood(face, 1, 0, { ...at, who: 0 });
           c.set(...tmp).applyMatrix4(source.matrix);
           const test = (x, y, z, r, what) => {
             const hit = sphereHit(grid, p2.set(c.x + x * r0, c.y + y * r0, c.z + z * r0), r * r0, source.skip);
@@ -259,9 +264,22 @@ async function check(name, song, style) {
           if (face.limbs > 0.1)
             for (let i = 0; i < 12; i++) {
               const [x, z] = [Math.cos((i * Math.PI) / 6), Math.sin((i * Math.PI) / 6)];
-              for (const y of [-0.13, 0.35, 0.85]) if (1.6 * out(face.limbs) > 1) test(1.52 * x * out(face.limbs), y * out(face.limbs), 1.52 * z * out(face.limbs), 0.13, 'main');
+              for (const y of [-0.67, -0.13, 0.35, 0.85]) if (1.6 * out(face.limbs) > 1) test(1.52 * x * out(face.limbs), y * out(face.limbs), 1.52 * z * out(face.limbs), 0.13, 'main');
             }
-          if (face.tuft > 0.1 && 1.4 * out(face.tuft) > 1) test(0, 1.4 * out(face.tuft), 0, 0.06, 'houppe');
+          if (face.tuft > 0.1 && 1.4 * out(face.tuft) > 1) {
+            test(0, 1.4 * out(face.tuft), 0, 0.06, 'coiffure');
+            // Couettes, bonnet, hélice : plus larges, autour du sommet.
+            for (let i = 0; i < 8; i++) test(0.72 * Math.cos((i * Math.PI) / 4) * out(face.tuft), 1.08 * out(face.tuft), 0.72 * Math.sin((i * Math.PI) / 4) * out(face.tuft), 0.14, 'coiffure');
+          }
+          if (flipped)
+            for (const [k, reach, r, what] of [[upside, 1.36, 0.1, 'coiffure en salto'], [face.limbs, 1.6, 0.13, 'main en salto']])
+              if (k > 0.1 && (reach + r) * out(k) > 1)
+                for (let i = 0; i < 26; i++) {
+                  // Directions réparties sur la sphère (spirale de Fibonacci).
+                  const y = 1 - (2 * i + 1) / 26;
+                  const w = Math.sqrt(1 - y * y) * reach * out(k);
+                  test(w * Math.cos(i * 2.39996), y * reach * out(k), w * Math.sin(i * 2.39996), r, what);
+                }
         }
         for (const [key, h] of hits) problems.push(`bille de ${label} ↔ ${key} : pénétration ${(h.depth * 100).toFixed(1)} cm, ex. ${h.dt.toFixed(3)} s après la frappe ${h.at}`);
       }

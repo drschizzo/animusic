@@ -1,4 +1,4 @@
-// Apparence des billotes (voir models/creature.js) : corps, houppe, bras et pieds dans un seul
+// Apparence des billotes (voir models/creature.js) : corps, coiffures, bras et pieds dans un seul
 // maillage instancié, visage dessiné dans la matière. Aucun appel de rendu de plus qu'une bille.
 
 import * as THREE from 'three';
@@ -9,25 +9,63 @@ import { lean, mood } from '../models/creature.js';
 /** Billotes ou billes de chrome : réglage lu à la construction des vues. */
 export const creatures = { on: true };
 
-const STRIDE = 20;
-const part = (g, k) => {
-  // Rangé dans uv.x, qui ne sert pas ici : WebGPU n'accepte que huit tampons de sommets.
-  for (let i = 0; i < g.attributes.uv.count; i++) g.attributes.uv.setXY(i, k, 0);
+const STRIDE = 24;
+/** Marque les sommets d'une pièce : sa nature, et pour une coiffure le personnage qui la porte. */
+const part = (g, k, who = 0) => {
+  // Rangé dans uv, qui ne sert pas ici : WebGPU n'accepte que huit tampons de sommets.
+  for (let i = 0; i < g.attributes.uv.count; i++) g.attributes.uv.setXY(i, k, who);
   return g;
 };
+const HAIR = 1;
+const PALE = 1.3; // pièce claire d'une coiffure (pompon, nœud, hélice)
 
-/** Corps (0), houppe (1), pieds (2), bras (3), tournés vers +z ; le shader les oriente. Sans `limbs` : le corps seul, plus léger (tapis). */
+/** Coiffures, dans l'ordre de TROUPE (models/creature.js), rayon 1 ; toutes tiennent à moins de 1,5 du centre. */
+function hairdos(add) {
+  const blob = (rx, ry, rz, x, y, z, tilt = 0) => new THREE.SphereGeometry(1, 7, 5).scale(rx, ry, rz).rotateZ(tilt).translate(x, y, z);
+  // Trois cheveux en bataille.
+  for (const [x, h, tilt] of [[-0.13, 0.26, 0.5], [0.01, 0.36, 0.06], [0.14, 0.24, -0.55]]) add(blob(0.05, h, 0.05, x - Math.sin(tilt) * 0.15, 1.12, 0, tilt), HAIR, 0);
+  // Cheveux dressés de peur.
+  for (const a of [-0.84, -0.42, 0, 0.42, 0.84]) add(blob(0.045, 0.27, 0.045, 0, 1.15, 0).rotateZ(a), HAIR, 1);
+  // Crête.
+  for (const [a, h] of [[-0.75, 0.2], [-0.4, 0.27], [0, 0.31], [0.4, 0.28], [0.75, 0.2]]) add(blob(0.065, h, 0.17, 0, 1.02, 0).rotateX(a), HAIR, 2);
+  // Bonnet de nuit qui retombe, et son pompon.
+  const cap = new THREE.CylinderGeometry(0.05, 0.62, 0.62, 14, 5).translate(0, 1.1, 0);
+  const q = cap.attributes.position;
+  for (let i = 0; i < q.count; i++) {
+    const u = (q.getY(i) - 0.79) / 0.62;
+    q.setXY(i, q.getX(i) + 0.62 * u * u, q.getY(i) - 0.2 * u * u);
+  }
+  cap.computeVertexNormals();
+  add(cap, HAIR, 3);
+  add(new THREE.TorusGeometry(0.6, 0.075, 6, 18).rotateX(Math.PI / 2).translate(0, 0.8, 0), PALE, 3);
+  add(blob(0.14, 0.14, 0.14, 0.68, 1.12, 0), PALE, 3);
+  // Banane.
+  for (const [r, x, y, z] of [[0.27, -0.3, 0.93, 0.2], [0.36, -0.04, 1.03, 0.24], [0.32, 0.24, 1.1, 0.24], [0.19, 0.47, 1.19, 0.2]]) add(blob(r, r * 0.72, r * 1.1, x, y, z, 0.25), HAIR, 4);
+  // Couettes et leurs nœuds.
+  for (const s of [-1, 1]) {
+    add(blob(0.16, 0.27, 0.16, s * 0.82, 0.86, -0.05, s * -0.75), HAIR, 5);
+    add(blob(0.12, 0.1, 0.12, s * 0.66, 0.74, -0.02), PALE, 5);
+  }
+  // Antenne.
+  add(blob(0.028, 0.24, 0.028, 0, 1.14, 0), HAIR, 6);
+  add(blob(0.1, 0.1, 0.1, 0, 1.36, 0), PALE, 6);
+  // Calotte à hélice ; les pales (7,25) tournent avec le chemin parcouru.
+  add(blob(0.56, 0.24, 0.56, 0, 0.84, 0), HAIR, 7);
+  add(blob(0.03, 0.14, 0.03, 0, 1.17, 0), HAIR, 7);
+  for (const s of [-1, 1]) add(blob(0.24, 0.03, 0.085, s * 0.24, 1.3, 0), PALE, 7.25);
+}
+
+/** Corps (0), coiffures (1), pieds (2), bras (3), tournés vers +z ; le shader les oriente. Sans `limbs` : le corps seul, plus léger (tapis). */
 function creatureGeometry(r, limbs) {
   if (!limbs) return part(new THREE.SphereGeometry(r, 16, 10), 0);
-  const at = (rx, ry, rz, x, y, z, tilt = 0) => new THREE.SphereGeometry(1, 8, 6).scale(rx * r, ry * r, rz * r).rotateZ(tilt).translate(x * r, y * r, z * r);
+  const at = (rx, ry, rz, x, y, z) => new THREE.SphereGeometry(1, 8, 6).scale(rx * r, ry * r, rz * r).translate(x * r, y * r, z * r);
   const parts = [part(new THREE.SphereGeometry(r, 24, 16), 0)];
   for (const s of [-1, 1]) {
     parts.push(part(at(0.36, 0.1, 0.1, s * 1.18, 0, 0.05), 3));
     parts.push(part(at(0.14, 0.14, 0.12, s * 1.52, 0, 0.05), 3)); // main
     parts.push(part(at(0.24, 0.17, 0.34, s * 0.36, -0.95, 0.24), 2));
   }
-  // Trois cheveux en bataille.
-  for (const [x, h, tilt] of [[-0.13, 0.26, 0.5], [0.01, 0.36, 0.06], [0.14, 0.24, -0.55]]) parts.push(part(at(0.05, h, 0.05, x - Math.sin(tilt) * 0.15, 1.12, 0, tilt), 1));
+  hairdos((g, kind, who) => parts.push(part(g.scale(r, r, r), kind, who)));
   return mergeGeometries(parts);
 }
 
@@ -42,7 +80,7 @@ export class CreatureSkin {
     g.setAttribute('creatureColor', this.colors);
     this.data = new THREE.InstancedInterleavedBuffer(new Float32Array(count * STRIDE), STRIDE);
     this.data.setUsage(THREE.DynamicDrawUsage);
-    ['creatureLean', 'creatureCenter', 'creatureMood', 'creatureQuirk', 'creatureEyes'].forEach((name, i) => g.setAttribute(name, new THREE.InterleavedBufferAttribute(this.data, 4, i * 4)));
+    ['creatureLean', 'creatureCenter', 'creatureMood', 'creatureQuirk', 'creatureEyes', 'creatureAct'].forEach((name, i) => g.setAttribute(name, new THREE.InterleavedBufferAttribute(this.data, 4, i * 4)));
     this.r = r;
     this._mood = {};
     this._lean = [0, 0, 0];
@@ -76,14 +114,19 @@ export class CreatureSkin {
     a[i + 8] = m.lidL;
     a[i + 9] = m.grin;
     a[i + 10] = m.wide;
-    a[i + 11] = o.roll ?? 0;
+    a[i + 11] = m.roll;
     a[i + 12] = m.odd;
     a[i + 13] = m.dizzyX;
     a[i + 14] = m.dizzyY;
-    a[i + 15] = m.flail;
+    a[i + 15] = m.tongue;
     a[i + 16] = m.lidR;
     a[i + 17] = m.squint;
     a[i + 18] = m.sleep;
+    a[i + 19] = m.who;
+    a[i + 20] = m.armL;
+    a[i + 21] = m.armR;
+    a[i + 22] = m.yaw;
+    a[i + 23] = m.flip;
   }
 
   /**

@@ -121,12 +121,19 @@ export class BallPool {
     o.force = Math.min(1, stationImpacts(st).hit.dv / 12);
     // Dans une coupelle, ni bras ni pieds.
     o.free = !deform || (dt >= 0 && dt < hold) ? 0 : dt >= hold && hold > 0 ? dt - hold : dt + st.flightIn + (st.kick ? st.kick.T : 0);
-    o.freeUntil = deform ? hold + st.flightOut - dt : 0;
+    // Cuvette au ras du plancher : bras et pieds rentrent plus tôt, avant ce qui l'entoure.
+    o.freeUntil = deform ? hold + st.flightOut - dt - (st.well ? 0.08 : 0) : 0;
+    // La coiffure, plus large que la bille ou presque, attend d'être dégagée de la buse,
+    // s'aplatit sous la palette de renvoi et rentre avant le cornet.
+    let tube = Infinity;
+    for (const q of (st._tubes ??= [st.kick?.from, st.mouth, st.drain.pointAt(0, [0, 0, 0])].filter(Boolean)))
+      tube = Math.min(tube, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
+    o.clear = (tube / st.ballRadius - 1.9) / 1.2;
     // Les bras ne s'ouvrent qu'à distance de la buse, de la pièce frappée et du cornet.
     let near = Infinity;
     for (const q of (st._pieces ??= [st.mouth, st.hit, st.kick?.from, st.drain.pointAt(0, [0, 0, 0])].filter(Boolean)))
       near = Math.min(near, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
-    o.room = (near / st.ballRadius - 3.4) / 1.8;
+    o.room = (near / st.ballRadius - 3.7) / 1.8;
     o.steady = deform ? deform.flight : 1; // la vitesse saute au choc : le regard revient au centre
     return o;
   }

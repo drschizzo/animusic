@@ -499,20 +499,60 @@ export function creature(material, r) {
     const center = attribute('creatureCenter', 'vec4');
     const roll = attribute('creatureMood', 'vec4').w;
     const kind = uv().x;
+    const who = attribute('creatureEyes', 'vec4').w;
+    const act = attribute('creatureAct', 'vec4'); // bras gauche, bras droit, pirouette, salto (voir models/creature.js)
     const { right, up, front } = creatureFrame(look, center);
     const tilted = up.mul(cos(roll)).add(right.mul(sin(roll)));
+    // Pirouette autour de l'axe du corps, puis salto vers l'avant.
+    const about = (v) => {
+      const [cy, sy, cf, sf] = [cos(act.z), sin(act.z), cos(act.w), sin(act.w)];
+      const z = v.z.mul(cy).sub(v.x.mul(sy));
+      return vec3(v.x.mul(cy).add(v.z.mul(sy)), v.y.mul(cf).sub(z.mul(sf)), v.y.mul(sf).add(z.mul(cf)));
+    };
     const turn = mat3(cross(tilted, front), tilted, front);
-    // Repliés, houppe, bras et pieds rentrent dans le corps ; la houppe traîne derrière le mouvement.
+    // Repliés, coiffure, bras et pieds rentrent dans le corps ; la coiffure traîne derrière le mouvement.
     const hair = kind.greaterThan(0.5).and(kind.lessThan(1.5));
     const out = select(kind.greaterThan(1.5), center.w, select(hair, look.w, float(1)));
-    const g = positionGeometry;
-    // Bras levés qui moulinent, chacun à son rythme.
-    const swing = sin(attribute('creatureQuirk', 'vec4').w.add(sign(g.x).mul(1.1))).mul(0.75).add(0.55);
-    const lifted = select(kind.greaterThan(2.5), vec3(g.x, g.y.add(g.x.abs().sub(r * 0.85).mul(swing)), g.z), g);
-    const p = turn.mul(lifted.mul(mix(float(0.5), float(1), out)));
-    const drag = select(hair, smoothstep(r * 0.9, r * 1.45, g.y).mul(look.w).mul(0.5 * r), float(0));
+    const g = positionGeometry.div(r);
+    const side = sign(g.x);
+    // Bras : levé ou pendant (`swing`), main sur l'œil (`hide`) ou poing sur la hanche (`hips`).
+    const arm = select(g.x.greaterThan(0), act.y, act.x);
+    const along = g.x.abs().sub(0.85).div(0.67);
+    const swing = arm.clamp(-1, 1.4);
+    const hide = arm.sub(1.4).clamp(0, 1);
+    const hips = arm.negate().sub(1).clamp(0, 1);
+    const wrap = along.clamp(0, 1.25).sub(1).mul(smoothstep(0.75, 0.85, along).mul(0.9).add(1)).add(1).mul(1.15); // la main s'étale
+    // Le bras tourne vers l'avant : son devant vient contre la tête (sinon la surface se retourne).
+    const over = vec3(side.mul(cos(wrap)), 0, sin(wrap)).mul(g.z.negate().add(1.17)).add(vec3(0, g.y.mul(smoothstep(0.6, 0.9, along).mul(1.3).add(1)).add(along.mul(0.2)), 0));
+    // Coude écarté : la section du bras reste d'équerre avec la courbe (dessus : `crown`, le long : `down`).
+    const bend = cos(along.mul(2.6)).mul(1.09);
+    const crown = normalize(vec3(side.mul(0.6), bend, 0));
+    const down = normalize(vec3(side.mul(bend), -0.6, 0));
+    const akimbo = vec3(side.mul(sin(along.mul(2.6)).mul(0.42).add(0.85)), along.mul(-0.6), g.z).add(crown.mul(g.y));
+    const raised = vec3(g.x, g.y.add(along.mul(0.67).mul(swing)), g.z);
+    const limb = mix(mix(raised, over, hide), akimbo, hips);
+    // Les pieds courent à contretemps des bras.
+    const foot = vec3(g.x, g.y, g.z.add(side.mul(act.x.sub(act.y)).clamp(-1.6, 1.6).mul(0.14)));
+    // Hélice : elle tourne avec le chemin parcouru.
+    const spin = center.x.add(center.y).add(center.z).mul(0.35 / r);
+    const blade = vec3(g.x.mul(cos(spin)).add(g.z.mul(sin(spin))), g.y, g.z.mul(cos(spin)).sub(g.x.mul(sin(spin))));
+    const worn = step(uv().y.sub(who).sub(0.1).abs(), 0.3); // la coiffure de ce personnage, pas celle des autres
+    const top = select(fract(uv().y).greaterThan(0.1), blade, g).mul(worn);
+    // Carrures : taille fine en haut (poire) ou en bas (costaud), toujours en dedans de la bille.
+    const waist = pick(who, [0, 0.08, -0.16, 0.12, -0.08, 0.1, 0, -0.05]);
+    const slim = float(1).sub(waist.max(0).mul(smoothstep(-0.2, 0.9, g.y))).sub(waist.negate().max(0).mul(smoothstep(-0.9, 0.3, g.y).oneMinus()));
+    const trunk = vec3(g.x.mul(slim), g.y, g.z.mul(slim));
+    const shape = select(hair, top, select(kind.greaterThan(2.5), limb, select(kind.greaterThan(1.5), foot, trunk)));
+    const p = turn.mul(about(shape)).mul(mix(float(0.5), float(1), out)).mul(r);
+    const drag = select(hair, smoothstep(0.9, 1.45, g.y).mul(look.w).mul(0.5 * r), float(0));
     positionLocal.assign(p.sub(look.xyz.mul(drag)));
-    normalLocal.assign(turn.mul(normalGeometry));
+    // Normales des bras pliés : sinon le liseré de lumière s'allume au mauvais endroit.
+    const n0 = normalGeometry;
+    const nx = n0.x.mul(side);
+    const nOver = vec3(side.mul(sin(wrap)).negate(), 0, cos(wrap)).mul(nx).add(vec3(side.mul(cos(wrap)), 0, sin(wrap)).mul(n0.z.negate())).add(vec3(0, n0.y, 0));
+    const nHips = down.mul(nx).add(crown.mul(n0.y)).add(vec3(0, 0, n0.z));
+    const bent = normalize(mix(mix(n0, nOver, hide), nHips, hips));
+    normalLocal.assign(turn.mul(about(select(kind.greaterThan(2.5), bent, n0))));
     setupPosition.call(this, builder);
     return positionLocal;
   };
@@ -522,6 +562,9 @@ export function creature(material, r) {
   material.emissiveNode = n.emissive;
   return material;
 }
+
+/** Valeur propre au personnage `who` (rang dans TROUPE, models/creature.js). */
+const pick = (who, values) => values.reduce((sum, v, k) => (v ? sum.add(step(who.sub(k).abs(), 0.5).mul(v)) : sum), float(0));
 
 function creatureFrame(look, center) {
   const eye = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz;
@@ -542,35 +585,37 @@ function creatureFace() {
   const wide = m.z;
   const kind = varying(uv().x);
   const own = varying(attribute('creatureColor', 'vec3'));
+  const who = eyes.w;
+  const cyclops = pick(who, [0, 0, 0, 0, 0, 0, 1, 0]);
   const q = normalize(normalGeometry);
   const x = q.x;
   const y = q.y;
   const side = select(x.greaterThan(0), float(1), float(-1));
-  const lid = select(x.greaterThan(0), eyes.x, m.x);
+  const lid = mix(select(x.greaterThan(0), eyes.x, m.x), m.x, cyclops);
   const px = max(fwidth(q.x), fwidth(q.y)).clamp(0.002, 0.2); // un pixel, en rayons
   // Intérieur d'une forme de distance signée d (en rayons), au pixel près.
   const inside = (d) => smoothstep(px.negate(), px, d).oneMinus();
   const oval = (cx, cy, rx, ry) => length(vec2(cx.div(rx), cy.div(ry))).sub(1).mul(min(rx, ry));
 
-  // Deux gros yeux ronds, presque collés, l'un plus gros que l'autre.
-  const big = side.mul(quirk.x); // −1..1
-  const rad = big.mul(0.055).add(0.3).add(wide.mul(0.045));
-  const ex = x.sub(side.mul(0.335));
+  // Deux gros yeux ronds, presque collés, l'un plus gros que l'autre ; le curieux n'en a qu'un.
+  const big = side.mul(quirk.x).mul(cyclops.oneMinus()); // −1..1
+  const rad = big.mul(0.055).add(pick(who, [0.3, 0.325, 0.26, 0.29, 0.28, 0.27, 0.43, 0.3])).add(wide.mul(0.045));
+  const ex = x.sub(side.mul(pick(who, [0.335, 0.34, 0.32, 0.34, 0.33, 0.36, 0, 0.33])));
   const ey = y.sub(big.mul(0.03).add(0.2));
   const ball = oval(ex, ey, rad, rad.mul(1.06));
   const eye = inside(ball);
   const ring = inside(ball.sub(0.045)); // cerne : l'œil sort de la tête
   // Petite pupille : regard, loucherie propre à chacune, tournis après le choc.
   const reach = rad.mul(0.5);
-  const gx = ex.sub(gaze.x.mul(0.13)).sub(side.mul(eyes.y).mul(0.07)).sub(quirk.y.mul(reach));
-  const gy = ey.sub(gaze.y.mul(0.12)).sub(big.mul(0.02)).sub(quirk.z.mul(side).mul(reach));
-  const dot0 = wide.mul(-0.03).add(0.14);
+  const gx = ex.sub(gaze.x.mul(0.13)).sub(side.mul(eyes.y).mul(cyclops.oneMinus()).mul(0.07)).sub(quirk.y.mul(reach));
+  const gy = ey.sub(gaze.y.mul(0.12)).sub(big.mul(0.02)).sub(quirk.z.mul(select(who.lessThan(0.5), side, float(1))).mul(reach));
+  const dot0 = wide.mul(-0.03).add(pick(who, [0.14, 0.085, 0.13, 0.13, 0.14, 0.16, 0.19, 0.13]));
   const pupil = inside(oval(gx, gy, dot0, dot0.mul(1.08)));
   const glint = inside(oval(gx.add(0.04), gy.sub(0.05), float(0.04), float(0.04)));
   // Paupière lourde, au bord marqué ; tout à fait fermée, l'œil se plisse en « > < ».
   // Elle tombe vers l'extérieur et s'arrondit : l'air ahuri, jamais méchant.
   const eo = ex.mul(side);
-  const edge = ey.sub(rad.mul(lid.mul(-2.15).add(1.1))).add(eo.mul(0.34)).add(ex.mul(ex).mul(0.9)).sub(0.03);
+  const edge = ey.sub(rad.mul(lid.mul(-2.15).add(1.1))).add(eo.mul(cyclops.oneMinus()).mul(0.34)).add(ex.mul(ex).mul(0.9)).sub(0.03);
   const covered = smoothstep(px.negate(), px, edge);
   const shut = step(0.92, lid);
   const crease = inside(edge.abs().sub(0.013)).mul(eye).mul(shut.oneMinus()).mul(smoothstep(0.03, 0.12, lid));
@@ -589,16 +634,41 @@ function creatureFace() {
   const my = y.sub(top);
   const mouth = inside(max(oval(mx, my, mw, mh), my.sub(0.012)));
   const lip = inside(max(my.abs().sub(0.024), mx.abs().sub(mw.add(0.04))));
-  const tooth = inside(max(mx.abs().sub(0.065).abs().sub(0.045), max(my.sub(0.004), my.negate().sub(0.105))));
+  // Dents : deux écartées, une seule, une rangée entière, ou deux petits crocs du bas.
+  const peg = (at, w, h) => max(mx.sub(at).abs().sub(w), max(my.sub(0.004), my.negate().sub(h)));
+  const pair = max(mx.abs().sub(0.065).abs().sub(0.045), max(my.sub(0.004), my.negate().sub(0.105)));
+  const row = max(oval(mx, my, mw, mh), max(my.sub(0.004), my.add(0.1).negate()));
+  const fangs = max(mx.abs().sub(0.11).abs().add(my.mul(0.45)).sub(0.045), my.negate().sub(0.02));
+  const teeth = [pair, float(1), peg(0.05, 0.06, 0.12), peg(-0.07, 0.055, 0.09), row, peg(0, 0.075, 0.07), fangs, pair];
+  const tooth = inside(teeth.reduce((d, one, k) => mix(d, one, step(who.sub(k).abs(), 0.5)), float(1)));
+  // Langue tirée, fendue d'un pli, qui pend hors de la bouche.
+  const ly = my.add(0.13);
+  const lick = inside(oval(mx.sub(0.05), ly, float(0.105), float(0.15).mul(quirk.w).add(0.001))).mul(step(0.05, quirk.w)).mul(step(my, 0.0));
   const tongue = inside(oval(mx, my.add(mh.mul(0.95)), mw.mul(0.62), mh.mul(0.5)));
+
+  // Sourcils : inquiets, ravis ou un seul levé.
+  const slant = pick(who, [0, 0.5, -0.12, 0, 0, 0, 0, 0]);
+  const lift = pick(who, [0, 0.1, 0.09, 0, 0.09, 0, 0, 0]).add(pick(who, [0, 0, 0, 0, 0.07, 0, 0, 0]).mul(side)).add(wide.mul(0.05));
+  const browY = ey.sub(rad).sub(lift).add(eo.mul(slant)).add(ex.mul(ex).mul(1.2));
+  const brow = inside(max(browY.abs().sub(0.032), ex.abs().sub(rad.mul(0.62)))).mul(pick(who, [0, 1, 1, 0, 1, 0, 0, 0]));
+  const blush = smoothstep(0.17, 0.03, length(vec2(x.abs().sub(0.6), y.add(0.17).mul(1.3)))).mul(pick(who, [0, 0.3, 0, 0, 0, 0.75, 0, 0]));
+  const mole = inside(length(vec2(x.sub(0.34), y.add(0.2))).sub(0.03)).mul(pick(who, [0, 0, 0, 0, 1, 0, 0, 0]));
 
   const front = smoothstep(0, 0.12, q.z).mul(step(kind, 0.5));
   const ink = vec3(0.012, 0.01, 0.018);
   const coat = own.mul(own.mul(0.35).add(0.42)); // l'émail diffuse plus que le chrome : teinte plus profonde
   const cream = own.mul(0.22).add(vec3(0.6, 0.5, 0.36));
   let c = mix(coat, cream, inside(oval(x, y.add(1), float(0.62), float(0.42))).mul(front).mul(0.8));
-  // Houppe et pieds foncés.
-  c = select(kind.greaterThan(0.5).and(kind.lessThan(2.5)), coat.mul(0.3), c);
+  // Robes : bande de course, rayures ou pois, hors du visage.
+  const back = max(smoothstep(0.72, 0.78, y), smoothstep(0.3, 0.2, q.z)).mul(step(kind, 0.5));
+  const lane = inside(x.abs().sub(0.15)).mul(pick(who, [0, 0, 1, 0, 0, 0, 0, 0]));
+  const hoops = smoothstep(-0.12, 0.12, sin(y.mul(15))).mul(pick(who, [0, 0, 0, 0.55, 0, 0, 0, 0]));
+  const dots = smoothstep(0.3, 0.42, sin(q.x.mul(8)).mul(sin(q.y.mul(8).add(1))).mul(sin(q.z.mul(8).add(0.6))).abs()).mul(pick(who, [0, 0, 0, 0, 0, 0, 0.8, 0.8]));
+  c = mix(c, cream, max(lane, max(hoops, dots)).mul(back).mul(0.85));
+  c = mix(c, vec3(0.85, 0.2, 0.24), blush.mul(front));
+  // Coiffure et pieds foncés, pompons et nœuds clairs.
+  c = select(kind.greaterThan(0.5).and(kind.lessThan(2.5)), select(kind.greaterThan(1.2).and(kind.lessThan(1.5)), cream, coat.mul(0.3)), c);
+  c = mix(c, ink, max(brow, mole).mul(front));
   c = mix(c, coat.mul(0.5), ring.mul(front));
   const white = mix(vec3(0.92, 0.9, 0.86), mix(ink, vec3(1), glint), max(pupil, glint));
   c = mix(c, mix(white, coat.mul(0.82), max(covered, shut)), eye.mul(front));
@@ -608,6 +678,7 @@ function creatureFace() {
   c = mix(c, inner, mouth.mul(front));
   // Les dents dépassent même la bouche fermée.
   c = mix(c, vec3(0.93, 0.9, 0.8), tooth.mul(front));
+  c = mix(c, vec3(0.8, 0.22, 0.27).mul(smoothstep(0.004, 0.02, mx.sub(0.05).abs()).mul(0.4).add(0.6)), lick.mul(front));
   const wet = eye.mul(max(covered, shut).oneMinus()).mul(front);
   return { color: c, roughness: mix(float(0.3), float(0.08), wet), emissive: diffuseColor.rgb.mul(0.05) };
 }

@@ -341,18 +341,34 @@ Rien ne passe devant ni autour du kit : tout vient de derrière et repart au ras
 
 Réglage « Billes » (chrome par défaut) : toutes les billes de la machine deviennent de petites créatures un peu nigaudes. Trajectoires et instants de frappe sont ceux des billes de chrome.
 
-- **Humeur** (`models/creature.js`, pur) : lue dans la chorégraphie. Bras qui moulinent et grand cri
-  avant la note, yeux plissés au choc, pupilles qui tournent et sourire ensuite ; au repos, paupières
-  tombantes et clignements désynchronisés. Un même instant donne toujours la même mine.
+- **Humeur** (`models/creature.js`, pur) : lue dans la chorégraphie, elle voit venir sa note, ferme
+  les yeux au choc, puis réagit. Un même instant donne toujours la même mine.
+- **Troupe** (`TROUPE`, `castOf`) : huit personnages, chacun sa coiffure, sa tête, sa carrure et son jeu
+  (`PLAY`). L'identité tient à la note : une billote garde le sien du tapis au cornet.
+
+  | Personnage | Allure | Jeu |
+  | --- | --- | --- |
+  | nigaud | trois cheveux, yeux inégaux, deux dents | mouline des bras, finit sonné |
+  | trouillard | cheveux dressés, petites pupilles, sourcils inquiets | tremble, se cache les yeux, risque un œil après |
+  | casse-cou | crête, bande de course, une dent | fonce bras levés, salto |
+  | dormeur | bonnet de nuit, rayures | se réveille au dernier moment, bâille, se rendort |
+  | vedette | banane, grain de beauté, sourcil levé | poings sur les hanches, clin d'œil et salut |
+  | danseur | couettes, joues roses | ondule, pirouette |
+  | curieux | un seul œil, antenne, petits crocs | regarde partout, main en visière |
+  | farceur | calotte à hélice, pois | tire la langue, court dans le vide, éclate de rire |
+
+  Saltos et pirouettes tiennent dans un arc en l'air et finissent 0,3 s avant la note, face à elle.
 - **Sur le réseau** : la bille brute dort, grise, dans sa colonne ; la cabine de peinture la réveille en
   sursaut ; après la note elle rentre avec le sourire, et se rendort quand le bac la décape.
 - **Apparence** (`views/creatureSkin.js`, `nodes.creature`) : un seul maillage instancié par réservoir,
   sans appel de rendu de plus. Le shader tourne le corps vers la caméra et y dessine le visage. Sur les tapis (plus de mille billotes), le corps seul, sans membres.
-  WebGL 2 n'accepte que seize attributs de sommets : la matière en lit dix, et la matrice d'instance
-  quatre de plus dans les grands réservoirs. Il en reste deux.
-- **Contacts** : houppe, bras et pieds rentrent dans le corps dans les tuyaux, sur les voies, juste
+  Toutes les coiffures sont dans le maillage ; le shader ne garde que celle du personnage.
+  WebGL 2 n'accepte que seize attributs de sommets : la matière en lit onze, et la matrice d'instance
+  quatre de plus dans les grands réservoirs. Il en reste un.
+- **Contacts** : coiffure, bras et pieds rentrent dans le corps dans les tuyaux, sur les voies, juste
   avant un choc et à l'approche d'une autre billote ; les bras ne s'ouvrent qu'à distance de la buse, de
-  la pièce frappée et du cornet. `npm run collide` essaie les mains tout autour du corps.
+  la pièce frappée et du cornet, et la coiffure s'aplatit sous la palette de renvoi. `npm run collide`
+  essaie mains et coiffures tout autour du corps, et le salto du casse-cou dans toutes les directions.
 
 ### Voies aériennes et tresses
 
