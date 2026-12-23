@@ -750,8 +750,13 @@ function bendNode(u) {
   return positionLocal.add(vec3(shift, 0, 0));
 }
 
-/** Rampe au pied de la conque (environment.js, StageShell). u : { uWashA, uWashB, uWash }. */
-export function wash(material, u) {
+/**
+ * Rampe au pied de la conque (environment.js, StageShell). u : { uWashA, uWashB, uWash, uSlat }.
+ * Derrière l'orchestre (`back`), fond calme : lattes et joints de la même teinte sombre, et une
+ * seule lueur large à mi-hauteur, sur laquelle les silhouettes se découpent.
+ * @param bare paroi nue entre les lattes (elle prend leur teinte, uSlat)
+ */
+export function wash(material, u, bare = false) {
   const p = positionWorld;
   const a = atan(p.x, p.z.negate());
   const tint = mix(u.uWashA, u.uWashB, sin(a.add(0.6)).mul(0.5).add(0.5));
@@ -762,7 +767,12 @@ export function wash(material, u) {
   const h = max(p.y, 0);
   const spread = h.mul(0.2).add(0.35);
   const fan = exp(d.div(spread).pow2().negate()).mul(float(1.15).div(h.mul(0.16).add(0.55)));
-  const level = exp(h.div(-7)).mul(0.4).add(fan.mul(exp(h.div(-9))).mul(2.6));
+  const fans = exp(h.div(-7)).mul(0.4).add(fan.mul(exp(h.div(-9))).mul(2.6));
+  const back = smoothstep(0.75, 1.45, a.abs()).oneMinus();
+  const glow = exp(h.sub(4.5).div(5.5).pow2().negate()).mul(exp(a.div(0.75).pow2().negate())).mul(3.2).add(0.12);
+  const level = mix(fans, glow, back);
+  const calm = 0.5; // part de la teinte des lattes gardée derrière l'orchestre
+  material.colorNode = bare ? mix(materialColor, u.uSlat.mul(calm), back) : materialColor.mul(mix(float(1), calm, back));
   material.emissiveNode = materialEmissive.add(diffuseColor.rgb.mul(tint).mul(u.uWash).mul(level));
   return material;
 }

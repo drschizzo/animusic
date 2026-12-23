@@ -27,6 +27,24 @@ const HOLD = 2.5; // (s) une tête de poursuite garde son instrument au moins ce
 const SLEW = 3; // (m/s) vitesse maximale du point visé au sol par une tête
 const FOLLOW_RANK = { 7: 0, 1: 1, 3: 2, 5: 3 };
 
+/**
+ * Éclairage selon l'échelle du plan : niveaux en plan serré (`near`) et en plan d'ensemble
+ * (`far`), fondus par `wide`. De près, la face doit modeler le sujet ; de loin, c'est l'écart entre
+ * ce qui joue et le reste qui rend la machine lisible : la base recule, les poursuites prennent
+ * le relais. Contre-jours à peine relevés : plus forts, ils éclairaient surtout le plancher vide.
+ */
+const SCALE_LIGHT = {
+  front: { near: 0.3, far: 0.33 },
+  key: { near: 1, far: 0.66 },
+  fill: { near: 0.25, far: 0.16 },
+  env: { near: 0.7, far: 0.42 },
+  follow: { near: 1, far: 2.1 },
+  rim: { near: 1, far: 1.2 },
+  kick: { near: 1, far: 0.75 },
+  wall: { near: 0.85, far: 2 }, // lueur du fond : loin, la brume l'éteint
+};
+const atScale = (name, wide) => SCALE_LIGHT[name].near + (SCALE_LIGHT[name].far - SCALE_LIGHT[name].near) * wide;
+
 /** Niveaux sans conduite lumière : tout allumé. */
 const FULL_POWER = { base: 1, rims: 1, beams: 1, house: 1, flash: 0, tension: 0, surge: 0 };
 
@@ -204,15 +222,15 @@ const FLOOR = 0x4a3626;
  * Conque de scène : paroi courbe derrière l'orchestre, habillée de lattes de bois sur
  * trois étages au-dessus d'une plinthe sombre. Elle ferme l'image (plus de vide derrière
  * les instruments) et donne l'échelle. Une rampe au pied de la paroi la lèche de bas en
- * haut dans les teintes de la section : c'est là que se lit la couleur du moment.
+ * haut dans les teintes de la section : c'est là que se lit la couleur du moment. Derrière
+ * l'orchestre, les joints prennent la teinte des lattes et la rampe devient une seule lueur :
+ * des rayures verticales y brouillaient cordes, tubes et mâts. Le relief reste sur les côtés.
  */
 class StageShell {
   constructor() {
     this.group = new THREE.Group();
-    this.uniforms = shared({ uWashA: { value: new THREE.Color(0x14294a) }, uWashB: { value: new THREE.Color(0x1c1a3c) }, uWash: { value: 1 } });
-    const wash = (material) => {
-      return nodes.wash(material, this.uniforms);
-    };
+    this.uniforms = shared({ uWashA: { value: new THREE.Color(0x14294a) }, uWashB: { value: new THREE.Color(0x1c1a3c) }, uWash: { value: 1 }, uSlat: { value: new THREE.Color() } });
+    const wash = (material, bare = false) => nodes.wash(material, this.uniforms, bare);
     const arc = (material) => {
       const geo = softCylinder(1, 1, 1, 120, 1, true, Math.PI - SHELL_SPAN / 2, SHELL_SPAN);
       geo.translate(0, 0.5, 0);
@@ -221,7 +239,7 @@ class StageShell {
       return mesh;
     };
     // Paroi porteuse, presque noire : on la devine entre les lattes.
-    this.wall = arc(wash(base.standard({ color: 0x0d0c0c, roughness: 0.92, side: THREE.BackSide })));
+    this.wall = arc(wash(base.standard({ color: 0x0d0c0c, roughness: 0.92, side: THREE.BackSide }), true));
     this.plinth = arc(new THREE.MeshStandardMaterial({ color: 0x131318, roughness: 0.45, metalness: 0.3, side: THREE.BackSide }));
     const slats = (this.slats = new THREE.InstancedMesh(
       new THREE.BoxGeometry(0.3, 1, 0.07), // lattes de 30 cm tous les 42 cm : le plein domine, pas de zébrure
@@ -242,12 +260,13 @@ class StageShell {
    */
   paint([r, g, b] = [0.14, 0.082, 0.046]) {
     const slats = this.slats;
+    this.uniforms.uSlat.value.setRGB(r, g, b);
     const tint = new THREE.Color();
     let seed = 7;
     // Toutes les lattes allouées, pas seulement celles affichées : la conque en ajoute en s'agrandissant.
     for (let i = 0, n = slats.instanceColor?.count ?? slats.count; i < n; i++) {
       seed = (seed * 16807) % 2147483647;
-      const k = 0.8 + 0.4 * (seed / 2147483647);
+      const k = 0.92 + 0.16 * (seed / 2147483647);
       slats.setColorAt(i, tint.setRGB(r * k, g * k, b * k));
     }
     slats.instanceColor.needsUpdate = true;
@@ -691,6 +710,7 @@ export class Environment {
    */
   update(wall, pulse = 0, mood = null, spots = [], show = null) {
     const lit = show ?? FULL_POWER;
+    const scale = (name) => atScale(name, this.wide);
     const R = this.radius;
     const down = new THREE.Vector3(0, -1, 0);
     const dir = new THREE.Vector3();
@@ -777,18 +797,16 @@ export class Environment {
       const x = Math.min(1, f.level * 1.4);
       // Hiérarchie : en plan d'ensemble aussi, la poursuite désigne nettement ceux qui jouent
       // (la base y est retenue, voir plus bas) ; l'œil sait où regarder.
-      f.light.intensity = this.followGain * (0.4 + 0.6 * x * x * (3 - 2 * x)) * Math.min(1.4, lit.beams);
+      f.light.intensity = this.followGain * scale('follow') * (0.4 + 0.6 * x * x * (3 - 2 * x)) * Math.min(1.4, lit.beams);
     }
-    // Base du plateau : un peu plus généreuse en plan d'ensemble (la machine doit se lire), mais
-    // sans tout aplatir : ce qui joue, sous les poursuites, reste plus clair que ce qui attend.
-    const wide = this.wide;
-    for (const l of this.washes) l.intensity = this.frontGain * (0.3 + 0.45 * wide) * lit.base;
-    this.key.intensity = 1.25 * (0.8 + 0.1 * wide) * lit.base;
-    this.fill.intensity = 0.25 * lit.base;
+    // Base du plateau : en retrait dans les plans d'ensemble (voir SCALE_LIGHT).
+    for (const l of this.washes) l.intensity = this.frontGain * scale('front') * lit.base;
+    this.key.intensity = scale('key') * lit.base;
+    this.fill.intensity = scale('fill') * lit.base;
     this.sky.intensity = 0.2 * (0.15 + 0.85 * lit.base);
-    this.scene.environmentIntensity = 0.7 * (this.theme.light?.env ?? 1) * (0.12 + 0.88 * lit.base);
+    this.scene.environmentIntensity = scale('env') * (this.theme.light?.env ?? 1) * (0.12 + 0.88 * lit.base);
     // Contre-jours : stables (un liseré qui clignote se lirait comme une panne), à peine animés.
-    for (const l of this.rims) l.intensity = this.rimGain * (this.theme.light?.rim ?? 1) * (0.85 + 0.25 * energy + 0.15 * pulse) * lit.rims;
+    for (const l of this.rims) l.intensity = this.rimGain * scale('rim') * (this.theme.light?.rim ?? 1) * (0.85 + 0.25 * energy + 0.15 * pulse) * lit.rims;
     // Découpe : stable, un peu plus franche en plan serré (le liseré y fait le modelé) ; couleur
     // froide du thème teintée par l'accent de la section, pour l'opposer à la face chaude.
     if (mood) {
@@ -796,7 +814,7 @@ export class Environment {
       this._tmpColor.setHex(moods[mood.from % moods.length].accent).lerp(_c2.setHex(moods[mood.index % moods.length].accent), mood.blend);
       this.kickColor.setHex(this.theme.rimCool).lerp(this._tmpColor, 0.3);
     }
-    const kick = this.kickGain * (this.theme.light?.rim ?? 1) * (1 - 0.4 * wide) * (0.9 + 0.2 * energy) * lit.rims;
+    const kick = this.kickGain * (this.theme.light?.rim ?? 1) * scale('kick') * (0.9 + 0.2 * energy) * lit.rims;
     nodes.rimLight.uColor.value.copy(this.kickColor).multiplyScalar(kick);
     for (const d of this.dusts) d.material.uniforms.uTime.value = wall;
     // Les grains prennent la lumière des faisceaux visibles, à proportion de leur éclat.
@@ -810,12 +828,12 @@ export class Environment {
       apex.w = Math.cos(follow ? follow.light.angle : 0.13);
       du[`uAxis${i}`].value.set(0, -1, 0).applyQuaternion(h.pivot.quaternion);
       const breath = h.beamMat.uniforms.uIntensity.value / Math.max(this.beamGain, 1e-4);
-      const gain = follow ? 2 * (follow.light.intensity / this.followGain) : 0.5 * breath;
+      const gain = follow ? 2 * (follow.light.intensity / (this.followGain * scale('follow'))) : 0.5 * breath;
       const c = h.beamMat.uniforms.uColor.value;
       du[`uTint${i}`].value.set(c.r, c.g, c.b).multiplyScalar(gain);
     });
     this.backdrop.material.uniforms.uPulse.value = (pulse + 0.6 * energy) * lit.house;
-    this.shell.uniforms.uWash.value = this.washGain * (0.55 + 0.6 * energy + 0.35 * pulse) * (lit.house + 0.6 * lit.surge);
+    this.shell.uniforms.uWash.value = this.washGain * scale('wall') * (0.55 + 0.6 * energy + 0.35 * pulse) * (lit.house + 0.6 * lit.surge);
     // Les liserés des estrades sont les veilleuses de la machine : ils restent faiblement allumés dans le noir.
     this.edgeMat.emissiveIntensity = (0.4 + 0.8 * energy + 2 * pulse) * (0.25 + 0.75 * lit.house);
   }
@@ -852,7 +870,7 @@ export class Environment {
       // Une poursuite est aussi large que sa flaque au sol et brille avec elle.
       // Têtes d'ambiance : même respiration que leurs cônes (énergie de la section, battue), en retrait.
       const breath = h.beamMat.uniforms.uIntensity.value / Math.max(this.beamGain, 1e-4);
-      beam.intensity = this.volumeGain * (follow ? follow.light.intensity / this.followGain : 0.3 * breath);
+      beam.intensity = this.volumeGain * (follow ? follow.light.intensity / (this.followGain * atScale('follow', this.wide)) : 0.3 * breath);
       beam.angle = follow ? follow.light.angle : 0.13;
       beam.length = h.throw * 1.3;
       beam.shadow = follow && follow.light.castShadow ? follow.light.shadow : null;

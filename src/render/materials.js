@@ -777,7 +777,7 @@ export const mat = {
   wood: (color = 0xb5562a) => detail(P({ color: woodTone(color), map: woodTexture(), roughness: 0.42, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.25 }), { scale: 3, bump: 0.01, rough: 0.08, wear: WEAR.wood }),
   paleWood: () => detail(S({ color: woodTone(0xf0d6a4), map: woodTexture(), roughness: 0.55 }), { scale: 3, bump: 0.01, rough: 0.08, wear: WEAR.wood }),
   /** Peau de fût : la vue y greffe sa vibration (voir drumsView.js), donc pas de grain ici. */
-  skin: () => P({ color: 0xdcd8cc, map: drumheadTexture(), roughness: 0.66, metalness: 0, emissive: 0x000000, sheen: 0.6, sheenRoughness: 0.55, sheenColor: 0xfff4e0 }),
+  skin: () => P({ color: 0xb8b1a2, map: drumheadTexture(), roughness: 0.66, metalness: 0, emissive: 0x000000, sheen: 0.6, sheenRoughness: 0.55, sheenColor: 0xfff4e0 }),
   ivory: () => detail(P({ color: 0xc9c5b8, roughness: 0.3, clearcoat: 0.6, clearcoatRoughness: 0.2, emissive: 0x000000 }), { scale: 6, bump: 0, rough: 0.12, wear: WEAR.lacquer }),
   ebony: () => detail(P({ color: 0x0c0c0f, roughness: 0.28, clearcoat: 0.8, clearcoatRoughness: 0.12, emissive: 0x000000 }), { scale: 6, bump: 0, rough: 0.12, wear: { ...WEAR.plastic, amount: 0.25 } }),
   glass: () =>
