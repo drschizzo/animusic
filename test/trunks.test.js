@@ -130,7 +130,11 @@ test('billes : une par tir, brutes au départ, peintes après la cabine, lâché
       assert.ok(near(waiting.p, l.maze.pointAt(l.gateAt)) < l.ballRadius + 1e-6);
       assert.equal(Math.hypot(...waiting.v), 0);
       assert.ok(gateOpening(l, b.gate) > 0.9 && gateOpening(l, b.gate - 0.3) < 0.1);
-      assert.equal(find(b.time + 0.05), undefined, 'disparue après la rampe');
+      // Passé le haut de sa colonne, elle roule dans le tuyau de verre de la rampe jusqu'à son tir.
+      const inRamp = find(b.time + 0.05);
+      assert.equal(!!inRamp, b.time + 0.05 < (b.fired ?? b.time), 'dans la rampe jusqu\'à son tir');
+      if (inRamp) assert.ok(near(inRamp.p, find(b.time - 1e-9).p) < 0.2, 'sans saut');
+      if (b.fired) assert.equal(find(b.fired + 0.01), undefined, 'puis son instrument la prend');
       if (l.riser) {
         // Dans la rigole vitrée (ou sous le sol, sans rigole), puis dans le réservoir (s'il y en a un) jusqu'à sa montée.
         if (l.channel) {
@@ -149,7 +153,9 @@ test('billes : une par tir, brutes au départ, peintes après la cabine, lâché
         assert.ok(near(find(b.time - 1e-9).p, l.riser.pointAt(l.riser.length)) < 1e-3, 'arrivée au bout de la rampe');
       }
     } else {
-      assert.equal(find(b.time - 0.05), undefined);
+      // Avant sa colonne, elle roule dans le collecteur de verre, depuis le cornet qui l'a reçue.
+      assert.equal(!!find(b.time - 0.05), (b.span ?? 0) >= 0.05, 'dans le collecteur');
+      assert.equal(find(b.time - (b.span ?? 0) - 0.01), undefined);
       assert.ok(find(b.time + l.riserSpan / 2));
       if (l.channel) assert.ok(find(b.time + l.riserSpan + l.channel.cover + l.channel.span / 2), 'dans la rigole');
       else if (l.riser) assert.equal(find(b.time + l.riserSpan + l.hidden / 2), undefined, 'sous le sol');

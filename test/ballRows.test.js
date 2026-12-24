@@ -117,10 +117,9 @@ test('style « billes » : estrades à la mesure des rangées, passes vers les c
     assert.ok(inst.riser + row.extent.top <= inst.footprint.top + 1e-9, `${inst.kind} : rangée plus haute que l'encombrement déclaré`);
   }
   // Une note = une bille : celle de la rampe ou celle d'un canon, et la coupelle s'enfonce dans les deux cas.
-  // (sans les vents, dont l'estrade profonde met l'orgue hors de portée, et avec des notes assez
-  // espacées pour un vol)
+  // (avec des notes assez espacées pour un vol)
   const sparse = (midi0, track) => Array.from({ length: 12 }, (_, i) => ({ midi: midi0 + (i % 4), time: 1 + i * 1.5, duration: 1, velocity: 0.8, track }));
-  const far = buildEnsemble({ balls: marimba, pads: sparse(48, 1), keys: sparse(64, 3), laser: sparse(72, 4) }, [], [], { style: 'balls' });
+  const far = buildEnsemble({ pads: sparse(48, 1), winds: sparse(60, 2), keys: sparse(64, 3), laser: sparse(72, 4) }, [], [], { style: 'balls' });
   const toCups = far.passes.cannons.filter((c) => far.instruments[c.receiver].model.row.kind === 'cups');
   assert.ok(toCups.length >= 1, 'au moins un canon vise des coupelles');
   assert.ok(!far.passes.cannons.some((c) => far.instruments[c.receiver].kind === 'keys'), 'le clavier ne reçoit pas de passes');

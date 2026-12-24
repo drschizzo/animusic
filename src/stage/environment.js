@@ -192,6 +192,18 @@ class StageFloor {
     this.mesh.rotation.x = -Math.PI / 2;
     this.mesh.receiveShadow = true;
     this.mesh.userData.giAlbedo = 0.2; // le sol capte bien la lumière indirecte (flaques de lumière)
+    this.whole = this.mesh.geometry;
+  }
+
+  /** Plancher percé de tranchées (trenchView.js, dans le plan y = 0), ou d'un seul tenant. */
+  pierce(geometry) {
+    if (this.mesh.geometry !== this.whole) this.mesh.geometry.dispose();
+    this.mesh.geometry = geometry ? geometry.rotateX(Math.PI / 2) : this.whole;
+    // Mêmes coordonnées de texture que le disque entier (usure du vernis).
+    if (geometry) {
+      const [p, uv] = [geometry.attributes.position, geometry.attributes.uv];
+      for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) / 90 + 1) / 2, (p.getY(i) / 90 + 1) / 2);
+    }
   }
 }
 

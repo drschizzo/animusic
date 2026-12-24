@@ -23,6 +23,7 @@ import { voiceState, lipAngle } from '../models/choir.js';
 import { coilState, arcPath } from '../models/tesla.js';
 import { zoneState, malletAngle } from '../models/steelpan.js';
 import { tineAngle, tineState, malletAngle as tineMallet } from '../models/kalimba.js';
+import { barDip, barState, malletAngle as barMallet } from '../models/marimba.js';
 import { boxState, devicePose } from '../models/foley.js';
 
 const width = (m) => `largeur ${m.width.toFixed(1)} m`;
@@ -35,7 +36,7 @@ const stringed = {
 
 export const INSTRUMENTS = {
   balls: {
-    label: 'Billes (marimba)',
+    label: 'Grande tourelle (arc de lames)',
     voice: 'mallet',
     export: 'billes',
     probe: (m, t) => {
@@ -119,6 +120,13 @@ export const INSTRUMENTS = {
     export: 'kalimba',
     probe: (m, t) => m.tines.flatMap((x) => [tineAngle(m, x, t), tineState(m, x, t).pulse, tineMallet(m, x, t)]),
     summary: (m) => `${m.tines.length} lames, ${width(m)}`,
+  },
+  marimba: {
+    label: 'Marimba',
+    voice: 'mallet',
+    export: 'marimba',
+    probe: (m, t) => m.bars.flatMap((b) => [barDip(m, b, t), barState(m, b, t).pulse, barMallet(m, b, t)]),
+    summary: (m) => `${m.bars.length} lames, ${width(m)}`,
   },
   foley: {
     label: 'Cabinet de bruitage',

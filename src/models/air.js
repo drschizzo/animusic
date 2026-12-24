@@ -254,6 +254,10 @@ export function addCompressors(air, trunks, ensemble = null) {
     const out = side > 0 ? b.x1 : b.x0;
     const back = side > 0 ? b.x0 : b.x1;
     const spots = [];
+    // Plan de scène : les machines sont devant, face au public ; leur compresseur va au bord du
+    // plateau, sur le côté, d'où sa montée jusqu'aux cintres ne barre pas les vues d'ensemble.
+    if (ensemble?.halls)
+      for (const a of [1.45, 1.6, 1.3, 1.15, 1.0, 1.75, 0.85, 0.7]) for (const r of [1, 1.6, 2.4]) spots.push([side * Math.sin(a) * (ensemble.stageRadius - r), -Math.cos(a) * (ensemble.stageRadius - r)]);
     for (let d = 0.7; d <= 2.5; d += 0.3) spots.push([out + side * d, zc], [xc, b.z1 + d], [xc, b.z0 - d], [out + side * d, b.z1 + d * 0.5], [back - side * d, zc]);
     // Son tuyau monte droit au collecteur : à l'écart des lobs, si possible.
     const spot = spots.find(([x, z]) => clearOf(x, z, 0.6) && flights?.clearOf(x + side * 0.36, z, air.options.branchR * 1.3, 0, air.headerY, air.options.clear)) ?? spots.find(([x, z]) => clearOf(x, z, 0.6));

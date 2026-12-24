@@ -56,18 +56,44 @@ export class BallRowView {
 
     // Circuit : collecteur, coude, rampe ; bouchons aux deux bouts.
     const path = polyline(row.loop);
-    const pipe = new THREE.Mesh(new THREE.TubeGeometry(new PathCurve(path), Math.ceil(path.length / 0.04), R, 14), steel);
-    pipe.castShadow = pipe.receiveShadow = true;
+    // De verre : on y voit rouler les billes, de la machine à leur buse et du cornet à la sortie
+    // (dessinées avec le réseau, voir lineBalls).
+    const glass = mat.glass();
+    const pipe = new THREE.Mesh(new THREE.TubeGeometry(new PathCurve(path), Math.ceil(path.length / 0.04), R, 20), glass);
+    pipe.renderOrder = 2;
     group.add(pipe);
+    // Bagues de laiton, régulières : elles disent la forme du verre.
+    const bands = Math.max(2, Math.round(path.length / 0.55));
+    const bandGeo = softTorus(R + 0.003, 0.006, 8, 32);
+    for (let i = 1; i < bands; i++) {
+      const band = new THREE.Mesh(bandGeo, brass);
+      // (Entre deux billes : au droit d'une cible, les mains d'une billote la frôleraient.)
+      const mid = (path.length * i) / bands;
+      const room = (s) => Math.min(0.09, ...row.stations.map((st) => Math.abs(st.hit[0] - path.pointAt(s)[0])));
+      const s = [0, 0.03, -0.03, 0.06, -0.06, 0.09, -0.09, 0.12, -0.12].map((d) => mid + d).reduce((a, b) => (room(b) > room(a) + 0.01 ? b : a));
+      band.position.set(...path.pointAt(s));
+      band.quaternion.setFromUnitVectors(Z, V(...path.tangentAt(s)));
+      group.add(band);
+    }
     // Bouchons aux deux bouts ; rangée jouée de loin : le collecteur s'ouvre côté retour, un seul bouchon.
-    for (const p of row.remote ? [row.loop[0]] : [row.loop[0], row.loop[row.loop.length - 1]]) {
+    // … et une bague ouverte au bout de la rampe, par où entrent les billes.
+    const mouthRing = (p) => {
+      const ring = new THREE.Mesh(softTorus(R + 0.004, 0.011, 10, 32), chrome);
+      ring.position.set(...p);
+      ring.quaternion.setFromUnitVectors(Z, V(1, 0, 0));
+      group.add(ring);
+    };
+    if (!row.remote) mouthRing(row.loop[row.loop.length - 1]);
+    for (const p of [row.loop[0]]) {
       const cap = new THREE.Mesh(new THREE.SphereGeometry(R * 1.02, 16, 10), chrome);
       cap.position.set(...p);
       group.add(cap);
     }
     // Collecteurs supplémentaires (touches noires) : droits, bouchés à gauche, raccordés au coude à droite.
     for (const [a, b] of row.pipes ?? []) {
-      group.add(rod(V(...a), V(...b), R, steel, 14, { exact: true }));
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(V(...a), V(...b)), 1, R, 20), glass);
+      tube.renderOrder = 2;
+      group.add(tube);
       const cap = new THREE.Mesh(new THREE.SphereGeometry(R * 1.02, 16, 10), chrome);
       cap.position.set(...a);
       group.add(cap);
@@ -92,8 +118,10 @@ export class BallRowView {
 
     // Buses et cornets : mêmes pièces pour toutes les cibles.
     const reach = o.reach;
-    const nozzleGeo = softCylinder(r, r, reach, 16, 1, true);
-    nozzleGeo.translate(0, -reach / 2, 0); // de la bouche (origine) vers la rampe (−y)
+    // Buses et cornets s'arrêtent à la paroi du tuyau de verre (et le recul des buses n'y entre pas).
+    const stop = R + 0.026;
+    const nozzleGeo = softCylinder(r, r, reach - stop, 16, 1, true);
+    nozzleGeo.translate(0, -(reach - stop) / 2, 0); // de la bouche (origine) vers la rampe (−y)
     const hornProfile = (length) => [
       [r, -length],
       [r, -0.13],
@@ -145,9 +173,9 @@ export class BallRowView {
       const out = V(...st.feed.tangentAt(st.feed.length)); // sens de sortie de la bille
       // Buse et collier : instanciés, posés à chaque image (recul au tir, voir updateNozzles).
       // La buse est plus longue ou plus courte selon la frappe (hors de la hauteur commune).
-      this.nozzleRest[i] = { mouth, out, up: new THREE.Quaternion().setFromUnitVectors(UP, out), z: new THREE.Quaternion().setFromUnitVectors(Z, out), sy: st.feed.length / reach };
+      this.nozzleRest[i] = { mouth, out, up: new THREE.Quaternion().setFromUnitVectors(UP, out), z: new THREE.Quaternion().setFromUnitVectors(Z, out), sy: (st.feed.length - stop) / (reach - stop) };
       const back = new THREE.Mesh(discGeo, bore);
-      back.position.copy(mouth).addScaledVector(out, -(st.hideIn + 0.06));
+      back.position.copy(mouth).addScaledVector(out, -(st.feed.length - stop));
       back.quaternion.setFromUnitVectors(Z, out);
       this.nozzleRings.setMatrixAt(i, m.compose(mouth, q.setFromUnitVectors(Z, out), one));
 
@@ -178,8 +206,12 @@ export class BallRowView {
     const b = row.ballRadius;
     const sts = row.stations.filter((st) => st.kick);
     const n = row.stations.length;
-    const pr = b * 1.9; // rayon de la palette
-    const a = b + 0.03; // demi-écart de la fourche
+    // Rangée serrée (harpe de 34 cordes) : palette et fourche tiennent dans l'écart entre deux
+    // stations, sans toucher la palette ni la bille d'à côté.
+    const xs = row.stations.map((st) => st.hit[0]).sort((p, q) => p - q);
+    const gap = Math.min(Infinity, ...xs.slice(1).map((x, i) => x - xs[i]).filter((d) => d > 0.02));
+    const pr = Math.min(b * 1.9, gap / 2 - 0.003); // rayon de la palette
+    const a = Math.min(b + 0.03, gap - b - 0.012); // demi-écart de la fourche
     const plateGeo = softCylinder(pr, pr * 0.92, 0.014, 28);
     const rimGeo = softTorus(pr * 0.97, 0.006, 6, 28);
     rimGeo.rotateX(Math.PI / 2);
@@ -223,7 +255,7 @@ export class BallRowView {
         arms.setMatrixAt(4 * i + k, m.compose(A, q.setFromUnitVectors(UP, dir.clone().normalize()), new THREE.Vector3(0.007, dir.length(), 0.007)));
         // Patte : de la paroi de la buse au pied de la tige.
         const w = V(Math.sign(dx), 0, 0);
-        arms.setMatrixAt(4 * i + 2 + k, m.compose(from.clone().add(V(Math.sign(dx) * (rt - 0.002), -0.06, 0)), q.setFromUnitVectors(UP, w), new THREE.Vector3(0.008, a - rt + 0.006, 0.008)));
+        arms.setMatrixAt(4 * i + 2 + k, m.compose(from.clone().add(V(Math.sign(dx) * (rt - 0.002), -0.06, 0)), q.setFromUnitVectors(UP, w), new THREE.Vector3(0.008, Math.max(0.004, a - rt + 0.006), 0.008)));
       });
       pins.setMatrixAt(i, m.makeTranslation(S.x, S.y, S.z));
       const rest = new THREE.Quaternion().setFromUnitVectors(UP, nrm.clone().negate()); // face inférieure (−y local) vers la bille
@@ -308,6 +340,7 @@ export class BallRowView {
       // Trou au fond du bac, et descente jusqu'au collecteur.
       const { bottom } = this.troughGeo;
       const end = V(...st.drain.points[st.drain.points.length - 1]);
+      end.y += this.row.options.pipeRadius - 0.004;
       const hole = new THREE.Mesh(discGeo, bore);
       hole.position.set(caught.x, bottom + 0.002, caught.z);
       hole.rotation.x = -Math.PI / 2;
@@ -317,11 +350,11 @@ export class BallRowView {
       this.catchRings.setMatrixAt(i, m.compose(this.catchRest[i].p, this.catchRest[i].q, one));
       return;
     }
-    const horn = lathe(hornProfile(st.drain.length), 28, brass);
+    const horn = lathe(hornProfile(st.drain.length - this.row.options.pipeRadius + 0.004), 28, brass);
     horn.position.copy(caught);
     horn.quaternion.setFromUnitVectors(UP, into.clone().negate());
     const bottom = new THREE.Mesh(discGeo, bore);
-    bottom.position.copy(caught).addScaledVector(into, st.hideOut + 0.06);
+    bottom.position.copy(caught).addScaledVector(into, Math.min(st.hideOut + 0.06, st.drain.length - this.row.options.pipeRadius));
     bottom.quaternion.setFromUnitVectors(Z, into);
     this.catchRest[i] = { p: caught.clone().addScaledVector(into, -0.008), q: q.clone().setFromUnitVectors(Z, into) };
     this.catchRings.setMatrixAt(i, m.compose(this.catchRest[i].p, this.catchRest[i].q, one));

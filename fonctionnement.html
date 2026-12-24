@@ -83,7 +83,7 @@
         </p>
         <p>
           Pour chaque note, on connaît l’instant où elle doit sonner et la position de la lame qui la joue. On
-          fixe une durée de vol (1,2 seconde pour le marimba), ce qui donne l’instant du tir. Il reste à trouver
+          fixe une durée de vol (1,2 seconde dans cet exemple), ce qui donne l’instant du tir. Il reste à trouver
           la vitesse de départ qui amène la bille du canon à la lame en exactement ce temps. Soumise à la seule
           gravité, la bille décrit une parabole, et cette vitesse se calcule directement :
         </p>
@@ -119,9 +119,8 @@
         <h2><span class="num">4</span>Le trajet d’une bille</h2>
         <p>
           Avec le réglage par défaut, <em>Tout en billes</em>, presque tous les instruments sont joués par des
-          billes. Le marimba, au centre de la scène, a sa propre tourelle de canons : après sa lame, la bille tombe
-          dans une gouttière et revient à la tourelle par un tube de verre. Pour les autres instruments, les billes
-          circulent dans un réseau de tapis roulants qui part du pied de cette tourelle et dessert chaque estrade.
+          billes. Elles circulent dans un réseau de tapis roulants qui part des salles des machines et dessert chaque
+          estrade.
           Chaque instrument a un tapis d’alimentation et un tapis de retour.
         </p>
         <p>
@@ -140,6 +139,14 @@
             arrivent en avance à la porte et y attendent leur tour. Choisissez une étape pour la voir décrite.
           </figcaption>
         </figure>
+        <p>
+          Une bille ne rentre pas toujours au dépôt. Au sommet de son parcours de retour, une aiguille peut
+          l’envoyer directement chez un autre instrument, sur sa propre voie ; ailleurs, un ascenseur de verre la
+          hisse au départ d’une voie, ou un mortier la tire par-dessus l’orchestre. Quand elle passe sous le
+          plancher, c’est dans une tranchée éclairée, sous une vitre. Elle retombe dans une vasque, change de couleur et joue une nouvelle note.
+          L’application cherche l’ordre qui fait passer une même bille par le plus d’instruments possible.
+          Le bouton <em>Bille</em> la suit de tout près pendant ce voyage, sans coupe.
+        </p>
         <p>
           Aucune pièce ne bouge sans raison visible. Les tapis sont entraînés par un arbre de transmission,
           lui-même mû par une machine à vapeur. Son régulateur à boules s’affaisse quand beaucoup de billes sont
@@ -187,7 +194,7 @@
               <tr><th>Instrument à l’écran</th><th>Pistes concernées</th></tr>
             </thead>
             <tbody>
-              <tr><td>Marimba à billes</td><td>Marimba, xylophone, tympanon, timbales, cymbale inversée. Si cette partie manque ou est trop maigre, la meilleure partie de clavier ou de cordes pincées la rejoint.</td></tr>
+              <tr><td>Marimba</td><td>Marimba, xylophone, tympanon, timbales, cymbale inversée</td></tr>
               <tr><td>Clavier</td><td>Pianos, clavecin, clavinet</td></tr>
               <tr><td>Carillon</td><td>Célesta, glockenspiel, vibraphone, cloches tubulaires, boîte à musique, clochette, cristal</td></tr>
               <tr><td>Cordes pincées</td><td>Guitares, harpe, banjo, sitar, koto</td></tr>
@@ -218,20 +225,21 @@
       <section id="disposition">
         <h2><span class="num">7</span>La disposition de la scène</h2>
         <p>
-          Les instruments sont posés sur des estrades tournées vers le public. Les rangées sont de plus en plus
-          hautes vers le fond, pour que chaque instrument reste visible par-dessus ceux de devant. L’emplacement de
-          chaque famille reprend celui d’un orchestre : les voix mélodiques devant, la section rythmique au milieu,
-          les grands instruments au fond.
+          La scène change d’un morceau à l’autre. Sept plans placent les instruments autrement : en arène, en
+          ziggourat, le long d’un canyon, en spirale… Le morceau choisit le sien, toujours le même, parmi ceux qui
+          conviennent à sa formation ; le réglage <em>Disposition</em> permet d’en imposer un. Dans tous les
+          plans, les instruments bas restent devant et les grands montent sur de hautes estrades, pour que chacun
+          reste visible.
         </p>
         <figure class="fig" id="fig-layout">
           <div class="fig-body"></div>
           <figcaption>
-            Coupe de la scène, de face à gauche jusqu’au fond à droite. Les hauteurs d’estrade sont celles de
-            l’application ; la place exacte de chaque instrument dépend du morceau.
+            Les sept plans, vus de dessus, pour une même formation ; le public est en bas. Plus une estrade est
+            pleine, plus elle est haute. En vert : la batterie. En pointillé : les salles des machines.
           </figcaption>
         </figure>
         <p>
-          Entre les rangées, des allées de 1,5 m laissent passer les tapis. Le tracé des tapis est cherché sur une
+          Entre les rangées, des allées laissent passer les tapis. Le tracé des tapis est cherché sur une
           grille : il préfère les longues lignes droites, évite les virages inutiles, contourne tout ce qui est posé
           au sol, et deux tapis n’occupent jamais la même case. Une fois les instruments et les tapis placés,
           des objets de coulisse (caisses, établi, micros, retours de scène, amplis) occupent les places restées

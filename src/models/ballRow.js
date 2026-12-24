@@ -275,6 +275,20 @@ export function buildTieredRow(tiers, spacing, options) {
   return joinRows(tiers.map((t) => buildCupRow(t.targets, t, spacing, options)));
 }
 
+/**
+ * Trajet d'une bille dans le tuyau de verre de la rangée (repère local) : du bout de la rampe au pied de la
+ * buse `p` (`feed`), ou du pied du cornet `p` au bout du collecteur (`back`). Une rampe ou un
+ * collecteur de plus (touches noires, étages) passe par le bout du coude, où tous se raccordent.
+ */
+export function rowRun(row, kind, p) {
+  const E = kind === 'feed' ? row.risers.feed[row.risers.feed.length - 1] : row.risers.back[0];
+  const Out = row.backAt;
+  const same = Math.abs(p[1] - E[1]) < 1e-3 && Math.abs(p[2] - E[2]) < 1e-3;
+  const pts = same ? [p, E] : [p, [Out, p[1], p[2]], [Out, E[1], E[2]], ...(kind === 'feed' ? [E] : [])];
+  const path = pts.filter((q, i) => !i || Math.hypot(...q.map((v, k) => v - pts[i - 1][k])) > 1e-6);
+  return kind === 'feed' ? path.reverse() : path;
+}
+
 /** Réunit des rangées de même largeur en une seule : celle du bas porte les machines du réseau. */
 export function joinRows(rows) {
   const base = rows[0];

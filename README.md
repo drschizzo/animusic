@@ -5,10 +5,11 @@
 Une application web qui lit un fichier MIDI et le fait jouer, en 3D, par une machine : des billes
 lancées vers des lames, des cloches, des cordes, des touches ou des peaux, et acheminées vers chaque
 instrument par un réseau de tapis roulants, depuis deux salles des machines (machine à vapeur,
-calibreuses, cabines de peinture) de part et d'autre du marimba. Les instruments forment un fer à
-cheval en gradins autour du marimba. Le premier rang est joué de près, par ses buses ; les rangs
-du fond, par-dessus lui, par des batteries de tubes plantées au sol (un tube par note, aligné
-sur sa cible). Toute bille est tirée par une bouffée d'air : les compresseurs des salles des
+calibreuses, cabines de peinture). La scène change d'un morceau à l'autre : sept plans (arène,
+ziggourat, canyon, spirale, deux collines, proue, vague) placent les instruments autrement, et le
+morceau choisit le sien, toujours le même ; le réglage **Disposition** permet d'en imposer un. Les
+instruments bas sont joués de près, par leurs buses ; ceux qui sont perchés le sont de loin, par
+des lanceurs plantés au sol (un par note, aligné sur sa cible). Toute bille est tirée par une bouffée d'air : les compresseurs des salles des
 machines remplissent un collecteur le long du mur du fond, d'où une conduite par instrument
 file au-dessus de la scène jusqu'à sa cuve ; à chaque tir, le manomètre baisse et une onde
 descend la conduite. La conception d'ensemble est décrite dans [docs/machine.md](docs/machine.md). Chaque mouvement est calculé à partir de la partition, si
@@ -27,7 +28,7 @@ l'application (bouton **?**), explique le fonctionnement avec des schémas inter
 - **Pistes et instruments** : chaque piste reçoit automatiquement un instrument, qu'on peut changer. Une
   piste peut aussi être *Masquée* ou en *Son seul* (entendue, sans instrument à l'écran) ; c'est le
   réglage par défaut des pistes presque inaudibles.
-- **Caméra** : *Réalisateur* (plans choisis automatiquement), *Orbite* ou *Libre* (souris). Un clic sur la scène met en pause ou relance ; la faire glisser ou zoomer passe en vue libre.
+- **Caméra** : *Réalisateur* (plans choisis automatiquement), *Bille* (à bord d’une bille qui va d’instrument en instrument, sans coupe ; la lecture saute à son départ si elle ne roule pas encore), *Orbite* ou *Libre* (souris). Un clic sur la scène met en pause ou relance ; la faire glisser ou zoomer passe en vue libre.
 - **Réglages** : qualité d'image (*Auto* s'adapte à la machine), choix des interprètes (*Tout en billes*,
   par défaut, ou *Bras et mécanismes*), sons SoundFont ou synthèse, mix équilibré, retard de l'image (pour
   un casque Bluetooth), export vidéo (MP4 ou WebM) et export glTF pour Blender.
@@ -62,7 +63,7 @@ Les grandes étapes :
 
 1. **Lecture** du fichier MIDI : pistes, notes, programme General MIDI (`src/core/midi.js`).
 2. **Répartition** : chaque piste devient un instrument selon son programme et ses notes (graves,
-   tenues, accords…), puis les instruments sont placés sur des estrades en gradins (`src/core/arranger.js`).
+   tenues, accords…), puis les instruments sont placés sur des estrades (`src/core/arranger.js`), selon le plan du morceau (`src/core/stagePlans.js`).
 3. **Chorégraphie** : les mouvements de chaque instrument et de chaque bille, calculés en fonction du
    temps, sans Three.js (`src/models/`).
 4. **Mise en scène** : sections du morceau et éclairage (`src/core/sections.js`), scénario de couleurs

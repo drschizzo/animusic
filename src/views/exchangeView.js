@@ -4,10 +4,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { exchangeBalls, mortarKick, sag, EXCHANGE } from '../models/exchange.js';
+import { passageBalls } from '../models/trench.js';
+import { lowerBound } from '../core/util.js';
 import { BallPool } from './ballPool.js';
 import { buildBowl, ridePaint } from './circuitView.js';
-import { sweepGeometry } from './trunksView.js';
-import { turn, cylinder, nut, boltCircle, rod, toX } from './machineKit.js';
+import { clipOut, sweepGeometry, trimFrom } from './trunksView.js';
+import { fillet } from '../models/ballistics.js';
+import { ring, turn, cylinder, nut, boltCircle, rod, toX } from './machineKit.js';
+import { buildLink, moveNeedle } from './linkView.js';
 import { mat, fx, twoSided } from '../render/materials.js';
 
 const HOOP = 0.31; // cercle d'un tremplin
@@ -84,6 +88,12 @@ function flyerMood(x, ball, t) {
   o.free = u - 0.06;
   o.freeUntil = land - u;
   o.force = 1;
+  if (x.rail) {
+    // Sur les rails, elle ne vole que d'un obstacle à l'autre.
+    const p = x.rail.track.pieces.find((q) => q.look === 'air' && u >= x.path.clock[q.from] && u < x.path.clock[q.to]);
+    o.free = p ? u - x.path.clock[p.from] : -1;
+    o.freeUntil = p ? x.path.clock[p.to] - u : -1;
+  }
   for (const { delay } of x.bounces) {
     if (u >= delay) o.since = u - delay;
     else o.until = Math.min(o.until, delay - u);
@@ -96,10 +106,12 @@ function flyerMood(x, ball, t) {
 
 export class ExchangeView {
   /** `kit`, `M` : pièces fixes, dans le lot du réseau ; `shared` : ce qui se dessine d'un coup (Shared). */
-  constructor(parent, exchanges, kit, M, trackColors, shared) {
+  constructor(parent, exchanges, kit, M, trackColors, shared, inEstrade = () => false) {
+    this.inEstrade = inEstrade;
     this.shared = shared;
     this.trackColors = trackColors;
     this._c = new THREE.Color();
+    this.painted = []; // voies directes : leur peinture se dessine avec les voies aériennes (paintSkyways)
     this.items = (exchanges ?? []).filter((x) => x.balls.length).map((x) => this.build(parent, x, kit, M));
     // Toiles et éclairs : un seul maillage chacun.
     const beds = this.items.flatMap((q) => q.beds);
@@ -131,6 +143,96 @@ export class ExchangeView {
     const first = x.balls[0];
     const warm = ridePaint(this.trackColors, first.a);
     const cool = ridePaint(this.trackColors, first.b);
+    const gun = x.rail ? this.buildRail(parent, x, kit, M) : this.buildMortar(parent, x, kit, M, warm);
+    if (x.leave?.deck) {
+      // Sortie d'une estrade : un coude de verre, de sa face jusque dans la tranchée du plancher.
+      const { at: [lx, lz], y, deck } = x.leave;
+      const R = x.ball + 0.012;
+      // (Il s'arrête à un cheveu de la face.)
+      const pipe = trimFrom([...clipOut(fillet([[lx, 0.001, lz], [lx, y, lz], ...[...deck].reverse()], 0.06, 0.012), this.inEstrade)].reverse(), 0.016);
+      this.shared.glass.push(sweepGeometry(pipe, R, 18));
+      // Bague à sa sortie de l'estrade.
+      const [a0, a1] = [new THREE.Vector3(...pipe[0]), new THREE.Vector3(...pipe[1])];
+      const facing = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), a1.clone().sub(a0).normalize());
+      kit.add(M.brass, ring(R + 0.01, R + 0.001, 0.014, 0.003, 28).translate(0, 0.02, 0), new THREE.Matrix4().compose(a0, facing, new THREE.Vector3(1, 1, 1)));
+      kit.add(M.brass, ring(R + 0.03, R + 0.001, 0.012, 0.003, 24).translate(lx, 0.001, lz));
+    }
+    // --- Vasque --------------------------------------------------------------------------------
+    const stand = new THREE.Group();
+    parent.add(stand);
+    const turnY = Math.atan2(x.heading[1], x.heading[0]);
+    // Pieds à l'écart de l'arrivée de la bille.
+    buildBowl(stand, { at: x.bowl, y: o.bowlY, lip: x.lip, profile: x.profile, neck: o.neck, side: 1, legs: [turnY, turnY + 2.1, turnY - 2.1] }, { metal: mat.steel(), dark: M.iron, chrome: cool });
+    const [cx, , cz] = x.bowl;
+    const neckY = o.bowlY + x.profile[0][1] - 0.02;
+    this.shared.glass.push(sweepGeometry([[cx, 0.004, cz], [cx, neckY, cz]], o.neck, 24));
+    const foot = new THREE.Matrix4().setPosition(cx, 0, cz);
+    kit.add(M.iron, turn([[o.neck + 0.002, 0], [o.neck + 0.05, 0], [o.neck + 0.05, 0.008], [o.neck + 0.018, 0.016], [o.neck + 0.014, 0.05], [o.neck + 0.002, 0.05]], { segments: 36 }), foot);
+    kit.add(M.steel, boltCircle(6, o.neck + 0.036, 0.012, 0.005), foot);
+    // Portiques : un anneau de laiton doublé d'un cercle de lumière, qui s'allume au passage.
+    const gates = x.gates.map((q) => {
+      const R = q.r ?? o.gateR;
+      const at = new THREE.Vector3(...q.at);
+      const axis = new THREE.Vector3(...q.heading).normalize();
+      const m = new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis), new THREE.Vector3(1, 1, 1));
+      kit.add(M.brass, new THREE.TorusGeometry(R, R * 0.042, 12, 56), m);
+      const foot = new THREE.Vector3(...q.foot);
+      kit.add(M.iron, rod([foot.x, 0.01, foot.z], [foot.x, foot.y - 0.01, foot.z], q.r ? 0.009 : 0.014, 14));
+      const w = q.r ? 0.06 : 0.13;
+      kit.add(M.iron, turn([[0, 0], [w, 0], [w, 0.01], [0.05, 0.022], [0.024, 0.06], [0, 0.06]], { segments: 32 }), new THREE.Matrix4().setPosition(foot.x, 0, foot.z));
+      kit.add(M.brass, turn([[0, -0.03], [0.026, -0.03], [0.03, -0.012], [0.022, 0], [0, 0]], { segments: 24 }), new THREE.Matrix4().setPosition(foot.x, foot.y - 0.008, foot.z));
+      return { light: this.shared.ring(m, R - 0.02), delay: q.delay };
+    });
+    // Tremplins : une toile tendue par des ressorts dans un cercle peint, sur quatre pieds.
+    const beds = x.bounces.map((q, k) => {
+      const at = new THREE.Vector3(...q.at);
+      const m = new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...q.normal)), new THREE.Vector3(1, 1, 1));
+      const paint = k % 2 ? cool : warm;
+      const hoop = new THREE.Mesh(new THREE.TorusGeometry(HOOP, 0.016, 12, 64).rotateX(Math.PI / 2), paint);
+      hoop.applyMatrix4(m);
+      hoop.castShadow = hoop.receiveShadow = true;
+      parent.add(hoop);
+      kit.add(M.brass, new THREE.TorusGeometry(BED, 0.005, 8, 64).rotateX(Math.PI / 2), m);
+      const coil = sweepGeometry(Array.from({ length: 41 }, (_, i) => [BED + 0.004 + ((HOOP - 0.014 - BED) * i) / 40, 0.007 * Math.sin((i / 40) * 5 * 2 * Math.PI), 0.007 * Math.cos((i / 40) * 5 * 2 * Math.PI)]), 0.0022, 5);
+      for (let i = 0; i < 20; i++) kit.add(M.steel, coil.clone().rotateY((i / 20) * 2 * Math.PI), m);
+      for (let i = 0; i < 4; i++) {
+        const a = ((i + 0.5) / 4) * 2 * Math.PI;
+        const top = new THREE.Vector3(HOOP * Math.cos(a), -0.012, HOOP * Math.sin(a)).applyMatrix4(m);
+        const [fx, fz] = [at.x + (top.x - at.x) * 1.1, at.z + (top.z - at.z) * 1.1];
+        kit.add(M.iron, rod([fx, 0.012, fz], top.toArray(), 0.011, 12));
+        kit.add(M.iron, turn([[0, 0], [0.036, 0], [0.036, 0.008], [0.016, 0.02], [0, 0.02]], { segments: 24 }), new THREE.Matrix4().setPosition(fx, 0, fz));
+      }
+      gates.push({ light: this.shared.ring(m.clone().multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2)), HOOP + 0.023), delay: q.delay });
+      return { at: m, bounce: q };
+    });
+    // Billes : autant qu'il peut y en avoir en route à la fois.
+    let most = 1;
+    for (let i = 0, j = 0; i < x.balls.length; i++) {
+      while (x.balls[i].fire - x.balls[j].fire > x.path.span) j++;
+      most = Math.max(most, i - j + 1);
+    }
+    // … et dans ses tranchées, attente comprise.
+    for (const run of [x.before, x.after]) if (run) {
+      let more = 0;
+      for (let i = 0, j = 0; i < run.queue.length; i++) {
+        while (run.queue[j].out < run.queue[i].in) j++;
+        more = Math.max(more, i - j + 1);
+      }
+      most += more;
+    }
+    return { x, ...gun, gates, beds, pool: this.shared.balls(x.ball, most + 1) };
+  }
+
+  /** Voie directe : tout est fixe, sauf l'aiguille. */
+  buildRail(parent, x, kit, M) {
+    const { geometry, track, needle, tongue } = buildLink(x, kit, M);
+    this.painted.push({ geometry, track });
+    if (needle) parent.add(needle);
+    return { tongue };
+  }
+
+  buildMortar(parent, x, kit, M, warm) {
+    const o = EXCHANGE;
     // --- Mortier : socle boulonné, deux flasques, tube à frettes sur ses tourillons ------------
     const yaw = Math.atan2(x.heading[0], x.heading[1]);
     const base = new THREE.Matrix4().makeRotationY(yaw).setPosition(...x.mortar);
@@ -174,68 +276,17 @@ export class ExchangeView {
     parent.add(barrel);
     // Éclair à la bouche.
     const flash = { at: new THREE.Vector3(0, L + 0.01, 0).applyQuaternion(aim).add(barrel.position), r: bore * 0.95 };
-    // --- Vasque --------------------------------------------------------------------------------
-    const stand = new THREE.Group();
-    parent.add(stand);
-    const turnY = Math.atan2(x.heading[1], x.heading[0]);
-    // Pieds à l'écart de l'arrivée de la bille.
-    buildBowl(stand, { at: x.bowl, y: o.bowlY, lip: x.lip, profile: x.profile, neck: o.neck, side: 1, legs: [turnY, turnY + 2.1, turnY - 2.1] }, { metal: mat.steel(), dark: M.iron, chrome: cool });
-    const [cx, , cz] = x.bowl;
-    const neckY = o.bowlY + x.profile[0][1] - 0.02;
-    this.shared.glass.push(sweepGeometry([[cx, 0.004, cz], [cx, neckY, cz]], o.neck, 24));
-    const foot = new THREE.Matrix4().setPosition(cx, 0, cz);
-    kit.add(M.iron, turn([[o.neck + 0.002, 0], [o.neck + 0.05, 0], [o.neck + 0.05, 0.008], [o.neck + 0.018, 0.016], [o.neck + 0.014, 0.05], [o.neck + 0.002, 0.05]], { segments: 36 }), foot);
-    kit.add(M.steel, boltCircle(6, o.neck + 0.036, 0.012, 0.005), foot);
-    // Portiques : un anneau de laiton doublé d'un cercle de lumière, qui s'allume au passage.
-    const gates = x.gates.map((q) => {
-      const at = new THREE.Vector3(...q.at);
-      const axis = new THREE.Vector3(...q.heading).normalize();
-      const m = new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis), new THREE.Vector3(1, 1, 1));
-      kit.add(M.brass, new THREE.TorusGeometry(o.gateR, 0.013, 12, 56), m);
-      const foot = new THREE.Vector3(...q.foot);
-      kit.add(M.iron, rod([foot.x, 0.01, foot.z], [foot.x, foot.y - 0.01, foot.z], 0.014, 14));
-      kit.add(M.iron, turn([[0, 0], [0.13, 0], [0.13, 0.01], [0.05, 0.022], [0.024, 0.06], [0, 0.06]], { segments: 32 }), new THREE.Matrix4().setPosition(foot.x, 0, foot.z));
-      kit.add(M.brass, turn([[0, -0.03], [0.026, -0.03], [0.03, -0.012], [0.022, 0], [0, 0]], { segments: 24 }), new THREE.Matrix4().setPosition(foot.x, foot.y - 0.008, foot.z));
-      return { light: this.shared.ring(m, o.gateR - 0.02), delay: q.delay };
-    });
-    // Tremplins : une toile tendue par des ressorts dans un cercle peint, sur quatre pieds.
-    const beds = x.bounces.map((q, k) => {
-      const at = new THREE.Vector3(...q.at);
-      const m = new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...q.normal)), new THREE.Vector3(1, 1, 1));
-      const paint = k % 2 ? cool : warm;
-      const hoop = new THREE.Mesh(new THREE.TorusGeometry(HOOP, 0.016, 12, 64).rotateX(Math.PI / 2), paint);
-      hoop.applyMatrix4(m);
-      hoop.castShadow = hoop.receiveShadow = true;
-      parent.add(hoop);
-      kit.add(M.brass, new THREE.TorusGeometry(BED, 0.005, 8, 64).rotateX(Math.PI / 2), m);
-      const coil = sweepGeometry(Array.from({ length: 41 }, (_, i) => [BED + 0.004 + ((HOOP - 0.014 - BED) * i) / 40, 0.007 * Math.sin((i / 40) * 5 * 2 * Math.PI), 0.007 * Math.cos((i / 40) * 5 * 2 * Math.PI)]), 0.0022, 5);
-      for (let i = 0; i < 20; i++) kit.add(M.steel, coil.clone().rotateY((i / 20) * 2 * Math.PI), m);
-      for (let i = 0; i < 4; i++) {
-        const a = ((i + 0.5) / 4) * 2 * Math.PI;
-        const top = new THREE.Vector3(HOOP * Math.cos(a), -0.012, HOOP * Math.sin(a)).applyMatrix4(m);
-        const [fx, fz] = [at.x + (top.x - at.x) * 1.1, at.z + (top.z - at.z) * 1.1];
-        kit.add(M.iron, rod([fx, 0.012, fz], top.toArray(), 0.011, 12));
-        kit.add(M.iron, turn([[0, 0], [0.036, 0], [0.036, 0.008], [0.016, 0.02], [0, 0.02]], { segments: 24 }), new THREE.Matrix4().setPosition(fx, 0, fz));
-      }
-      gates.push({ light: this.shared.ring(m.clone().multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2)), HOOP + 0.023), delay: q.delay });
-      return { at: m, bounce: q };
-    });
-    // Billes : autant qu'il peut y en avoir en route à la fois.
-    let most = 1;
-    for (let i = 0, j = 0; i < x.balls.length; i++) {
-      while (x.balls[i].fire - x.balls[j].fire > x.path.span) j++;
-      most = Math.max(most, i - j + 1);
-    }
-    return { x, slide, flash, gates, beds, pool: this.shared.balls(x.ball, most + 1) };
+    return { slide, flash };
   }
 
   update(t) {
     let n = 0;
-    this.items.forEach(({ x, slide, flash, gates, beds, pool }, k) => {
+    this.items.forEach(({ x, slide, flash, tongue, gates, beds, pool }, k) => {
       const { kick, since } = mortarKick(x, t);
-      slide.position.y = -0.07 * kick;
-      const glow = Math.max(0, 1 - since / 0.09);
-      this.flashes.setMatrixAt(k, this._m.makeScale(...[1, 1, 1].map(() => (glow > 0.01 ? flash.r * (0.5 + 0.5 * glow) : 0))).setPosition(flash.at));
+      if (slide) slide.position.y = -0.07 * kick;
+      else if (tongue) moveNeedle(tongue, (x.balls[lowerBound(x.balls, t, (q) => q.fire)]?.fire ?? Infinity) - t, since);
+      const glow = flash ? Math.max(0, 1 - since / 0.09) : 0;
+      this.flashes.setMatrixAt(k, this._m.makeScale(...[1, 1, 1].map(() => (glow > 0.01 ? flash.r * (0.5 + 0.5 * glow) : 0))).setPosition(flash?.at ?? this._s.set(0, 0, 0)));
       for (const { light, delay } of gates) {
         const past = mortarKick(x, t - delay).since;
         this.shared.lit(light, this._c.copy(this.trackColors[x.balls[0].b]).multiplyScalar(0.12 + 2.2 * Math.exp(-past * 6)));
@@ -244,6 +295,10 @@ export class ExchangeView {
         const d = Math.max(2e-4, sag(bounce, mortarKick(x, t - bounce.delay).since));
         this.cloths.setMatrixAt(n++, this._m.copy(at).scale(this._s.set(1, d, 1)));
       }
+      for (const [run, side] of [[x.before, 'a'], [x.after, 'b']]) if (run) passageBalls(run, t, (ball, p, v) => {
+        const to = pool();
+        to.add(p, v, this._c.copy(this.trackColors[ball[side]]), 1, null, to.skin && Object.assign(flyerMood(x, ball, ball.fire - 9), { free: -1, freeUntil: -1 }), t);
+      });
       exchangeBalls(x, t, (ball, p, v, paint) => {
         const to = pool();
         to.add(p, v, this._c.copy(this.trackColors[ball.a]).lerp(this.trackColors[ball.b], paint), 1, null, to.skin && flyerMood(x, ball, t), t);

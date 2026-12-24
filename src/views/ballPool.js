@@ -122,7 +122,7 @@ export class BallPool {
     // Dans une coupelle, ni bras ni pieds.
     o.free = !deform || (dt >= 0 && dt < hold) ? 0 : dt >= hold && hold > 0 ? dt - hold : dt + st.flightIn + (st.kick ? st.kick.T : 0);
     // Cuvette au ras du plancher : bras et pieds rentrent plus tôt, avant ce qui l'entoure.
-    o.freeUntil = deform ? hold + st.flightOut - dt - (st.well ? 0.08 : 0) : 0;
+    o.freeUntil = deform ? hold + st.flightOut - dt - (st.well ? 0.08 : 0.04) : 0; // (mains rentrées avant le col de verre)
     // La coiffure, plus large que la bille ou presque, attend d'être dégagée de la buse,
     // s'aplatit sous la palette de renvoi et rentre avant le cornet.
     let tube = Infinity;

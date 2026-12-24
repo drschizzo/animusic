@@ -7,7 +7,7 @@ const fx = (n, track = 0) => Array.from({ length: 2 * n }, (_, i) => ({ midi: 60
 
 test('cabinet de bruitage : les bruitages (120–127) le jouent, une machine par programme', () => {
   for (const p of [120, 123, 127]) assert.equal(classifyTrack({ program: p, notes: fx(3) }), 'foley');
-  assert.equal(classifyTrack({ program: 119, notes: fx(3) }), 'balls');
+  assert.equal(classifyTrack({ program: 119, notes: fx(3) }), 'marimba');
   assert.deepEqual([120, 121, 122, 123, 124, 125, 126, 127].map(effectOf), EFFECTS);
 });
 

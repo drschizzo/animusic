@@ -11,7 +11,7 @@ import { themed } from '../core/theme.js';
 import { mat } from '../render/materials.js';
 import { nodes } from '../render/gpu.js';
 import { voicedColor, voiceOf } from '../core/voices.js';
-import { SKYWAY } from '../models/skyway.js';
+import { MAST, SKYWAY } from '../models/skyway.js';
 import { TRUNK_DEFAULTS } from '../models/trunks.js';
 
 const UP = [0, 1, 0];
@@ -20,6 +20,8 @@ const add = (a, b, k = 1) => a.map((v, i) => v + b[i] * k);
 const sub = (a, b) => a.map((v, i) => v - b[i]);
 const len = (a) => Math.hypot(...a);
 const unit = (a) => a.map((v) => v / (len(a) || 1));
+
+const HAIRPIN = 0.054; // rayon des épingles de verre des lacets
 
 /**
  * Construit les voies d'une ligne. La peinture (rails, poutre) est rendue à part,
@@ -99,6 +101,7 @@ export function buildSkyway(line, kit, M) {
         const k = span.from + head + i;
         // Une tresse se pose là où sa voie passe au plus bas, rails dessous.
         if (f.pieces.some((p) => p.braid && k > p.from && k < p.to) && ups[i][1] < 0.96) continue;
+        if (f.pieces.some((p) => p.masted && k > p.from && k <= p.to)) continue; // lacets : portés par leurs montants
         const inLoop = f.pieces.some((p) => p.ups && !p.braid && k > p.from + 1 && k < p.to - 1);
         const end = i === pts.length - 1 && !inLoop;
         if (inLoop || (since < 0.5 && !end)) continue;
@@ -119,7 +122,16 @@ export function buildSkyway(line, kit, M) {
       kit.add(M.brass, toX(cylinder(0.0055, 0.036, 0.001, 12)), frame(at));
       post([at[0], at[1] - 0.032, at[2]], 0.008);
     }
-    // Saut : trois anneaux de laiton, sur leur pied.
+    // Lacets : les épingles de verre, et un montant de chaque côté, avec une patte sous chaque rail.
+    for (const p of f.pieces) if (p.look === 'glass') kit.add(M.glass, sweepGeometry(world.slice(p.from, p.to + 1), HAIRPIN, 12));
+    for (const m of f.masts) {
+      const at = (w, y) => add(add([world[0][0], y, world[0][2]], f.dir, m.q), f.across, w);
+      const out = m.side * MAST;
+      const top = Math.max(...m.ties) - b - o.beam;
+      post(at(out, top + 0.012), 0.0065);
+      for (const y of m.ties) kit.add(M.iron, rod(at(out, y - b - o.beam), at(m.side * 0.004, y - b - o.beam), 0.0055, 8));
+    }
+    // Saut, puits : des anneaux de laiton, sur leur pied.
     for (const h of f.hoops) {
       const at = [f.world[0][0] + f.dir[0] * h.at[0], h.at[1], f.world[0][2] + f.dir[2] * h.at[0]];
       const R = Math.min(0.071, b + 0.026);

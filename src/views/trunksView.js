@@ -169,7 +169,7 @@ const leatherTexture = () =>
   });
 
 /** Le début de la polyligne, jusqu'à son entrée dans un volume (`inside`), au centimètre près. */
-function clipOut(points, inside) {
+export function clipOut(points, inside) {
   const out = [points[0]];
   for (let i = 1; i < points.length; i++) {
     const [a, b] = [points[i - 1], points[i]];
@@ -190,7 +190,7 @@ function clipOut(points, inside) {
 }
 
 /** La polyligne privée de ses `d` premiers mètres. */
-function trimFrom(points, d) {
+export function trimFrom(points, d) {
   for (let i = 1; i < points.length; i++) {
     const [a, b] = [points[i - 1], points[i]];
     const L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
@@ -322,6 +322,7 @@ export class TrunksView {
       belt: named(new THREE.MeshStandardMaterial({ map: this.beltTex, roughness: 0.78, metalness: 0 }), 'bande'),
       leather: named(new THREE.MeshPhysicalMaterial({ map: this.leatherTex, roughness: 0.62, side: THREE.DoubleSide, sheen: 0.5, sheenRoughness: 0.6, sheenColor: 0x9a7a5a }), 'cuir'),
       glass: named(mat.glass(), 'verre'),
+      rubber: named(mat.rubber(), 'caoutchouc'),
     });
     const kit = (this.kit = new Kit());
     const W = o.radius; // demi-largeur du bâti
@@ -647,10 +648,10 @@ export class TrunksView {
     for (const e of trunks.engines ?? (trunks.engine ? [trunks.engine] : [])) this.buildEngine(e);
     yield;
     this.shared = new Shared(g);
-    this.exchanges = new ExchangeView(g, trunks.exchanges, kit, M, this.trackColors, this.shared);
+    this.exchanges = new ExchangeView(g, trunks.exchanges, kit, M, this.trackColors, this.shared, (p) => this.inEstrade(p));
     this.chains = new ChainView(g, trunks.chains, kit, M, this.trackColors, this.shared);
     this.shared.build(M.glass);
-    this.skyways = [paintSkyways(this.skyways, this.trackColors)].filter(Boolean);
+    this.skyways = [paintSkyways([...this.skyways, ...this.exchanges.painted], this.trackColors)].filter(Boolean);
     g.add(...this.skyways);
     kit.build(g, 'réseau');
     this.batchSpinners();
@@ -752,17 +753,29 @@ export class TrunksView {
     const run = feed ? ch.points : [...ch.points].reverse();
     const seen = trimFrom(clipOut(run, (p) => this.inEstrade(p)), feed ? 0.095 : 0.075);
     const glass = feed ? seen : seen.reverse();
-    glassGeos.push(sweepGeometry(glass, R, 16));
-    // Bagues de laiton aux deux bouts du tube.
-    for (const [a, b] of [[glass[0], glass[1]], [glass[glass.length - 1], glass[glass.length - 2]]]) {
+    // Une ligne qui passe par une tranchée (trench.js) : deux tubes, un de chaque côté du plancher.
+    const tubes = [[]];
+    for (const p of glass) {
+      if (p[1] > 0.004) tubes[tubes.length - 1].push(p);
+      else if (tubes[tubes.length - 1].length) tubes.push([]);
+    }
+    const pieces = tubes.filter((q) => q.length > 1);
+    if (ch.ditch) for (const q of pieces) {
+      // Jusqu'au ras du plancher.
+      for (const [i, end] of [[0, q[0]], [q.length, q[q.length - 1]]]) if (end[1] < 0.06) q.splice(i, 0, [end[0], 0.001, end[2]]);
+    }
+    // Une bille venue d'ailleurs entre par le pied de la colonne, ou en sort.
+    if (line.tapped) glassGeos.push(sweepGeometry([[k.C[0], 0.001, k.C[1]], [k.C[0], y0 - R + 0.012, k.C[1]]], R, 16));
+    for (const q of pieces) glassGeos.push(sweepGeometry(q, R, 16));
+    // Bagues de laiton aux deux bouts de chaque tube.
+    for (const [a, b] of pieces.flatMap((q) => [[q[0], q[1]], [q[q.length - 1], q[q.length - 2]]])) {
       const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
       const l = Math.hypot(...d) || 1;
       const c = d.map((v) => v / l);
       kit.add(M.brass, between(ring(R + 0.006, R - 0.002, 0.016, 0.003, 24), a, [a[0] + c[0] * 0.016, a[1] + c[1] * 0.016, a[2] + c[2] * 0.016]));
     }
     // Selles au sol, le long des tronçons à plat (pas sous les coudes).
-    const pts = glass; // (pas de selle sous le capot)
-    for (let i = 1; i < pts.length; i++) {
+    for (const pts of pieces) for (let i = 1; i < pts.length; i++) {
       const [a, b] = [pts[i - 1], pts[i]];
       if (Math.abs(a[1] - y0) > 0.002 || Math.abs(b[1] - y0) > 0.002) continue;
       const L = Math.hypot(b[0] - a[0], b[2] - a[2]);
@@ -782,8 +795,12 @@ export class TrunksView {
     // Colonne : socle sous le coude, colliers vissés dans la face de l'estrade.
     const [cx, cz] = k.C;
     const h0 = y0 - R - 0.004;
-    kit.add(M.iron, cylinder(R + 0.02, h0, 0.004, 24).translate(cx, h0 / 2, cz));
-    kit.add(M.iron, cylinder(R + 0.04, 0.01, 0.003, 24).translate(cx, 0.005, cz));
+    const open = line.tapped || ch.ditch;
+    if (open) kit.add(M.brass, ring(R + 0.03, R + 0.001, 0.012, 0.003, 24).translate(cx, 0.001, cz));
+    else {
+      kit.add(M.iron, cylinder(R + 0.02, h0, 0.004, 24).translate(cx, h0 / 2, cz));
+      kit.add(M.iron, cylinder(R + 0.04, 0.01, 0.003, 24).translate(cx, 0.005, cz));
+    }
     const off = o.radius + o.climbGap;
     const top = k.top[1];
     if (!k.n) {
@@ -791,7 +808,7 @@ export class TrunksView {
       // côté d'où arrive la rigole.
       const low = ch.points.find((q) => q[1] < y0 + 0.01 && Math.hypot(q[0] - cx, q[2] - cz) > 0.12) ?? [cx + 1, 0, cz];
       const from = Math.atan2(low[2] - cz, low[0] - cx);
-      kit.add(M.iron, cylinder(0.085, 0.01, 0.003, 24).translate(cx, 0.005, cz));
+      kit.add(M.iron, open ? ring(0.095, R + 0.03, 0.01, 0.003, 24).translate(cx, 0.001, cz) : cylinder(0.085, 0.01, 0.003, 24).translate(cx, 0.005, cz));
       for (let j = 0; j < 3; j++) {
         const a = from + (j + 0.5) * ((2 * Math.PI) / 3);
         kit.add(M.iron, rod([cx + Math.cos(a) * 0.075, 0.012, cz + Math.sin(a) * 0.075], [cx + Math.cos(a) * (R + 0.004), Math.min(top - 0.15, y0 + 0.28), cz + Math.sin(a) * (R + 0.004)], 0.006, 8));
@@ -1524,7 +1541,6 @@ export class TrunksView {
           lineBalls(tr, line, t, (ball, p, v, paint, belt, scale, woken = Infinity) => {
             if (belt) this.pushers.add(line, p, v);
             this.rockers.add(line, p);
-            if (line.channel && !belt && this.inEstrade(p)) return;
             // Bille en route : elle suit la voix de sa piste, sourde tant que l'instrument se tait.
             const color = paint <= 0 ? RAW : voicedColor(this._c, this.trackColors[ball.track], voiceOf(ball.track));
             pool.add(p, v, paint > 0 && paint < 1 ? this._c2.copy(RAW).lerp(color, paint) : color, scale, null, pool.skin && beltMood(line, ball, p, paint, belt, woken), t);

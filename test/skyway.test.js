@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildEnsemble } from '../src/core/arranger.js';
 import { lineBalls } from '../src/models/trunks.js';
-import { planFigure, SKYWAY } from '../src/models/skyway.js';
+import { planFigure, SKYWAY, STYLES } from '../src/models/skyway.js';
 import { GRAVITY } from '../src/models/ballistics.js';
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -10,7 +10,7 @@ const figure = (style, h, b = 0.04) => planFigure({ style, h, room: 7.5, belt: 0
 
 test('voies aériennes : tracé continu, du pied de la côte au retour sur la bande, dans le couloir de la ligne', () => {
   for (const b of [0.035, 0.047])
-    for (const style of ['loops', 'leap', 'stairs'])
+    for (const style of STYLES)
       for (const h of SKYWAY.tiers) {
         const f = figure(style, h, b);
         if (!f) continue;
@@ -26,15 +26,16 @@ test('voies aériennes : tracé continu, du pied de la côte au retour sur la ba
         for (let i = f.lift; i < f.points.length; i++) assert.ok(dist(f.points[i], f.points[i - 1]) / f.times[i] > 1, `${style} ${h} : trop lent en ${i}`);
       }
   assert.ok(SKYWAY.tiers.every((h) => figure('loops', h)), 'un looping tient à toutes les hauteurs');
+  for (const style of STYLES) assert.ok(SKYWAY.tiers.some((h) => figure(style, h)), `${style} : ne tient nulle part`);
 });
 
 test('voies aériennes : plaquée en haut des loopings, en vraie parabole dans les sauts et sur les escaliers', () => {
   for (const h of SKYWAY.tiers)
-    for (const style of ['loops', 'leap', 'stairs']) {
+    for (const style of STYLES) {
       const f = figure(style, h);
       if (!f) continue;
       for (const p of f.pieces) {
-        if (p.ups) {
+        if (style === 'loops' && p.ups) {
           const i = (p.from + p.to) >> 1;
           const v = dist(f.points[i + 1], f.points[i]) / f.times[i + 1];
           const R = (f.points[i][1] - f.points[p.from][1]) / 2;
@@ -57,7 +58,9 @@ test('voies aériennes : le réseau décolle, et ses billes ne se touchent jamai
   const tr = e.trunks;
   const figures = tr.lines.flatMap((l) => l.figures);
   assert.ok(figures.length >= 3, `${figures.length} figures`);
-  assert.ok(figures.some((f) => f.pieces.some((p) => p.ups)), 'au moins un looping');
+  const styles = new Set(figures.map((f) => f.style));
+  assert.ok(styles.size >= Math.min(4, figures.length - 1), `figures variées : ${[...styles]}`);
+  assert.ok(figures.filter((f) => f.style === 'loops').length <= figures.length / 2, 'les loopings ne dominent pas');
   for (let t = 5; t < 35; t += 0.137) {
     const on = [];
     for (const l of tr.lines) lineBalls(tr, l, t, (ball, p, v, paint, belt, scale) => belt && scale === 1 && on.push([...p, l.ballRadius]));
@@ -98,4 +101,22 @@ test('tresses : deux voies s\'enroulent sans se toucher, la bille plaquée sur s
       const v = dist(f.points[i + 1], f.points[i]) / f.times[i + 1];
       assert.ok(v * v * R * ((2 * Math.PI) / SKYWAY.braidPitch) ** 2 * 0.7 > GRAVITY, `R ${R} : ${v.toFixed(2)} m/s`);
     }
+});
+
+test('montagnes russes : la bille s\'allège sur les bosses sans décoller de la voie', () => {
+  let bumps = 0;
+  for (const h of SKYWAY.tiers) {
+    const f = figure('waves', h);
+    if (!f) continue;
+    for (let i = f.lift + 1; i < f.points.length - 1; i++) {
+      const [a, p, c] = [f.points[i - 1], f.points[i], f.points[i + 1]];
+      if (!(p[1] >= a[1] && p[1] > c[1]) || p[1] < 0.3) continue;
+      bumps++;
+      const v = dist(p, c) / f.times[i + 1];
+      const [k0, k1] = [Math.atan2(p[1] - a[1], p[0] - a[0]), Math.atan2(c[1] - p[1], c[0] - p[0])];
+      const R = (dist(a, p) + dist(p, c)) / 2 / (k0 - k1);
+      assert.ok((v * v) / R < GRAVITY, `h ${h} : ${((v * v) / R).toFixed(1)} m/s² au sommet`);
+    }
+  }
+  assert.ok(bumps >= 2, `${bumps} bosses`);
 });

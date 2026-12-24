@@ -16,6 +16,7 @@ import { ChoirView } from './choirView.js';
 import { TeslaView } from './teslaView.js';
 import { SteelpanView } from './steelpanView.js';
 import { KalimbaView } from './kalimbaView.js';
+import { MarimbaView } from './marimbaView.js';
 import { FoleyView } from './foleyView.js';
 
 /** Une rangée, ou une machine à étages quand plusieurs instruments jouent la même ligne (voir doublings.js). */
@@ -26,4 +27,4 @@ const tiered = (Row, Tower) =>
 const Winds = tiered(WindsView, WindTowerView);
 const Strings = tiered(StringsView, StringTowerView);
 
-export const VIEWS = { balls: BallsView, drums: DrumKitView, bass: Strings, plucked: Strings, pads: PipesView, bells: BellsView, laser: LaserView, bowed: BowedView, winds: Winds, keys: KeysView, glass: GlassView, choir: ChoirView, tesla: TeslaView, steelpan: SteelpanView, kalimba: KalimbaView, foley: FoleyView };
+export const VIEWS = { balls: BallsView, drums: DrumKitView, bass: Strings, plucked: Strings, pads: PipesView, bells: BellsView, laser: LaserView, bowed: BowedView, winds: Winds, keys: KeysView, glass: GlassView, choir: ChoirView, tesla: TeslaView, steelpan: SteelpanView, kalimba: KalimbaView, marimba: MarimbaView, foley: FoleyView };

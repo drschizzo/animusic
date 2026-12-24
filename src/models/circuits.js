@@ -21,6 +21,13 @@ import { fillet } from './ballistics.js';
 import { planRide, placeRide } from './ride.js';
 import { vortex, vortexLead } from './vortex.js';
 
+/** Tuyau d'arrivée d'un réservoir : hauteur de sa crosse au-dessus de la colonne, et son pied (repère de l'instrument). */
+export const RESERVOIR_TOP = 0.12;
+export function reservoirInlet(part, ball) {
+  const off = ball + 0.104;
+  return [part.at[0] + part.away[0] * (part.side ?? 1) * off, 0, part.at[2] + part.away[1] * off];
+}
+
 export const CIRCUIT_DEFAULTS = {
   tube: 0.058, // rayon des tubes de verre
   rail: 0.0075, // rayon d'un rail
@@ -41,18 +48,18 @@ export const CIRCUIT_DEFAULTS = {
 /** Combinaisons : alimentation (élévateur puis descente) et parcours de retour (voir ride.js). */
 export const CIRCUIT_RECIPES = [
   { feed: ['screw', 'vortex'], back: 'coaster' },
-  { feed: ['corkscrew', 'helix'], back: 'loops' },
-  { feed: ['screw', 'wheel'], back: 'leap' },
+  { feed: ['corkscrew', 'helix'], back: 'leap' },
+  { feed: ['screw', 'wheel'], back: 'bounce' },
   { feed: ['corkscrew', 'cascade'], back: 'bowls' },
   { feed: ['screw', 'loops'], back: 'corkscrew' },
   { feed: ['corkscrew', 'vortex'], back: 'loops' },
   { feed: ['screw', 'helix'], back: 'bowls' },
-  { feed: ['corkscrew', 'wheel'], back: 'coaster' },
-  { feed: ['corkscrew', 'loops'], back: 'leap' },
+  { feed: ['corkscrew', 'wheel'], back: 'corkscrew' },
+  { feed: ['corkscrew', 'cascade'], back: 'bounce' },
 ];
 
 // Décalage par type d'instrument : deux instruments voisins n'ont pas les mêmes machines.
-const KIND_OFFSET = { keys: 0, bass: 1, plucked: 2, winds: 3, laser: 4, pads: 5, bells: 2, glass: 1, choir: 3, tesla: 4, steelpan: 5, kalimba: 0, foley: 2 };
+const KIND_OFFSET = { keys: 0, bass: 1, plucked: 2, winds: 3, laser: 4, pads: 5, bells: 2, glass: 1, choir: 3, tesla: 4, steelpan: 5, kalimba: 0, foley: 2, marimba: 3 };
 
 /** Combinaison d'une instance : son type et sa variante (voir l'arrangeur). */
 export function recipeFor(kind, variant = 0) {
@@ -416,13 +423,14 @@ export function planCircuit({ feedEnd, feedSide, backStart, backSide, ballRadius
         grow(x, 0, z - 0.2, 0.36); // chevalet
       }
       if (part.type === 'bowl') grow(part.at[0], part.y, part.at[2], part.lip[0] + 0.09);
+      if (part.type === 'pad') grow(...part.at, part.radius + 0.02);
       if (part.type === 'hoop') grow(...part.at, part.radius + 0.02);
       if (part.type === 'rod') for (const p of [part.a, part.b]) grow(...p, 0.03);
       if (part.type === 'mast') grow(part.at[0], part.top, part.at[2], 0.06);
       if (part.type === 'blower') grow(part.at[0], 0.2, part.at[2], 0.12);
       if (part.type === 'reservoir') {
-        grow(part.at[0], part.height + 0.15, part.at[2], part.radius + 0.2);
-        grow(part.at[0] + part.away[0] * part.side * 0.16, part.height + 0.15, part.at[2] + part.away[1] * 0.16, 0.1);
+        grow(part.at[0], part.height + 0.17, part.at[2], part.radius + 0.2);
+        grow(part.at[0] + part.away[0] * part.side * 0.16, part.height + 0.17, part.at[2] + part.away[1] * 0.16, 0.12);
       }
     }
   }

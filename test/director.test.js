@@ -165,7 +165,7 @@ test('style « billes » : l\'écran se partage entre tous les instruments qui j
   const low = Array.from({ length: n }, (_, i) => ({ midi: 36 + (i % 4 === 3 ? 7 : 0), time: i * 0.5, duration: 0.4, velocity: 0.7, track: 1 }));
   const kit = Array.from({ length: n * 2 }, (_, i) => ({ midi: [36, 42, 38, 42][i % 4], time: i * 0.25, duration: 0.1, velocity: 0.7, track: 2 }));
   const chords = Array.from({ length: 30 }, (_, b) => [48, 55, 64].map((m) => ({ midi: m, time: b * 4, duration: 3.9, velocity: 0.5, track: 3 }))).flat();
-  const ens = buildEnsemble({ balls: tune, bass: low, drums: kit, pads: chords }, [], [], { style: 'balls' });
+  const ens = buildEnsemble({ marimba: tune, bass: low, drums: kit, pads: chords }, [], [], { style: 'balls' });
   const plan = planShots(ens);
   const time = ens.instruments.map(() => 0);
   let framed = 0;

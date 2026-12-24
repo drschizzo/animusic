@@ -82,7 +82,7 @@ test('classification des pistes', () => {
   assert.equal(classifyTrack({ program: 0, notes: melody }), 'keys');
   assert.equal(classifyTrack({ program: 24, notes: melody }), 'plucked');
   assert.equal(classifyTrack({ program: 106, notes: melody }), 'plucked'); // shamisen
-  assert.equal(classifyTrack({ program: 12, notes: melody }), 'balls'); // marimba
+  assert.equal(classifyTrack({ program: 12, notes: melody }), 'marimba');
   assert.equal(classifyTrack({ program: 14, notes: melody }), 'bells');
   // Vents : flûte soliste comme cuivres en accords sont soufflés ; un lead de synthé est un rayon.
   const solo = [72, 74, 76, 77].map((midi, i) => ({ midi, time: i * 0.5, duration: 0.45, velocity: 0.7 }));
@@ -94,22 +94,22 @@ test('classification des pistes', () => {
   assert.equal(classifyTrack({ program: -1, notes: chords }), 'pads');
 });
 
-test('passe globale : sans billes, la piste de clavier la plus fournie les reçoit', () => {
+test('passe globale : aucune piste n’est déplacée vers la marimba, chacune garde son instrument', () => {
   const line = (base, n) => Array.from({ length: n }, (_, i) => ({ midi: base + (i % 5), time: i * 0.25, duration: 0.2, velocity: 0.7 }));
   const tracks = [
     { program: 0, notes: line(60, 8) },
     { program: 0, notes: line(72, 20) },
     { program: 14, notes: line(84, 4) },
   ];
-  assert.deepEqual(assignRoles(tracks), ['keys', 'balls', 'bells']);
-  // Une marimba tient déjà les billes : le piano reste au clavier.
-  assert.deepEqual(assignRoles([{ program: 12, notes: line(60, 8) }, { program: 0, notes: line(72, 20) }]), ['balls', 'keys']);
+  assert.deepEqual(assignRoles(tracks), ['keys', 'keys', 'bells']);
+  // La marimba n'est là que si le morceau en contient une.
+  assert.deepEqual(assignRoles([{ program: 12, notes: line(60, 8) }, { program: 0, notes: line(72, 20) }]), ['marimba', 'keys']);
 });
 
 test('passe globale : la voix nettement plus grave devient la basse', () => {
   const voice = (base) => [0, 2, 4, 5].map((d, i) => ({ midi: base + d, time: i * 0.5, duration: 0.45, velocity: 0.7 }));
   const chorale = [72, 65, 58, 51].map((base) => ({ program: 0, notes: voice(base) }));
-  assert.deepEqual(assignRoles(chorale), ['balls', 'keys', 'keys', 'bass']);
+  assert.deepEqual(assignRoles(chorale), ['keys', 'keys', 'keys', 'bass']);
   // Voix serrées : pas de basse forcée.
   const close = [64, 62, 60].map((base) => ({ program: 0, notes: voice(base) }));
   assert.ok(!assignRoles(close).includes('bass'));
@@ -334,16 +334,15 @@ test('vents : la soupape anticipe, le souffle dure autant que la note', () => {
   assert.ok(windState(m, p, 3.5).level < 0.01);
 });
 
-test('passe globale : les billes reçoivent toujours une partie fournie', () => {
+test('passe globale : une partie fournie reste à son instrument', () => {
   const line = (n, step, pitches = 7) => Array.from({ length: n }, (_, i) => ({ midi: 60 + (i % pitches) * 2, time: i * step, duration: 0.2, velocity: 0.7 }));
-  // Une caisse claire égarée sur un programme mélodique ne suffit pas : la guitare rejoint les billes.
+  // Une caisse claire égarée sur un programme mélodique va à la marimba ; la guitare reste une guitare.
   const roles = assignRoles([
     { program: 119, notes: line(40, 2, 1) },
     { program: 25, notes: line(300, 0.25) },
   ]);
-  assert.deepEqual(roles, ['balls', 'balls']);
+  assert.deepEqual(roles, ['marimba', 'plucked']);
   // Sans clavier ni cordes pincées, un riff de synthé en notes brèves.
-  assert.deepEqual(assignRoles([{ program: 81, notes: line(200, 0.25) }, { program: 89, notes: [60, 64, 67].map((midi) => ({ midi, time: 0, duration: 40, velocity: 0.5 })) }]), ['balls', 'glass']);
-  // Une marimba bien présente garde les billes pour elle.
-  assert.deepEqual(assignRoles([{ program: 12, notes: line(300, 0.25) }, { program: 25, notes: line(300, 0.25) }]), ['balls', 'plucked']);
+  assert.deepEqual(assignRoles([{ program: 81, notes: line(200, 0.25) }, { program: 89, notes: [60, 64, 67].map((midi) => ({ midi, time: 0, duration: 40, velocity: 0.5 })) }]), ['laser', 'glass']);
+  assert.deepEqual(assignRoles([{ program: 12, notes: line(300, 0.25) }, { program: 25, notes: line(300, 0.25) }]), ['marimba', 'plucked']);
 });

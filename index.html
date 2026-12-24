@@ -297,11 +297,13 @@
           <div class="segmented" role="radiogroup" aria-label="Caméra" title="Caméra">
             <svg class="seg-icon"><use href="#i-camera" /></svg>
             <button data-cam="director" role="radio" aria-checked="true" title="Le réalisateur choisit les plans">Réalisateur</button>
+            <button data-cam="ball" role="radio" aria-checked="false" title="À bord d’une bille qui va d’instrument en instrument, sans coupe">Bille</button>
             <button data-cam="orbit" role="radio" aria-checked="false" title="Lente orbite autour de la scène">Orbite</button>
             <button data-cam="free" role="radio" aria-checked="false" title="Vue libre à la souris">Libre</button>
           </div>
           <select id="camMode" hidden aria-hidden="true" tabindex="-1">
             <option value="director" selected>Réalisateur</option>
+            <option value="ball">Bille</option>
             <option value="orbit">Orbite</option>
             <option value="free">Libre</option>
           </select>
@@ -386,6 +388,10 @@
           </select>
         </div>
         <div class="field">
+          <label for="plan" title="Comment les instruments se répartissent sur la scène : chaque morceau a son plan, ou imposez-en un">Disposition</label>
+          <select id="plan"></select>
+        </div>
+        <div class="field">
           <label for="balls" title="Les billes de toute la machine deviennent de petites créatures">Billes</label>
           <select id="balls">
             <option value="chrome" selected>Chrome</option>
@@ -429,6 +435,7 @@
     <!-- Messages passagers. -->
     <div id="toasts" aria-live="polite">
       <p id="exportStatus" class="toast" hidden></p>
+      <p id="povInfo" class="toast" hidden></p>
       <p id="sound" class="toast" hidden></p>
       <p id="error" class="toast error" hidden></p>
     </div>

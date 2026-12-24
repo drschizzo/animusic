@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildEnsemble } from '../src/core/arranger.js';
 import { exchangeBalls, mortarKick, planFlight, sag, EXCHANGE } from '../src/models/exchange.js';
-import { lineBalls } from '../src/models/trunks.js';
+import { TOUR } from '../src/models/tour.js';
+import { exitSpan, lineBalls } from '../src/models/trunks.js';
 import { GRAVITY } from '../src/models/ballistics.js';
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -18,27 +19,34 @@ test('échanges : la même bille joue chez A, puis chez B, à l\'heure de sa not
     const taken = x.to.balls.filter((b) => b.from);
     assert.equal(given.length, x.balls.length, 'une bille donnée par tir');
     assert.equal(taken.length, x.balls.length, 'une bille reçue par tir');
-    taken.forEach((b, i) => {
-      const ready = given[i].time + x.from.riserSpan + EXCHANGE.load;
-      assert.ok(b.from.fire >= ready - 1e-9 && b.from.fire - ready <= EXCHANGE.wait + 1e-9, 'tirée après être arrivée au mortier, sans y attendre trop longtemps');
-      assert.ok(Math.abs(b.from.fire + x.path.span + EXCHANGE.hidden - b.from.join) < 1e-9, 'dans la file de B à l\'heure');
-      if (i) assert.ok(b.from.fire - taken[i - 1].from.fire >= EXCHANGE.rest - 1e-9, 'le mortier se recharge');
+    const legs = e.trunks.tour?.legs ?? [];
+    x.balls.forEach(({ gone, come: b, fire }, i) => {
+      assert.ok(gone.to === x && b.from.exchange === x && b.from.fire === fire);
+      const rail = x.kind === 'rail';
+      const star = legs.some((l) => l.by === x && l.back === gone);
+      const ready = gone.time + (rail ? x.crest : exitSpan(x.from) + x.load);
+      if (rail) assert.ok(Math.abs(fire - ready) < 1e-9, 'une voie directe n\'attend pas');
+      else assert.ok(fire >= ready - 1e-9 && fire - ready <= (star ? TOUR.wait : EXCHANGE.wait) + 1e-9, 'tirée après être arrivée au mortier, sans y attendre trop longtemps');
+      const early = b.from.join - (fire + x.path.span + x.hidden);
+      assert.ok(early > -1e-9 && early < (rail ? Math.max(EXCHANGE.slack, TOUR.wait) : 1e-9) + 1e-9, 'dans la file de B à l\'heure');
+      if (i) assert.ok(fire - x.balls[i - 1].fire >= EXCHANGE.rest - 1e-9, 'le mortier se recharge');
       // Ni au dépôt, ni sur son tapis : elle n'existe nulle part ailleurs pendant son vol.
       const seen = (l, ball, t) => {
         let n = 0;
         lineBalls(e.trunks, l, t, (q) => q === ball && n++);
         return n;
       };
-      const mid = b.from.fire + x.path.span / 2;
-      assert.equal(seen(x.to, b, mid) + seen(x.from, given[i], mid), 0);
+      const mid = fire + x.path.span / 2;
+      assert.equal(seen(x.to, b, mid) + seen(x.from, gone, mid), 0);
     });
   }
 });
 
 test('échanges : vol en vraie parabole, dans la vasque sans saut, billes toujours à distance', () => {
   for (const x of list) {
+    const flying = (i) => !x.rail || x.rail.track.pieces.some((p) => p.look === 'air' && i - 2 >= p.from && i <= p.to);
     for (let i = 2; i < x.fly; i++) {
-      if (x.bounces.some((q) => i > q.from && i <= q.to + 2)) continue;
+      if (!flying(i) || x.bounces.some((q) => i > q.from && i <= q.to + 2)) continue;
       const dt = x.times[i];
       assert.ok(Math.abs((x.points[i][1] - 2 * x.points[i - 1][1] + x.points[i - 2][1]) / (dt * dt) + GRAVITY) < 0.05);
     }

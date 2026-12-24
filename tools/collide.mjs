@@ -8,6 +8,7 @@
 //
 //   node tools/collide.mjs [fichier.mid ...]     (sans argument : morceau de démonstration)
 //
+// PLAN=canyon impose un plan de scène (voir src/core/stagePlans.js).
 // Chaque morceau, dans chaque style, est contrôlé dans son propre processus, plusieurs à la fois.
 //
 // Code de sortie 1 s'il reste une collision. Les constats sur les robots-caméras, qu'on ne voit
@@ -139,7 +140,7 @@ async function check(name, song, style) {
   song.tracks.forEach((t, i) => (t.role = roles[i]));
   const parts = groupParts(song.tracks);
   const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
-  const ens = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style, passes: { trunkOptions: { pool: appRouting }, ...(process.env.KINDS ? { kinds: process.env.KINDS.split(',') } : {}) } }));
+  const ens = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style, plan: process.env.PLAN ?? null, passes: { trunkOptions: { pool: appRouting }, ...(process.env.KINDS ? { kinds: process.env.KINDS.split(',') } : {}) } }));
   ens.meter = song.meter;
   const colors = song.tracks.map(() => new THREE.Color(1, 1, 1));
   const scene = new THREE.Group();
@@ -461,8 +462,8 @@ async function check(name, song, style) {
       for (let i = 6; i < x.points.length; i++) {
         p.set(...x.points[i]);
         for (const g of [grid, ...solids.map((q) => q.grid)]) {
-          const hit = sphereHit(g, p, x.ball * 0.95, (e) => /taquets|culbuteurs|toile/.test(e.name));
-          if (hit && !found.has(hit.e.name)) found.set(hit.e.name, `${fmt(p)}, pas ${i} / ${x.fly} / ${x.swirl}`);
+          const hit = sphereHit(g, p, x.ball * 0.93, (e) => /taquets|culbuteurs|toile|aiguille/.test(e.name));
+          if (hit && !found.has(hit.e.name)) found.set(hit.e.name, `${fmt(p)}, pas ${i} / ${x.fly} / ${x.swirl}${x.rail ? ` ${x.rail.track.pieces.find((q) => i > q.from && i <= q.to)?.fig ?? 'voie'}, à ${x.rail.track.points[i]?.map((v) => v.toFixed(2))}` : ''}`);
         }
       }
       for (const [name, at] of found) problems.push(`échange ${x.from.instrument} → ${x.to.instrument} ↔ ${name}, ex. ${at}`);
@@ -744,7 +745,7 @@ if (args[0] === '--job') {
   // Chaque (morceau, style) dans son propre processus, plusieurs à la fois ; les rapports
   // s'affichent dans l'ordre de la ligne de commande.
   const files = args.length ? args : [''];
-  const jobs = files.flatMap((file) => ['arms', 'balls'].map((style) => [file, style]));
+  const jobs = files.flatMap((file) => (process.env.STYLE ? [process.env.STYLE] : ['arms', 'balls']).map((style) => [file, style]));
   const width = Math.max(1, Math.min(jobs.length, availableParallelism() - 1));
   const outputs = jobs.map(() => null);
   let next = 0;

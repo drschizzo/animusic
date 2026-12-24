@@ -9,7 +9,7 @@
 import { buildChoreography } from '../models/choreography.js';
 import { buildDrumKit } from '../models/drums.js';
 import { planPassSteps } from '../models/passes.js';
-import { planTrunkSteps, scheduleTrunks } from '../models/trunks.js';
+import { planTrunkSteps, scheduleTrunks, bankSize } from '../models/trunks.js';
 import { planExchangeSteps } from '../models/exchange.js';
 import { planChainSteps } from '../models/chain.js';
 import { raiseSkywaySteps } from '../models/skyway.js';
@@ -23,6 +23,8 @@ import { buildChoir, vowelOf } from '../models/choir.js';
 import { buildTesla } from '../models/tesla.js';
 import { buildSteelpans } from '../models/steelpan.js';
 import { buildKalimba } from '../models/kalimba.js';
+import { buildMarimba } from '../models/marimba.js';
+import { planStage, overlaps } from './stagePlans.js';
 import { buildFoley, effectOf } from '../models/foley.js';
 import { buildKeyboard, KEY_FORMS } from '../models/keys.js';
 import { buildBowed } from '../models/bowed.js';
@@ -65,13 +67,13 @@ export function trackStats(notes) {
 export function familyOf(p) {
   if (p < 0 || p > 127 || !Number.isFinite(p)) return null;
   if (p <= 7) return 'keys'; // pianos, clavecin, clavinet
-  if (p <= 15) return p === 12 || p === 13 || p === 15 ? 'balls' : 'bells'; // marimba, xylophone, tympanon | célesta, glockenspiel, vibraphone, cloches
+  if (p <= 15) return p === 12 || p === 13 || p === 15 ? 'marimba' : 'bells'; // marimba, xylophone, tympanon | célesta, glockenspiel, vibraphone, cloches
   if (p <= 23) return 'pads'; // orgues, accordéons
   if (p <= 31) return 'plucked'; // guitares
   if (p <= 39) return 'bass';
   if (p <= 44) return 'bowed'; // violon, alto, violoncelle, contrebasse, trémolo
   if (p <= 46) return 'plucked'; // pizzicato, harpe
-  if (p === 47) return 'balls'; // timbales
+  if (p === 47) return 'marimba'; // timbales
   if (p <= 51) return 'bowed'; // ensembles de cordes (tranché par la polyphonie)
   if (p <= 54) return 'choir'; // chœurs, voix : des bouches qui s'ouvrent
   if (p === 55) return 'pads'; // coup d'orchestre
@@ -85,7 +87,7 @@ export function familyOf(p) {
   if (p <= 111) return 'winds'; // cornemuse, shehnai
   if (p === 112) return 'bells';
   if (p <= 118) return 'steelpan'; // agogo, steel drums, woodblock, taiko, toms : des bosses d'acier frappées
-  if (p === 119) return 'balls'; // cymbale inversée
+  if (p === 119) return 'marimba'; // cymbale inversée
   return 'foley'; // bruitages : les machines d'un bruiteur de théâtre
 }
 
@@ -112,7 +114,7 @@ export function classifyTrack(track) {
   if (family) return family;
   // Programme inconnu : d'après les notes.
   if (held) return 'pads';
-  return 'balls';
+  return 'marimba';
 }
 
 /** Valeur d'un contrôleur à l'instant t (événements triés), ou `def` avant le premier. */
@@ -210,34 +212,6 @@ export function assignRoles(tracks) {
       if (low.s.meanPitch < 58 && next.s.meanPitch - low.s.meanPitch >= 6 && low.s.polyphony < 1.6) roles[low.i] = 'bass';
     }
   }
-  // Les billes sont l'instrument vedette, le plus spectaculaire : elles doivent porter
-  // une partie fournie, présente tout au long du morceau. Si aucune piste ne leur va
-  // (ou si la leur est maigre), la meilleure partie frappée ou pincée (clavier,
-  // carillon, cordes pincées : même attaque, même voix) leur est confiée.
-  const span = tracks.flatMap((t) => t.notes.map((n) => n.time));
-  const t0 = Math.min(...span);
-  const t1 = Math.max(...span);
-  const presence = (t) => {
-    if (!t.notes.length) return 0;
-    const windows = Math.max(1, Math.ceil((t1 - t0) / 8));
-    const hit = new Set(t.notes.map((n) => Math.floor((n.time - t0) / 8)));
-    const s = trackStats(t.notes);
-    const pitches = new Set(t.notes.map((n) => n.midi)).size;
-    // Nombre de notes, part du morceau couverte, mélodie (assez de hauteurs différentes :
-    // une piste de caisse claire ne fait pas jouer un arc de lames), attaque nette, peu d'accords.
-    return Math.sqrt(t.notes.length) * (hit.size / windows) * Math.min(1, pitches / 6) * (s.meanDuration < 0.7 ? 1 : 0.6) * (s.polyphony <= 2.5 ? 1 : 0.7);
-  };
-  const ballsScore = tracks.reduce((a, t, i) => a + (roles[i] === 'balls' ? presence(t) : 0), 0);
-  // D'abord les familles frappées ou pincées (même attaque) ; à défaut, un riff de synthé
-  // ou de vents en notes brèves (le son vient des échantillons du programme : il ne change pas).
-  const pick = (families, ok = () => true) =>
-    tracks
-      .map((t, i) => ({ i, score: families.includes(roles[i]) && (!ballsScore || t.notes.length >= 24) && ok(t) ? presence(t) : 0 }))
-      .filter((c) => c.score > 0)
-      .sort((a, b) => b.score - a.score);
-  let candidates = pick(['keys', 'bells', 'plucked']);
-  if (!candidates.length) candidates = pick(['laser', 'winds'], (t) => trackStats(t.notes).meanDuration < 0.5);
-  if (candidates.length && ballsScore < 0.6 * candidates[0].score) roles[candidates[0].i] = 'balls';
   return roles;
 }
 
@@ -483,6 +457,16 @@ const FACTORIES = {
       ...timing(model, notes, { lead: 0.4, startLead: model.options.strikeTime * 2, after: 1.5 }),
     };
   },
+  marimba: (notes, ctx) => {
+    const model = buildMarimba(notes, { variant: ctx.variant, player: playedBy(ctx, 'mallets') });
+    return {
+      model,
+      ...rowSeat(model, 'marimba'),
+      focusY: 1.1,
+      camera: { distScale: 1.25, minHeight: 1.5, allowLow: false },
+      ...timing(model, notes, { lead: 0.4, startLead: model.options.strikeTime * 2, after: 1.5 }),
+    };
+  },
   foley: (notes, ctx) => {
     const model = buildFoley(notes, { variant: ctx.variant, effect: effectOf(ctx.program), player: playedBy(ctx, 'valves') });
     return { model, focusY: 0.9, ...rowSeat(model, 'foley'), camera: { distScale: 1.3, minHeight: 0.9, allowLow: false }, ...sustained(model, notes) };
@@ -676,6 +660,7 @@ export const SEATS = {
   foley: { tier: 0, order: 0.9, height: 1.3, depth: 1.2, extraW: 0.3 },
   steelpan: { tier: 2, order: 3, height: 2.9, depth: 1.4, extraW: 0.3 },
   kalimba: { tier: 2, order: 4, height: 2.6, depth: 1.2, extraW: 0.3 },
+  marimba: { tier: 0, order: 0.6, height: 2.4, depth: 1.9, extraW: 0.4 },
   keys: { tier: -1, order: 0, height: 2.4, depth: 2.1, extraW: 0.5 },
 };
 
@@ -708,6 +693,7 @@ const SPACING = { arms: { aisle: 0.7, gap: 0.8, pad: 0.35 }, balls: { aisle: 0.4
 // Gradins superposés (style « billes ») : part de la profondeur du gradin de devant que
 // surplombe un gradin du fond, et garde entre le haut de ses instruments et le plateau.
 const OVERLAP = 0.45;
+const HIGH_SEAT = 1.2; // (m) estrade à partir de laquelle un instrument est joué de loin
 const DECK_CLEAR = 0.6; // de quoi faire passer sous le plateau les tubes des monte-billes (voir trunks.js)
 // Couronne entre l'arc de lames et le premier gradin : un passage pour les tapis du réseau, et
 // la place des batteries de tubes et des cuves d'air (voir passes.js, air.js).
@@ -766,23 +752,6 @@ function fillTier(items, r, maxA, place) {
     } else left.push(it);
   }
   return left;
-}
-
-/** Deux rectangles orientés au sol ({ center, yaw, halfW, halfD }) se chevauchent-ils, à `gap` près ? */
-function overlaps(a, b, gap) {
-  const axes = [a.yaw, b.yaw].flatMap((y) => [[Math.cos(y), -Math.sin(y)], [Math.sin(y), Math.cos(y)]]);
-  const extent = (r, [ax, az]) => {
-    const ux = [Math.cos(r.yaw), -Math.sin(r.yaw)];
-    const uz = [Math.sin(r.yaw), Math.cos(r.yaw)];
-    const c = r.center[0] * ax + r.center[1] * az;
-    const e = Math.abs(ux[0] * ax + ux[1] * az) * r.halfW + Math.abs(uz[0] * ax + uz[1] * az) * r.halfD;
-    return [c - e, c + e];
-  };
-  return axes.every((axis) => {
-    const [a0, a1] = extent(a, axis);
-    const [b0, b1] = extent(b, axis);
-    return a0 < b1 + gap && b0 < a1 + gap;
-  });
 }
 
 /**
@@ -848,115 +817,46 @@ function fillHorseshoe(items, inner, wingTo, place) {
 }
 
 /**
- * Construit tous les instruments et les dispose sur scène.
- * @param parts tableau de parties { kind, tracks, notes } (voir groupParts), ou objet
- *   { kind: notes } (une partie par type, forme historique utilisée par les tests)
- * @param controls contrôleurs expressifs par piste : [{ sustain, bends, mod }] (voir midi.js)
- * @param programs programme General MIDI de chaque piste (choix du style des vents)
- * @param options style : 'arms' (bras et mécanismes) ou 'balls' (tout ce qui peut l'être est joué par des billes)
- * @returns { instruments: [{kind, model, tracks, onsets, busy, focus:{center,radius}, front, start, end}], start, end, radius }
+ * Graine d'un morceau (0..1) : son plan de scène, toujours le même pour les mêmes notes.
  */
-export function buildEnsemble(parts, controls, programs, options) {
-  return drain(ensembleSteps(parts, controls, programs, options));
+const songSeed = (others, salt) => {
+  let h = 2166136261;
+  for (const it of others) for (const v of [it.n, Math.round((it.onsets?.[0] ?? 0) * 100), it.kind.length]) h = Math.imul(h ^ v, 16777619) >>> 0;
+  return hash(h % 100003, salt);
+};
+
+/** Place d'une salle des machines du réseau (voir placeBanks, trunks.js) : la moitié des lignes, et sa machine. */
+const hallSize = (others) => {
+  const lines = others.reduce((n, it) => n + (it.model?.row ? 2 : 1), 0);
+  return bankSize(Math.ceil(lines / 2) + 1);
+};
+
+/**
+ * Sans grande tourelle : un plan de scène propre au morceau (voir stagePlans.js). Personne n'a de
+ * place réservée. Modifie `others` en place.
+ * @returns { plan, halls } nom du plan, et emprises des salles des machines
+ */
+function placeByPlan(others, { style, plan, hall, seatOf }) {
+  const items = others.map((it) => ({ it, kind: it.kind, seatW: it.seatW, seatD: it.seatD, tier: seatOf(it).tier, height: seatOf(it).height, n: it.n }));
+  const staged = planStage(items, { seed: songSeed(others, 5), mirror: songSeed(others, 7) < 0.5, plan, hall });
+  for (const p of staged.seats) {
+    const { it } = p.it;
+    const j = handPlaced(it.index);
+    it.origin = [p.x, 0, p.z];
+    // La batterie regarde toujours le public (son kit est construit dans le repère de la scène).
+    it.yaw = it.kind === 'drums' ? 0 : p.yaw + j.yaw * 0.5;
+    it.riser = Math.max(0.3, p.y + j.dh);
+    // En hauteur : joué de loin par des lanceurs plantés devant lui (voir passes.js), et servi par l'arrière.
+    if (it.riser > HIGH_SEAT) it.footSide = -1;
+  }
+  return { plan: staged.plan, halls: staged.halls };
 }
 
-/** La même construction, par étapes (voir `sliced` dans util.js) : un instrument, une ligne du réseau à la fois. */
-export function* ensembleSteps(parts, controls = [], programs = [], { style = 'arms', passes: passOptions = {} } = {}) {
-  ({ aisle: AISLE, gap: SEAT_GAP, pad: RISER_PAD } = SPACING[style === 'balls' ? 'balls' : 'arms']);
-  // Une copie : la fusion des instruments mêlés ne touche pas aux parties de l'appelant (le son).
-  const list = Array.isArray(parts)
-    ? [...parts]
-    : Object.entries(parts)
-        .filter(([, notes]) => notes?.length)
-        .map(([kind, notes]) => ({ kind, notes, tracks: tracksOf(notes) }));
-  const all = (kind) => list.filter((p) => p.kind === kind).flatMap((p) => p.notes);
-  const instruments = [];
-
-  // Billes : l'arc de lames au fond, la tourelle au centre.
-  const balls = buildChoreography(all('balls'));
-  const R = balls.radius;
-  if (balls.balls.length) {
-    instruments.push({
-      kind: 'balls',
-      model: balls,
-      tracks: tracksOf(all('balls')),
-      onsets: balls.impacts.map((i) => i.time),
-      line: lineOf(all('balls')),
-      loud: loudnessOf(all('balls'), controls),
-      busy: mergeSpans(balls.balls.map((b) => [b.launch - 0.6, b.end])),
-      focus: { center: [0, 1.4, -R * 0.7], radius: R * 0.75 },
-      front: 0,
-      start: balls.start,
-      end: balls.duration,
-    });
-  }
-
-  // Les autres parties : une instance chacune. La batterie est construite à sa place.
-  const drumNotes = all('drums');
-  yield;
-  const others = [];
-  // Variante de chaque instance d'un même type : la plus fournie garde le modèle de base, les
-  // suivantes ont leur facture et leur circuit de billes (voir les tables *_VARIANTS).
-  // Instruments mêlés (style « billes ») : deux parties frappées (basse, cordes pincées,
-  // cloches) peuvent fusionner en une seule machine, une rangée commune à deux sections (voir
-  // buildStringMix). Tiré d'après le morceau : chaque musique a sa scène.
-  if (style === 'balls') {
-    stackParts(list, programs);
-    fuseParts(list);
-  }
-  const variants = {};
-  const family = (kind) => (kind === 'bass' || kind === 'plucked' ? 'strings' : kind);
-  for (const p of list.filter((p) => FACTORIES[p.kind] && p.notes.length).sort((a, b) => b.notes.length - a.notes.length)) {
-    {
-      const tracks = p.tracks ?? tracksOf(p.notes);
-      const main = mainTrack(p.notes);
-      const ctx = {
-        style,
-        variant: (variants[p.kind] = (variants[p.kind] ?? -1) + 1),
-        // Basses et cordes pincées sont un même instrument (cordes frappées) : leurs formes
-        // (harpe, éventail, lyre) se succèdent d'un instrument à l'autre, tous types confondus.
-        form: (variants[`form:${family(p.kind)}`] = (variants[`form:${family(p.kind)}`] ?? -1) + 1),
-        // Instrument mêlé (deux familles sur une même rangée, voir strings.js, winds.js) :
-        // seulement quand la partie réunit deux pistes de timbres différents, séparées en hauteur.
-        segments: p.segments,
-        voices: p.voices,
-        layout: p.layout,
-        hybrid: style === 'balls' && !p.segments ? trackSplit(p.notes, programs) : null,
-        tracks,
-        controls,
-        program: programs[main] ?? -1,
-        controlsFor: (keys) => Object.fromEntries(tracks.map((tr) => [tr, Object.fromEntries(keys.map((k) => [k, controls[tr]?.[k]]))])),
-      };
-      const made = FACTORIES[p.kind](p.notes, ctx);
-      others.push({ kind: p.kind, voices: p.voices?.map((v) => v.notes.map((n) => n.time).sort((a, b) => a - b)), tracks, mainTrack: main, ...made, width: made.model.width, onsets: made.model.onsets, n: p.notes.length, line: lineOf(p.notes), loud: loudnessOf(p.notes, controls) });
-    }
-    yield;
-  }
-  if (drumNotes.length) {
-    const drums = { kind: 'drums', notes: drumNotes, width: SEATS.drums.width, n: drumNotes.length, loud: loudnessOf(drumNotes, controls) };
-    if (style === 'balls') {
-      // Les tuyaux débordent du kit : l'estrade se règle sur leur encombrement réel, et le
-      // kit est décalé pour s'y trouver centré.
-      const plan = buildDrumKit(drumNotes, { player: 'balls' });
-      const e = plan.extent;
-      drums.rideTop = plan.ride.zone.top;
-      drums.width = e.maxX - e.minX;
-      drums.seat = { width: drums.width, depth: e.maxZ - e.minZ, height: e.top };
-      drums.shift = [-(e.minX + e.maxX) / 2, -(e.minZ + e.maxZ) / 2];
-    }
-    others.unshift(drums);
-  }
-
-  // Placement par gradin. Chaque gradin commence juste derrière le précédent (ou derrière
-  // la gouttière et les entonnoirs de l'arc de lames pour le premier) ; dans un gradin,
-  // ordre de la table SEATS, puis le plus fourni d'abord.
-  const seatOf = (it) => ({ ...SEATS[it.kind], ...(it.seat ?? {}) });
-  others.forEach((it, k) => (it.index = k));
-  for (const it of others) {
-    const seat = seatOf(it);
-    it.seatW = (seat.width ?? it.width + seat.extraW) + 2 * RISER_PAD;
-    it.seatD = seat.depth + 2 * RISER_PAD;
-  }
+/**
+ * Autour de la grande tourelle (rôle « balls », choisi à la main) : des gradins derrière son arc
+ * de lames, les claviers devant elle. Modifie `others` en place.
+ */
+function placeAround(others, { R, balls, style, seatOf }) {
   let outer = R + balls.options.troughGap + 0.9; // bord extérieur des entonnoirs et de leurs pieds
   let pending = [];
   let lastTier = null;
@@ -1090,6 +990,122 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     it.riser = style === 'balls' ? 0.3 : 0;
     x += left + right + frontGap;
   }
+}
+
+/**
+ * Construit tous les instruments et les dispose sur scène.
+ * @param parts tableau de parties { kind, tracks, notes } (voir groupParts), ou objet
+ *   { kind: notes } (une partie par type, forme historique utilisée par les tests)
+ * @param controls contrôleurs expressifs par piste : [{ sustain, bends, mod }] (voir midi.js)
+ * @param programs programme General MIDI de chaque piste (choix du style des vents)
+ * @param options style : 'arms' (bras et mécanismes) ou 'balls' (tout ce qui peut l'être est joué par des billes)
+ *   ; plan : plan de scène imposé (voir stagePlans.js), sinon tiré d'après le morceau
+ * @returns { instruments: [{kind, model, tracks, onsets, busy, focus:{center,radius}, front, start, end}], start, end, radius }
+ */
+export function buildEnsemble(parts, controls, programs, options) {
+  return drain(ensembleSteps(parts, controls, programs, options));
+}
+
+/** La même construction, par étapes (voir `sliced` dans util.js) : un instrument, une ligne du réseau à la fois. */
+export function* ensembleSteps(parts, controls = [], programs = [], { style = 'arms', plan = null, passes: passOptions = {} } = {}) {
+  ({ aisle: AISLE, gap: SEAT_GAP, pad: RISER_PAD } = SPACING[style === 'balls' ? 'balls' : 'arms']);
+  // Une copie : la fusion des instruments mêlés ne touche pas aux parties de l'appelant (le son).
+  const list = Array.isArray(parts)
+    ? [...parts]
+    : Object.entries(parts)
+        .filter(([, notes]) => notes?.length)
+        .map(([kind, notes]) => ({ kind, notes, tracks: tracksOf(notes) }));
+  const all = (kind) => list.filter((p) => p.kind === kind).flatMap((p) => p.notes);
+  const instruments = [];
+
+  // Billes : l'arc de lames au fond, la tourelle au centre.
+  const balls = buildChoreography(all('balls'));
+  const R = balls.radius;
+  if (balls.balls.length) {
+    instruments.push({
+      kind: 'balls',
+      model: balls,
+      tracks: tracksOf(all('balls')),
+      onsets: balls.impacts.map((i) => i.time),
+      line: lineOf(all('balls')),
+      loud: loudnessOf(all('balls'), controls),
+      busy: mergeSpans(balls.balls.map((b) => [b.launch - 0.6, b.end])),
+      focus: { center: [0, 1.4, -R * 0.7], radius: R * 0.75 },
+      front: 0,
+      start: balls.start,
+      end: balls.duration,
+    });
+  }
+
+  // Les autres parties : une instance chacune. La batterie est construite à sa place.
+  const drumNotes = all('drums');
+  yield;
+  const others = [];
+  // Variante de chaque instance d'un même type : la plus fournie garde le modèle de base, les
+  // suivantes ont leur facture et leur circuit de billes (voir les tables *_VARIANTS).
+  // Instruments mêlés (style « billes ») : deux parties frappées (basse, cordes pincées,
+  // cloches) peuvent fusionner en une seule machine, une rangée commune à deux sections (voir
+  // buildStringMix). Tiré d'après le morceau : chaque musique a sa scène.
+  if (style === 'balls') {
+    stackParts(list, programs);
+    fuseParts(list);
+  }
+  const variants = {};
+  const family = (kind) => (kind === 'bass' || kind === 'plucked' ? 'strings' : kind);
+  for (const p of list.filter((p) => FACTORIES[p.kind] && p.notes.length).sort((a, b) => b.notes.length - a.notes.length)) {
+    {
+      const tracks = p.tracks ?? tracksOf(p.notes);
+      const main = mainTrack(p.notes);
+      const ctx = {
+        style,
+        variant: (variants[p.kind] = (variants[p.kind] ?? -1) + 1),
+        // Basses et cordes pincées sont un même instrument (cordes frappées) : leurs formes
+        // (harpe, éventail, lyre) se succèdent d'un instrument à l'autre, tous types confondus.
+        form: (variants[`form:${family(p.kind)}`] = (variants[`form:${family(p.kind)}`] ?? -1) + 1),
+        // Instrument mêlé (deux familles sur une même rangée, voir strings.js, winds.js) :
+        // seulement quand la partie réunit deux pistes de timbres différents, séparées en hauteur.
+        segments: p.segments,
+        voices: p.voices,
+        layout: p.layout,
+        hybrid: style === 'balls' && !p.segments ? trackSplit(p.notes, programs) : null,
+        tracks,
+        controls,
+        program: programs[main] ?? -1,
+        controlsFor: (keys) => Object.fromEntries(tracks.map((tr) => [tr, Object.fromEntries(keys.map((k) => [k, controls[tr]?.[k]]))])),
+      };
+      const made = FACTORIES[p.kind](p.notes, ctx);
+      others.push({ kind: p.kind, voices: p.voices?.map((v) => v.notes.map((n) => n.time).sort((a, b) => a - b)), tracks, mainTrack: main, ...made, width: made.model.width, onsets: made.model.onsets, n: p.notes.length, line: lineOf(p.notes), loud: loudnessOf(p.notes, controls) });
+    }
+    yield;
+  }
+  if (drumNotes.length) {
+    const drums = { kind: 'drums', notes: drumNotes, width: SEATS.drums.width, n: drumNotes.length, loud: loudnessOf(drumNotes, controls) };
+    if (style === 'balls') {
+      // Les tuyaux débordent du kit : l'estrade se règle sur leur encombrement réel, et le
+      // kit est décalé pour s'y trouver centré.
+      const plan = buildDrumKit(drumNotes, { player: 'balls' });
+      const e = plan.extent;
+      drums.rideTop = plan.ride.zone.top;
+      drums.width = e.maxX - e.minX;
+      drums.seat = { width: drums.width, depth: e.maxZ - e.minZ + 0.12, height: e.top };
+      drums.shift = [-(e.minX + e.maxX) / 2, -(e.minZ + e.maxZ) / 2];
+    }
+    others.unshift(drums);
+  }
+
+  // Encombrement de chaque estrade, puis placement.
+  const seatOf = (it) => ({ ...SEATS[it.kind], ...(it.seat ?? {}) });
+  others.forEach((it, k) => (it.index = k));
+  for (const it of others) {
+    const seat = seatOf(it);
+    // (Avec les bras, l'estrade d'un petit clavier déborde de quelques centimètres sa largeur.)
+    it.seatW = (seat.width ?? it.width + seat.extraW) + 2 * RISER_PAD + (it.kind === 'keys' && RISER_PAD === SPACING.arms.pad ? 0.1 : 0);
+    it.seatD = seat.depth + 2 * RISER_PAD;
+  }
+  const hall = style === 'balls' ? hallSize(others) : null;
+  let stagePlan = null;
+  if (balls.balls.length) placeAround(others, { R, balls, style, seatOf });
+  else if (others.length) stagePlan = placeByPlan(others, { style, plan, hall, seatOf });
 
   for (const it of others) {
     const o = it.origin;
@@ -1126,7 +1142,8 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       loud: it.loud ?? [],
       busy: it.busy,
       riser: it.riser,
-      estrade: style === 'balls' ? handPlaced(it.index).estrade : 0,
+      // Haute, une estrade pleine ferait un gros cube : une charpente ajourée.
+      estrade: stagePlan && it.riser > 1.6 ? 1 : style === 'balls' ? handPlaced(it.index).estrade : 0,
       focus: { center: [o[0], it.riser + it.focusY, o[2]], radius: Math.max(2, it.width * 0.6, it.focusR ?? 0), ...(it.tall ? { tall: it.tall } : {}) },
       footprint: { center: [o[0], o[2]], yaw: it.yaw, halfW: it.seatW / 2, halfD: it.seatD / 2, top: it.riser + seat.height, ride: rideZone(it) },
       footSide: it.footSide,
@@ -1145,8 +1162,13 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   // Style « billes » : le réseau fait le tour du dernier gradin pour servir par l'arrière ce
   // qui n'est pas joué par une batterie ; juste la place de quelques tapis derrière lui.
   const margin = style === 'balls' ? 1.2 : 0.8;
-  const radiusOf = (seats) => Math.max(R + 6.2, ...seats.filter(Boolean).map((f) => Math.hypot(...f.center) + Math.max(f.halfW, f.halfD) + margin));
-  const ensemble = { instruments, start, end, radius: R, stageRadius: radiusOf(instruments.map((i) => i.footprint)), props: [] };
+  // Avec un plan de scène : jusqu'au coin le plus éloigné, la scène est centrée sur l'ensemble.
+  const cornerOf = (f) => Math.max(...[-1, 1].flatMap((a) => [-1, 1].map((b) => Math.hypot(f.center[0] + Math.cos(f.yaw) * a * f.halfW + Math.sin(f.yaw) * b * f.halfD, f.center[1] - Math.sin(f.yaw) * a * f.halfW + Math.cos(f.yaw) * b * f.halfD))));
+  const radiusOf = (seats) =>
+    stagePlan
+      ? Math.max(10, ...[...seats, ...stagePlan.halls].map((f) => cornerOf(f) + margin))
+      : Math.max(R + 6.2, ...seats.filter(Boolean).map((f) => Math.hypot(...f.center) + Math.max(f.halfW, f.halfD) + margin));
+  const ensemble = { instruments, start, end, radius: R, stageRadius: radiusOf(instruments.map((i) => i.footprint)), props: [], ...(stagePlan ?? {}) };
   // Batteries de tubes qui jouent les rangs du fond (voir passes.js), puis le réseau de tapis
   // qui relie les salles des machines aux instruments et aux batteries (voir trunks.js).
   if (style === 'balls') {

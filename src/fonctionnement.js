@@ -1,6 +1,7 @@
 // Page « Comment fonctionne Animusic » : schémas interactifs en SVG, sans dépendance.
 // Chaque schéma est autonome ; les animations ne tournent que lorsqu'il est visible.
 
+import { STAGE_PLANS, planStage } from './core/stagePlans.js';
 import './fonctionnement.css';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -511,7 +512,7 @@ function ballLoop() {
   el('path', { d: `M${gateX} ${feedY} L520 ${feedY}`, stroke: '#3a3f4d', 'stroke-width': 14, fill: 'none' }, gBelt);
   el('path', { d: back.d, stroke: '#3a3f4d', 'stroke-width': 14, 'stroke-linejoin': 'round', fill: 'none' }, gBelt);
   el('line', { x1: 520, x2: 556, y1: feedY, y2: feedY, stroke: 'rgba(255,255,255,0.12)', 'stroke-width': 10, 'stroke-dasharray': '2 3' }, gBelt);
-  el('text', { x: 548, y: feedY + 26, 'text-anchor': 'middle', class: 'small', text: 'sous le plancher' }, gBelt);
+  el('text', { x: 548, y: feedY + 26, 'text-anchor': 'middle', class: 'small', text: 'sous une vitre' }, gBelt);
   // Plancher de l'estrade.
   el('rect', { x: 540, y: 120, width: 120, height: 8, fill: '#2a2f3d' }, svg);
 
@@ -582,7 +583,7 @@ function ballLoop() {
   );
   stage(
     'Colonne et vis d’Archimède',
-    'La bille passe sous le plancher et entre dans une colonne de verre plantée dans l’estrade. Une vis d’Archimède sans axe, qui tourne autour d’elle, la monte jusqu’à la rampe de l’instrument.',
+    'La bille roule sous une vitre, dans l’épaisseur de l’estrade, et entre dans une colonne de verre. Une vis d’Archimède sans axe, qui tourne autour d’elle, la monte jusqu’à la rampe de l’instrument.',
     (g) => {
       el('rect', { x: 547, y: 38, width: 18, height: 82, rx: 4, class: 'box', 'fill-opacity': 0.5 }, g);
       for (let y = 46; y < 116; y += 10) el('path', { d: `M548 ${y} L564 ${y + 6}`, stroke: 'rgba(255,255,255,0.25)' }, g);
@@ -607,7 +608,7 @@ function ballLoop() {
   );
   stage(
     'Collecteur et tapis de retour',
-    'Les cornets débouchent dans un collecteur. La bille, toujours peinte, retombe sur le tapis de retour, qui la ramène vers la tourelle centrale.',
+    'Les cornets débouchent dans un collecteur. La bille, toujours peinte, retombe sur le tapis de retour, qui la ramène vers les salles des machines.',
     (g) => {
       el('rect', { x: 200, y: returnY - 10, width: 380, height: 20, fill: 'transparent' }, g);
     },
@@ -809,41 +810,36 @@ function cup() {
 }
 
 // ---------------------------------------------------------------------------------------
-// 7. Coupe de la scène
+// 7. Les plans de scène, vus de dessus
 // ---------------------------------------------------------------------------------------
+
+/** Une formation type, placée par le même code que l'application (voir core/stagePlans.js). */
+const BAND = [
+  { kind: 'drums', seatW: 5.2, seatD: 4.6, tier: 1, height: 2, n: 400 },
+  ...[[4, 3.4, 0], [4.6, 3.6, 0], [3.6, 3.2, 0], [5, 3.6, 0], [4.2, 3.4, 1], [4.8, 3.4, 1], [4, 3.6, 1], [4.4, 3.4, 2], [5, 3.6, 2], [3.8, 3.2, 2]].map(([seatW, seatD, tier], i) => ({ kind: 'keys', seatW, seatD, tier, height: 1.6 + tier, n: 100 + 17 * i })),
+];
 
 function layout() {
   const figure = document.getElementById('fig-layout');
-  const W = 680;
-  const H = 230;
-  const svg = svgIn(figure, W, H, 'Coupe de la scène : rangées d’estrades de plus en plus hautes');
-  const ground = 178;
-  const M = 40; // pixels par mètre (hauteurs)
-  el('line', { x1: 10, x2: W - 10, y1: ground, y2: ground, stroke: 'rgba(255,255,255,0.25)' }, svg);
-  el('text', { x: 18, y: ground + 18, class: 'small', text: '← public' }, svg);
-
-  const rows = [
-    { x: 70, w: 170, h: 0, label: 'Marimba et sa tourelle, clavier', color: COLORS[0], tall: 1.3 },
-    { x: 280, w: 110, h: 0.45, label: 'Voix mélodiques', sub: 'vents, cordes, harpe laser', color: COLORS[1], tall: 2.0 },
-    { x: 420, w: 110, h: 1.35, label: 'Rythmique', sub: 'batterie, basse', color: COLORS[3], tall: 1.8 },
-    { x: 560, w: 110, h: 2.25, label: 'Fond', sub: 'orgue, carillon', color: COLORS[2], tall: 2.0 },
-  ];
-  rows.forEach((r, i) => {
-    const top = ground - r.h * M;
-    if (r.h > 0) {
-      el('rect', { x: r.x, y: top, width: r.w, height: r.h * M, fill: '#2a2f3d', stroke: 'rgba(255,255,255,0.12)' }, svg);
-      el('text', { x: r.x + r.w / 2, y: top + 14 > ground ? ground - 4 : Math.min(ground - 4, top + 14), 'text-anchor': 'middle', class: 'small', text: `${fr(r.h)} m` }, svg);
+  const names = Object.keys(STAGE_PLANS);
+  const [cols, cell, tall] = [4, 170, 176];
+  const svg = svgIn(figure, cols * cell, Math.ceil(names.length / cols) * tall, 'Les sept plans de scène vus de dessus, le public en bas ; plus une estrade est claire, plus elle est haute');
+  names.forEach((name, k) => {
+    const row = Math.floor(k / cols);
+    const inRow = Math.min(cols, names.length - row * cols);
+    const [cx, cy] = [((k % cols) + 0.5 + (cols - inRow) / 2) * cell, row * tall + 78];
+    const { seats, halls } = planStage(BAND, { plan: name, hall: { w: 7, d: 4.6 } });
+    const reach = Math.max(...seats.map((p) => Math.hypot(p.x, p.z) + Math.hypot(p.it.seatW, p.it.seatD) / 2));
+    const m = 70 / reach; // pixels par mètre
+    const slab = (x, z, yaw, w, d, attrs) =>
+      el('rect', { x: -w / 2, y: -d / 2, width: w, height: d, transform: `translate(${cx + x * m} ${cy + z * m}) scale(${m}) rotate(${(-yaw * 180) / Math.PI})`, 'vector-effect': 'non-scaling-stroke', ...attrs }, svg);
+    el('circle', { cx, cy, r: 73, fill: 'rgba(255,255,255,0.03)', stroke: 'rgba(255,255,255,0.18)' }, svg);
+    for (const h of halls) slab(h.center[0], h.center[1], 0, h.halfW * 2, h.halfD * 2, { fill: 'none', stroke: 'rgba(255,255,255,0.35)', 'stroke-dasharray': '3 3' });
+    for (const p of seats) {
+      const color = p.it.kind === 'drums' ? COLORS[3] : COLORS[1];
+      slab(p.x, p.z, p.yaw, p.it.seatW, p.it.seatD, { fill: color, 'fill-opacity': 0.12 + 0.75 * Math.min(1, p.y / 5), stroke: color });
     }
-    // Silhouette de l'instrument.
-    el('rect', { x: r.x + 18, y: top - r.tall * M * 0.55, width: r.w - 36, height: r.tall * M * 0.55, rx: 6, fill: r.color, 'fill-opacity': 0.25, stroke: r.color, 'stroke-opacity': 0.7 }, svg);
-    el('text', { x: r.x + r.w / 2, y: top - r.tall * M * 0.55 - 22, 'text-anchor': 'middle', class: 'strong', text: r.label }, svg);
-    if (r.sub) el('text', { x: r.x + r.w / 2, y: top - r.tall * M * 0.55 - 8, 'text-anchor': 'middle', class: 'small', text: r.sub }, svg);
-    // Allée et tapis entre deux rangées.
-    if (i < rows.length - 1) {
-      const ax = (r.x + r.w + rows[i + 1].x) / 2;
-      el('rect', { x: ax - 9, y: ground - 6, width: 18, height: 6, rx: 2, fill: '#3a3f4d' }, svg);
-      el('text', { x: ax, y: ground + 18, 'text-anchor': 'middle', class: 'small', text: 'tapis' }, svg);
-    }
+    el('text', { x: cx, y: cy + 90, 'text-anchor': 'middle', class: 'strong', text: STAGE_PLANS[name].name }, svg);
   });
 }
 
@@ -890,7 +886,7 @@ function director() {
     { a: 12, b: 16, kind: 'Entrée', why: 'Le clavier joue pour la première fois du morceau : il passe avant tout le reste. Le plan précédent se termine juste avant sa première note, et la caméra reste sur lui un moment après.' },
     { a: 16, b: 23, kind: 'Dialogue', why: 'Le marimba et le clavier se répondent phrase par phrase. Ils sont voisins : un seul plan les cadre ensemble. Le cadrage précédent étant proche, la caméra s’y rend par un mouvement lent plutôt que par une coupe.' },
     { a: 23, b: 27, kind: 'Batterie', why: 'Les autres instruments se taisent et la batterie joue seule. Coupe franche sur le temps fort.' },
-    { a: 27, b: 31, kind: 'Poursuite', why: 'Le marimba reprend seul, sur des notes espacées. La caméra suit une bille du tir à l’impact, filmée depuis l’arrière de la tourelle, dans l’axe du tir.' },
+    { a: 27, b: 31, kind: 'Poursuite', why: 'Le marimba reprend seul, sur des notes espacées. La caméra suit une bille du tir à l’impact, filmée de derrière, dans l’axe du tir.' },
     { a: 31, b: 36, kind: 'Basse', why: 'La basse joue seule ; c’est le seul cas où elle est filmée pour elle-même. Elle n’a pas été montrée depuis le début : elle passe à l’image.' },
     { a: 36, b: 40, kind: 'Large', why: 'Reprise de l’ensemble. Plan large, la caméra recule pendant que la musique s’étoffe.' },
   ];

@@ -5,10 +5,12 @@
 import * as THREE from 'three';
 import './style.css';
 import { ensembleSteps, assignRoles, groupParts } from './core/arranger.js';
+import { STAGE_PLANS } from './core/stagePlans.js';
 import { INSTRUMENTS, ROLES } from './core/instruments.js';
 import { planShots, cameraAt } from './core/director.js';
 import { planCrew } from './core/crew.js';
 import { TrunkPool } from './core/trunkPool.js';
+import { planPov } from './core/pov.js';
 import { showLead } from './core/show.js';
 import { THEMES, setTheme, retheme, noteColor } from './core/theme.js';
 import { parseMidi, demoSong } from './core/midi.js';
@@ -148,7 +150,7 @@ async function construct() {
     await breathe();
     // Expression (pédale de sustain, pitch bend, modulation) de chaque piste.
     const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
-    const built = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style: $('style').value, passes: { trunkOptions: { memo: trunkMemo, pool: trunkPool } } }));
+    const built = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style: $('style').value, plan: $('plan').value || null, passes: { trunkOptions: { memo: trunkMemo, pool: trunkPool } } }));
     performance.mark('charge:ensemble');
     loader.progress(0.15, 'machines');
     built.meter = song.meter; // temps et mesures du fichier (voir listen.js)
@@ -161,6 +163,8 @@ async function construct() {
     performance.mark('charge:fin');
     ensemble = built;
     shotPlan = plan;
+    pov = null;
+    if (camMode === 'ball') setCamMode('director'); // (la bille d'un autre morceau)
     prepareSound(parts);
     const n = song.tracks.length;
     const m = ensemble.instruments.length;
@@ -485,12 +489,48 @@ if (HDR_CANVAS) {
 
 // Caméra : réalisateur automatique, orbite lente ou libre (souris).
 let camMode = 'director';
+let pov = null; // voyage de la bille du morceau (voir core/pov.js), préparé à la première demande
+let povStop = -1;
 function setCamMode(mode) {
+  if (mode === 'ball' && !boardBall()) mode = 'director';
+  if (mode !== 'ball' && camMode === 'ball') toast('povInfo', '');
   camMode = mode;
   $('camMode').value = mode;
   for (const b of document.querySelectorAll('[data-cam]')) b.setAttribute('aria-checked', String(b.dataset.cam === mode));
   stage.controls.autoRotate = mode === 'orbit';
   if (mode === 'orbit') stage.resetView();
+}
+/**
+ * À bord de la bille de la tournée : en cours de route si elle roule déjà, sinon on saute à son départ.
+ * @returns faux si le morceau n'en a pas
+ */
+function boardBall() {
+  if (!ensemble) return false;
+  pov ??= planPov(ensemble) ?? { none: true };
+  if (pov.none) {
+    toast('povInfo', 'Dans ce morceau, aucune bille ne passe d’un instrument à l’autre.', 5000);
+    return false;
+  }
+  povStop = -1;
+  const t = player.position();
+  if (t < pov.t0 - 0.05 || t > pov.t1 - 3) player.seek(Math.max(0, pov.t0));
+  return true;
+}
+/** Pose de la caméra à bord, et l'étape en cours ; au bout du voyage, le réalisateur reprend. */
+function povPose(t) {
+  const k = pov.stopAt(t);
+  if (k !== povStop) {
+    povStop = k;
+    const { instrument } = pov.stops[k];
+    toast('povInfo', `Instrument ${k + 1} sur ${pov.stops.length} : ${INSTRUMENTS[ensemble.instruments[instrument].kind]?.label ?? ''}`);
+  }
+  const pose = pov.at(t);
+  if (!pose) {
+    // (Un saut demandé n'est pas encore entendu : on attend la bille là où l'on est.)
+    if (player.pendingSeek() === null && t > pov.t1 - 0.1) setCamMode('director');
+    return pov.at(Math.min(pov.t1 - 0.1, Math.max(pov.t0, t)));
+  }
+  return pose;
 }
 $('camMode').addEventListener('change', (e) => setCamMode(e.target.value));
 for (const b of document.querySelectorAll('[data-cam]')) b.addEventListener('click', () => setCamMode(b.dataset.cam));
@@ -499,7 +539,7 @@ for (const b of document.querySelectorAll('[data-cam]')) b.addEventListener('cli
 {
   const view = stage.controls.domElement;
   let press = null;
-  const takeCamera = () => camMode === 'director' && setCamMode('free');
+  const takeCamera = () => (camMode === 'director' || camMode === 'ball') && setCamMode('free');
   view.addEventListener('pointerdown', (e) => {
     // Deuxième doigt : pincement ou rotation, la caméra est à l'utilisateur.
     if (!e.isPrimary) {
@@ -563,6 +603,14 @@ $('style').addEventListener('change', (e) => {
   if (ensemble) rebuild();
 });
 
+// Plan de scène : celui du morceau (par défaut), ou le même pour tous (voir stagePlans.js).
+$('plan').innerHTML = '<option value="">Selon le morceau</option>' + Object.entries(STAGE_PLANS).map(([key, p]) => `<option value="${key}">${p.name}</option>`).join('');
+$('plan').value = load('plan') in STAGE_PLANS ? load('plan') : '';
+$('plan').addEventListener('change', (e) => {
+  save('plan', e.target.value);
+  if (ensemble) rebuild();
+});
+
 // Billes de chrome (par défaut) ou billotes (creatureSkin.js) : lu à la construction des vues.
 $('balls').value = load('balls') === 'creatures' ? 'creatures' : 'chrome';
 creatures.on = $('balls').value === 'creatures';
@@ -615,8 +663,8 @@ function frame(now = performance.now()) {
   if (building || loader.shown) return;
   if (ensemble) {
     const t = player.currentTime() + displayLead(now);
-    const pose = camMode === 'director' && shotPlan ? cameraAt(shotPlan, t, stage.camera.aspect) : null;
-    stage.update(t, pose);
+    const pose = camMode === 'director' && shotPlan ? cameraAt(shotPlan, t, stage.camera.aspect) : camMode === 'ball' ? povPose(t) : null;
+    stage.update(t, camMode === 'ball' ? null : pose);
     if (pose) stage.setCamera(pose);
     // Interface : la cible d'un saut pas encore entendu, sinon l'image ne fait que suivre
     // le son (la barre reviendrait un instant en arrière après chaque clic).

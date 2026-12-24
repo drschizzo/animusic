@@ -8,6 +8,7 @@ import { lathe, rod, roundedBox, V } from './parts.js';
 import { sweepGeometry } from './trunksView.js';
 import { fillet } from '../models/ballistics.js';
 import { RIDE } from '../models/ride.js';
+import { RESERVOIR_TOP, reservoirInlet } from '../models/circuits.js';
 import { themed } from '../core/theme.js';
 import { TRUNK_DEFAULTS, dutyAt } from '../models/trunks.js';
 import { softCylinder, softTorus } from './machineKit.js';
@@ -247,6 +248,15 @@ export function buildMachines(row, group, { metal, dark, chrome, paint = dark })
         hoop.position.set(...part.at);
         hoop.castShadow = true;
         group.add(hoop);
+      } else if (part.type === 'pad') {
+        // Tambour de ricochet : une peau tendue dans un cercle peint, sur un petit fût.
+        const drum = lathe([[0, 0], [part.radius - 0.012, 0], [part.radius - 0.012, -0.002]], 40, mat.rubber());
+        const hoop = lathe([[part.radius - 0.012, -0.002], [part.radius - 0.006, 0.002], [part.radius, -0.002], [part.radius, -0.016], [part.radius - 0.012, -0.022], [0.03, -0.05], [0, -0.05]], 40, paint);
+        for (const m of [drum, hoop]) {
+          m.position.set(...part.at);
+          m.castShadow = m.receiveShadow = true;
+          group.add(m);
+        }
       } else if (part.type === 'collar') {
         const collar = new THREE.Mesh(softTorus(R + 0.004, 0.007, 8, 24), chrome);
         if (part.upright) collar.rotation.x = Math.PI / 2;
@@ -388,8 +398,9 @@ function buildReservoir(group, part, glassGeos, ball, { metal, dark, chrome }) {
   const base = new THREE.Mesh(softCylinder(r + 0.035, r + 0.045, 0.07, 20), dark);
   base.position.set(x, 0.035, z);
   base.castShadow = base.receiveShadow = true;
-  const cap = new THREE.Mesh(softCylinder(r + 0.025, r + 0.025, 0.05, 20), metal);
-  cap.position.set(x, h + 0.025, z);
+  // Chapeau : une bague, que la bille traverse.
+  const cap = new THREE.Mesh(new THREE.LatheGeometry([[r + 0.001, -0.02], [r + 0.016, -0.02], [r + 0.02, -0.014], [r + 0.02, 0.014], [r + 0.016, 0.02], [r + 0.001, 0.02], [r + 0.001, -0.02]].map(([a, b]) => new THREE.Vector2(a, b)), 32), metal);
+  cap.position.set(x, h, z);
   cap.castShadow = true;
   group.add(base, cap);
   // Graduation : une bague toutes les cinq billes.
@@ -401,15 +412,11 @@ function buildReservoir(group, part, glassGeos, ball, { metal, dark, chrome }) {
     m.position.set(x, y, z);
     group.add(m);
   }
-  // Tuyau d'arrivée : du plancher, à côté de la colonne, jusque dans le chapeau.
-  const ax = part.away[0] * part.side;
-  const az = part.away[1];
-  const off = r + 0.09;
-  const pipe = fillet([[x + ax * off, 0, z + az * off], [x + ax * off, h + 0.12, z + az * off], [x, h + 0.12, z], [x, h + 0.04, z]], 0.07, 0.02);
-  const inlet = new THREE.Mesh(sweepGeometry(pipe, 0.022, 10), dark);
-  inlet.castShadow = true;
-  group.add(inlet);
-  const collar = new THREE.Mesh(softCylinder(0.035, 0.04, 0.03, 14), dark);
-  collar.position.set(x + ax * off, 0.015, z + az * off);
+  // Tuyau d'arrivée, en verre : du caniveau du plateau, à côté de la colonne, jusque dans le chapeau (voir finishChannel, trunks.js).
+  const [ix, , iz] = reservoirInlet(part, ball);
+  const pipe = fillet([[ix, 0.002, iz], [ix, h + RESERVOIR_TOP, iz], [x, h + RESERVOIR_TOP, z], [x, h, z]], 0.1, 0.02);
+  glassGeos.push(sweepGeometry(pipe, ball + 0.012, 16));
+  const collar = new THREE.Mesh(new THREE.LatheGeometry([[ball + 0.013, 0.002], [ball + 0.03, 0.002], [ball + 0.026, 0.02], [ball + 0.013, 0.024], [ball + 0.013, 0.002]].map(([a, b]) => new THREE.Vector2(a, b)), 32), dark);
+  collar.position.set(ix, 0, iz);
   group.add(collar);
 }

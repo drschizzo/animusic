@@ -7,6 +7,13 @@ commence au milieu d'un mur) affaiblit la machine au lieu de l'enrichir. Inverse
 mécanismes qui font la même chose (une buse *et* un tube qui tirent sur la même corde) font
 douter de l'utilité de l'un des deux.
 
+> **Depuis décembre 2026, plus de grand marimba au centre.** Là où ce document parle de « la couronne
+> autour du marimba », du « fer à cheval » ou de la tourelle, il décrit l'ancienne scène, qu'on ne
+> retrouve que si l'on donne à la main le rôle « Grande tourelle » à une piste. Les instruments sont
+> désormais placés par l'un des sept plans de `src/core/stagePlans.js`, choisi par le morceau ; ceux
+> perchés à plus de 1,2 m sont joués de loin. Les règles sur les circuits (billes, air, mouvement)
+> restent valables.
+
 ## 1. Trois circuits, et un seul
 
 La machine fait circuler trois choses. Tout ce qu'on voit appartient à l'un de ces circuits.
@@ -319,8 +326,8 @@ décalée de son rayon) → **colonne de verre soufflée** par une turbine → c
 ### Parcours de retour des instruments
 
 `ride.js` : derrière chaque rangée, la bille qui a joué est soufflée en haut d'une colonne de verre
-puis dévale une voie à sa taille : loopings, sauts, vasques en escalier (`RIDES`), choisis selon la
-largeur libre et le morceau. La batterie a son grand huit (`planKitRide`), les cordes frottées une
+puis dévale une voie à sa taille : slaloms, ricochets sur des tambours, sauts, vrilles, un looping au plus,
+vasques en escalier (`RIDES`), choisis selon la largeur libre et le morceau. La batterie a son grand huit (`planKitRide`), les cordes frottées une
 couronne enroulée autour de leur cage (`planCrown`). La peinture est la couleur de la piste.
 
 ### Batterie : bouquet et collerette
@@ -373,7 +380,10 @@ Réglage « Billes » (chrome par défaut) : toutes les billes de la machine dev
 ### Voies aériennes et tresses
 
 `skyway.js` : sur les lignes droites du réseau, la bande monte une côte et la bille finit seule, sur
-des rails : loopings, saut à travers des anneaux, escalier de rebonds. Deux lignes voisines
+des rails : montagnes russes, puits à travers des anneaux, lacets, ricochets, saut, escalier de
+rebonds, loopings (`STYLES`). Chaque endroit prend la figure la moins vue jusque-là, et un faisceau
+de lignes parallèles garde la même. Les obstacles sont communs aux voies, aux parcours de retour et aux
+voies directes (`figures.js`). Deux lignes voisines
 s'enroulent l'une autour de l'autre en double hélice (« tresse »), même si leurs billes se croisent.
 Dans la portion modifiée, l'abscisse de la ligne vaut temps × vitesse du tapis : les horaires (portes,
 files, peinture) n'en savent rien. Chaque figure est vérifiée avant d'être posée : ciel libre
@@ -390,6 +400,51 @@ bille joue une note chez A puis une note chez B, à l'heure.
 Quand le plancher le permet, elle rebondit sur un ou deux **tremplins**. Une toile sans frottement ne
 rend que la vitesse normale : la normale du tremplin est la direction de (vitesse de sortie − vitesse
 d'entrée), ce qui fixe son inclinaison. Il ne rend jamais plus qu'il n'a reçu.
+
+### Voies directes
+
+`link.js` : au sommet du parcours de retour de A, une **aiguille** se couche juste avant la bille et la
+dérive sur sa propre voie, un propulseur à galets la lance, et elle descend d'obstacle en obstacle
+(tornade, puits, ricochets, bosses, lacets, slalom, looping) jusqu'à la vasque de B. La voie est construite
+« déroulée », puis posée sur son tracé au sol : un obstacle est toujours sur une droite, donc ses
+paraboles restent exactes ; les virages se penchent selon la vitesse. Elle tient sur des poteaux
+plantés là où le plancher est libre, sinon sur des suspentes du gril. Peu de paires d'instruments
+en ont la place : les autres se passent leurs billes par un ascenseur, ou au mortier.
+
+**Ascenseurs** (`kind: 'lift'`) : tout instrument n'a pas de crête d'où partir. Une tour de verre soufflée,
+plantée à côté de l'estrade de A, monte la bille à 4 ou 5 m, d'où la même voie à obstacles la mène à B.
+
+### Rien ne disparaît sous le plancher
+
+`trench.js` : là où une bille doit passer sous le plancher (d'une estrade au mortier ou à l'ascenseur, d'une
+vasque à la colonne de B, du bout d'un tapis coincé entre ses voisins à son estrade), elle roule dans une
+**tranchée** éclairée, couverte d'une vitre affleurante. Le terrassier (`digger`) les trace d'équerre,
+contourne les pieds de tout le monde, évite les estrades, et creuse plus profond quand deux tranchées se
+croisent. `trenchView.js` perce vraiment le plancher et le dessus des estrades (dans une estrade : le
+caniveau qui va de sa face au pied de la machine, et celui du grand huit de la batterie à son sommier).
+Tout tube de verre qui traverse un plateau a son ouverture : une embase de laiton (`mouthMeshes`, scene.js), et
+dessous un caniveau ou, à défaut, un puits (`PIT`). Un instrument sans rigole à lui fait sortir ses billes échangées
+par un caniveau et un tube en façade (`deckExit`, exchange.js).
+
+- Rampes, collecteurs et tuyaux d'arrivée des réserves sont en verre : la bille y est dessinée tout du long.
+- Un tapis dont le bout n'a pas de place pour plonger est raccourci case par case (`shorten`).
+- Il reste une demi-seconde à une seconde et demie à couvert à l'entrée des batteries de lanceurs, qui n'ont
+  pas de colonne de montée, et un tiers de seconde dans le sommier de la batterie.
+
+### La tournée, et la vue « Bille »
+
+`tour.js` cherche l'ordre des visites qui fait passer **une seule bille** par le plus d'instruments
+possible, une vraie note à chaque fois : c'est un problème d'horaire (recherche en faisceau sur
+l'ensemble visité et l'instrument courant). Les mortiers possibles sont tous calculés d'avance, les
+voies directes et les ascenseurs à mesure (`TOUR.rails` et `TOUR.lifts` essais au plus) ; une voie à
+obstacles est préférée à un tir tant qu'elle ne coûte pas plus de `TOUR.gift` secondes ; une liaison qui ne tient pas est écartée et l'ordre
+recalculé. Tous les instruments n'y sont pas toujours : cela dépend du morceau (qui joue quand) et de
+la place. À couvert, entre la rampe et la cible, les billes se valent : celle de la tournée joue la
+première note qu'elle peut atteindre, au lieu de faire la queue.
+
+`pov.js` relève ce trajet d'avance et en tire une caméra embarquée, sans coupe : cap sur une fenêtre
+plus longue qu'un tour de tornade. À la frappe, elle passe du côté du public, de trois quarts, par-dessus la
+mécanique. Quand la bille est à couvert, elle va de l'endroit où celle-ci disparaît à celui où elle ressort.
 
 ### Réaction en chaîne
 

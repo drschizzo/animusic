@@ -102,7 +102,7 @@ export function scheduleLane(lane, caught, ball) {
     slots.splice(upperBound(slots, slot, (v) => v), 0, slot);
     const out = slot + s / o.speed;
     last.set(c.tap, out);
-    balls.push({ out, s, track: c.track, wait: out - c.time });
+    balls.push({ out, s, track: c.track, wait: out - c.time, shot: c.shot });
   }
   balls.sort((a, b) => a.out - b.out);
   return balls;

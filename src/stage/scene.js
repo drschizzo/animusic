@@ -4,7 +4,8 @@ import { VIEWS } from '../views/instrumentViews.js';
 import { PassesView } from '../views/passesView.js';
 import { AirView } from '../views/airView.js';
 import { CrewView } from '../views/crewView.js';
-import { riserDuty } from '../models/trunks.js';
+import { riserDuty, PIT } from '../models/trunks.js';
+import { TRENCH } from '../models/trench.js';
 import { TrunksView } from '../views/trunksView.js';
 import { Environment } from './environment.js';
 import { theme, noteColor, onRetheme, clearRetheme } from '../core/theme.js';
@@ -14,6 +15,9 @@ import { updateVoices, voiceOnsets } from '../core/voices.js';
 import { planShow, showAt } from '../core/show.js';
 import { deckTop, floorHalo, riserBlock, roundedBox, rod } from '../views/parts.js';
 import { mat } from '../render/materials.js';
+import { RIDE } from '../models/ride.js';
+import { Kit, boltCircle, turn } from '../views/machineKit.js';
+import { cutDeck, ditchMeshes, floorDitches, piercedFloor } from '../views/trenchView.js';
 import { buildProps, buildTape } from '../views/backstage.js';
 import { lowerBound, drain, sliced, spreadOf } from '../core/util.js';
 import { freezeStatic, batchStage, dropUnusedUV } from './freeze.js';
@@ -50,6 +54,62 @@ function solidBox(root) {
   return box;
 }
 
+/** Matières des tranchées vitrées (trenchView.js), partagées par tout le morceau. */
+const ditchMats = () => ({ liner: mat.gunmetal(), light: mat.glow(0xffb866, 1.6), brass: mat.brass(), glass: mat.glass() });
+
+/** Pieds des tubes de verre qui percent le plateau de l'instrument k (scène) : { at, ball, open } ; `open` : une rigole passe dessous. */
+const deckMouths = (ensemble, k) => {
+  const riser = ensemble.instruments[k].riser ?? 0;
+  const out = [];
+  if (riser <= PIT + 0.05) return out;
+  for (const l of ensemble.trunks?.lines ?? []) {
+    if (l.instrument !== k || !l.riser || l.reservoir) continue;
+    const pts = l.riser.points;
+    const ditch = l.channel && !l.channel.climb.overDeck;
+    const inlet = l.kind === 'feed' ? pts[0] : pts[pts.length - 1];
+    const ends = [{ at: inlet, open: ditch }];
+    if (l.kit) ends.push({ at: pts[pts.length - 1], open: !!l.sink?.flat });
+    for (const e of ends) if (Math.abs(e.at[1] - riser) < 0.03) out.push({ ...e, ball: l.ballRadius });
+  }
+  return out;
+};
+
+/**
+ * Tout ce qui creuse le plateau de l'instrument k : les caniveaux, de la face de son estrade au pied de
+ * ses machines et du grand huit de la batterie à son sommier, et un puits sous chaque tube qui n'en a pas.
+ */
+const deckRuns = (ensemble, k, mouths) => [
+  ...(ensemble.trunks?.lines ?? []).filter((l) => l.instrument === k && l.channel && !l.channel.climb.overDeck).map((l) => ({ flat: [l.channel.climb.port, ...l.channel.climb.inside], ball: l.ballRadius })),
+  ...(ensemble.trunks?.exchanges ?? []).filter((x) => x.from.instrument === k && x.leave?.deck && x.balls.length).map((x) => ({ flat: [...x.leave.deck, [x.leave.at[0], x.leave.y, x.leave.at[1]]], ball: x.ball })),
+  ...(ensemble.trunks?.lines ?? []).filter((l) => l.instrument === k && l.sink?.flat && l.balls.length).map((l) => ({ flat: l.sink.flat, ball: l.ballRadius })),
+  // De la réserve d'une rangée à sa colonne de montée, deux pas à côté.
+  ...(ensemble.trunks?.lines ?? []).filter((l) => l.instrument === k && l.reservoir && l.riser && (ensemble.instruments[k].riser ?? 0) > PIT + 0.05).map((l) => {
+    const [a, b] = [l.reservoir.at, l.riser.points[0]];
+    const f = ensemble.instruments[k].footprint;
+    const along = (b[0] - a[0]) * Math.cos(f.yaw) - (b[2] - a[2]) * Math.sin(f.yaw);
+    const y = ensemble.instruments[k].riser - TRENCH.depth;
+    return { flat: [[a[0], y, a[2]], [a[0] + along * Math.cos(f.yaw), y, a[2] - along * Math.sin(f.yaw)], [b[0], y, b[2]]], ball: l.ballRadius };
+  }),
+  ...mouths.filter((m) => !m.open).map((m) => ({ flat: [0, 1].map(() => [m.at[0], m.at[1] - PIT + m.ball + 0.03, m.at[2]]), ball: m.ball - 0.016 })),
+];
+
+/** Embase de laiton d'un tube de verre qui traverse le plateau : une platine vissée et un col, autour de l'ouverture. */
+function mouthMeshes(mouths) {
+  if (!mouths.length) return [];
+  const kit = new Kit();
+  const brass = mat.brass();
+  const steel = mat.steel();
+  for (const { at } of mouths) {
+    const R = RIDE.tube + 0.002;
+    const m = new THREE.Matrix4().setPosition(at[0], at[1], at[2]);
+    kit.add(brass, turn([[R, 0.002], [R + 0.038, 0.002], [R + 0.038, 0.007], [R + 0.035, 0.01], [R + 0.012, 0.012], [R + 0.007, 0.018], [R + 0.007, 0.044], [R + 0.004, 0.048], [R, 0.048], [R, 0.002]], { segments: 44 }), m);
+    kit.add(steel, boltCircle(6, R + 0.023, 0.012, 0.004), m);
+  }
+  const group = new THREE.Group();
+  kit.build(group, 'embases');
+  return [group];
+}
+
 /**
  * Monte chaque instrument de l'ensemble sur un élévateur (groupe déplacé verticalement
  * pour l'entrée en scène) : sa vue, son estrade s'il est sur un gradin, et le liseré au
@@ -73,6 +133,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     views.push(new VIEWS[inst.kind](inst.model, trackColors, lifts[k]));
     yield;
   }
+  const ditch = ditchMats();
   const hatches = views.map((view, k) => {
     const inst = ensemble.instruments[k];
     if (inst.kind === 'balls') {
@@ -100,6 +161,16 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     const g = inst.footprint;
     const over = inst.overhang && g ? Math.min(inst.overhang, 2 * g.halfD - 0.6) : 0;
     let rear = null;
+    const mouths = deckMouths(ensemble, k);
+    const runs = deckRuns(ensemble, k, mouths);
+    lifts[k].add(...mouthMeshes(mouths));
+    const carved = (parts, volume) => {
+      const group = new THREE.Group();
+      group.add(...parts);
+      const meshes = runs.length && cutDeck(group, volume, runs, ditch);
+      lifts[k].add(...parts);
+      if (meshes) lifts[k].add(meshes);
+    };
     if (riser > 0 && over) {
       root.position.y += riser + 0.003;
       const yaw = g.yaw;
@@ -112,18 +183,16 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
       const block = riserBlock(g.halfW, rearHalf, riser, 1, { openFront: true, bare: true });
       block.position.copy(rc);
       block.quaternion.copy(root.quaternion);
-      lifts[k].add(block);
       // Plateau en console : même dessus que le massif, 25 cm d'épaisseur.
       const deck = roundedBox(2 * g.halfW, 0.25, over + 0.02, 0.03, mat.gunmetal());
       deck.position.copy(c0).addScaledVector(fwd, g.halfD - over / 2).setY(riser - 0.125);
       deck.quaternion.copy(root.quaternion);
       deck.castShadow = deck.receiveShadow = true;
-      lifts[k].add(deck);
       // Parquet d'un seul tenant sur le massif et sa console.
       const boards = deckTop(2 * g.halfW - 0.08, 2 * g.halfD - 0.08, riser + 0.002, 0.05);
       boards.position.copy(c0);
       boards.quaternion.copy(root.quaternion);
-      lifts[k].add(boards);
+      carved([block, deck, boards], { center: g.center, yaw, halfW: g.halfW, halfD: g.halfD, y1: riser });
       // Consoles d'acier ancrées dans la face du massif, au-dessus de l'allée (jamais au-dessus du gradin de devant).
       const face = c0.clone().addScaledVector(fwd, g.halfD - over);
       const steel = mat.steel();
@@ -139,7 +208,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
       const block = riserBlock(halfX + 0.2, halfZ + 0.2, riser, inst.estrade ?? 0);
       block.position.copy(center);
       block.quaternion.copy(root.quaternion);
-      lifts[k].add(block);
+      carved([block], { center: [center.x, center.z], yaw: new THREE.Euler().setFromQuaternion(root.quaternion, 'YXZ').y, halfW: halfX + 0.2, halfD: halfZ + 0.2, y1: riser });
     }
     root.updateMatrixWorld(true);
     const box = solidBox(lifts[k]);
@@ -358,6 +427,13 @@ export class Stage {
     this.lights = showAt(this.showPlan, ensemble.start, {});
     onProgress(0, 'machines');
     Object.assign(this, await sliced(mountSteps(ensemble, trackColors, this.content, { ceiling: this.environment.grilY, battens: this.environment.rigging.battens, rig: { at: this.environment.rigging.at, cz: this.environment.rig.position.z } })));
+    // Tranchées du plancher (voir trench.js) : le plancher est vraiment percé.
+    const pit = ensemble.trunks && piercedFloor(floorDitches(ensemble.trunks));
+    this.environment.floor.pierce(pit?.floor);
+    // Les machines montent de sous le plancher, coupées à son niveau ; avec des tranchées, à leur fond.
+    const deep = Math.min(0, ...(pit?.cut.rects ?? []).map((r) => r.y));
+    this.clipGroup.clippingPlanes[0].constant = deep < 0 ? 0.01 - deep : 0.001;
+    if (pit) this.content.add(ditchMeshes(pit, ditchMats()));
     dropUnusedUV(this.scene);
     performance.mark('charge:montage');
     // Robots-caméras du réalisateur (voir crew.js), montés avant le rodage (shaders prêts).
@@ -505,6 +581,7 @@ export class Stage {
   /** Place la caméra (pose calculée par le réalisateur) ; `fov` = champ vertical de l'objectif. */
   setCamera({ position, target, focus, aperture = 0.5, fov = BASE_FOV, featured = null }) {
     this.camera.position.set(...position);
+    this.environment.confine(this.camera.position); // avant la visée : abaissée par le gril, la caméra garde son sujet au centre
     this.controls.target.set(...target);
     this.setLens(fov);
     // À cadrage égal, une longue focale est plus loin et écrase davantage l'arrière-plan :

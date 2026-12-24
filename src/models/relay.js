@@ -26,7 +26,7 @@ export const RELAY = {
   lead: [0.9, 1.3, 0.6],
   paddle: 0.085,
   plate: 0.016,
-  clear: 0.02,
+  clear: 0.045, // les mains des billotes débordent de la bille
   incidence: 0.3,
   hubR: 0.09,
 };

@@ -191,7 +191,7 @@ const half = (fov) => Math.tan((fov * Math.PI) / 360);
 const pullBack = (type) => half(REFERENCE_FOV) / half(LENS[type]);
 
 /** Familles mélodiques : celles qui peuvent porter la mélodie. */
-const MELODIC = new Set(['balls', 'keys', 'plucked', 'bowed', 'winds', 'laser', 'bells']);
+const MELODIC = new Set(['balls', 'marimba', 'keys', 'plucked', 'bowed', 'winds', 'laser', 'bells']);
 
 /**
  * Obstacles pour la caméra : boîtes orientées (encombrement des instruments) et, pour
@@ -564,6 +564,23 @@ function machinePoints(ensemble) {
   for (const [n, x] of (tr.exchanges ?? []).entries()) {
     if (!x.balls.length) continue;
     const [hx, hz] = x.heading;
+    if (x.rail) {
+      // Voie directe (link.js) : ses obstacles, de profil, du côté du public.
+      const seen = new Set();
+      for (const p of x.rail.track.pieces) {
+        if (!p.fig || seen.has(p.fig)) continue;
+        seen.add(p.fig);
+        const own = x.rail.track.pieces.filter((q) => q.fig === p.fig);
+        const pts = x.points.slice(own[0].from, own[own.length - 1].to + 1);
+        const [lo, hi] = [0, 1, 2].map((c) => pts.map((q) => q[c])).reduce(([l, h], v) => [[...l, Math.min(...v)], [...h, Math.max(...v)]], [[], []]);
+        const d = [pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][2] - pts[0][2]];
+        const L = Math.hypot(...d) || 1;
+        const along = [d[0] / L, d[1] / L];
+        const s = along[0] >= 0 ? 1 : -1;
+        out.push({ kind: 'exchange', instrument: -1, key: `voie directe ${n} ${p.fig}`, center: lo.map((v, c) => (v + hi[c]) / 2), along, facing: Math.atan2(-along[1] * s, along[0] * s), half: Math.max(1, L / 2 + 0.3, (hi[1] - lo[1]) * 0.8), passes: x.balls.map((b) => b.fire + x.path.clock[own[0].from]), exchange: x });
+      }
+      continue;
+    }
     out.push({ kind: 'exchange', instrument: -1, key: `échange ${n}`, center: [x.mortar[0] + hx * 0.9, 1.25, x.mortar[2] + hz * 0.9], along: [hx, hz], facing: Math.atan2(-hx, -hz), half: 1, passes: x.balls.map((b) => b.fire), exchange: x });
     // Ses tremplins, de côté : la bille tombe, la toile plie, elle repart.
     for (const [k, q] of (x.bounces ?? []).entries()) {
@@ -1149,7 +1166,7 @@ export function planShots(ensemble, options = {}) {
     sky ??= skyIndex(ensemble);
     floorParts ??= [
       ...(ensemble.trunks?.lines ?? []).flatMap((l) => (l.figures ?? []).flatMap((f) => f.world.filter((_, i) => i % 4 === 0).map(([x, y, z]) => [x, y + 0.45, z, 0.5]))),
-      ...(ensemble.trunks?.exchanges ?? []).flatMap((x) => [[x.mortar[0], 1.2, x.mortar[2], 0.7], [x.bowl[0], 2, x.bowl[2], 0.8], ...x.bounces.map((b) => [b.at[0], 1.1, b.at[2], 0.8]), ...x.gates.map((g) => [g.at[0], g.at[1] + 0.5, g.at[2], 0.5])]),
+      ...(ensemble.trunks?.exchanges ?? []).flatMap((x) => [...(x.rail ? x.rail.world.filter((_, i) => i % 6 === 0).map((p) => [p[0], p[1] + 0.3, p[2], 0.5]) : [[x.mortar[0], 1.2, x.mortar[2], 0.7]]), [x.bowl[0], 2, x.bowl[2], 0.8], ...x.bounces.map((b) => [b.at[0], 1.1, b.at[2], 0.8]), ...x.gates.map((g) => [g.at[0], g.at[1] + 0.5, g.at[2], 0.5])]),
     ];
     return sky(p, 0.4) && floorParts.every((q) => p[1] > q[1] || Math.hypot(p[0] - q[0], p[2] - q[2]) > q[3]);
   };

@@ -56,7 +56,7 @@ export function buildBells(notes, options = {}) {
     onsets: sorted.map((n) => n.time),
   };
   // Billes : elles frappent la face avant du tube, à la hauteur où tapait le marteau.
-  if (o.player === 'balls') model.row = buildBallRow(bells, { y: o.top - o.cord - 0.1, z: model.radius }, spacing, { recipe: recipeFor('bells') });
+  if (o.player === 'balls') model.row = buildBallRow(bells, { y: o.top - o.cord - 0.13, z: model.radius }, spacing, { recipe: recipeFor('bells') });
   return model;
 }
 

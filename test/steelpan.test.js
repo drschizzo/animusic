@@ -6,10 +6,10 @@ import { stationBall } from '../src/models/ballistics.js';
 
 const tune = (n, track = 0) => Array.from({ length: 3 * n }, (_, i) => ({ midi: 55 + (i % n), time: 1 + i * 0.3, duration: 0.2, velocity: 0.8, track }));
 
-test('steelpans : les percussions accordées (113–118) les jouent ; clochette au carillon, cymbale inversée aux billes', () => {
+test('steelpans : les percussions accordées (113–118) les jouent ; clochette au carillon, cymbale inversée à la marimba', () => {
   for (const p of [113, 114, 116, 118]) assert.equal(classifyTrack({ program: p, notes: tune(8) }), 'steelpan');
   assert.equal(classifyTrack({ program: 112, notes: tune(8) }), 'bells');
-  assert.equal(classifyTrack({ program: 119, notes: tune(8) }), 'balls');
+  assert.equal(classifyTrack({ program: 119, notes: tune(8) }), 'marimba');
   const low = [0, 1, 2, 3].map((i) => ({ midi: 36 + i, time: i, duration: 0.3, velocity: 0.8 }));
   assert.equal(classifyTrack({ program: 116, notes: low }), 'steelpan');
 });

@@ -2,11 +2,11 @@
 //
 // Le réseau de tapis est tracé au sol, sur une grille (voir trunks.js). Partout où une ligne
 // court droit assez longtemps, elle décolle : la bande grimpe en côte raide, un taquet pousse
-// chaque bille jusqu'à la crête, et la bille redescend toute seule sur deux rails (plongeon,
-// loopings de plus en plus petits, saut à travers un anneau) ou en rebondissant de plot en plot
-// sur un escalier, avant de retrouver la bande. Rien ne déborde du couloir de 16 cm de la ligne :
-// deux lignes voisines peuvent décoller côte à côte. Elles choisissent leur figure sur la même
-// horloge du sol (position absolue), si bien qu'un faisceau de tapis devient un tunnel de loopings.
+// chaque bille jusqu'à la crête, et la bille redescend toute seule, par une figure ou une autre
+// (`STYLES`, voir figures.js) : montagnes russes, puits, ricochets, lacets, escalier de plots, saut à
+// travers des anneaux, looping. Rien ne déborde du couloir de 16 cm de la ligne : deux lignes
+// voisines peuvent décoller côte à côte. Elles prennent alors la même figure (position absolue au
+// sol) ; d'un faisceau au suivant, c'est toujours la figure la moins vue jusque-là.
 //
 // La bille roule pour de vrai : vitesse tirée de la hauteur perdue, plaquée en haut des
 // loopings, paraboles exactes. L'horaire du réseau ne change pas de forme : l'abscisse d'une
@@ -14,6 +14,7 @@
 
 import { fillet, polyline, stationBall, GRAVITY } from './ballistics.js';
 import { roundPath } from './coaster.js';
+import { drop, lacets, ricochet, waves } from './figures.js';
 import { ballPosition } from './choreography.js';
 
 export const SKYWAY = {
@@ -43,6 +44,9 @@ export const SKYWAY = {
   braids: 9, // tresses au plus
   air: 0.09, // jeu entre une bille de la voie et ce qui vole
 };
+export const MAST = 0.066; // (m) écart des montants de lacets à l'axe de la voie
+
+export const STYLES = ['waves', 'drop', 'lacets', 'ricochet', 'leap', 'stairs', 'loops'];
 
 const TAU = 2 * Math.PI;
 const len = (a) => Math.hypot(...a);
@@ -55,10 +59,10 @@ const hash = (a, b) => {
 
 /**
  * Une figure, dans le repère de la voie : q le long, y (centre de la bille), w en travers.
- * @param style 'loops', 'leap' (saut puis loopings), 'stairs' ou 'braid' (tresse : `braid` { axis,
+ * @param style l'un des `STYLES`, ou 'braid' (tresse : `braid` { axis,
  *   position en travers de l'axe commun, R, turns }) ; `h` hauteur de la crête au-dessus
  *   de la bande ; `room` longueur disponible ; `belt` hauteur et vitesse de la bande ; `b` rayon
- * @returns null si elle ne tient pas, ou { length, count, lift, points, times, pieces, hoops, pads }
+ * @returns null si elle ne tient pas, ou { length, count, lift, points, times, pieces, hoops, pads, masts }
  *   (`lift` : nombre de points de la côte, encore sur la bande)
  */
 export function planFigure({ style, h, room, belt, speed, b, braid = null }, options = {}) {
@@ -70,6 +74,7 @@ export function planFigure({ style, h, room, belt, speed, b, braid = null }, opt
   const pieces = [];
   const hoops = [];
   const pads = [];
+  const masts = [];
   const last = () => points[points.length - 1];
   const rolling = (p) => Math.sqrt(o.crestSpeed ** 2 + 2 * GRAVITY * o.grip * Math.max(0, top - p[1]));
   const add = (look, pts, v, extra = {}) => {
@@ -102,6 +107,9 @@ export function planFigure({ style, h, room, belt, speed, b, braid = null }, opt
   const q1 = 0.2 + h / Math.tan(o.slope);
   add('belt', fillet([[0, lane, 0], [0.2, lane, 0], [q1, top, 0], [q1 + 0.2, top, 0]], 0.3, 0.025), speed);
   const lift = points.length;
+  const T = { last, add, rolling, fly, hoops, pads, masts, b, step: o.step };
+  const ledge = () => add('rails', line(last(), [last()[0] + 0.14, top, 0]), o.crestSpeed);
+  const settle = (v) => add('rails', line(last(), [last()[0] + o.brake, lane, 0]), (p, f) => v + (speed - v) * f);
   const climb = [0.2, q1];
   let count = 0;
 
@@ -137,6 +145,33 @@ export function planFigure({ style, h, room, belt, speed, b, braid = null }, opt
     count = turns;
     const v = rolling(last());
     add('rails', line(last(), [last()[0] + o.brake, lane, 0]), (p, f) => v + (speed - v) * f);
+  } else if (style === 'waves') {
+    // Une bosse, ou deux si la place le permet.
+    const spare = room - o.brake;
+    for (const heights of [[0.68 * h, 0.38 * h], [0.68 * h], [0.5 * h]]) {
+      const [n, t, k] = [points.length, times.length, pieces.length];
+      if (waves(T, { lane, heights }) && last()[0] <= spare) {
+        count = heights.length;
+        break;
+      }
+      [points.length, times.length, pieces.length] = [n, t, k];
+    }
+    if (!count) return null;
+    settle(rolling(last()));
+  } else if (style === 'drop') {
+    if (h < 1) return null; // un puits se voit de loin, ou pas
+    ledge();
+    count = 1;
+    settle(drop(T, { lane, speed: o.crestSpeed }));
+  } else if (style === 'ricochet') {
+    ledge();
+    const q = ricochet(T, { lane, floor: lane + 0.07, speed: o.crestSpeed });
+    count = q.count;
+    settle(q.speed);
+  } else if (style === 'lacets') {
+    if (!lacets(T, { lane })) return null;
+    count = 2;
+    settle(rolling(last()));
   } else if (style === 'stairs') {
     // Escalier de plots : à la crête la bille tombe du bout des rails et rebondit de plot en plot.
     add('rails', line(last(), [last()[0] + 0.14, top, 0]), o.crestSpeed);
@@ -216,12 +251,16 @@ export function planFigure({ style, h, room, belt, speed, b, braid = null }, opt
       count++;
       return true;
     };
-    if (style === 'leap' && !leap()) return null;
+    if (style === 'leap') {
+      // Un saut, ou deux de suite.
+      if (!leap()) return null;
+      leap();
+    }
     // Loopings : le plus grand que la vitesse permette (plaqué en haut : v² ≥ 1,06 g r), puis de plus en plus petits.
     const most = (1.3 ** 2 + 2 * GRAVITY * o.grip * h) / (GRAVITY * (1.06 + 4 * o.grip));
     let r = Math.min(o.loops[1], most);
     let side = -1;
-    for (let k = 0; k < 4 && r >= o.loops[0] - 1e-9; k++) {
+    for (let k = 0; style === 'loops' && k < 2 && r >= o.loops[0] - 1e-9; k++) {
       const first = Math.abs(last()[2]) < 1e-6;
       const need = 2 * (r + o.loopRun) + slide * (first ? 2 : 1);
       if (space() < need) {
@@ -255,7 +294,7 @@ export function planFigure({ style, h, room, belt, speed, b, braid = null }, opt
   if (length > room + 1e-9 || !count) return null;
   const twist = pieces.find((p) => p.braid);
   // `knot` : début et fin de la tresse, le long de la voie.
-  return { style, h, length, count, lift, climb, points, times, pieces, hoops, pads, knot: twist && [points[twist.from][0], points[twist.to][0]] };
+  return { style, h, length, count, lift, climb, points, times, pieces, hoops, pads, masts, knot: twist && [points[twist.from][0], points[twist.to][0]] };
 }
 
 /** Ce qui occupe l'air au-dessus du plancher : vols, voies, pièces suspendues, par cases de 50 cm. */
@@ -293,12 +332,31 @@ export function skyIndex(ensemble) {
     for (const bar of tower.bars) along([bar.position[0], 0, bar.position[2]], bar.position, 0.4);
   }
   for (const s of ensemble.trunks.segments) along(s.a, s.b, 0.07);
-  for (const l of ensemble.trunks.lines) for (const q of l.channel?.points ?? []) add(...q, 0.075);
+  for (const l of ensemble.trunks.lines) l.channel?.points.forEach((q, i, all) => along(all[Math.max(0, i - 1)], q, 0.075));
+  // Tranchées du plancher : aucun pied dessus.
+  for (const d of [...ensemble.trunks.lines.map((l) => l.channel?.ditch), ...(ensemble.trunks.exchanges ?? []).flatMap((x) => [x.before, x.after])]) for (let i = 1; i < (d?.flat.length ?? 0); i++) along([d.flat[i - 1][0], -0.05, d.flat[i - 1][2]], [d.flat[i][0], -0.05, d.flat[i][2]], 0.08);
+  for (const x of ensemble.trunks.exchanges ?? []) if (x.leave?.deck) along([x.leave.at[0], 0, x.leave.at[1]], [x.leave.at[0], x.leave.y + 0.06, x.leave.at[1]], 0.08);
   for (const c of ensemble.air?.compressors ?? []) for (let i = 1; i < c.path.length; i++) along(c.path[i - 1], c.path[i], 0.09);
   // Échanges entre instruments (exchange.js) : leurs vols, leurs mortiers et leurs vasques.
   for (const x of ensemble.trunks.exchanges ?? []) {
+    if (x.rail) {
+      // Voie directe (link.js) : la voie, sa poutre et tout ce qui la porte.
+      for (let i = 0; i <= x.fly; i += 2) add(...x.points[i], x.ball + 0.1);
+      const { posts, trunks, stands, pads, hangers } = x.rail;
+      if (x.lift) along(x.lift.at, [x.lift.at[0], x.lift.top + 0.2, x.lift.at[2]], 0.16);
+      for (const h of hangers) along(h.eye, [h.eye[0], h.top, h.eye[2]], 0.03);
+      for (const p of posts) along([p[0], 0, p[2]], p, 0.05), add(p[0], 0.03, p[2], 0.12);
+      for (const m of trunks) add(m.at[0], 0.03, m.at[2], 0.12);
+      for (const m of [...trunks, ...stands]) along(m.at, [m.at[0], m.top, m.at[2]], 0.06);
+      for (const p of pads) along([p.at[0], 0, p.at[2]], p.at, 0.08);
+      for (const g of x.gates) along([g.foot[0], 0, g.foot[2]], g.foot, 0.05);
+      for (const g of x.gates) add(...g.at, g.r + 0.04);
+      along(x.bowl, [x.bowl[0], x.lip[1] + 1.5, x.bowl[2]], 0.38);
+      continue;
+    }
     for (let i = 0; i <= x.fly; i += 2) add(...x.points[i], x.ball + 0.03);
-    for (const g of x.gates) along([g.at[0], 0, g.at[2]], g.at, 0.1);
+    // (Le mât d'un portique tient le bas de l'anneau, que son inclinaison écarte de l'aplomb du centre.)
+    for (const g of x.gates) along([g.foot[0], 0, g.foot[2]], g.foot, 0.1), add(g.foot[0], 0.03, g.foot[2], 0.15);
     for (const g of x.gates) for (let a = 0; a < 6.2; a += 0.4) {
       const l = Math.hypot(g.heading[0], g.heading[2]);
       add(g.at[0] - (g.heading[2] / l) * 0.26 * Math.cos(a), g.at[1] + 0.26 * Math.sin(a), g.at[2] + (g.heading[0] / l) * 0.26 * Math.cos(a), 0.06);
@@ -440,6 +498,13 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
   }
   const sky = new Map(); // voies déjà posées
   let built = 0;
+  // Figure de chaque endroit du sol : la moins vue jusque-là. Un faisceau garde la sienne.
+  const seen = new Map(STYLES.map((q) => [q, 0]));
+  const chosen = new Map();
+  const stylesAt = (key, salt) => {
+    if (!chosen.has(key)) chosen.set(key, STYLES.map((q, i) => [q, seen.get(q) + 0.9 * hash(salt, i)]).sort((p, q) => p[1] - q[1]).map(([q]) => q));
+    return chosen.get(key);
+  };
   const claimed = new Map(tr.lines.map((l) => [l, []])); // tresses de chaque ligne
   yield* braids();
   yield;
@@ -452,6 +517,10 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
       const A = line.maze.pointAt(r0);
       const d = line.maze.tangentAt((r0 + r1) / 2);
       const across = [-d[2], 0, d[0]];
+      const hoopR = Math.min(0.071, b + 0.026) + 0.006; // anneaux des sauts (voir skywayView.js), plus larges que la voie
+      const hoopsAt = (f, s0) => f.hoops.map((q) => place(s0, q.at));
+      // Montants des lacets : au bord du couloir, là où un looping voisin se décale.
+      const mastsAt = (f, s0) => f.masts.flatMap((m) => Array.from({ length: Math.ceil(Math.max(...m.ties) / 0.1) }, (_, i) => place(s0, [m.q, 0.1 * (i + 0.5), m.side * MAST])));
       const place = (s0, p) => [A[0] + d[0] * (s0 - r0 + p[0]) + across[0] * p[2], p[1], A[2] + d[2] * (s0 - r0 + p[0]) + across[2] * p[2]];
       const lateral = Math.round((A[0] * across[0] + A[2] * across[2]) / (6 * to.cell));
       const abs0 = A[0] * d[0] + A[2] * d[2]; // position absolue le long de la direction
@@ -460,44 +529,52 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
         // Départ calé sur un repère absolu du sol : les lignes d'un faisceau décollent ensemble.
         const grid = 0.64;
         const start = s + (Math.ceil((abs0 + s - r0) / grid - 1e-6) * grid - (abs0 + s - r0));
-        const pick = hash(lateral, Math.round((abs0 + start - r0) / 3));
-        const styles = pick < 0.5 ? ['loops', 'leap', 'stairs'] : pick < 0.72 ? ['leap', 'loops', 'stairs'] : ['stairs', 'loops', 'leap'];
+        const spot = Math.round((abs0 + start - r0) / 3);
+        const styles = stylesAt(`${across.map(Math.round)},${lateral},${spot}`, lateral * 7.3 + spot);
         const found = figureAt(start, Math.min(o.maxRun, r1 - start), styles);
         if (!found) {
           s = start + grid / 2;
           continue;
         }
+        seen.set(found.style, seen.get(found.style) + 1);
         figures.push({ ...found, s0: start, s1: start + found.length });
         for (const p of found.world) put(sky, p[0], p[2], { p, r: w });
+        for (const p of hoopsAt(found, start)) put(sky, p[0], p[2], { p, r: hoopR });
+        for (const p of mastsAt(found, start)) put(sky, p[0], p[2], { p, r: 0.0065 });
         s = start + found.length + o.between;
         built++;
       }
       function figureAt(s0, room, styles) {
         if (room < o.minRun) return null;
-        for (const least of [2, 1])
-          for (const h of o.tiers)
-            for (const style of styles) {
-              const f = planFigure({ style, h, room, belt: to.beltY, speed: to.speed, b }, o);
-              if (!f || f.count < least) continue;
-              // (Une remontée droite n'a que ses deux bouts pour sommets : on vérifie aussi entre eux.)
-              const dense = filled(f.points);
-              if (allFit(dense.length, (i) => fits(place(s0, dense[i]), s0, s0 + f.length, i % 4 === 0))) return { ...f, world: f.points.map((p) => place(s0, p)), dir: d, across, ups: null };
-            }
+        for (const style of styles)
+          for (const h of o.tiers) {
+            const f = planFigure({ style, h, room, belt: to.beltY, speed: to.speed, b }, o);
+            if (!f) continue;
+            // (Une remontée droite n'a que ses deux bouts pour sommets : on vérifie aussi entre eux.)
+            const dense = filled(f.points);
+            if (allFit(dense.length, (i) => fits(place(s0, dense[i]), s0, s0 + f.length, i % 4 === 0)) && hoopsAt(f, s0).every((p) => apart(p, hoopR)) && mastsAt(f, s0).every((p) => apart(p, 0.0065))) return { ...f, world: f.points.map((p) => place(s0, p)), dir: d, across, ups: null };
+          }
         return null;
       }
       function fits(p, a, z, posts) {
         if (closed(p[0], p[2]) || !clearAt(p, b + o.air)) return false;
         // Ses poteaux aussi doivent trouver la place libre.
-        if (posts) for (let y = p[1] - 0.25; y > 0; y -= 0.25) if (!clearAt([p[0], y, p[2]], 0.09)) return false;
+        if (posts) for (let y = p[1] - 0.25; y > -0.23; y -= 0.25) if (!clearAt([p[0], Math.max(0.02, y), p[2]], 0.09)) return false;
         for (const q of beltsNear(p[0], p[2])) {
           if (q.line === line && q.s > a - 0.3 && q.s < z + 0.3) continue; // (elle peut repasser près d'elle-même)
           const [dx, dz] = [Math.abs(p[0] - q.p[0]), Math.abs(p[2] - q.p[2])];
           if (q.box ? p[1] < 0.6 && dx < q.box + w && dz < q.box + w : Math.hypot(dx, dz) < w + q.r) return false;
         }
         // Voies voisines : côte à côte (chacune dans son couloir), ou loin l'une de l'autre.
+        return apart(p, w);
+      }
+      /** Au large des voies déjà posées : un point de voie ou d'anneau p, de demi-largeur r. */
+      function apart(p, r) {
         for (const q of near(sky, p[0], p[2])) {
           const [dx, dy, dz] = [p[0] - q.p[0], p[1] - q.p[1], p[2] - q.p[2]];
-          if (Math.abs(dx * across[0] + dz * across[2]) < w + q.r + 0.002 && Math.hypot(dx, dy, dz) < 0.2) return false;
+          if (Math.abs(dx * across[0] + dz * across[2]) < r + q.r + 0.002 && Math.hypot(dx, dy, dz) < 0.2) return false;
+          // Une voie plus haute ne plante pas ses poteaux dans une voie qui passe dessous, ni l'inverse.
+          if (Math.hypot(dx, dz) < Math.max(r, q.r) + 0.02) return false;
         }
         return true;
       }
@@ -585,7 +662,7 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
 
   function braidFits(p, f, i, both) {
     const b = f.x.line.ballRadius;
-    if (i % 4 === 0) for (let y = p[1] - 0.25; y > 0; y -= 0.25) if (!clearAt([p[0], y, p[2]], 0.09)) return false;
+    if (i % 4 === 0) for (let y = p[1] - 0.25; y > -0.23; y -= 0.25) if (!clearAt([p[0], Math.max(0.02, y), p[2]], 0.09)) return false;
     if (closed(p[0], p[2]) || !clearAt(p, b + o.air)) return false;
     const twisted = f.pieces.some((q) => q.braid && i > q.from && i < q.to);
     const reach = twisted ? b + 0.054 : half(b);

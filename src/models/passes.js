@@ -289,7 +289,7 @@ function cupPassStation(pivot, receiver, target, o, obstacles) {
       (q[1] - ramp[1]) ** 2 + (q[2] - ramp[2]) ** 2 < 0.26 ** 2 ||
       (q[1] - nozzle[1]) ** 2 + (q[2] - nozzle[2]) ** 2 < 0.19 ** 2 ||
       underDeck(p, receiver.inst) ||
-      (obstacles.dome && overRow(q, row, target.hit[0])) ||
+      (obstacles.rows && overRow(q, row, target.hit[0])) ||
       tooLow(p, obstacles)
     );
   };
@@ -354,7 +354,7 @@ function passStation(pivot, receiver, target, o, obstacles = [], horn = null, lo
     // Le lob survole franchement les instruments qu'il croise.
     if (tooLow(p, obstacles) || underDeck(p, receiver.inst)) return o.debug?.('survol') ?? null;
     if (q[2] < 0) return o.debug?.('derrière') ?? null;
-    if (obstacles.dome && overRow(q, row, local[0])) return o.debug?.('au-dessus de la rangée') ?? null;
+    if (obstacles.rows && overRow(q, row, local[0])) return o.debug?.('au-dessus de la rangée') ?? null;
     if (q[2] < ramp[2] + 0.7 && ((q[1] - ramp[1]) ** 2 + (q[2] - ramp[2]) ** 2 < 0.26 ** 2 || (q[1] - nozzle[1]) ** 2 + (q[2] - nozzle[2]) ** 2 < 0.19 ** 2)) return o.debug?.('rampe') ?? null;
     if (q[2] < row.extent.maxZ + 0.9 && q[1] < 0.5) return o.debug?.(`bord ${q[2].toFixed(2)} ${q[1].toFixed(2)}`) ?? null;
   }
@@ -443,7 +443,8 @@ export function* planPassSteps(ensemble, options = {}) {
       }
     }
   }
-  const dome = ensemble.radius + o.domePad;
+  // Le dôme du marimba géant, s'il est en scène : les lobs le survolent, aucun tube ne s'y plante.
+  const dome = inst.some((i) => i.kind === 'balls') ? ensemble.radius + o.domePad : 0;
   // Billes des batteries déjà posées, par seconde de frappe.
   const flying = new Map();
   let dropped = 0;
@@ -525,6 +526,7 @@ export function* planPassSteps(ensemble, options = {}) {
     obstacles.trunks = columns;
     obstacles.tubes = tubes;
     obstacles.dome = dome;
+    obstacles.rows = true; // un vrai lob : il n'approche sa cible que dans l'axe de sa colonne (voir overRow)
     obstacles.push(...boxes);
     const oo = { ...o, barrel: o.tubeBarrel, hide: o.tubeBarrel / 2 };
     const or = { ...o, barrel: REVOLVER.barrel, hide: REVOLVER.barrel / 2 };
@@ -1300,7 +1302,7 @@ export function* planPassSteps(ensemble, options = {}) {
       // Jambe de force : de la potence au milieu du bras.
       const knee = [c.armTop[0], c.armTop[1] - 0.32, c.armTop[2]];
       const mid = c.armTop.map((v, m) => (v + c.hubTop[m]) / 2);
-      const segs = [[c.gallows, c.armTop, 0.05], [c.armTop, c.hubTop, 0.035], [c.hubTop, c.hub, RELAY.hubR], [knee, mid, 0.018]];
+      const segs = [[c.gallows, c.armTop, 0.065], [c.armTop, c.hubTop, 0.035], [c.hubTop, c.hub, RELAY.hubR], [knee, mid, 0.018]];
       for (const p of c.paddles) segs.push([c.hub, p.spoke, 0.012], [p.spoke, p.plate.hook, 0.008]);
       return { segs, plates: c.paddles.map((p) => p.plate.center) };
     };
@@ -1312,14 +1314,14 @@ export function* planPassSteps(ensemble, options = {}) {
       }
       return true;
     };
-    const searchRelay = () => {
+    const searchRelay = function* () {
       for (const per of RELAY.per) {
-        const found2 = searchChandeliers(per);
+        const found2 = yield* searchChandeliers(per);
         if (found2) return found2;
       }
       return null;
     };
-    const searchChandeliers = (per) => {
+    const searchChandeliers = function* (per) {
       const xs = row.stations.map((st) => st.hit[0]);
       const r = row.ballRadius;
       const groups = [];
@@ -1343,6 +1345,7 @@ export function* planPassSteps(ensemble, options = {}) {
             const [hx, , hz] = W([xH, 0, zH]);
             if (turrets.some((t) => Math.hypot(t.chandelier.hub[0] - hx, t.chandelier.hub[2] - hz) < 2.2)) continue;
             for (const Hc of RELAY.hubHeights) {
+              yield;
               // La potence et son bras, libres de tout.
               let free = true;
               for (let y = 0.3; y < Hc + 0.2 && free; y += 0.25) free = structClear([gx, y, gz]);
@@ -1495,7 +1498,7 @@ export function* planPassSteps(ensemble, options = {}) {
     const kinds = all.map((_, j) => all[(batteries.length + j) % all.length]).sort((a, b) => used(a) - used(b));
     let found = null;
     for (const kind of options.kinds ?? kinds) {
-      found = { sheaf: searchSheaves, bridge: searchBridge, revolver: searchRevolver, ramp: searchRamp, relay: searchRelay }[kind]();
+      found = kind === 'relay' ? yield* searchRelay() : { sheaf: searchSheaves, bridge: searchBridge, revolver: searchRevolver, ramp: searchRamp }[kind]();
       if (found) break;
     }
     yield;

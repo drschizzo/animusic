@@ -189,7 +189,7 @@ export function buildDrumKit(notes, options = {}) {
     // Collerette : les billes rebondies font le tour du kit et rentrent au bouquet (voir kitLane.js).
     kit.lanes = jets?.lanes ?? [];
     for (const lane of kit.lanes) {
-      const caught = lane.taps.flatMap((tap) => tap.piece.shots.map((h) => ({ time: h.time + tap.piece.station.flightOut, track: h.track, tap }))).sort((a, b) => a.time - b.time);
+      const caught = lane.taps.flatMap((tap) => tap.piece.shots.map((h) => ({ time: h.time + tap.piece.station.flightOut, track: h.track, tap, shot: h }))).sort((a, b) => a.time - b.time);
       lane.balls = scheduleLane(lane, caught, o.ballRadius);
     }
     kit.maxBalls = maxConcurrent(kit.shots) + kit.lanes.reduce((n, lane) => n + laneCrowd(lane), 0);

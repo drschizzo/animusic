@@ -4,7 +4,9 @@
 // de verre, plonge sur deux rails et traverse toute la largeur de la rangée, derrière elle, en
 // enchaînant des figures, avant de descendre au plancher, où le réseau la reprend.
 // Figures : 'loop' (looping en tire-bouchon), 'twist' (vrille : tube de verre enroulé autour de
-// la voie), 'jump' (tremplin, vol à travers trois cerceaux, réception sur les rails).
+// la voie), 'jump' (tremplin, vol à travers trois cerceaux, réception sur les rails), 'slalom'
+// (virages relevés d'un bord à l'autre), 'ricochet' (tremplin, puis des tambours de moins en moins
+// haut). Un looping au plus par parcours : c'est un moment, pas un motif.
 // Descentes finales : 'helix' (tornade de rails autour d'un mât), 'bowl' (vasque à vortex).
 // Le parcours 'bowls' est à part : des vasques en escalier, chacune vidée dans la suivante.
 //
@@ -17,6 +19,7 @@
 
 import { fillet, GRAVITY } from './ballistics.js';
 import { roundPath } from './coaster.js';
+import { ricochet, slalom } from './figures.js';
 import { vortex, vortexLead } from './vortex.js';
 
 export const RIDE = {
@@ -46,10 +49,12 @@ export const RIDE = {
 
 /** Parcours possibles : figures dans l'ordre (reprises tant qu'il reste de la place), puis descente finale. */
 export const RIDES = {
-  coaster: { items: ['loop', 'jump', 'twist'], end: 'helix' },
-  loops: { items: ['loop', 'loop', 'loop', 'twist'], end: 'bowl' },
-  leap: { items: ['jump', 'loop'], end: 'bowl' },
-  corkscrew: { items: ['twist', 'loop', 'jump'], end: 'helix' },
+  coaster: { items: ['loop', 'slalom', 'jump'], end: 'helix' },
+  loops: { items: ['ricochet', 'loop', 'twist', 'slalom'], end: 'bowl' },
+  leap: { items: ['jump', 'ricochet', 'slalom'], end: 'bowl' },
+  corkscrew: { items: ['twist', 'slalom', 'jump'], end: 'helix' },
+  bounce: { items: ['ricochet', 'twist', 'slalom'], end: 'helix' },
+  gala: { items: ['loop', 'jump', 'slalom', 'ricochet'], end: 'bowl' },
   bowls: { bowls: true },
 };
 
@@ -163,6 +168,17 @@ export function planRide({ S, end, z, lane, top, ball, style }, options = {}) {
   const vj = rolling([0, lane + rise, 0]);
   const flight = (2 * vj * Math.sin(o.ramp)) / GRAVITY;
   const leap = vj * Math.cos(o.ramp) * flight;
+  widths.slalom = 2.4 + 0.1;
+  // Ricochets : le même tremplin, puis des tambours à la hauteur de la voie. Longueur : à blanc.
+  let bounces = 3; // autant qu'il en tient
+  const drums = (T) => ricochet(T, { lane, floor: lane + 0.05, speed: vj * Math.cos(o.ramp), up: vj * Math.sin(o.ramp), give: 0.7, least: 0.03, most: bounces });
+  for (; bounces > 1; bounces--) {
+    const dry = [[0, lane + rise, z]];
+    const end = () => dry[dry.length - 1];
+    drums({ b, step: o.step, pads: [], last: end, add: (_, pts) => dry.push(pts[pts.length - 1]), fly: (vq, vy, t) => dry.push([end()[0] + vq * t, end()[1] + vy * t - (GRAVITY * t * t) / 2, z]) });
+    widths.ricochet = end()[0] + rampR * Math.sin(o.ramp) + 0.18;
+    if (widths.ricochet <= spare) break;
+  }
   widths.jump = 2 * rampR * Math.sin(o.ramp) + leap + 0.12;
   const room = spare;
   const chosen = [];
@@ -170,7 +186,7 @@ export function planRide({ S, end, z, lane, top, ball, style }, options = {}) {
   // Tour de liste : la première figure qui tient encore ; quand plus rien ne tient, on s'arrête.
   for (let k = 0, miss = 0; miss < items.length; k++) {
     const it = items[k % items.length];
-    if (used + widths[it] > room) miss++;
+    if (used + widths[it] > room || (it === 'loop' && chosen.includes('loop'))) miss++;
     else {
       chosen.push(it);
       used += widths[it];
@@ -190,6 +206,8 @@ export function planRide({ S, end, z, lane, top, ball, style }, options = {}) {
         side = -side;
         loop(side);
       } else if (it === 'twist') twist();
+      else if (it === 'slalom') swerve();
+      else if (it === 'ricochet') skip();
       else jump();
     }
   }
@@ -281,16 +299,57 @@ export function planRide({ S, end, z, lane, top, ball, style }, options = {}) {
     add('rails', line(last(), [last()[0] + 0.12, lane, e[2]]), rolling);
   }
 
+  /** Slalom relevé : un poteau au creux de chaque virage, sous la poutre penchée. */
+  function swerve() {
+    add('rails', line(last(), [last()[0] + 0.05, lane, last()[2]]), rolling);
+    slalom(track(), { width: 0.16 });
+    const { ups, points: pts } = pieces[pieces.length - 1];
+    for (const f of [1 / 6, 1 / 2, 5 / 6]) {
+      const i = Math.round((pts.length - 1) * f);
+      post(pts[i].map((v, k) => v - ups[i][k] * (under + o.beamR * 0.5)), 0.017);
+    }
+    add('rails', line(last(), [last()[0] + 0.05, lane, last()[2]]), rolling);
+  }
+
+  /** Ricochets : du tremplin, la bille rebondit de tambour en tambour. */
+  function skip() {
+    const e = last();
+    add('rails', line(e, [e[0] + 0.06, lane, e[2]]), rolling);
+    add('rails', kicker(last()[0], 1, e[2]), rolling, { lipEnd: true });
+    const T = track();
+    drums(T);
+    for (const p of T.pads) {
+      parts.push({ type: 'pad', at: p, radius: 0.1 });
+      post([p[0], p[1] - 0.05, p[2]], 0.014);
+    }
+    add('rails', line(last(), [last()[0] + 0.12, lane, e[2]]), rolling);
+  }
+
+  /** Rampe du tremplin (dir 1 : elle se lève ; −1 : elle se couche). */
+  function kicker(q0, dir, w) {
+    const n = Math.ceil((rampR * o.ramp) / o.step);
+    return Array.from({ length: n + 1 }, (_, i) => {
+      const a = o.ramp * (dir > 0 ? i / n : 1 - i / n);
+      return [q0 + dir * rampR * Math.sin(a), lane + rampR * (1 - Math.cos(a)), w];
+    });
+  }
+
+  /** Le tracé, vu par les obstacles communs (figures.js). */
+  function track() {
+    const fly = (vq, vy, t) => {
+      const P = last();
+      const n = Math.max(4, Math.ceil(t / 0.012));
+      const from = points.length;
+      add('air', Array.from({ length: n + 1 }, (_, i) => [P[0] + (vq * t * i) / n, P[1] + (vy * t * i) / n - (GRAVITY * ((t * i) / n) ** 2) / 2, P[2]]), 1);
+      for (let i = from; i < points.length; i++) times[i] = t / n;
+    };
+    return { last, add, rolling, fly, b, step: o.step, hoops: [], pads: [], masts: [] };
+  }
+
   /** Saut : tremplin, vol libre à travers trois cerceaux, réception tangente sur les rails. */
   function jump() {
     const e = last();
-    const arc = (q0, dir) => {
-      const n = Math.ceil((rampR * o.ramp) / o.step);
-      return Array.from({ length: n + 1 }, (_, i) => {
-        const a = o.ramp * (dir > 0 ? i / n : 1 - i / n);
-        return [q0 + dir * rampR * Math.sin(a), lane + rampR * (1 - Math.cos(a)), e[2]];
-      });
-    };
+    const arc = (q0, dir) => kicker(q0, dir, e[2]);
     const s = [e[0] + 0.06, lane, e[2]];
     add('rails', line(e, s), rolling);
     add('rails', arc(s[0], 1), rolling, { lipEnd: true });
@@ -390,7 +449,7 @@ export function planKitRide(extent, center, ball) {
   const mid = center[0] + (extent.minX + extent.maxX) / 2;
   const W = Math.max(3.6, extent.maxX - extent.minX - 0.5);
   const z = center[2] + extent.minZ - 0.3;
-  const trip = planRide({ S: [0, 0, z], end: W, z, lane: 2.35, top: 4.3, ball, style: 'loops' }, { rise: true, loopR: 0.52, bowlR: 0.34, liftQ: -0.45 });
+  const trip = planRide({ S: [0, 0, z], end: W, z, lane: 2.35, top: 4.3, ball, style: 'gala' }, { rise: true, loopR: 0.52, bowlR: 0.34, liftQ: -0.45 });
   const ride = placeRide(trip, mid + (W - 0.45) / 2, -1);
   return { ...ride, ball, zone: zoneOf(ride) };
 }
