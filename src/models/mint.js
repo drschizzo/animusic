@@ -93,15 +93,30 @@ export function mintOf(tower, notes, step, relief, options = {}) {
   const skin = radius + o.wall / 2 + 0.001;
   // (La goulotte est du côté extérieur du virage ; le déflecteur, de l'autre.)
   const tray = shift([...arc, w], skin);
-  return { radius, births, table, dt, span: (table.length - 1) * dt, tray, guide: shift(guide, -skin), wall: o.wall, half: Math.min(d.half, Math.max(0, ...births.map((b) => Math.abs(b.x))) + radius + 0.02) };
+  return { radius, step, foot: road[road.length - 1], births, table, dt, span: (table.length - 1) * dt, tray, guide: shift(guide, -skin), wall: o.wall, half: Math.min(d.half, Math.max(0, ...births.map((b) => Math.abs(b.x))) + radius + 0.02) };
 }
 
 /** Billes en route à l'instant t : emit(naissance, position, vitesse, âge) (tableaux réutilisés). */
 export function mintBalls({ drum: d, mint: m }, t, emit) {
   const p = [0, 0, 0];
   const v = [0, 0, 0];
-  for (let i = lowerBound(m.births, t - m.span, (b) => b.time); i < m.births.length && m.births[i].time <= t; i++) {
+  for (let i = lowerBound(m.births, t - (m.longest ?? m.span), (b) => b.time); i < m.births.length && m.births[i].time <= t; i++) {
     const b = m.births[i];
+    const u = t - b.time - m.hit;
+    if (b.route && u > 0) {
+      // Renvoyée par sa palette vers l'entonnoir de son instrument (voir sorter.js).
+      if (u > b.route.span + 0.03) continue;
+      p[0] = b.x + b.route.vx * u;
+      p[1] = m.high + b.route.vy * u - (G * u * u) / 2;
+      p[2] = d.z + m.foot[0] + b.route.vz * u;
+      v[0] = b.route.vx;
+      v[1] = b.route.vy - G * u;
+      v[2] = b.route.vz;
+      emit(b, p, v, t - b.time);
+      continue;
+    }
+    if (t - b.time > m.span) continue;
+    v[0] = 0;
     const k = Math.min(m.table.length - 1.001, (t - b.time) / m.dt);
     const j = Math.floor(k);
     const [a, c] = [m.table[j], m.table[j + 1]];
@@ -115,7 +130,7 @@ export function mintBalls({ drum: d, mint: m }, t, emit) {
 }
 
 /** Le plus de billes à la fois sur ce chemin. */
-export function mintCrowd({ births, span }) {
+export function mintCrowd({ births, span: fall, longest: span = fall }) {
   let most = 0;
   for (let i = 0, j = 0; i < births.length; i++) {
     while (births[j].time < births[i].time - span) j++;

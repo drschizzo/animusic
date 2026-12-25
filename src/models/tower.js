@@ -22,6 +22,7 @@ import { timedPath } from './trunks.js';
 import { wellsOf } from './tour.js';
 import { frameOf } from './passes.js';
 import { MINT, mintOf } from './mint.js';
+import { sorterOf } from './sorter.js';
 import { crownOf, escapementOf } from './escapement.js';
 import { clearanceOf } from './clearance.js';
 import { commandOf } from './command.js';
@@ -397,9 +398,27 @@ export function planTower(ensemble, plan) {
   drum.play = Math.min(drum.half, clearWidth(tower) + 0.05);
   tower.score = scoreOf(drum, plan.bays.map(({ it }) => ({ kind: it.kind, notes: it.notes ?? it.line })));
   tower.mint = mintOf(tower, tower.score.attacks, tower.score.step, NOTE);
+  tower.sorter = sorterOf(tower, inst);
   const clear = clearanceOf(tower);
+  if (tower.sorter) hangPlates(tower, clear);
   tower.command = commandOf(tower, inst, clear);
   return tower;
+}
+
+/** La barre des palettes (voir sorter.js) : portée à chaque bout par les montants du cœur, là où aucune voie ne passe. */
+function hangPlates(tower, clear) {
+  const s = tower.sorter;
+  const wide = Math.max(...s.plates.map((p) => Math.abs(p.x))) + 0.12;
+  const [y, z] = [s.y - 0.04, s.z - 0.075];
+  s.bar = { wide, y, z };
+  s.arms = [-1, 1].flatMap((q) => {
+    const x = q * (tower.options.core - 0.05);
+    for (const dy of [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75]) {
+      const line = [[q * wide, y, z], [q * (wide + 0.03), y + dy, z - 0.1], [x, y + dy, tower.options.wall + 0.19]];
+      if (clear(line.slice(1), 0.011)) return clear.add(line, 0.011), [line];
+    }
+    return [];
+  });
 }
 
 /** La même machine, `k` fois plus vive : toutes les vitesses d'une voie. */

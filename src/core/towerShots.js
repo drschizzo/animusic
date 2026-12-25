@@ -339,7 +339,9 @@ function frameShot(plan, shot, t, aspect) {
   if (shot.type === 'mint') {
     // La frappe : la ligne de lecture d'abord, puis la caméra descend avec les billes, de l'auge à la cuve et aux godets.
     const d = tower.drum;
-    const down = Math.min(1.5, (d.y - d.r - tower.vat.top) * 0.4);
+    // (Avec le trieur : jusqu'aux palettes et aux arcs qui en partent.)
+    const s = tower.sorter;
+    const down = s ? d.y - 0.45 - lerp(s.y, s.floor, 0.35) : Math.min(1.5, (d.y - d.r - tower.vat.top) * 0.4);
     const target = [0, d.y - 0.45 - down * u, lerp(d.z, tower.zl, u * 0.5)];
     const a = shot.side * lerp(0.62, 0.42, u);
     const dist = lerp(5.6, 6.2, u);

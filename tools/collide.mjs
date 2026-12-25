@@ -500,7 +500,21 @@ async function check(name, song, style) {
     for (const x of new Set(mint.births.map((b) => b.x))) {
       // (Sans la naissance, au contact de sa note, ni le contact du verre où elle roule : rayon × 0,95.)
       const road = mint.table.filter((q, i) => i * mint.dt > 0.06 && i % 2 === 0).map(([z, y]) => [x, y + drum.y, z + drum.z]);
-      walk(road, mint.radius * 0.95, [grid], 'bille frappée par le cylindre');
+      walk(ens.tower.sorter ? road.filter((p) => p[1] > ens.tower.sorter.y + 0.02) : road, mint.radius * 0.95, [grid], 'bille frappée par le cylindre');
+    }
+    // … puis, renvoyées par leur palette (models/sorter.js), jusqu'à leur entonnoir.
+    if (ens.tower.sorter) {
+      const { y, z, missed } = ens.tower.sorter;
+      const seen = new Set();
+      for (const b of mint.births) {
+        const key = b.route && `${b.x.toFixed(3)} ${b.route.lane.instrument} ${b.route.span.toFixed(2)}`;
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        const arc = [];
+        for (let u = 0.06; u <= b.route.span; u += 0.02) arc.push([b.x + b.route.vx * u, y + b.route.vy * u - 4.905 * u * u, z + b.route.vz * u]);
+        walk(arc, mint.radius * 0.95, [grid], 'bille triée', null, 0.03);
+      }
+      if (missed > mint.births.length * 0.25) problems.push(`trieur : ${missed} billes sur ${mint.births.length} sans vol libre`);
     }
     let touch = 0;
     for (let t = ens.start; t < ens.end + 1; t += 1 / 30) {

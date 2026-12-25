@@ -255,3 +255,16 @@ test('les engrenages avancent d’un cran à chaque temps, et se reposent entre 
   }
   assert.ok(Math.abs(gears[0].omega * turn - 2 * Math.PI) < 1e-9);
 });
+
+test('le trieur : chaque bille frappée retombe dans l’entonnoir de son instrument, sans en toucher une autre', () => {
+  const { sorter, mint } = tower;
+  assert.ok(sorter && mint.births.length > 100 && sorter.missed < mint.births.length * 0.15);
+  for (const b of mint.births) {
+    const lane = tower.lanes.find((l) => ensemble.instruments[l.instrument].tracks.includes(b.track));
+    const T = b.route.span;
+    assert.equal(b.route.lane, lane);
+    assert.ok(Math.abs(b.x + b.route.vx * T - lane.chain.x) < 1e-9);
+    assert.ok(Math.abs(sorter.y + b.route.vy * T - 4.905 * T * T - sorter.floor) < 1e-9);
+    assert.ok(Math.hypot(b.route.vx, b.route.vy) < sorter.speed); // un rebond n'ajoute pas de vitesse
+  }
+});

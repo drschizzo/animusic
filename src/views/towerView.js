@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mat, mechanismMaterial, scoreMaterial } from '../render/materials.js';
 import { towerBalls, towerCrowd, combAt, NOTE, STAR } from '../models/tower.js';
 import { mintBalls, mintCrowd } from '../models/mint.js';
+import { plateAt } from '../models/sorter.js';
 import { pullAt } from '../models/command.js';
 import { frameOf } from '../models/passes.js';
 import { sweepGeometry } from './trunksView.js';
@@ -48,6 +49,7 @@ export class TowerView {
     this.buildDrum(kit);
     this.buildMint(kit);
     this.buildCommand(kit);
+    this.buildSorter(kit);
     this.buildGears(kit);
     this.buildCrown(kit);
     kit.build(this.group, 'machine');
@@ -541,6 +543,55 @@ export class TowerView {
     this.beads.instanceMatrix.needsUpdate = this.pull.needsUpdate = true;
   }
 
+  /** Le trieur (voir sorter.js) : une palette par hauteur, sur sa barre ; au pied, un entonnoir de couleur par élévateur. */
+  buildSorter(kit) {
+    const { look } = this;
+    const { sorter: s, vat } = this.tower;
+    if (!s) return;
+    const { wide, y, z } = s.bar;
+    kit.add(look.steel, rod([-wide, y, z], [wide, y, z], 0.011, 10));
+    for (const line of s.arms) kit.add(look.steel, sweepGeometry(line, 0.011, 8));
+    this.plates = this.instanced(new THREE.BoxGeometry(s.width, 0.007, 0.1).translate(0, -0.0035, 0.0), look.brace, s.plates.length, 'palettes');
+    // Entonnoirs : quatre pans ; celui de devant porte la couleur.
+    const [w, d, h] = [0.092, 0.095, 0.2];
+    const low = s.floor - h;
+    for (const f of s.funnels) {
+      for (const q of [-1, 1]) kit.add(look.mast, rbox(0.006, h, 2 * d, 0.002).rotateZ(-q * 0.14).translate(f.x + q * (w - 0.016), low + h / 2, s.z));
+      kit.add(look.mast, rbox(2 * w - 0.03, h, 0.006, 0.002).rotateX(-0.2).translate(f.x, low + h / 2, s.z - d + 0.012));
+      kit.add(look.mast, rod([f.x, low, s.z], [f.x, vat.top - 0.12, s.z], 0.03, 10));
+    }
+    const plate = rbox(2 * w - 0.02, h, 0.008, 0.003).rotateX(0.2);
+    this.landed = new THREE.InstancedBufferAttribute(new Float32Array(s.funnels.length), 1);
+    plate.setAttribute('instanceGlow', this.landed);
+    this.funnels = this.instanced(plate, scoreMaterial(), s.funnels.length, 'entonnoirs');
+    s.funnels.forEach((f, i) => {
+      const ins = this.ensemble.instruments[f.instrument];
+      this.funnels.setMatrixAt(i, new THREE.Matrix4().makeTranslation(f.x, low + h / 2, s.z + d - 0.012));
+      this.funnels.setColorAt(i, this.colors[ins.mainTrack ?? ins.tracks[0]]);
+    });
+  }
+
+  updateSorter(t) {
+    const { sorter: s, mint } = this.tower;
+    if (!s) return;
+    const hinge = s.z - 0.075;
+    s.plates.forEach((p, i) => {
+      const { out, tilt } = plateAt(s, p, t);
+      // Rentrée, elle pend contre sa barre ; sortie, elle attend la bille à plat, tournée vers son entonnoir.
+      const swing = (1 - out) * 1.45;
+      const reach = 0.075;
+      const q = this._q.setFromAxisAngle(X, swing).multiply((this._q2 ??= new THREE.Quaternion()).setFromAxisAngle(Z, -tilt));
+      const r = mint.radius;
+      this._p.set(p.x - out * Math.sin(tilt) * r, s.y - r * (out * Math.cos(tilt) + (1 - out)) - Math.sin(swing) * reach, hinge + Math.cos(swing) * reach);
+      this.plates.setMatrixAt(i, this._m.compose(this._p, q, this._one));
+    });
+    s.funnels.forEach((f, i) => {
+      const k = lowerBound(f.lands, t + 1e-6, (v) => v) - 1;
+      this.landed.array[i] = 0.3 + (k >= 0 ? 1.8 * Math.exp(-(t - f.lands[k]) * 9) : 0);
+    });
+    this.plates.instanceMatrix.needsUpdate = this.landed.needsUpdate = true;
+  }
+
   /** L'auge de verre sous le cylindre, son déflecteur, et ce qui les suspend aux flasques (voir mint.js). */
   buildMint(kit) {
     const { look } = this;
@@ -722,6 +773,7 @@ export class TowerView {
     this.updateLift(t);
     this.updateDrum(t);
     this.updateCommand(t);
+    this.updateSorter(t);
     this.updateFlaps(t);
     const clock = this.tower.clock(t);
     this.updateCrown(t);
