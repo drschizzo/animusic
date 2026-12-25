@@ -92,6 +92,34 @@ function collectMesh(o, matrix, label, grid, list) {
   }
 }
 
+/** Range dans une grille des triangles déjà relevés. */
+function sow(list, grid) {
+  for (const e of list) {
+    const [a, b] = [e.min, e.max].map((v) => v.map((c) => Math.floor(c / CELL)));
+    for (let x = a[0]; x <= b[0]; x++)
+      for (let y = a[1]; y <= b[1]; y++)
+        for (let z = a[2]; z <= b[2]; z++) {
+          const key = cellKey(x, y, z);
+          if (!grid.has(key)) grid.set(key, []);
+          grid.get(key).push(e);
+        }
+  }
+}
+
+/** Avance un relevé de dz, sur place (deux millions de triangles : pas de copie). */
+function shiftRelief(solid, dz) {
+  if (!dz) return;
+  for (const e of solid.list) {
+    for (const v of [e.tri.a, e.tri.b, e.tri.c]) v.z += dz;
+    e.min[2] += dz;
+    e.max[2] += dz;
+  }
+  solid.grid.clear();
+  sow(solid.list, solid.grid);
+  solid.box.min.z += dz;
+  solid.box.max.z += dz;
+}
+
 const fmt = (v) => `(${v.x.toFixed(1)}, ${v.y.toFixed(1)}, ${v.z.toFixed(1)})`;
 const _p = new THREE.Vector3();
 const _q = new THREE.Vector3();
@@ -405,7 +433,7 @@ async function check(name, song, style) {
   // 2. Instruments entre eux : une surface de l'un passe-t-elle par une surface de
   // l'autre ? (points semés tous les 5 cm sur les triangles de l'un, distance à l'autre.)
   let inTower = null;
-  const relief = () => views.map((v) => {
+  const solids = views.map((v) => {
     const grid = new Map();
     const list = [];
     collectTriangles(v.lift, v.inst.kind, grid, list);
@@ -413,7 +441,6 @@ async function check(name, song, style) {
     for (const e of list) box.expandByPoint(e.tri.a).expandByPoint(e.tri.b).expandByPoint(e.tri.c);
     return { grid, list, box };
   });
-  const solids = relief();
   const p = new THREE.Vector3();
   // 1 ter. Billes dans les machines d'alimentation et de retour (élévateurs, rails, roues) :
   // le long de tout leur tracé, contre les pièces de leur instrument (la vis qui les pousse exceptée).
@@ -437,8 +464,16 @@ async function check(name, song, style) {
   // tubes, le bâti et les planchers contre les instruments.
   if (ens.tower) {
     const { lanes, frame } = ens.tower;
-    const grid = new Map();
-    collectTriangles(scene, 'scène', grid, []);
+    // Toute la scène : les instruments (leurs triangles, partagés avec leurs relevés) et tout le reste.
+    const whole = (grid) => {
+      const lifts = views.map((v) => [v.lift, v.lift.parent]);
+      for (const [lift] of lifts) lift.removeFromParent();
+      collectTriangles(scene, 'scène', grid, []);
+      for (const [lift, parent] of lifts) parent.add(lift);
+      for (const s of solids) sow(s.list, grid);
+      return grid;
+    };
+    const grid = whole(new Map());
     const every = solids.map((x) => x.grid);
     const walk = (points, r, grids, label, skip = null, step = 0.012) => {
       const found = new Map();
@@ -487,11 +522,12 @@ async function check(name, song, style) {
       for (const [x, wz, r] of [...d.wells].sort((a, b) => a[0] - b[0])) if (Math.abs(wz - z) < r + 0.09) out.push([from, x - r - 0.04]), (from = x + r + 0.04);
       return [...out, [from, d.x1]].filter(([a, b]) => b > a);
     };
+    const still = grid;
     const own = (e) => e.name.includes('/tiroir'); // (ce qui avance avec l'étage, monté sur ses propres voies)
     inTower = (solids, note = '') => {
     const every = solids.map((x) => x.grid);
-    const grid = new Map();
-    collectTriangles(scene, 'scène', grid, []);
+    if (note) still.clear(), whole(still);
+    const grid = still;
     for (const l of lanes) {
       const who = `${ens.instruments[l.instrument].kind}#${l.instrument}${note}`;
       const slide = note && ens.tower.drawers.slides.get(l.instrument);
@@ -532,7 +568,7 @@ async function check(name, song, style) {
         for (let u = 0.06; u <= b.route.span; u += 0.02) arc.push([b.x + b.route.vx * u, y + b.route.vy * u - 4.905 * u * u, z + b.route.vz * u]);
         walk(arc, mint.radius * 0.95, [grid], 'bille triée', null, 0.03);
       }
-      if (missed > mint.births.length * 0.25) problems.push(`trieur : ${missed} billes sur ${mint.births.length} sans vol libre`);
+      if (missed > (mint.births.length + missed) * 0.15) problems.push(`trieur : ${missed} billes sur ${mint.births.length} sans vol libre`);
     }
     let touch = 0;
     for (let t = ens.start; t < ens.end + 1; t += 1 / 30) {
@@ -832,12 +868,13 @@ async function check(name, song, style) {
     for (const held of [0.5, 1]) {
       drawers.held = held;
       views.forEach((v, k) => (v.lift.position.z = slideAt(ens.tower, k, 0)));
-      const moved = relief();
-      pairs(moved, ` (ouverte à ${held * 100} %)`);
-      inTower(moved, ` (ouverte à ${held * 100} %)`);
+      solids.forEach((s, k) => (shiftRelief(s, views[k].lift.position.z - (s.out ?? 0)), (s.out = views[k].lift.position.z)));
+      pairs(solids, ` (ouverte à ${held * 100} %)`);
+      inTower(solids, ` (ouverte à ${held * 100} %)`);
     }
     delete drawers.held;
     for (const v of views) v.lift.position.z = 0;
+    for (const s of solids) shiftRelief(s, -(s.out ?? 0));
     scene.updateMatrixWorld(true);
   }
 

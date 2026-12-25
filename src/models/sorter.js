@@ -12,13 +12,13 @@ export const SORTER = {
   mouth: 0.34, // bouche des entonnoirs, au-dessus de la cuve
   least: 1.5, // (m) de chute sous les palettes, au moins
   keep: 0.95, // vitesse gardée au rebond, au plus
-  early: 0.02, // (s) la palette sort avant la bille…
-  late: 0.012, // … et rentre après
-  move: 0.025,
+  early: 0.005, // (s) la palette sort avant la bille…
+  late: 0.005, // … et rentre après
+  move: 0.012,
   air: 0.004, // jour entre deux billes en vol
   sink: 0.03, // (s) elle disparaît dans l'entonnoir
   depths: [0.05, -0.05, 0], // … où elle tombe devant, derrière ou au milieu
-  tries: [1, 1.1, 1.2, 0.9, 1.05, 1.15, 1.25], // durées essayées, en parts d'une chute libre
+  tries: Array.from({ length: 25 }, (_, i) => 0.65 + i * 0.05).sort((a, b) => Math.abs(a - 1.1) - Math.abs(b - 1.1)), // durées essayées, en parts d'une chute libre : les plus naturelles d'abord
 };
 
 /** Complète `tower.mint` : births[i].route = { time, vx, vy, vz, span, lane } ; rend { y, floor, z, plates, funnels }, ou null si le cylindre est trop bas. */
@@ -49,6 +49,7 @@ export function sorterOf(tower, inst, options = {}) {
   const kept = [];
   let missed = 0;
   births.forEach((b, i) => {
+    b.route = null;
     const lane = laneOf.get(b.track);
     if (!lane) return void missed++;
     const dx = lane.chain.x - b.x;

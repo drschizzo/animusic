@@ -260,7 +260,7 @@ test('les engrenages avancent d’un cran à chaque temps, et se reposent entre 
 
 test('le trieur : chaque bille frappée retombe dans l’entonnoir de son instrument, sans en toucher une autre', () => {
   const { sorter, mint } = tower;
-  assert.ok(sorter && mint.births.length > 100 && sorter.missed < mint.births.length * 0.15);
+  assert.ok(sorter && mint.births.length > 100 && sorter.missed < mint.births.length * 0.05);
   for (const b of mint.births) {
     const lane = tower.lanes.find((l) => ensemble.instruments[l.instrument].tracks.includes(b.track));
     const T = b.route.span;
