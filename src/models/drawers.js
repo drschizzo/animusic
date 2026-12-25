@@ -117,21 +117,35 @@ export function drawersOf(tower, ensemble, clear, options = {}) {
   );
   // (Les passages d'un instrument à l'autre suivent leurs deux étages.)
   for (const { from, to, path } of tower.duos) roads.push({ lane: from, also: to, near: [], pts: Array.from({ length: Math.floor(path.length / 0.03) }, (_, i) => [...path.pointAt(i * 0.03), 1]) });
-  const apart = ({ lane }) => {
+  // Vus de face, seuls des points proches peuvent se gêner : on les relève une fois, puis on ne regarde plus que leur z.
+  const cell = 0.16;
+  const grid = new Map();
+  roads.forEach((road) => road.pts.forEach((q) => {
+    const k = `${Math.floor(q[0] / cell)},${Math.floor(q[1] / cell)}`;
+    if (!grid.has(k)) grid.set(k, []);
+    grid.get(k).push({ road, q });
+  }));
+  const close = new Map(); // voie → [autre voie, z et part au repos des deux points, écart qu'il leur faut en z]
+  for (const { lane, near } of roads) {
+    if (!near.length) continue;
     const mates = new Set(tower.duos.flatMap((d) => (d.from === lane ? [d.to] : d.to === lane ? [d.from] : [])));
+    if (!close.has(lane)) close.set(lane, []);
+    for (const p of near) {
+      const [cx, cy] = [Math.floor(p[0] / cell), Math.floor(p[1] / cell)];
+      for (let x = cx - 1; x <= cx + 1; x++)
+        for (let y = cy - 1; y <= cy + 1; y++)
+          for (const { road, q } of grid.get(`${x},${y}`) ?? []) {
+            if (road.lane === lane || road.also === lane || mates.has(road.lane)) continue;
+            const gap = lane.tube + road.lane.tube + 0.02;
+            const flat = gap * gap - (p[0] - q[0]) ** 2 - (p[1] - q[1]) ** 2;
+            if (flat <= 0 || (p[2] - q[2]) ** 2 < flat) continue; // (déjà voisins au repos)
+            close.get(lane).push([road.lane, p[2], p[3], q[2], q[3], Math.sqrt(flat)]);
+          }
+    }
+  }
+  const apart = ({ lane }) => {
     const h = unitOf.get(lane.instrument).travel;
-    return roads.every((a) => a.lane !== lane || roads.every((b) => {
-      if (b.lane === lane || b.also === lane || mates.has(b.lane)) return true;
-      const gap = lane.tube + b.lane.tube + 0.02;
-      const l = travelOf(b.lane);
-      return a.near.every((p) => b.pts.every((q) => {
-        if (Math.abs(p[0] - q[0]) > gap || Math.abs(p[1] - q[1]) > gap) return true;
-        const [p0, p1, q0, q1] = [p[2], p[2] + h * p[3], q[2], q[2] + l * q[3]];
-        if (Math.hypot(p[0] - q[0], p[1] - q[1], p0 - q0) < gap) return true; // (déjà voisins au repos)
-        const flat = Math.sqrt(Math.max(0, gap * gap - (p[0] - q[0]) ** 2 - (p[1] - q[1]) ** 2));
-        return p0 > q1 + flat || q0 > p1 + flat;
-      }));
-    }));
+    return (close.get(lane) ?? []).every(([other, p, a, q, b, flat]) => p > q + travelOf(other) * b + flat || q > p + h * a + flat);
   };
   const fine = (q) => free(q) && apart(q);
   let moved = true;
