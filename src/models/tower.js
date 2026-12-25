@@ -1,0 +1,1198 @@
+// Machine unique : tous les instruments d'un morceau dans un même châssis de bois, mus par un seul moteur et
+// servis par un seul circuit de billes. Module pur (sans Three.js), en coordonnées de la scène.
+//
+// Au centre, le cœur : la batterie au pied, au-dessus d'elle le cylindre à picots qui porte la partition, et
+// derrière eux l'élévateur, une chaîne à godets par instrument ; quelques petits instruments se logent encore
+// au-dessus du cylindre. De part et d'autre, des colonnes d'instruments emboîtés d'après leur volume réel (l'un
+// descend devant la goulotte de l'autre). Les voies courent derrière eux, entre les engrenages et leur dos, si
+// bien que les colonnes se touchent. Chaque instrument a sa voie :
+//
+//   cuve → godet de l'élévateur → crête → lacets d'un puits → sa goulotte → sa trappe → la note
+//   cuve ← gouttière du socle ← lacets du bord de la colonne ← son collecteur
+//
+// Pour que deux voies ne se croisent jamais : d'un même côté, elles sont numérotées de la colonne la plus
+// lointaine à la plus proche, et de bas en haut dans chacune. Une voie de rang plus petit a sa chaîne plus
+// près du centre, sa crête plus haute (elle passe au-dessus des autres) et sa gouttière plus en avant.
+// Dans un puits, chacune a son plan (z constant). Rien n'est simulé : la place d'une bille ne dépend que de t.
+
+import { fillet, polyline, GRAVITY } from './ballistics.js';
+import { bareRow, gateRow } from './bareRow.js';
+import { rowRun } from './ballRow.js';
+import { timedPath } from './trunks.js';
+import { wellsOf } from './tour.js';
+import { frameOf } from './passes.js';
+import { MINT, mintOf } from './mint.js';
+import { segment } from './figures.js';
+import { lowerBound, upperBound } from '../core/util.js';
+
+export const TOWER = {
+  most: 24, // instruments, au plus (au-delà, l'orchestre)
+  base: 1.3, // (m) sol du premier étage, au-dessus de la gouttière du socle
+  kitBase: 0.98, // … et de l'estrade de la batterie
+  air: 0.15, // jour entre deux instruments emboîtés
+  back: -0.8, // plan du dos des instruments : derrière, les voies
+  heartHalf: 2.1, // demi-largeur d'un instrument logé dans le cœur, au plus
+  core: 2.45, // demi-largeur du cœur
+  gap: 0.5, // passage entre deux colonnes : les voies y changent de plan
+  turn: 0.14, // … à cette distance de la colonne
+  beside: 0.36, // du bord du cœur à sa première descente : le grand huit de la batterie en déborde un peu
+  drop: 0.17, // écart entre deux descentes du cœur
+  shaft: 1.1, // largeur d'un puits, derrière le bord intérieur d'une colonne
+  outer: 0.9, // largeur de la descente de retour, derrière son bord extérieur
+  narrow: 3, // largeur d'une colonne, au moins : ses deux puits
+  deepest: 5, // instruments par colonne, au plus : un plan chacun
+  plane: 0.235, // écart entre deux plans de voies
+  front: -0.95, // plan le plus en avant des puits
+  rail: 0.45, // voie la plus en avant de la gouttière
+  pin: 0.2, // rayon d'une épingle
+  slope: 0.1, // pente d'un lacet
+  storey: 0.82, // (m) hauteur moyenne d'un lacet et de son épingle : moins, la descente s'éternise
+  crest: 0.45, // de l'instrument le plus haut à la crête la plus basse
+  crestStep: 0.2, // écart de hauteur entre deux crêtes
+  chains: 0.2, // écart entre deux chaînes de l'élévateur
+  under: 0.55, // sous le cylindre : l'auge où roulent les billes qu'il frappe (voir mint.js)
+  vat: { top: 0.76, front: 0.5, back: 0.55 }, // cuve commune, au pied de l'élévateur
+  wall: -2.2, // plan des montants du châssis
+  liftZ: -1.5, // plan des godets (plus en arrière si la batterie le demande)
+  gutter: { y: 0.3, step: 0.15 }, // gouttière du socle : hauteur des voies, écart entre deux
+  lift: 1.9, // (m/s) vitesse des godets
+  pitch: 0.14, // (m) d'un godet au suivant
+  sprocket: 0.09, // rayon des pignons de l'élévateur
+  roll: 1.8, // (m/s) vitesse d'une bille à l'entrée d'un lacet
+  grip: 0.35, // part de la hauteur perdue qui devient de la vitesse
+  low: 2.2, // (m/s) dans la gouttière du socle
+  run: 2, // (m/s) dans la goulotte et le collecteur d'un instrument
+  drum: { r: 0.92, half: 2.05, read: 1.25, time: 11 }, // cylindre : rayon, demi-longueur, angle de lecture (depuis le haut, vers l'avant), durée d'un tour (s, environ)
+  module: 0.085, // engrenages : diamètre = module × dents
+};
+
+/** Ce qui déborde de la rampe et du collecteur, de chaque côté (bâti des lasers, châssis des cloches…). */
+const EAVES = { laser: 0.4, bells: 0.4, glass: 0.4 };
+
+/** Presque tout entre dans la machine : ce qui joue avec des billes (rangée, batterie, manège des archets). */
+export const fitsTower = (others, most = TOWER.most) => others.length > 1 && others.length <= most && others.every((it) => it.kind === 'drums' || it.model?.row || it.model?.ride);
+
+/** Volume plein de chaque instrument vu de profil : z du dos, z du devant, et ce qui manque à son corps pour atteindre sa goulotte. */
+const BODY = {
+  bells: [-1.1, 1.04, 0],
+  marimba: [-0.46, 1.46, 2.1],
+  steelpan: [-0.5, 1.11, 0.1],
+  laser: [-1.43, 2.08, 0],
+  kalimba: [-0.5, 1.1, 0],
+  keys: [-0.95, 1.58, 0.8],
+  bass: [-0.56, 0.72, -0.2],
+  plucked: [-0.56, 0.75, -0.06],
+  pads: [-0.42, 1.46, 0],
+  winds: [-1.41, 1.23, 0.95],
+  choir: [-1.61, 0.56, 0.2],
+  foley: [-1.56, 0.46, 0.85],
+  tesla: [-1.56, 0.51, 0],
+  glass: [-1.37, 0.56, 0.75],
+};
+const LOW = new Set(['laser', 'bells']); // leurs patins descendent sous leur sol
+const TIERS = [-0.95, 2, 0];
+
+/** Profil d'un instrument : des rectangles [z0, z1, haut] posés sur son sol (corps, chute des billes, collecteur). */
+function profileOf({ kind, model }, height) {
+  const { row } = model;
+  const [z0, z1, low] = (model.tiers ? TIERS : BODY[kind]) ?? [row.extent.minZ, row.extent.frontZ, 0];
+  const boxes = [[z0, z1, height - low]];
+  const zone = (points, top) => {
+    const zs = points.map((p) => p[2]);
+    boxes.push([Math.min(...zs) - 0.12, Math.max(...zs) + 0.12, top]);
+  };
+  zone(row.stations.flatMap((st) => [st.feed.points[0], st.mouth, st.hit]), height);
+  zone([row.ports.back, ...row.stations.flatMap((st) => [st.catch, ...st.drain.points])], Math.max(row.ports.back[1], ...row.stations.map((st) => st.catch[1])) + 0.1);
+  return boxes;
+}
+
+/** Empile des instruments : chacun descend aussi bas que son profil le permet, quitte à s'avancer devant celui du dessous. */
+function stack(list, o, y0, back) {
+  const put = [];
+  let top = y0;
+  for (const r of list) {
+    if (r.deep) {
+      put.push({ r, y: top + 0.2, z: back - 0.25 + r.reach });
+      top += 0.2 + r.height;
+      put.boxes = [...(put.boxes ?? []), [-9, 9, top]];
+      continue;
+    }
+    const rear = Math.min(...r.boxes.map((b) => b[0]));
+    let best = null;
+    for (const shift of put.length ? [0, 0.25, 0.5, 0.75, 1] : [0]) {
+      const z = back - rear + shift;
+      let y = y0;
+      for (const [a, b, h] of put.boxes ?? []) if (r.boxes.some((q) => q[0] + z < b && q[1] + z > a)) y = Math.max(y, h + o.air);
+      if (!best || y + 0.25 * shift < best.cost) best = { cost: y + 0.25 * shift, y, z };
+    }
+    put.push({ r, y: best.y, z: best.z });
+    put.boxes = [...(put.boxes ?? []), ...r.boxes.map(([a, b, h]) => [a + best.z, b + best.z, best.y + h])];
+    top = Math.max(top, best.y + r.height);
+  }
+  return { put, top };
+}
+
+/** Le meilleur ordre d'une pile : la plus basse, sans instrument large au-dessus d'un bien plus étroit. */
+function bestStack(list, o, y0, back) {
+  let best = null;
+  const visit = (done, rest) => {
+    if (!rest.length) {
+      const s = stack(done, o, y0, back);
+      if (!best || s.top < best.top - 1e-6) best = s;
+      return;
+    }
+    rest.forEach((r, i) => {
+      if (r.deep ? done.some((q) => !q.deep) : rest.some((q) => q.deep || q.half > r.half + 0.8)) return;
+      visit([...done, r], rest.filter((_, k) => k !== i));
+    });
+  };
+  visit([], list);
+  return best;
+}
+
+/**
+ * Compose la façade : quelques petits instruments au cœur, au-dessus du cylindre, les autres en colonnes ; la
+ * composition retenue est celle qui remplit le mieux un cadre 16:9.
+ */
+function compose(rows, o, floor) {
+  let best = null;
+  const small = rows.filter((r) => !r.deep && r.half <= o.heartHalf).sort((a, b) => b.half - a.half);
+  for (let n = 0; n <= Math.min(3, small.length, Math.max(0, rows.length - 2)); n++) {
+    // (Les plus larges d'entre eux : le cœur se remplit d'un bord à l'autre.)
+    const heart = small.slice(0, n);
+    const others = rows.filter((r) => !heart.includes(r));
+    const inside = n ? stack(heart, o, floor, o.liftZ + 0.38) : { put: [], top: 0 };
+    const start = o.core + 0.4 + (n ? o.beside - 0.2 + n * o.drop : 0);
+    for (let rings = 1; rings <= 6 && 2 * rings <= Math.max(2, others.length); rings++) {
+      const sides = fillColumns(others, o, rings);
+      if (sides.flat().some((c) => c.length > o.deepest)) continue;
+      const width = 2 * (start + Math.max(...sides.map((cols) => cols.reduce((x, c) => x + wide(c, o) + o.gap, 0))));
+      const tops = sides.flat().map((c) => stack(c, o, o.base, o.back).top);
+      const height = Math.max(floor + 0.6, inside.top, ...tops);
+      // (Une colonne bien plus basse que les autres, ou un cœur vide, et la machine se défait.)
+      const holes = tops.reduce((q, y) => q + height - y, 0) / tops.length;
+      const size = Math.max(width, (height + 1.4) * 1.85) + 0.7 * holes + (n || !small.length ? 0 : 2);
+      if (!best || size < best.size) best = { size, heart: inside, start, sides };
+    }
+  }
+  return best;
+}
+const wide = (list, o) => Math.max(o.narrow, 2 * Math.max(...list.map((r) => r.half)));
+
+/** Répartit les instruments en colonnes de hauteurs voisines : les plus larges près du cœur, et en bas. */
+function fillColumns(rows, o, rings) {
+  const tall = (c) => c.reduce((s, r) => s + r.height, 0);
+  const target = tall(rows) / (2 * rings);
+  // Manèges des archets : profonds, un par colonne tant qu'il y en a, et toujours en bas.
+  const deep = rows.filter((r) => r.deep);
+  const flat = rows.filter((r) => !r.deep).sort((a, b) => b.half - a.half);
+  const cols = Array.from({ length: 2 * rings }, () => []);
+  deep.forEach((r, i) => cols[i % cols.length].push(r));
+  for (let ring = 0; ring < rings; ring++) {
+    const pair = [cols[2 * ring], cols[2 * ring + 1]];
+    const last = ring === rings - 1;
+    while (flat.length) {
+      const c = tall(pair[0]) <= tall(pair[1]) ? pair[0] : pair[1];
+      if (!last && tall(c) + flat[0].height / 2 > target * 1.08) break;
+      c.push(flat.shift());
+    }
+  }
+  for (const c of cols) c.sort((a, b) => (b.deep ? 100 : b.half) - (a.deep ? 100 : a.half));
+  return [cols.filter((_, i) => i % 2 === 0), cols.filter((_, i) => i % 2 === 1)].map((side) => side.filter((c) => c.length));
+}
+
+/**
+ * Place les instruments dans le châssis : pose `origin`, `yaw` et `riser` de chacun, retire les machines des
+ * rangées et fait tomber leurs billes d'en haut. @returns le plan à compléter par `planTower`, ou null.
+ */
+export function placeOnTower(others, seatOf, options = {}) {
+  if (!fitsTower(others)) return null;
+  const o = { ...TOWER, ...options };
+  const drums = others.find((it) => it.kind === 'drums');
+  const rows = others.filter((it) => it !== drums).map((it) => {
+    it.model.mounted = true; // ni pieds ni socle à soi : le châssis le porte
+    const { row, ride } = it.model;
+    if (!row) return { it, deep: true, reach: ride.reach, half: ride.reach + 0.12, height: ride.zone.top + 0.45 };
+    const half = Math.max(...[row.loop[0][0], row.backAt].map(Math.abs)) + 0.15 + (EAVES[it.kind] ?? 0);
+    bareRow(row, -1);
+    // (Une machine à étages garde ses rampes : ses tablettes barreraient la chute.)
+    const gated = !it.model.tiers && gateRow(row);
+    const height = Math.max(seatOf(it).height, gated ? row.extent.gateTop : row.extent.top);
+    return { it, half, height, boxes: profileOf(it, height) };
+  });
+  const kitHeight = drums ? Math.max(seatOf(drums).height, drums.rideTop ?? 0) : 0;
+  const floor = (drums ? o.kitBase + kitHeight : 1.2) + o.under + 2 * o.drum.r + 0.45; // au-dessus du cylindre
+  const plan = compose(rows, o, floor);
+  if (!plan) return null;
+  const bays = [];
+  const columns = [];
+  const column = (side, ring, col, { put }) => {
+    put.forEach(({ r, y, z }, level) => {
+      // Un instrument étroit se place entre les deux puits, contre le bord intérieur s'il peut les couvrir.
+      const mid = (col.shaft1 + col.outIn) / 2;
+      const cx = side * (ring < 0 ? 0 : col.inner + 2 * r.half < mid + 0.35 ? mid : col.inner + r.half);
+      if (r.it.model.row) turnRow(r.it.model.row, -side);
+      Object.assign(r.it, { origin: [cx, 0, z], yaw: 0, riser: y });
+      const bay = { it: r.it, side, ring, level, y, x0: cx - r.half, x1: cx + r.half, z, height: r.height, deep: !!r.deep, boxes: r.boxes?.map(([a, b, h]) => [a + z, b + z, y + h]) ?? [[z - r.reach, z + r.reach, y + r.height]] };
+      col.bays.push(bay);
+      bays.push(bay);
+    });
+    columns.push(col);
+  };
+  plan.sides.forEach((cols, k) => {
+    const side = k ? 1 : -1;
+    let x = plan.start;
+    cols.forEach((list, ring) => {
+      const inner = x;
+      const far = inner + wide(list, o);
+      const out = far - 0.2 - (list.length - 1) * 0.15; // bord extérieur des lacets de retour ; au-delà, leurs coudes
+      column(side, ring, { side, ring, inner, far, shaft0: inner, shaft1: inner + o.shaft, out, outIn: out - o.outer, edge: far + 0.2, bays: [] }, bestStack(list, o, o.base, o.back));
+      x = far + o.gap;
+    });
+  });
+  if (plan.heart.put.length) column(1, -1, { side: 1, ring: -1, inner: -o.core, far: o.core, edge: o.core, bays: [] }, plan.heart);
+  if (drums) {
+    Object.assign(drums, { origin: [0, 0, 1.35], yaw: 0, riser: o.kitBase });
+    bays.push({ it: drums, side: 0, ring: -1, level: 0, y: o.kitBase, x0: -o.core, x1: o.core, z: 1.35, height: kitHeight });
+  }
+  return { bays, columns, options: o };
+}
+
+/** Choisit le côté par lequel une rangée dépouillée est servie (−1 : x négatifs). */
+function turnRow(row, side) {
+  if (Math.sign(row.ports.feed[0] - row.ports.back[0]) === side) return;
+  if (!row.gated) return bareRow(row, side);
+  const [In, Out] = [row.ports.feed[0], row.ports.back[0]];
+  const swap = (p) => (near(p[0], In) ? [Out, p[1], p[2]] : near(p[0], Out) ? [In, p[1], p[2]] : p);
+  row.loop = row.loop.map(swap);
+  row.pipes = row.pipes.map((seg) => seg.map(swap));
+  row.posts = row.posts.map(swap);
+  row.backAt = In;
+  row.dir = -row.dir;
+  row.ports = { feed: swap(row.ports.feed), back: swap(row.ports.back) };
+  row.risers = { feed: [row.ports.feed], back: [row.ports.back] };
+}
+const near = (a, b) => Math.abs(a - b) < 1e-6;
+
+/** Trace toutes les voies, une fois les instruments construits à leur place. */
+export function planTower(ensemble, plan) {
+  const o = plan.options;
+  const base = o;
+  const inst = ensemble.instruments;
+  const of = new Map();
+  const bays = plan.bays.map(({ it, ...b }) => {
+    const bay = { ...b, instrument: it.index };
+    of.set(it, bay);
+    return bay;
+  });
+  const columns = plan.columns.map((c) => ({ ...c, bays: c.bays.map((b) => of.get(b.it)) }));
+  const kitBay = bays.find((b) => inst[b.instrument].kind === 'drums');
+  const kitTop = kitBay ? kitBay.y + kitBay.height : 1.2;
+  const drum = { ...o.drum, x: 0, y: kitTop + o.under + o.drum.r, z: 0 };
+  const zl = Math.min(o.liftZ, ...(kitBay ? [inst[kitBay.instrument].model.ride.zone.z0 - 0.55] : []));
+  drum.z = Math.max(-0.35, zl + o.drum.r + 0.32);
+  const top = Math.max(drum.y + o.drum.r + 0.3, ...bays.map((b) => b.y + b.height));
+  const ranks = [-1, 1].map((side) => columns.filter((c) => c.side === side).sort((a, b) => b.ring - a.ring).flatMap((c) => c.bays.map((bay) => ({ c, bay }))));
+  const most = Math.max(...ranks.map((r) => r.length));
+  drum.half = Math.min(2.12, Math.max(drum.half, most * o.chains + 0.12)); // (ses flasques passent hors des chaînes)
+  const vat = { half: Math.max(drum.half, (most + 0.75) * o.chains + 0.12), top: o.vat.top, z0: zl - o.vat.back, z1: zl + o.vat.front };
+  const zb = Math.max(zl + 0.26, o.front + 0.14); // plan des crêtes, devant les chaînes et devant les mâts des puits
+  const lanes = [];
+  const heart = columns.find((c) => c.ring < 0);
+  const inHeart = heart?.bays.length ?? 0;
+  ranks.forEach((list, k) => {
+    const side = k ? 1 : -1;
+    const s = (q) => side * q;
+    list.forEach(({ c, bay }, m) => {
+      const ins = inst[bay.instrument];
+      const { row, ride } = ins.model;
+      const f = frameOf(ins);
+      const pace = paceOf(row ? row.shots.map((q) => q.time - q.station.before) : ins.onsets, base);
+      const o = swift(base, pace);
+      const r = row ? row.ballRadius : inst[bay.instrument].model.ride.ball;
+      const j = c.bays.indexOf(bay);
+      const z = o.front - j * o.plane;
+      // (Les voies du cœur traversent d'un côté à l'autre : elles passent sous toutes les autres.)
+      const H = top + o.crest + (list.length - 1 - m + (side < 0 ? inHeart : 0)) * o.crestStep;
+      const t = s((m + 0.95) * o.chains);
+      const zc = o.rail - m * o.gutter.step;
+      // --- Aller : godet, crête, puits, goulotte
+      const T = track(r, o);
+      liftTo(T, t, H, zl, vat, o);
+      const E = row ? f.toWorld(row.ports.feed) : add(f.toWorld(ride.points[0]), [0, ride.points[ride.crest][1] + 0.34, 0]);
+      let turn;
+      if (c === heart) {
+        // Au cœur : une chute droite, de l'autre côté de l'élévateur ; la plus lointaine sert l'instrument du bas.
+        turn = -s(o.core + o.beside + (inHeart - 1 - j) * o.drop);
+        T.add('rails', fillet([T.last(), [t, H, zb], [turn + side * 0.2, H - 0.05, zb]], 0.1, 0.02), 1.7 * pace);
+        T.tube([T.last(), [turn, H - 0.05, zb], [turn, E[1] + 0.03, zb], [turn, E[1] + 0.02, E[2]], E], 2.4 * pace, 0.1);
+      } else {
+        const sx = s(c.shaft0 - 0.16);
+        T.add('rails', fillet([T.last(), [t, H, zb], [sx, H - 0.03, zb], [sx, H - 0.04, z], [s(c.shaft0 + 0.1), H - 0.06, z]], 0.1, 0.02), 1.7 * pace);
+        descend(T, { x0: s(c.shaft0), x1: s(c.shaft1), y1: E[1] + 0.05, z, legs: 0, seed: m + (side > 0 ? 3 : 0) }, o);
+        turn = s(c.shaft0 - o.turn);
+      }
+      const bend = [[turn, E[1] + 0.03, z], [turn, E[1] + 0.02, E[2]]];
+      if (c === heart) turn = null;
+      else if (row) T.tube([T.last(), ...bend, E], 1.6 * pace, 0.1);
+      else {
+        const world = ride.points.map(f.toWorld);
+        T.tube([T.last(), ...bend, E, [E[0], world[ride.crest][1], E[2]], world[ride.crest]], 1.6 * pace, 0.1);
+        T.follow(world.slice(ride.crest), ride.times.slice(ride.crest));
+        dropColumn(ride);
+      }
+      const feed = T.done();
+      // --- Retour : collecteur, bord de la colonne, gouttière du socle, cuve
+      const B = track(r, o);
+      let Q = row ? f.toWorld(row.ports.back) : f.toWorld(ride.points[ride.points.length - 1]);
+      const lead = [Q];
+      if (!row) lead.push((Q = [Q[0], bay.y - 0.2, Q[2]]));
+      const g = o.gutter.y;
+      if (c === heart) {
+        const x = s(o.core + o.beside + j * o.drop);
+        // (Plans trop proches pour deux coudes : elle change de plan en tombant.)
+        const near = Math.abs(Q[2] - zc) < 0.3;
+        B.tube([...lead, [x, Q[1] - 0.03, Q[2]], [x, Q[1] - (near ? 0.9 : 0.05), zc], [x, g, zc], [x - side * 0.3, g, zc]], 2.4 * pace, 0.1);
+      } else {
+        const away = s(c.far + o.turn);
+        B.tube([...lead, [away, Q[1] - 0.03, Q[2]], [away, Q[1] - 0.05, z], [s(c.out - 0.1), Q[1] - 0.07, z]], 1.6 * pace, 0.1);
+        const low = Math.min(g + 0.25 + j * 0.14, Q[1] - 0.2);
+        descend(B, { x0: s(c.out), x1: s(c.outIn), y1: low + 0.04, z, legs: 0, seed: m + (side > 0 ? 5 : 1) }, o);
+        const corner = s(c.out + 0.14 + j * 0.15); // chacune tourne à sa place : elles ne se croisent pas en descendant
+        B.tube([B.last(), [corner, low, z], [corner, low - 0.01, zc], [corner, g, zc], [corner - side * 0.3, g, zc]], o.low, 0.075);
+      }
+      B.add('rails', fillet([B.last(), [t, g, zc], [t, g, vat.z1]], 0.075, 0.02), o.low);
+      const ret = B.done();
+      lanes.push({
+        instrument: bay.instrument,
+        side,
+        wing: side,
+        column: columns.indexOf(c),
+        plane: z,
+        pace,
+        chain: { x: t, top: H },
+        ballRadius: r,
+        tube: row ? row.options.pipeRadius : 0.058,
+        ride: !row,
+        feed,
+        back: ret,
+        row,
+        ...(row ? rowBalls(row, f, o) : rideBalls(ensemble, ins)),
+      });
+    });
+  });
+  if (kitBay) lanes.push(kitLaneOf(inst[kitBay.instrument], kitBay, { zl, zb: zl + 0.26, vat, ensemble }, o));
+  const crest = Math.max(top + o.crest, ...lanes.map((l) => l.chain.top));
+  const half = Math.max(o.core, ...columns.map((c) => c.edge));
+  const tower = { options: o, bays, columns, lanes, vat, zl, back: zl, top, crest, drum, half };
+  drivetrain(tower, ensemble);
+  drum.turn = tower.bar * Math.max(1, Math.round(o.drum.time / tower.bar));
+  tower.frame = frameOfTower(tower, inst);
+  scheduleTower(tower);
+  drum.play = Math.min(drum.half, clearWidth(tower) + 0.05);
+  tower.score = scoreOf(drum, plan.bays.map(({ it }) => ({ kind: it.kind, notes: it.notes ?? it.line })));
+  tower.mint = mintOf(tower, tower.score.attacks, tower.score.step, NOTE);
+  return tower;
+}
+
+/** La même machine, `k` fois plus vive : toutes les vitesses d'une voie. */
+const swift = (o, k) => ({ ...o, lift: o.lift * k, roll: o.roll * k, low: o.low * k, run: o.run * k });
+
+/** Allure d'une voie : la plus lente dont les godets suffisent sans que les billes s'entassent derrière les trappes. */
+function paceOf(times, o) {
+  const list = [...times].sort((a, b) => a - b);
+  for (const k of [1, 1.25, 1.5, 1.75, 2, 2.3]) {
+    const tau = o.pitch / (o.lift * k);
+    let at = Infinity;
+    let late = 0;
+    for (let i = list.length - 1; i >= 0; i--) late = Math.max(late, list[i] - (at = Math.min(list[i], at - tau)));
+    if (late < 0.6) return k;
+  }
+  return 2.3;
+}
+
+const add = (a, b) => a.map((v, k) => v + b[k]);
+
+/** Du fond de la cuve à la crête, dans un godet ; il bascule en haut de sa chaîne. */
+function liftTo(T, x, H, zl, vat, o) {
+  const z = zl + 0.075;
+  T.add('lift', [[x, vat.top, z], [x, H - 0.09, z]], o.lift);
+  T.add('lift', fillet([[x, H - 0.09, z], [x, H, z], [x, H, z + 0.1]], 0.08, 0.012), o.lift);
+}
+
+/** Billes d'une rangée : de la goulotte à leur trappe, où elles attendent leur tour ; du cornet au collecteur. */
+function rowBalls(row, f, o) {
+  const runs = new Map();
+  const runOf = (kind, st) => {
+    const key = kind === 'feed' ? st.feed : st.drain;
+    if (!runs.has(key)) {
+      const pts = [];
+      if (kind === 'feed') {
+        const neck = Math.max(0, key.length - st.hideIn);
+        const base = key.points[0];
+        const E = row.ports.feed;
+        if (!row.gated) pts.push(...rowRun(row, kind, base));
+        else pts.push(E, ...(near(base[1], E[1]) && near(base[2], E[2]) ? [] : [[E[0], base[1], base[2]]]), base);
+        for (let s = 0.03; s < neck - 0.01; s += 0.03) pts.push(key.pointAt(s));
+        pts.push(key.pointAt(neck));
+      } else pts.push(key.pointAt(Math.min(key.length, st.hideOut)), ...rowRun(row, kind, key.points[key.points.length - 1]));
+      runs.set(key, polyline(pts.map(f.toWorld).filter((q, i, all) => !i || Math.hypot(...q.map((v, k) => v - all[i - 1][k])) > 1e-6)));
+    }
+    return runs.get(key);
+  };
+  return {
+    runOf,
+    feeds: () => row.shots.map((q) => ({ track: q.track, strike: q.time, station: q.station, fired: q.time - q.station.before, run: runOf('feed', q.station), time: q.time - q.station.before - runOf('feed', q.station).length / o.run - 0.03 })),
+    backs: () => row.shots.map((q) => ({ track: q.track, strike: q.time, run: runOf('back', q.station), time: q.time + (q.hold ?? 0) + q.station.after + runOf('back', q.station).length / o.run + 0.03 })),
+  };
+}
+
+/** Billes d'un manège d'archets : elles tournent autour de la cage et en sortent au coup d'archet. */
+function rideBalls(ensemble, ins) {
+  const well = wellsOf(ensemble).find((w) => ensemble.instruments[w.instrument] === ins);
+  const shots = () => well.shots().sort((a, b) => a.time - b.time);
+  return { feeds: () => shots().map((s) => ({ track: s.track, strike: s.strike, time: s.time - 0.05 })), backs: () => shots().map((s) => ({ track: s.track, strike: s.strike, time: s.time })) };
+}
+
+/** La machine monte la bille : la colonne soufflée d'un grand huit n'a plus lieu d'être. */
+function dropColumn(ride) {
+  ride.pieces = ride.pieces.slice(1);
+  ride.parts = ride.parts.filter((p, i) => i > 0 && !p.upright && !(p.type === 'rod' && p.radius === 0.007));
+}
+
+/** La batterie : sa chaîne monte à la crête de son grand huit ; au bas du parcours, la bille gagne le sommier du kit sous le plancher. */
+function kitLaneOf(ins, bay, { zl, zb, vat, ensemble }, base) {
+  const kit = ins.model;
+  const pace = Math.min(1.5, paceOf(kit.shots.map((q) => q.time), base));
+  const o = swift(base, pace);
+  const f = frameOf(ins);
+  const r = kit.options.ballRadius;
+  const ride = kit.ride;
+  const world = ride.points.map(f.toWorld);
+  const Q = world[0];
+  const c = world[ride.crest];
+  const T = track(r, o);
+  liftTo(T, 0, c[1] + 0.05, zl, vat, o);
+  T.tube([T.last(), [0, c[1] + 0.05, zb], [Q[0], c[1] + 0.01, zb], [Q[0], c[1], c[2]], c], 1.7 * pace, 0.1);
+  dropColumn(ride);
+  T.follow(world.slice(ride.crest), ride.times.slice(ride.crest));
+  // Le caniveau, du bas du grand huit au sommier.
+  const e = world[world.length - 1];
+  const chest = f.toWorld([kit.jets.x, 0, kit.jets.z]);
+  const y = bay.y - 0.17;
+  T.tube([e, [e[0], y, e[2]], [e[0], y, chest[2] + 0.12], [chest[0] - 0.12, y, chest[2] + 0.12], [chest[0] - 0.12, bay.y, chest[2] + 0.12]], 2.2 * pace, 0.09);
+  const feed = T.done();
+  const B = track(r, o);
+  const q = [chest[0] + 0.12, bay.y, chest[2]];
+  B.tube([q, [q[0], y - 0.17, q[2]], [q[0], y - 0.19, vat.z1]], 2.2 * pace, 0.09);
+  const well = wellsOf(ensemble).find((w) => ensemble.instruments[w.instrument] === ins);
+  return {
+    instrument: bay.instrument,
+    side: 0,
+    kit: true,
+    pace,
+    chain: { x: 0, top: c[1] + 0.05 },
+    ballRadius: r,
+    tube: 0.066,
+    feed,
+    back: B.done(),
+    feeds: () => kit.shots.map((s) => ({ track: s.track, strike: s.time, time: s.time - s.station.before - 0.35 })),
+    backs: () => well.shots().map((s) => ({ track: s.track, strike: s.strike, time: s.time })),
+  };
+}
+
+/**
+ * Le moteur : une grande roue derrière le cœur ; de chaque côté, un train d'engrenages monte et descend dans
+ * chaque puits ; des volants occupent les creux de la façade. Tout tourne à vitesse constante : la grande
+ * roue fait un tour en un nombre entier de mesures. gears : { x, y, z, r, teeth, omega, phase, kind }.
+ */
+function drivetrain(tower, { meter = [] }) {
+  const o = tower.options;
+  const bars = meter.filter((m) => m.bar).map((m) => m.time);
+  const bar = bars.length > 2 ? (bars[bars.length - 1] - bars[0]) / (bars.length - 1) : 2;
+  tower.bar = bar;
+  const turn = bar * Math.max(1, Math.round(14 / bar));
+  const z = o.wall - 0.42;
+  const teethOf = (r) => Math.max(8, Math.round((2 * r) / o.module));
+  const gear = (x, y, r, extra = {}) => {
+    const teeth = teethOf(r);
+    return { x, y, z, teeth, r: (teeth * o.module) / 2, omega: 0, phase: 0, kind: 'gear', ...extra };
+  };
+  const gears = [];
+  const belts = [];
+  // `b` engrène avec `a` : même vitesse à la jante, sens contraire, une dent dans un creux.
+  const mesh = (a, b) => {
+    const th = Math.atan2(b.y - a.y, b.x - a.x);
+    const pa = ((th - a.phase) * a.teeth) / (2 * Math.PI);
+    b.omega = (-a.omega * a.teeth) / b.teeth;
+    b.phase = th + Math.PI - (2 * Math.PI * (0.5 - pa)) / b.teeth;
+    gears.push(b);
+    return b;
+  };
+  const cx = Math.min(...tower.columns.filter((c) => c.ring >= 0).map((c) => (c.shaft0 + c.shaft1) / 2));
+  const small = gear(0, 0, 0.62).r;
+  const large = gear(0, 0, 0.86).r;
+  const main = gear(0, 0, cx - large, { omega: (2 * Math.PI) / turn, kind: 'main' });
+  main.y = Math.max(main.r + 0.5, Math.min(tower.drum.y + 1.1, tower.crest - main.r * 0.62));
+  gears.push(main);
+  tower.columns.filter((c) => c.ring >= 0).forEach((c) => {
+    const x = c.side * ((c.shaft0 + c.shaft1) / 2);
+    let first;
+    if (c.ring === 0) first = mesh(main, gear(x, main.y, large, { x: c.side * (main.r + large) }));
+    else {
+      // Une courroie relie le train d'une colonne à celui de la précédente.
+      const from = tower.columns.find((q) => q.side === c.side && q.ring === c.ring - 1).first;
+      first = gear(x, from.y, large, { omega: from.omega });
+      gears.push(first);
+      belts.push({ a: from, b: first, r: 0.3, z: z - 0.14 });
+    }
+    c.first = first;
+    first.column = c;
+    const high = Math.max(...c.bays.map((b) => b.y + b.height));
+    for (const dir of [1, -1]) {
+      let last = first;
+      for (let k = 0; ; k++) {
+        const r = k % 2 ? large : small;
+        const dx = (k % 4 < 2 ? 1 : -1) * 0.16;
+        const y = last.y + dir * Math.sqrt((last.r + r) ** 2 - (first.x + dx - last.x) ** 2);
+        if (y - r < 0.5 || y + r > high + 0.6) break;
+        last = mesh(last, gear(first.x + dx, y, r, { column: c }));
+      }
+    }
+    // … et de là, d'autres roues s'étendent derrière les instruments, chacune menée par sa voisine.
+    const reach = (x) => Math.max(0, ...c.bays.filter((b) => Math.max(Math.abs(b.x0), Math.abs(b.x1)) >= x).map((b) => b.y + b.height));
+    const free = (g, but) => gears.every((q) => q === but || q.kind === 'flywheel' || Math.hypot(q.x - g.x, q.y - g.y) > q.r + g.r + 0.16);
+    const sizes = [1.25, 0.95, 0.7, 0.5];
+    const mine = gears.filter((g) => g.column === c);
+    for (let i = 0; i < mine.length; i++) {
+      const from = mine[i];
+      search: for (let q = 0; q < sizes.length; q++) {
+        const r = sizes[(q + i) % sizes.length];
+        for (const a of [0, 0.45, -0.45, 0.9, -0.9]) {
+          const g = gear(0, 0, r, { column: c });
+          const d = from.r + g.r;
+          Object.assign(g, { x: from.x + c.side * d * Math.cos(a), y: from.y + d * Math.sin(a) });
+          const x = Math.abs(g.x);
+          if (x + g.r > c.far || g.y - g.r < 0.7 || g.y + g.r * 0.7 > reach(x) || !free(g, from)) continue;
+          mine.push(mesh(from, g));
+          break search;
+        }
+      }
+    }
+    // Volants dans les creux : au-dessus d'un instrument plus large que celui qui le surmonte.
+    let edge = c.far;
+    c.bays.forEach((b, i) => {
+      const out = Math.max(Math.abs(b.x0), Math.abs(b.x1));
+      const room = edge - out;
+      if (i && room > 1.3) {
+        const above = c.bays[i - 1];
+        const floor = above.y + above.height + 0.25;
+        const r = Math.min(room / 2 - 0.08, 1.5);
+        const w = { ...gear(c.side * (edge - r - 0.04), floor + r, r), kind: 'flywheel', z: o.wall + 0.16, omega: first.omega * 0.8 };
+        w.r = r;
+        gears.push(w);
+        belts.push({ a: { ...w, side: 1 }, b: nearestGear(gears, w), r: 0.16, z: o.wall - 0.24 });
+        edge = Math.max(out, edge - 2 * r - 0.3);
+      }
+      edge = Math.min(edge, Math.max(out, i ? 0 : edge));
+    });
+  });
+  for (const g of gears) delete g.column;
+  Object.assign(tower, { gears, belts, turn });
+}
+const nearestGear = (gears, w) => gears.filter((g) => g.kind === 'gear' && Math.sign(g.x) === Math.sign(w.x)).reduce((a, b) => (Math.hypot(b.x - w.x, b.y - w.y) < Math.hypot(a.x - w.x, a.y - w.y) ? b : a));
+
+/**
+ * Le châssis : des montants de contreplaqué derrière les instruments, des goussets sous chacun, un socle continu
+ * qui porte la gouttière. Barres { a, b, r, look } et planches { c, size, look, gusset } : la vue les dessine,
+ * le contrôle vérifie qu'aucune voie ne les traverse.
+ */
+function frameOfTower(tower, inst) {
+  const o = tower.options;
+  const w = o.wall;
+  const bars = [];
+  const boards = [];
+  const decks = [];
+  const bar = (a, b, r = 0.045, look = 'steel') => bars.push({ a, b, r, look });
+  const board = (x0, x1, y0, y1, z0, z1, extra = {}) => boards.push({ c: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], size: [Math.abs(x1 - x0), y1 - y0, z1 - z0], ...extra });
+  const rib = (x, high) => high > 0.3 && board(x - 0.045, x + 0.045, 0, high, w - 0.17, w + 0.15, { rib: true });
+  const head = tower.crest + 0.3;
+  for (const bay of tower.bays) {
+    const ins = inst[bay.instrument];
+    const kit = ins.kind === 'drums';
+    if (!kit) {
+      const e = ins.model.row?.extent;
+      bay.deck = { x0: bay.x0, x1: bay.x1, z0: w, z1: bay.z + (e ? Math.max(0.5, Math.min(1, e.frontZ - 0.1)) : ins.model.ride.reach), y: bay.y, kit: false };
+      continue;
+    }
+    const zone = ins.model.ride.zone;
+    const g = ins.footprint;
+    const deck = { x0: bay.x0, x1: bay.x1, z0: Math.max(Math.min(zone.z0, g.center[1] - g.halfD), tower.vat.z1 + 0.03), z1: g.center[1] + g.halfD, y: bay.y, instrument: bay.instrument, kit, wells: ins.model.pieces.filter((p) => p.station.well).map((p) => [...p.station.port, 0.12]) };
+    bay.deck = deck;
+    decks.push(deck);
+    for (const x of [bay.x0 + 0.1, bay.x1 - 0.1]) for (const z of [o.rail + 0.35, deck.z1 - 0.1]) board(x - 0.05, x + 0.05, 0, bay.y - 0.1, z - 0.05, z + 0.05);
+  }
+  const carry = supports(tower);
+  for (const c of tower.columns) {
+    const s = (q) => c.side * q;
+    if (c.ring >= 0) {
+      // Montants : au bord intérieur, puis tous les deux mètres environ, aussi hauts que ce qu'ils portent.
+      const highAt = (x) => Math.max(0, ...c.bays.filter((b) => Math.max(Math.abs(b.x0), Math.abs(b.x1)) >= x - 0.05).map((b) => b.y + b.height * 0.92));
+      rib(s(c.inner - 0.1), head);
+      const n = Math.max(1, Math.round((c.far - c.inner) / 2));
+      for (let i = 1; i <= n; i++) {
+        const x = c.inner + ((c.far - c.inner - 0.1) * i) / n;
+        rib(s(x), Math.max(highAt(x), i === n ? 0 : 1));
+      }
+    }
+    for (const b of c.bays) {
+      const { row, ride } = inst[b.instrument].model;
+      if (b.deep) {
+        // Un manège est posé sur ses propres pieds, devant le socle.
+        for (const z of [o.rail + 0.35, b.z + ride.reach * 0.62]) {
+          board(b.x0 + 0.35, b.x1 - 0.35, b.y - 0.12, b.y - 0.012, z - 0.05, z + 0.05);
+          for (const x of [b.x0 + 0.5, b.x1 - 0.5]) board(x - 0.05, x + 0.05, 0, b.y - 0.12, z - 0.05, z + 0.05);
+        }
+        continue;
+      }
+      const e = row.extent;
+      const deepest = b.z + Math.min(0.5, e.frontZ - 0.15);
+      // Consoles sous l'instrument, du châssis vers l'avant, là où ni une voie ni un voisin ne passe.
+      const under = carry(b, (x) => [[x, b.y - 0.07, w + 0.1], [x, b.y - 0.07, deepest]], 0.05);
+      if (under.length > 1) for (const x of under) board(x - 0.035, x + 0.035, b.y - o.air + 0.02, b.y - (LOW.has(inst[b.instrument].kind) ? 0.075 : 0.003), w + 0.1, deepest, { gusset: true });
+      if (under.length < 2) {
+        // Trop avancé au-dessus de son voisin : deux équerres le tiennent par le dos, plus haut que la goulotte d'en dessous.
+        const rear = Math.min(...b.boxes.map((q) => q[0]));
+        const sole = b.y - (LOW.has(inst[b.instrument].kind) ? 0.08 : 0.004);
+        let hung = false;
+        for (let y = b.y + 0.15; y < b.y + b.height; y += 0.12) {
+          const held = carry(b, () => [[0, y, w + 0.1], [0, y, rear - 0.07]], 0.05);
+          if (held.length < 2) continue;
+          for (const x of [held[0], held[held.length - 1]]) {
+            board(x - 0.035, x + 0.035, y - 0.05, y + 0.05, w + 0.1, rear - 0.07);
+            board(x - 0.035, x + 0.035, sole - 0.065, y + 0.05, rear - 0.07, rear - 0.01);
+            board(x - 0.035, x + 0.035, sole - 0.065, sole, rear - 0.01, deepest);
+          }
+          hung = true;
+          break;
+        }
+        if (!hung && c.ring < 0) {
+          // Étroit et juste devant les chaînes : une traverse entre les deux montants du cœur, et deux semelles dessus.
+          const z = Math.max(rear, o.liftZ + 0.4);
+          for (const q of [-1, 1]) board(q * (o.core - 0.09) - 0.04, q * (o.core - 0.09) + 0.04, sole - 0.165, sole - 0.065, w + 0.1, z + 0.07);
+          board(-o.core + 0.13, o.core - 0.13, sole - 0.165, sole - 0.065, z, z + 0.07);
+          for (const x of [b.x0 + 0.15, b.x1 - 0.15]) board(x - 0.035, x + 0.035, sole - 0.065, sole, z, Math.max(deepest, z + 0.2));
+        }
+      }
+      // … et béquilles de sa goulotte, à ses deux bouts, tenues par son propre cadre.
+      if (row.gated)
+        for (const [y, z] of row.ramps)
+          for (const [x, way] of [[b.x0 - 0.045, 1], [b.x1 + 0.045, -1]]) {
+            bar([x, b.y - 0.085, b.z + z], [x, b.y + y - 0.095, b.z + z], 0.018);
+            bar([x, b.y - 0.085, b.z + z], [x + way * 0.7, b.y - 0.085, b.z + z], 0.018);
+          }
+    }
+  }
+  const G = o.gutter;
+  const most = Math.max(...[-1, 1].map((side) => tower.lanes.filter((l) => l.side === side).length));
+  const z0 = Math.min(o.rail - (most - 1) * G.step, o.front - (o.deepest - 1) * o.plane) - 0.12;
+  const z1 = o.rail + 0.17;
+  tower.tray = { x: tower.half + 0.12, z0, z1, y: G.y - 0.13 };
+  board(-tower.half - 0.12, tower.half + 0.12, G.y - 0.17, G.y - 0.12, z0, z1);
+  board(-tower.half - 0.12, tower.half + 0.12, 0.02, G.y - 0.02, z1, z1 + 0.06, { front: true });
+  for (const c of tower.columns.filter((q) => q.ring >= 0)) for (const x of [c.inner, c.far]) {
+    board(c.side * x - 0.05, c.side * x + 0.05, 0, o.base - 0.18, z1 + 0.07, z1 + 0.19);
+  }
+  for (const side of [-1, 1]) {
+    const list = tower.columns.filter((c) => c.side === side && c.ring >= 0);
+    if (list.length) board(side * (o.core + 0.12), side * list[list.length - 1].far, o.base - 0.18, o.base - 0.08, z1 + 0.07, z1 + 0.19);
+  }
+  // Le cœur : deux montants jusqu'à la crête, un linteau, et les flasques du cylindre.
+  for (const s of [-1, 1]) {
+    rib(s * (o.core - 0.05), head);
+    const d = tower.drum;
+    board(s * (d.half + 0.1) - 0.04, s * (d.half + 0.1) + 0.04, d.y - 0.16, d.y + 0.16, w + 0.1, d.z + 0.2, { arm: true });
+    bar([s * (d.half + 0.1), d.y, w], [s * (o.core - 0.05), d.y, w], 0.05);
+  }
+  // Peigne de lecture du cylindre, tenu par ses deux flasques.
+  const d = tower.drum;
+  const comb = combAt(d);
+  for (const s of [-1, 1]) bar([s * (d.half + 0.1), d.y, d.z], [s * (d.half + 0.1), comb[0], comb[1]], 0.02);
+  bar([-d.half - 0.1, ...comb], [d.half + 0.1, ...comb], 0.018);
+  const span = Math.max(o.core, ...tower.columns.filter((c) => c.ring === 0).map((c) => c.inner));
+  board(-span - 0.1, span + 0.1, head, head + 0.2, w - 0.2, w + 0.18, { lintel: true });
+  for (const c of tower.columns) if (c.ring > 0) board(c.side * (c.shaft0 - o.gap), c.side * (c.inner + 0.1), head, head + 0.2, w - 0.2, w + 0.18, { lintel: true });
+  // Chaque volant a son montant.
+  for (const g of tower.gears) if (g.kind === 'flywheel') rib(g.x, g.y + 0.2);
+  // Puits : deux montants par plan, derrière la voie ; chaque lacet s'y accroche.
+  for (const l of tower.lanes) {
+    if (l.kit || tower.columns[l.column].ring < 0) continue;
+    for (const [path, up] of [[l.feed, true], [l.back, false]]) {
+      const legs = path.pieces.filter((p) => p.leg || p.bounce);
+      if (!legs.length) continue;
+      const xs = legs.flatMap((p) => p.points.map((q) => q[0]));
+      const [a, b] = [Math.min(...xs), Math.max(...xs)];
+      const z = l.plane - 0.13;
+      const mates = tower.lanes.filter((q) => q.column === l.column && !q.kit);
+      const high = up ? tower.crest + 0.16 : Math.max(...mates.map((q) => q.back.points[0][1])) + 0.25;
+      const foot = up ? Math.min(...legs.flatMap((p) => p.points.map((q) => q[1]))) - 0.12 : G.y + 0.3 + 0.16 * mates.indexOf(l);
+      for (const x of [a + (b - a) * 0.2, a + (b - a) * 0.8]) {
+        bar([x, foot, z], [x, high, z], 0.011, 'mast');
+        bar([x, high, z], [x, high, w], 0.014, 'mast');
+        for (const p of legs) {
+          if (p.bounce) continue;
+          // (Le pas du lacet qui passe à cette abscisse : un toboggan n'est pas droit.)
+          const k = Math.max(1, p.points.findIndex((w, i) => i && (w[0] - x) * (p.points[i - 1][0] - x) <= 0));
+          const [q, r] = [p.points[k - 1], p.points[k]];
+          const steep = Math.abs((r[1] - q[1]) / (r[0] - q[0]));
+          const y = q[1] + ((r[1] - q[1]) * (x - q[0])) / (r[0] - q[0]) - (steep > 0.3 ? l.tube + 0.012 : l.ballRadius + 0.02) * Math.hypot(1, steep);
+          bar([x, y, z], [x, y, l.plane + 0.035], 0.0065, 'brace');
+        }
+      }
+      for (const p of legs) {
+        if (!p.bounce) continue;
+        const [q, r] = [p.points[0], p.points[p.points.length - 1]];
+        bar([q[0], q[1] - 0.1, z], [r[0], r[1] - 0.1, z], 0.009, 'brace');
+      }
+    }
+  }
+  // Les montants des descentes de retour reviennent à deux poteaux, et ceux-ci au châssis.
+  for (const c of tower.columns.filter((q) => q.ring >= 0)) {
+    const high = Math.max(...tower.lanes.filter((l) => tower.columns[l.column] === c).map((l) => l.back.points[0][1])) + 0.25;
+    for (const x of [c.outIn, c.out]) rib(c.side * x, high + 0.1);
+    board(c.side * c.outIn, c.side * c.out, high - 0.06, high + 0.06, w - 0.05, w + 0.06);
+  }
+  return { bars, boards, decks };
+}
+
+/**
+ * Où passer une pièce qui va du châssis à un instrument : aux deux abscisses les plus écartées, sous lui, où elle ne
+ * croise ni voie ni autre instrument (ni ses voisins de pile, ni leurs goulottes).
+ */
+function supports(tower) {
+  const o = tower.options;
+  const roads = tower.lanes.map((l) => {
+    const pts = [];
+    for (const path of [l.feed, l.back]) for (let s = 0; s <= path.length; s += 0.05) pts.push(path.pointAt(s));
+    return { pts, r: l.tube };
+  });
+  return (bay, line, radius) => {
+    const free = (x) => {
+      const [a, b] = line(x);
+      const z0 = Math.min(a[2], b[2]);
+      const z1 = Math.max(a[2], b[2]);
+      const y = a[1];
+      for (const q of tower.bays) if (q !== bay && q.boxes && q.x0 < x + 0.05 && q.x1 > x - 0.05 && q.boxes.some(([p, n, h]) => y > q.y - o.air + 0.03 && y < h + radius && z1 > p && z0 < n)) return false;
+      return roads.every(({ pts, r }) => pts.every((p) => Math.abs(p[0] - x) > radius + r + 0.02 || Math.abs(p[1] - y) > radius + r + 0.03 || p[2] < z0 - r || p[2] > z1 + r));
+    };
+    const ok = [];
+    const n = Math.max(2, Math.round((bay.x1 - bay.x0 - 0.24) / 0.09));
+    for (let i = 0; i <= n; i++) {
+      const x = bay.x0 + 0.12 + ((bay.x1 - bay.x0 - 0.24) * i) / n;
+      if (free(x)) ok.push(x);
+    }
+    return ok.length > 4 ? [ok[0], ok[ok.length >> 1], ok[ok.length - 1]] : ok.length > 1 ? [ok[0], ok[ok.length - 1]] : ok;
+  };
+}
+
+/** Axe [y, z] de la barre du peigne : juste au-dessus de la ligne de lecture ; ses doigts descendent jusqu'à elle. */
+export const combAt = (d) => [d.y + (d.r + 0.15) * Math.cos(d.read - 0.3), d.z + (d.r + 0.15) * Math.sin(d.read - 0.3)];
+
+export const NOTE = 0.026; // (m) relief d'une note sur le cylindre
+
+/** Demi-largeur libre pour les billes que frappe le cylindre : elles tombent entre les tuyaux de la batterie (voir mint.js). */
+function clearWidth({ lanes, zl, drum }) {
+  const z = zl + MINT.front;
+  let free = drum.half;
+  for (const l of lanes)
+    for (const path of [l.feed, l.back])
+      for (let s = 0; s < path.length; s += 0.02) {
+        const p = path.pointAt(s);
+        if (p[1] < drum.y - drum.r && p[1] > 0.7 && Math.abs(p[2] - z) < l.tube + MINT.most + 0.01) free = Math.min(free, Math.abs(p[0]) - l.tube - MINT.most - 0.02);
+      }
+  return Math.max(1, free);
+}
+
+/** Rangées de la percussion, à gauche des hauteurs. */
+const DRUM_ROWS = [[35, 36], [37, 38, 39, 40], [41, 43, 45, 47, 48, 50], [42, 44, 46]];
+const drumRow = (midi) => {
+  const k = DRUM_ROWS.findIndex((r) => r.includes(midi));
+  return k < 0 ? DRUM_ROWS.length : k; // cymbales et accessoires
+};
+
+/**
+ * La partition sur le cylindre. En travers, la hauteur (du grave à l'aigu ; la percussion à part, à gauche) ;
+ * autour, le temps : chaque note est une barre aussi longue qu'elle dure, qui descend vers la ligne de lecture et
+ * y passe quand on l'entend. Deux notes au même endroit se partagent la largeur.
+ * @returns { pins: [{ time, len, x, w, track, on, off }] triés, comb: [{ x, w, notes: [[on, off]] }], lines: [x] }
+ */
+export function scoreOf(drum, parts) {
+  const { r } = drum;
+  const half = drum.play ?? drum.half;
+  const speed = (2 * Math.PI * r) / drum.turn; // (m/s) à la surface
+  const all = parts.flatMap(({ kind, notes }) => (notes ?? []).map((n) => ({ kit: kind === 'drums', midi: n.midi, time: n.time, end: n.time + (kind === 'drums' ? 0.09 : Math.max(0.09, n.duration)), track: n.track })));
+  const tuned = all.filter((n) => !n.kit).map((n) => n.midi);
+  const rows = [...new Set(all.filter((n) => n.kit).map((n) => drumRow(n.midi)))].sort((a, b) => a - b);
+  const lo = tuned.length ? Math.min(...tuned) : 0;
+  const count = tuned.length ? Math.max(...tuned) - lo + 1 : 0;
+  const gap = rows.length && count ? 1.5 : 0; // (en colonnes)
+  const step = Math.min(0.12, (2 * half - 0.16) / (count + rows.length + gap));
+  const x0 = -(step * (count + rows.length + gap)) / 2;
+  const columnOf = (n) => (n.kit ? rows.indexOf(drumRow(n.midi)) : rows.length + gap + n.midi - lo);
+  const columns = new Map();
+  for (const n of all) {
+    const c = columnOf(n);
+    if (!columns.has(c)) columns.set(c, []);
+    columns.get(c).push(n);
+  }
+  const pins = [];
+  const comb = [];
+  const chunk = 0.1 * (r / speed); // (s) au-delà, une barre se plie : elle est faite de tronçons
+  for (const [c, list] of columns) {
+    const x = x0 + step * (c + 0.5);
+    list.sort((a, b) => a.time - b.time || a.track - b.track);
+    // La même voix qui répète sa note l'interrompt.
+    const last = new Map();
+    for (const n of list) {
+      const q = last.get(n.track);
+      if (q) q.end = Math.min(q.end, n.time);
+      last.set(n.track, n);
+    }
+    // Notes simultanées : des groupes, partagés en couloirs.
+    let group = [];
+    let until = -Infinity;
+    const close = () => {
+      const ends = [];
+      for (const n of group) {
+        let k = ends.findIndex((e) => e <= n.time + 1e-6);
+        if (k < 0) k = ends.length;
+        ends[k] = n.end;
+        n.slot = k;
+      }
+      const w = (step * 0.82) / ends.length;
+      for (const n of group) {
+        const len = Math.min(n.end - n.time, drum.turn * 0.5) - 0.018 / speed; // un jour entre deux notes liées
+        if (len <= 0.005) continue;
+        const m = Math.ceil(len / chunk);
+        for (let i = 0; i < m; i++) pins.push({ time: n.time + (len * i) / m, len: len / m, x: x + w * (n.slot - (ends.length - 1) / 2), w: w * (ends.length > 1 ? 0.88 : 1), track: n.track, on: n.time, off: n.time + len });
+      }
+    };
+    for (const n of list) {
+      if (n.time >= until - 1e-6) {
+        close();
+        group = [];
+        until = -Infinity;
+      }
+      group.push(n);
+      until = Math.max(until, n.end);
+    }
+    close();
+    comb.push({ x, w: step * 0.5, notes: pins.filter((q) => q.time === q.on && Math.abs(q.x - x) < step / 2).map((q) => [q.on, q.off]).sort((a, b) => a[0] - b[0]) });
+  }
+  // Un filet à chaque do, un autre entre la percussion et les hauteurs.
+  const lines = [];
+  for (let k = 0; k < count; k++) if ((lo + k) % 12 === 0) lines.push(x0 + step * (rows.length + gap + k));
+  if (gap) lines.push(x0 + step * (rows.length + gap / 2));
+  // Une par attaque, au milieu de sa colonne (voir mint.js).
+  const attacks = [...columns].flatMap(([c, list]) => list.map((n) => ({ time: n.time, x: x0 + step * (c + 0.5), track: n.track })));
+  return { pins: pins.sort((a, b) => a.time - b.time), comb, lines, attacks, step };
+}
+
+/** Faux si la barre [a, b] passe à moins de `d` de l'axe du tracé. */
+export function clearOfPath(path, a, b, d) {
+  const u = b.map((v, k) => v - a[k]);
+  const L = u[0] ** 2 + u[1] ** 2 + u[2] ** 2;
+  for (let s = 0; s <= path.length; s += 0.04) {
+    const p = path.pointAt(s);
+    const f = Math.min(1, Math.max(0, p.reduce((m, v, k) => m + (v - a[k]) * u[k], 0) / L));
+    if (Math.hypot(...p.map((v, k) => v - a[k] - f * u[k])) < d) return false;
+  }
+  return true;
+}
+
+/** Un tracé qu'on prolonge morceau par morceau, avec la durée de chaque pas. */
+function track(b, o) {
+  const points = [];
+  const times = [];
+  const pieces = [];
+  const pads = [];
+  const hoops = [];
+  const T = {
+    b,
+    pieces,
+    pads,
+    hoops,
+    last: () => points[points.length - 1],
+    add(look, pts, speed, extra = {}) {
+      const from = Math.max(0, points.length - 1);
+      pts.forEach((p, i) => {
+        const d = points.length ? Math.hypot(...p.map((v, k) => v - T.last()[k])) : 0;
+        if (points.length && d < 1e-6) return;
+        times.push(points.length ? d / (typeof speed === 'function' ? speed(p, i / Math.max(1, pts.length - 1)) : speed) : 0);
+        points.push(p);
+      });
+      pieces.push({ look, points: points.slice(from), ...extra });
+    },
+    tube: (corners, speed, radius) => T.add('glass', fillet(corners, radius, 0.03), speed),
+    /** Vol libre, de vitesse (vx, vy), pendant `time`. */
+    fly(vx, vy, time) {
+      const P = T.last();
+      const n = Math.max(4, Math.ceil(time / 0.02));
+      const from = points.length - 1;
+      for (let i = 1; i <= n; i++) {
+        const t = (time * i) / n;
+        points.push([P[0] + vx * t, P[1] + vy * t - (GRAVITY * t * t) / 2, P[2]]);
+        times.push(time / n);
+      }
+      pieces.push({ look: 'air', points: points.slice(from) });
+    },
+    follow(pts, dts) {
+      pts.forEach((p, i) => {
+        if (!i) return;
+        points.push(p);
+        times.push(dts[i]);
+      });
+    },
+    done: () => Object.assign(timedPath(points, times, 1), { pieces, pads, hoops, slowest: slowest(points, times) }),
+  };
+  return T;
+}
+
+const slowest = (points, times) => {
+  let v = Infinity;
+  for (let i = 1; i < points.length; i++) v = Math.min(v, Math.hypot(...points[i].map((c, k) => c - points[i - 1][k])) / Math.max(1e-9, times[i]));
+  return v;
+};
+
+/**
+ * Descente d'un puits, dans un plan : des lacets d'un bord à l'autre, entre lesquels la bille tourne dans une
+ * épingle de verre. Certains lacets sont des plots où elle ricoche ; quelques épingles s'allongent en chutes.
+ * @param x0 bord d'entrée, x1 l'autre bord ; `legs` 1 : elle sort par x1, 0 : par x0
+ */
+function descend(T, { x0, x1, y1, z, legs, seed }, o) {
+  const dir = Math.sign(x1 - x0);
+  const r = o.pin;
+  const L = Math.abs(x1 - x0) - 2 * r;
+  const fall = L * o.slope;
+  const top = T.last()[1];
+  const total = top - y1;
+  // Le jeu qui reste s'ajoute aux épingles : de vraies chutes entre deux lacets.
+  let n = Math.min(Math.floor((total + 2 * r) / (fall + 2 * r)), Math.round(total / o.storey));
+  if (n % 2 !== legs) n += n + 1 <= Math.floor((total + 2 * r) / (fall + 2 * r)) ? 1 : -1;
+  n = Math.max(legs ? 1 : 2, n);
+  const slack = Math.max(0, total - n * fall - (n - 1) * 2 * r);
+  const pins = Array.from({ length: n - 1 }, () => 0);
+  const deep = pins.map((_, i) => i).filter((i) => (i + seed) % 3 === 1);
+  (deep.length ? deep : pins.map((_, i) => i)).forEach((i, _, all) => (pins[i] = slack / all.length));
+  const a = x0 + dir * r;
+  const b = x1 - dir * r;
+  let y = top;
+  // (Une descente sans épingle rattrape tout son jeu en pente.)
+  const rest = n === 1 ? total : fall;
+  const rolling = (h) => Math.sqrt(o.roll ** 2 + 2 * GRAVITY * o.grip * Math.max(0, h));
+  T.add('rails', [T.last(), [a, y, z]], o.roll);
+  for (let k = 0; k < n; k++) {
+    const [p, q] = k % 2 ? [b, a] : [a, b];
+    const s = Math.sign(q - p);
+    const y0 = y;
+    if (n > 1 && k > 0 && k < n - 1 && (k + seed) % 3 === 0) bounceLeg(T, p, q, y0, y0 - rest, z, o);
+    else {
+      // Trop raide pour une pente droite : un toboggan, à plat aux deux bouts.
+      const steep = rest > 0.35 * Math.abs(q - p);
+      const m = Math.ceil(Math.abs(q - p) / (steep ? 0.02 : 0.06));
+      const ease = (u) => (steep ? u * u * (3 - 2 * u) : u);
+      T.add(steep ? 'glass' : 'rails', Array.from({ length: m + 1 }, (_, i) => [p + ((q - p) * i) / m, y0 - rest * ease(i / m), z]), (w) => rolling(y0 - w[1]), { leg: true });
+    }
+    y = y0 - rest;
+    if (k === n - 1) break;
+    const deepPin = pins[k];
+    const arc = (c, from, to) => Array.from({ length: 9 }, (_, i) => {
+      const t = from + ((to - from) * i) / 8;
+      return [q + s * r * Math.sin(t), c + r * Math.cos(t), z];
+    });
+    const pts = [...arc(y - r, 0, Math.PI / 2), ...segment([q + s * r, y - r, z], [q + s * r, y - r - deepPin, z], 0.08), ...arc(y - r - deepPin, Math.PI / 2, Math.PI)];
+    const y2 = y;
+    const v0 = rolling(rest);
+    const h = 2 * r + deepPin;
+    T.add('glass', pts, (w) => {
+      const d = (y2 - w[1]) / h;
+      return (v0 + (o.roll - v0) * d) + Math.min(1.6, deepPin * 1.4) * Math.sin(Math.PI * Math.min(1, Math.max(0, d)));
+    }, { pin: true });
+    y = y2 - h;
+  }
+  // Sortie : droit devant, jusqu'au bord du puits.
+  T.add('rails', [T.last(), [legs ? x1 : x0, T.last()[1], z]], o.roll);
+}
+
+/** Un lacet en ricochets : la bille saute de plot en plot, chacun un peu plus bas. */
+function bounceLeg(T, p, q, y0, y1, z, o) {
+  const s = Math.sign(q - p);
+  const lead = 0.1;
+  T.add('rails', [T.last(), [p + s * lead, y0, z]], o.roll);
+  const hops = 3;
+  const w = (Math.abs(q - p) - 2 * lead) / hops;
+  const v = o.roll;
+  const time = w / v;
+  const dy = (y0 - y1) / hops;
+  const vy = (GRAVITY * time) / 2 - dy / time;
+  for (let k = 0; k < hops; k++) {
+    // Le premier saut part d'un plot, comme les autres.
+    T.pads.push([T.last()[0], T.last()[1] - T.b, z]);
+    T.fly(s * v, vy, time);
+  }
+  T.pads.push([T.last()[0], T.last()[1] - T.b, z]);
+  T.pieces.push({ look: 'none', bounce: true, points: [[p, y0, z], [q, y1, z]] });
+  T.add('rails', [T.last(), [q, y1, z]], o.roll);
+}
+
+/**
+ * Horaire de chaque voie. À l'aller, une bille occupe un godet : elle part avec celui qui la mène juste à temps,
+ * ou avec un plus tôt s'il est pris, et attend alors son tour derrière sa trappe. Au retour, elle attend.
+ */
+export function scheduleTower(tower) {
+  const o = tower.options;
+  for (const l of tower.lanes) {
+    const tau = o.pitch / (o.lift * l.pace); // d'un godet au suivant
+    const run = (l.run = o.run * l.pace);
+    const gap = (path, k = 2.3) => (k * l.ballRadius) / Math.min(path.slowest, run);
+    const by = (a, b) => a.time - b.time;
+    // (Au retour, chacune débouche dans le flot des autres à un coude, où la corde est plus courte que le chemin.)
+    const h = gap(l.back, 3.2);
+    const g = Math.max(tau, gap(l.feed), l.ride ? h : 0);
+    const cup = (t) => Math.floor((t - l.feed.span) / tau + 1e-6) * tau + l.feed.span;
+    if (l.row) thinOut(l, g, run);
+    for (let pass = 0; pass < 5; pass++) {
+      l.feeding = l.feeds().sort(by);
+      for (let i = l.feeding.length - 1; i >= 0; i--) l.feeding[i].time = cup(i === l.feeding.length - 1 ? l.feeding[i].time : Math.min(l.feeding[i].time, l.feeding[i + 1].time - g));
+      lineUp(l.feeding);
+      if (!l.row || !dropBlocked(l, run)) break;
+    }
+    l.returning = l.backs().sort(by);
+    // (Un manège rend ses billes comme il les a reçues.)
+    if (l.ride) l.returning.forEach((b, i) => (b.time = l.feeding[i].time));
+    else for (let i = 1; i < l.returning.length; i++) l.returning[i].time = Math.max(l.returning[i].time, l.returning[i - 1].time + h);
+    l.late = Math.max(0, ...l.feeding.map((b) => (b.fired ?? b.time) - b.time));
+    l.early = Math.max(0, ...l.returning.map((b) => (b.run?.length ?? 0) / run));
+  }
+}
+
+/**
+ * Un trait trop dense pour l'élévateur : les billes arriveraient bien trop tôt et s'entasseraient dans le col de
+ * leur trappe, puis au-delà. Celles qui n'y tiendraient pas ne partent pas : leur note se joue sans bille.
+ */
+function thinOut(l, g, run) {
+  const { row } = l;
+  const list = l.feeds().sort((a, b) => a.time - b.time);
+  const byStation = new Map();
+  for (const b of list) byStation.set(b.station, [...(byStation.get(b.station) ?? []), b.fired]);
+  for (const f of byStation.values()) f.sort((a, b) => a - b);
+  const gone = new Map();
+  let next = Infinity;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const b = list[i];
+    const time = Math.min(b.time, next - g) - g; // (un godet de marge)
+    const st = b.station;
+    const room = Math.max(1, Math.floor((st.feed.length - st.hideIn - 2 * l.ballRadius) / (2.12 * l.ballRadius)) + 1);
+    const fired = byStation.get(st);
+    const waiting = lowerBound(fired, b.fired, (v) => v) - upperBound(fired, time + b.run.length / run, (v) => v);
+    if (waiting < room) next = time + g;
+    else gone.set(st, (gone.get(st) ?? new Set()).add(b.strike));
+  }
+  forget(row, gone);
+}
+
+/** Retire des billes d'une rangée ; gone : station → instants de frappe. */
+function forget(row, gone) {
+  if (!gone.size) return;
+  for (const [st, times] of gone) st.shots = st.shots.filter((h) => !times.has(h.time));
+  row.shots = row.shots.filter((h) => !gone.get(h.station)?.has(h.time));
+}
+
+/** File d'attente : les billes de la même trappe, encore là quand celle-ci arrive. */
+function lineUp(feeding) {
+  const lines = new Map();
+  for (const b of feeding) {
+    if (!b.station) continue;
+    const line = lines.get(b.station) ?? [];
+    b.ahead = line.filter((q) => q.fired > b.time).map((q) => q.fired);
+    line.push(b);
+    lines.set(b.station, line);
+  }
+}
+
+/** Une bille arrêtée à l'entrée d'un col court gêne celles qui roulent vers une autre trappe : la gêneuse ne part pas. */
+function dropBlocked(l, run) {
+  const r = l.ballRadius;
+  const gone = new Map();
+  const [p, q] = [[0, 0, 0], [0, 0, 0]];
+  const near = (a, b, t) => {
+    a.run.pointAt(queueAt(a, t, run, r), p);
+    b.run.pointAt(queueAt(b, t, run, r), q);
+    return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 2 * r - 0.0005;
+  };
+  l.feeding.forEach((b, i) => {
+    const from = b.time + Math.max(0, b.run.length - 2.2 * r * (1 + b.ahead.length)) / run;
+    if (gone.get(b.station)?.has(b.strike)) return;
+    for (let t = from; t < b.fired; t += 0.004)
+      for (let k = i + 1; k < l.feeding.length && l.feeding[k].time < t; k++) {
+        const c = l.feeding[k];
+        if (t >= c.fired || gone.get(c.station)?.has(c.strike) || !near(b, c, t)) continue;
+        gone.set(b.station, (gone.get(b.station) ?? new Set()).add(b.strike));
+        return;
+      }
+  });
+  forget(l.row, gone);
+  return gone.size;
+}
+
+const STEP = 0.07; // (s) le temps qu'une file avance d'un cran quand sa trappe s'ouvre
+/** Abscisse d'une bille qui attend sa trappe : au bout de la goulotte, derrière celles qui la précèdent. */
+export function queueAt(b, t, v, r) {
+  let end = b.run.length;
+  for (const f of b.ahead) end -= 2.12 * r * Math.max(0, Math.min(1, 1 - (t - f) / STEP));
+  return Math.max(0, Math.min(v * (t - b.time), end));
+}
+
+/** Billes d'une voie à l'instant t : emit(bille, position, vitesse, a-t-elle joué ?) (tableaux réutilisés). */
+export function towerBalls(tower, lane, t, emit) {
+  const v = lane.run;
+  const p = [0, 0, 0];
+  const vel = [0, 0, 0];
+  const inRun = (b, d, queue = false, played = false) => {
+    b.run.pointAt(d, p);
+    const u = b.run.tangentAt(Math.max(0, Math.min(b.run.length, d)));
+    const moving = d > 0 && d < b.run.length && !(queue && d < v * (t - b.time) - 1e-6);
+    for (let c = 0; c < 3; c++) vel[c] = moving ? u[c] * v : 0;
+    emit(b, p, vel, played);
+  };
+  const { feeding, returning, feed, back } = lane;
+  for (let i = lowerBound(feeding, t - lane.late, (b) => b.time), n = upperBound(feeding, t + feed.span, (b) => b.time); i < n; i++) {
+    const b = feeding[i];
+    if (t <= b.time) {
+      feed.at(feed.span - (b.time - t), p, vel);
+      emit(b, p, vel);
+    } else if (b.run && t < b.fired) inRun(b, queueAt(b, t, v, lane.ballRadius), true);
+  }
+  for (let i = lowerBound(returning, t - back.span, (b) => b.time), n = upperBound(returning, t + lane.early, (b) => b.time); i < n; i++) {
+    const b = returning[i];
+    if (t >= b.time) {
+      back.at(t - b.time, p, vel);
+      emit(b, p, vel, true);
+    } else if (b.run && t >= b.time - b.run.length / v) inRun(b, b.run.length - v * (b.time - t), false, true);
+  }
+}
+
+/** Le plus de billes à la fois dans la machine (toutes voies). */
+export function towerCrowd(tower) {
+  let sum = 0;
+  for (const l of tower.lanes)
+    for (const [list, before, after] of [[l.feeding, l.feed.span, l.late], [l.returning, l.early, l.back.span]]) {
+      let max = 0;
+      for (let i = 0, j = 0; i < list.length; i++) {
+        while (list[j].time < list[i].time - before - after) j++;
+        max = Math.max(max, i - j + 1);
+      }
+      sum += max;
+    }
+  return sum;
+}

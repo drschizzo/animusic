@@ -54,6 +54,8 @@ function cabinet(width, depth, height, bottom, radius) {
   return parts;
 }
 
+export const MACHINE_WOOD = 0xd2b88f; // contreplaqué blond du châssis de la machine unique
+
 /**
  * Dessus d'estrade ou de socle : parquet verni, et un filet de laiton incrusté à `inset` du bord,
  * qui en dessine le contour. Le dessus est à y ; le filet dépasse d'un demi-millimètre.
@@ -83,8 +85,9 @@ export function deckTop(width, depth, y, inset, color) {
  * face avant (+z) quand il est assez haut. Occupe y ∈ [bottom, bottom + height].
  * @returns { group, led } led = matériau du filet, à faire pulser depuis la vue
  */
-export function plinth(width, depth, height, { bottom = 0, color = 0x49d8ff } = {}) {
+export function plinth(width, depth, height, { bottom = 0, color = 0x49d8ff, mounted = false } = {}) {
   const group = new THREE.Group();
+  if (mounted) return sommier(group, width, depth, height, bottom, color);
   group.add(...cabinet(width, depth, height, bottom, 0.03));
   if (height >= 0.3 && width >= 0.8) {
     // Plaque posée contre la face (3 mm d'épaisseur), sous le filet lumineux.
@@ -98,6 +101,27 @@ export function plinth(width, depth, height, { bottom = 0, color = 0x49d8ff } = 
   strip.position.y = bottom + height - Math.min(0.08, height * 0.3);
   // Socle : bois plus sombre que l'estrade, l'instrument s'y détache.
   group.add(strip, deckTop(width - 0.06, depth - 0.06, bottom + height + 0.027, 0.035, 0x3c2519));
+  return { group, led };
+}
+
+/** Socle d'un instrument porté par la machine unique : un cadre ajouré du même bois, deux longerons et leurs traverses. */
+function sommier(group, width, depth, height, bottom, color) {
+  const h = Math.max(0.07, height + 0.027);
+  const top = bottom + height + 0.027;
+  const wood = mat.wood(MACHINE_WOOD);
+  const beam = (w, d, x, z) => {
+    const m = roundedBox(w, h, d, 0.012, wood);
+    m.position.set(x, top - h / 2, z);
+    group.add(m);
+  };
+  const side = Math.min(0.1, depth / 4);
+  for (const s of [-1, 1]) beam(width, side, 0, (s * (depth - side)) / 2);
+  const n = Math.max(2, Math.round(width / 0.55) + 1);
+  for (let i = 0; i < n; i++) beam(0.07, depth - 2 * side, -width / 2 + 0.035 + ((width - 0.07) * i) / (n - 1), 0);
+  const led = mat.glow(color, 0.3);
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(width - 0.06, 0.014, 0.012), led);
+  strip.position.set(0, top - h * 0.45, depth / 2 + 0.002);
+  group.add(strip);
   return { group, led };
 }
 

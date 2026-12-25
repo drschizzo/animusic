@@ -29,7 +29,7 @@ export class PipesView extends InstrumentView {
     const wood = mat.wood(0x5a2a14);
     const baseH = (this.baseH = PIPE_BASE);
 
-    const base = plinth(model.width, 0.8, baseH, { color: 0x5cff8f });
+    const base = plinth(model.width, 0.8, baseH, { color: 0x5cff8f, mounted: model.mounted });
     this.led = base.led;
     g.add(base.group);
 

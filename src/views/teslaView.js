@@ -31,7 +31,7 @@ export class TeslaView extends InstrumentView {
     const enamel = mat.enamel(0x1f2a33);
     const porcelain = mat.shell();
     const baseH = 0.35;
-    const base = plinth(model.width, 1.0, baseH, { color: 0x8fd0ff });
+    const base = plinth(model.width, 1.0, baseH, { color: 0x8fd0ff, mounted: model.mounted });
     this.led = base.led;
     g.add(base.group);
     const floor = baseH + 0.027;

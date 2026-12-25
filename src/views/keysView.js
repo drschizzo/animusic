@@ -3,7 +3,7 @@ import { InstrumentView } from './instrumentView.js';
 import { keyDepth, keyHammerAngle, tineVibration, sustainPedal } from '../models/keys.js';
 import { mat, instanceGlow } from '../render/materials.js';
 import { themedColor } from '../core/theme.js';
-import { rod, roundedBox, lathe, Piston, V } from './parts.js';
+import { MACHINE_WOOD, rod, roundedBox, lathe, Piston, V } from './parts.js';
 import { Kit, softCylinder, rbox, ring, cylinder, nut, toX, between, pillowBlock, rod as tube } from './machineKit.js';
 
 const KEY_TOP = 0.92; // hauteur du dessus des touches blanches
@@ -54,7 +54,7 @@ export class KeysView extends InstrumentView {
     const finish = (model.variant ?? 0) % 3;
     const chrome = finish === 1 ? mat.brass() : mat.steel();
     const dark = finish === 1 ? mat.castIron() : mat.gunmetal();
-    const body = finish === 1 ? mat.wood(0x5a2a14) : finish === 2 ? mat.lacquer(0xd9d0bf, 0.05) : mat.lacquer(0x0a0a0d, 0.2);
+    const body = model.mounted ? mat.wood(MACHINE_WOOD) : finish === 1 ? mat.wood(0x5a2a14) : finish === 2 ? mat.lacquer(0xd9d0bf, 0.05) : mat.lacquer(0x0a0a0d, 0.2);
 
     // Meuble : sommier sous les touches, joues, bandeau arrière qui porte les lames.
     const bed = roundedBox(model.width, 0.14, WHITE_LEN + 0.5, 0.055, body);
@@ -76,7 +76,12 @@ export class KeysView extends InstrumentView {
     const bezel = roundedBox(model.width - 0.36, 0.026, 0.034, 0.006, dark);
     bezel.position.set(0, KEY_TOP - 0.193, WHITE_LEN / 2 + 0.034);
     g.add(comb, led, bezel);
-    if (finish === 1) {
+    if (model.mounted) {
+      // Dans la machine unique : le clavier est encastré dans le châssis, sans piètement.
+      const chest = roundedBox(model.width - 0.1, KEY_TOP - 0.2, 0.62, 0.02, mat.wood(MACHINE_WOOD));
+      chest.position.set(0, (KEY_TOP - 0.2) / 2, -0.25);
+      g.add(chest);
+    } else if (finish === 1) {
       // Quatre pieds tournés sous les joues, bagués de laiton, et une barre d'entretoise.
       for (const x of [-half + 0.09, half - 0.09]) {
         for (const z of [-0.42, 0.12]) {

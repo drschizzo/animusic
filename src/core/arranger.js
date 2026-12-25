@@ -6,6 +6,7 @@
 // dans un cor). Deux pistes ne partagent un instrument que si elles sont le même
 // instrument (pistes doublées) ou si la scène serait trop chargée.
 
+import { placeOnTower, planTower } from '../models/tower.js';
 import { buildChoreography } from '../models/choreography.js';
 import { buildDrumKit } from '../models/drums.js';
 import { planPassSteps } from '../models/passes.js';
@@ -220,7 +221,7 @@ const spansOf = (notes, before, after) => mergeSpans(notes.map((n) => [n.time - 
 const tracksOf = (notes) => [...new Set((notes ?? []).map((n) => n.track))];
 const lastEnd = (notes) => Math.max(...notes.map((n) => n.time + n.duration));
 /** Ligne musicale d'une partie (pour le réalisateur) : notes triées, hauteur et force. */
-const lineOf = (notes) => notes.map((n) => ({ time: n.time, midi: n.midi, velocity: n.velocity, duration: n.duration })).sort((a, b) => a.time - b.time);
+const lineOf = (notes) => notes.map((n) => ({ time: n.time, midi: n.midi, velocity: n.velocity, duration: n.duration, track: n.track })).sort((a, b) => a.time - b.time);
 /**
  * Force sonore d'une partie, note par note (pour le réalisateur) : [{time, end, energy}] trié.
  * Même estimation que `trackLevel` : volume (CC7) et expression (CC11) de la piste au moment
@@ -1007,7 +1008,7 @@ export function buildEnsemble(parts, controls, programs, options) {
 }
 
 /** La même construction, par étapes (voir `sliced` dans util.js) : un instrument, une ligne du réseau à la fois. */
-export function* ensembleSteps(parts, controls = [], programs = [], { style = 'arms', plan = null, passes: passOptions = {} } = {}) {
+export function* ensembleSteps(parts, controls = [], programs = [], { style = 'arms', plan = null, bench = false, presentation = 'orchestra', passes: passOptions = {} } = {}) {
   ({ aisle: AISLE, gap: SEAT_GAP, pad: RISER_PAD } = SPACING[style === 'balls' ? 'balls' : 'arms']);
   // Une copie : la fusion des instruments mêlés ne touche pas aux parties de l'appelant (le son).
   const list = Array.isArray(parts)
@@ -1104,8 +1105,13 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   }
   const hall = style === 'balls' ? hallSize(others) : null;
   let stagePlan = null;
+  let facade = null;
   if (balls.balls.length) placeAround(others, { R, balls, style, seatOf });
-  else if (others.length) stagePlan = placeByPlan(others, { style, plan, hall, seatOf });
+  else if (others.length) {
+    // Machine unique (voir tower.js) : tous sur un même bâti, si le morceau s'y prête ; sinon, l'orchestre.
+    if (style === 'balls' && presentation === 'machine') facade = placeOnTower(others, seatOf);
+    if (!facade) stagePlan = placeByPlan(others, { style, plan, hall, seatOf });
+  }
 
   for (const it of others) {
     const o = it.origin;
@@ -1169,9 +1175,14 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       ? Math.max(10, ...[...seats, ...stagePlan.halls].map((f) => cornerOf(f) + margin))
       : Math.max(R + 6.2, ...seats.filter(Boolean).map((f) => Math.hypot(...f.center) + Math.max(f.halfW, f.halfD) + margin));
   const ensemble = { instruments, start, end, radius: R, stageRadius: radiusOf(instruments.map((i) => i.footprint)), props: [], ...(stagePlan ?? {}) };
+  if (facade) {
+    ensemble.tower = planTower(ensemble, facade);
+    ensemble.stageRadius = Math.max(10, ensemble.tower.half + 1.5);
+    return ensemble;
+  }
   // Batteries de tubes qui jouent les rangs du fond (voir passes.js), puis le réseau de tapis
   // qui relie les salles des machines aux instruments et aux batteries (voir trunks.js).
-  if (style === 'balls') {
+  if (style === 'balls' && !bench) {
     yield;
     ensemble.passes = yield* planPassSteps(ensemble, passOptions);
     yield;

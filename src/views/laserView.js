@@ -22,7 +22,7 @@ export class LaserView extends InstrumentView {
     const focus = (this.focusAt = new THREE.Vector3(...model.focus));
     const depth = model.ranks ? 1.2 + 2 * o.curve * half * half : 1.4 + o.curve * half * half;
 
-    const base = plinth(model.width + 1.2, depth + 0.8, model.origin[1] + 0.001, { bottom: -model.origin[1], color: 0xff4fa3 });
+    const base = plinth(model.width + (model.mounted ? 0.3 : 1.2), depth + 0.8, model.origin[1] + 0.001, { bottom: -model.origin[1], color: 0xff4fa3, mounted: model.mounted });
     this.led = base.led;
     base.group.position.z = focus.z + (model.ranks ? 0 : (o.curve * half * half) / 2);
     g.add(base.group);

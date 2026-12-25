@@ -1,0 +1,526 @@
+import * as THREE from 'three';
+import { mat, scoreMaterial } from '../render/materials.js';
+import { towerBalls, towerCrowd, combAt, NOTE } from '../models/tower.js';
+import { mintBalls, mintCrowd } from '../models/mint.js';
+import { frameOf } from '../models/passes.js';
+import { sweepGeometry } from './trunksView.js';
+import { railPair, ridePaint } from './circuitView.js';
+import { Kit, rod, rbox, cylinder, ring, softCylinder, toX, toZ } from './machineKit.js';
+import { MACHINE_WOOD } from './parts.js';
+import { BallPool } from './ballPool.js';
+import { lowerBound, upperBound } from '../core/util.js';
+
+const X = new THREE.Vector3(1, 0, 0);
+const Y = new THREE.Vector3(0, 1, 0);
+const Z = new THREE.Vector3(0, 0, 1);
+
+/**
+ * Vue de la machine unique (voir tower.js) : châssis de contreplaqué, élévateur à godets, cylindre à picots,
+ * engrenages, voies, goulottes et leurs trappes. Tout ce qui bouge est une fonction de t.
+ */
+export class TowerView {
+  constructor(ensemble, trackColors, parent) {
+    const tower = (this.tower = ensemble.tower);
+    this.colors = trackColors;
+    this.group = new THREE.Group();
+    this.group.name = 'Machine unique';
+    parent.add(this.group);
+    const wood = mat.wood(MACHINE_WOOD);
+    const look = (this.look = { wood, pale: mat.wood(0xe6d3b0), deep: mat.wood(0x9a7650), steel: mat.steel(), mast: mat.gunmetal(), brace: mat.brass(), glass: mat.glass(), rubber: mat.rubber() });
+    const kit = new Kit();
+    for (const b of tower.frame.bars) kit.add(look[b.look], rod(b.a, b.b, b.r, b.r > 0.03 ? 14 : 8));
+    for (const b of tower.frame.boards) this.buildBoard(kit, b);
+    this.buildDecks(kit);
+    this.buildVat(kit);
+    this.flaps = [];
+    for (const lane of tower.lanes) {
+      // Les rails d'une voie ont la couleur de son instrument : on la suit des yeux, d'un bout à l'autre.
+      const ins = ensemble.instruments[lane.instrument];
+      const rail = ridePaint(trackColors, ins.mainTrack ?? ins.tracks[0]);
+      this.buildLane(kit, rail, lane);
+      if (ins.model.row?.gated) this.buildGates(kit, rail, lane, ins);
+    }
+    this.buildLift(kit);
+    this.buildDrum(kit);
+    this.buildMint(kit);
+    this.buildGears(kit);
+    kit.build(this.group, 'machine');
+    this.mountFlaps();
+
+    // Une réserve de billes par rayon.
+    const crowd = towerCrowd(tower);
+    const radii = [...new Set(tower.lanes.map((l) => l.ballRadius))];
+    this.pools = radii.map((r) => ({ lanes: tower.lanes.filter((l) => l.ballRadius === r), pool: new BallPool(this.group, r, crowd, { limbs: false }) }));
+    this.mintPool = new BallPool(this.group, tower.mint.radius, mintCrowd(tower.mint), { limbs: false });
+    this._m = new THREE.Matrix4();
+    this._q = new THREE.Quaternion();
+    this._p = new THREE.Vector3();
+    this._one = new THREE.Vector3(1, 1, 1);
+  }
+
+  instanced(geometry, material, count, name) {
+    const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, count));
+    mesh.count = count;
+    mesh.name = name;
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    this.group.add(mesh);
+    return mesh;
+  }
+
+  buildBoard(kit, { c, size, gusset, rib, lintel, front }) {
+    const { look } = this;
+    const [w, h, d] = size;
+    if (gusset) {
+      // Gousset : plein contre le montant, effilé vers l'avant, le dessous cintré.
+      const s = new THREE.Shape();
+      s.moveTo(-d / 2, h / 2).lineTo(d / 2, h / 2).lineTo(d / 2, h / 2 - 0.05);
+      s.quadraticCurveTo(-d * 0.12, h / 2 - 0.06, -d / 2, -h / 2);
+      s.closePath();
+      kit.add(look.pale, new THREE.ExtrudeGeometry(s, { depth: w, bevelEnabled: false, curveSegments: 10 }).translate(0, 0, -w / 2).rotateY(-Math.PI / 2).translate(...c));
+      return;
+    }
+    kit.add(lintel || front ? look.deep : look.wood, rbox(w, h, d, 0.012).translate(...c));
+    if (rib && h > 1)
+      // Boulons de laiton, sur le chant qu'on voit.
+      for (let y = 0.5; y < h - 0.15; y += 0.75) kit.add(look.brace, toZ(cylinder(0.02, 0.014, 0.004, 8)).translate(c[0], y, c[2] + d / 2 + 0.005));
+  }
+
+  /** Plancher de la batterie : l'établi au pied de la machine, percé là où passe un tuyau. */
+  buildDecks(kit) {
+    const { look } = this;
+    const wood = mat.deck();
+    for (const d of this.tower.frame.decks) {
+      const w = d.x1 - d.x0;
+      const holes = this.kitHoles(d);
+      const n = Math.max(1, Math.round((d.z1 - d.z0) / 0.16));
+      const pitch = (d.z1 - d.z0) / n;
+      for (let i = 0; i < n; i++) {
+        const z = d.z0 + pitch * (i + 0.5);
+        let from = d.x0;
+        const cut = holes.filter((h) => Math.abs(h[1] - z) < pitch / 2 + (h[2] ?? 0.075)).sort((a, b) => a[0] - b[0]);
+        for (const [a, b] of [...cut.map((h) => [h[0] - (h[2] ?? 0.08), h[0] + (h[2] ?? 0.08)]), [d.x1, d.x1]]) {
+          if (a - from > 0.02) kit.add(wood, rbox(a - from, 0.026, pitch - 0.008, 0.004).translate((from + a) / 2, d.y - 0.013, z));
+          from = Math.max(from, b);
+        }
+      }
+      for (const [x, z, bare] of holes) if (!bare) kit.add(look.brace, ring(0.1, 0.069, 0.012, 0.003, 28).translate(x, d.y, z));
+      for (const z of [d.z0 + 0.03, d.z1 - 0.03]) kit.add(look.wood, rbox(w, 0.08, 0.06, 0.008).translate((d.x0 + d.x1) / 2, d.y - 0.066, z));
+      for (const x of [d.x0 + 0.03, d.x1 - 0.03]) kit.add(look.wood, rbox(0.06, 0.08, d.z1 - d.z0, 0.008).translate(x, d.y - 0.066, (d.z0 + d.z1) / 2));
+    }
+  }
+
+  /** Points [x, z] où une voie de la batterie traverse son plancher. */
+  kitHoles(d) {
+    const out = [];
+    for (const l of this.tower.lanes) {
+      if (!l.kit) continue;
+      for (const path of [l.feed, l.back]) {
+        path.points.forEach((p, i) => {
+          const q = path.points[i - 1];
+          if (p[2] < d.z0) return;
+          if ((q && (q[1] - d.y) * (p[1] - d.y) < 0) || (Math.abs(p[1] - d.y) < 1e-6 && (i === 0 || i === path.points.length - 1 || Math.abs(q[1] - p[1]) > 0.004))) out.push([p[0], p[2]]);
+        });
+      }
+    }
+    // Puits de la grosse caisse et des blocs (voir drumsView.js) : ils ont leur propre bague, le plancher s'ouvre dessous.
+    return d.wells.concat(out).filter((p, i, all) => all.findIndex((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.05) === i);
+  }
+
+  /** La cuve commune : une trémie de bois ouverte, où plongent les chaînes ; chaque retour y a sa bride. */
+  buildVat(kit) {
+    const { look } = this;
+    const v = this.tower.vat;
+    const w = 2 * v.half;
+    const zm = (v.z0 + v.z1) / 2;
+    const t = 0.05;
+    for (const z of [v.z0 + t / 2, v.z1 - t / 2]) kit.add(look.deep, rbox(w, v.top, t, 0.01).translate(0, v.top / 2, z));
+    for (const x of [-v.half + t / 2, v.half - t / 2]) kit.add(look.deep, rbox(t, v.top, v.z1 - v.z0, 0.01).translate(x, v.top / 2, zm));
+    for (const z of [v.z0 - 0.004, v.z1 + 0.004]) kit.add(look.brace, rbox(w + 0.03, 0.03, 0.03, 0.006).translate(0, v.top - 0.04, z));
+    for (const l of this.tower.lanes) {
+      const p = l.back.points[l.back.points.length - 1];
+      kit.add(look.brace, toZ(ring(l.tube + 0.03, l.tube + 0.002, 0.03, 0.005, 24)).translate(p[0], p[1], v.z1 + 0.015));
+    }
+  }
+
+  buildLane(kit, rail, lane) {
+    const { look } = this;
+    const b = lane.ballRadius;
+    const R = lane.tube;
+    for (const path of [lane.feed, lane.back]) {
+      for (const p of path.pieces) {
+        if (p.look === 'glass') {
+          kit.add(look.glass, sweepGeometry(p.points, R, 12));
+          for (const [q, r] of [[p.points[0], p.points[1]], [p.points[p.points.length - 1], p.points[p.points.length - 2]]]) kit.add(look.brace, this.collar(q, r, R));
+        } else if (p.look === 'rails') for (const pts of railPair(p.points, b, 0.0115)) kit.add(rail, sweepGeometry(pts, 0.0115, 8));
+      }
+      for (const [x, y, z] of path.pads) {
+        kit.add(look.brace, cylinder(0.055, 0.02, 0.005, 14).translate(x, y - 0.02, z));
+        kit.add(look.mast, rod([x, y - 0.02, z], [x, y - 0.06, z], 0.008, 8));
+        kit.add(look.mast, rod([x, y - 0.055, z], [x, y - 0.055, z - 0.13], 0.008, 8));
+      }
+    }
+    // Raccord de laiton là où le retour quitte le collecteur, à travers son coude.
+    if (!lane.kit && !lane.ride) {
+      const [p, q] = lane.back.points;
+      const d = Math.sign(q[0] - p[0]);
+      kit.add(look.brace, ring(R + 0.014, R + 0.001, 0.12, 0.005, 24).rotateZ(-Math.PI / 2).translate(p[0] - 0.02 * d, p[1], p[2]));
+    }
+  }
+
+  /** Goulotte à rails d'un instrument, sur sa poutre de bois ; sous elle, une goulotte et une trappe par cible. */
+  buildGates(kit, rail, lane, ins) {
+    const { look } = this;
+    const { row } = ins.model;
+    const { toWorld } = frameOf(ins);
+    const b = row.ballRadius;
+    const In = row.ports.feed[0];
+    const Out = row.ports.back[0];
+    row.ramps.forEach(([y, z], k) => {
+      const st = row.stations.find((q) => Math.abs(q.feed.points[0][1] - y) < 1e-3 && Math.abs(q.feed.points[0][2] - z) < 1e-3);
+      const back = Math.sign(z - (st?.mouth[2] ?? 0)) || 1;
+      for (const pts of railPair([toWorld([In, y, z]), toWorld([Out, y, z])], b, 0.0115)) kit.add(rail, sweepGeometry(pts, 0.0115, 8));
+      const [xa, ya, za] = toWorld([Math.min(In, Out), y, z]);
+      const L = Math.abs(Out - In);
+      kit.add(look.pale, rbox(L + 0.2, 0.09, 0.035, 0.008).translate(xa + L / 2, ya - 0.05, za + back * (b + 0.075)));
+      kit.add(look.brace, toX(cylinder(0.03, 0.02, 0.004, 18)).translate(toWorld([Out, 0, 0])[0] + Math.sign(Out - In) * 0.05, ya, za));
+      if (k) {
+        const E = row.ports.feed;
+        kit.add(look.glass, sweepGeometry([toWorld(E), toWorld([In, y, z])], lane.tube, 12));
+      }
+    });
+    for (const st of row.stations) {
+      if (!st.shots.length) continue;
+      const neck = st.feed.length - st.hideIn;
+      const pts = [];
+      for (let s = b + 0.012; s < neck - b - 0.012; s += 0.02) pts.push(toWorld(st.feed.pointAt(s)));
+      if (pts.length > 2) kit.add(look.glass, sweepGeometry(pts, b + 0.013, 10));
+      const lip = [];
+      for (let s = Math.max(0, neck - b); s <= st.feed.length + 1e-6; s += 0.015) lip.push(toWorld(st.feed.pointAt(s)));
+      if (lip.length > 1) for (const q of railPair(lip, b, 0.005)) kit.add(look.brace, sweepGeometry(q, 0.005, 6));
+      const t = st.feed.tangentAt(neck);
+      const way = Math.sign(t[2]) || 1;
+      const at = toWorld(st.feed.pointAt(Math.min(st.feed.length, neck + b + 0.008)));
+      this.flaps.push({ at, r: b, way, rest: Math.atan2(-t[1] * way, t[2] * way), times: st.shots.map((h) => h.time - st.before).sort((p, q) => p - q) });
+    }
+  }
+
+  mountFlaps() {
+    const n = this.flaps.length;
+    this.flapMesh = this.instanced(new THREE.BoxGeometry(1, 1, 1).translate(0, -0.5, 0), this.look.brace, n, 'trappes');
+  }
+
+  /** Une trappe s'ouvre d'un coup sec quand vient la note, et retombe devant la bille suivante. */
+  updateFlaps(t) {
+    const s = (this._s ??= new THREE.Vector3());
+    this.flaps.forEach((f, i) => {
+      const k = upperBound(f.times, t + 0.02, (v) => v) - 1;
+      const dt = k >= 0 ? t + 0.02 - f.times[k] : 9;
+      const open = dt < 0.02 ? dt / 0.02 : Math.max(0, 1 - (dt - 0.05) / 0.06);
+      const a = f.rest - f.way * 1.45 * Math.min(1, open);
+      const h = f.r + 0.012;
+      this._q.setFromAxisAngle(X, f.rest);
+      this._p.set(0, h, 0).applyQuaternion(this._q);
+      this._p.x += f.at[0];
+      this._p.y += f.at[1];
+      this._p.z += f.at[2];
+      this.flapMesh.setMatrixAt(i, this._m.compose(this._p, this._q.setFromAxisAngle(X, a), s.set(1.7 * f.r, 1.7 * f.r, 0.006)));
+    });
+    this.flapMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Élévateur : une chaîne sans fin par voie, ses godets, ses deux pignons. */
+  buildLift(kit) {
+    const { look } = this;
+    const { options: o, zl, vat, lanes } = this.tower;
+    const R = o.sprocket;
+    this.chains = lanes.map((l) => {
+      const v = o.lift * l.pace;
+      const top = l.chain.top;
+      const n = Math.ceil((2 * (top - 0.36) + 2 * Math.PI * R) / o.pitch);
+      const L = n * o.pitch;
+      const low = top - (L / 2 - Math.PI * R);
+      const x = l.chain.x;
+      for (const z of [zl - 0.004, zl - 2 * R + 0.004]) kit.add(look.rubber, rbox(0.05, top - low, 0.006, 0.002).translate(x, (top + low) / 2, z));
+      kit.add(look.pale, rbox(0.03, top - low - 0.3, 2 * R - 0.07, 0.006).translate(x, (top + low) / 2, zl - R));
+      // Le palier du haut revient au linteau par une jambe de bois.
+      kit.add(look.wood, rbox(0.04, 0.05, zl - 2 * R - o.wall + 0.02, 0.006).translate(x, top - 0.28, (zl - 2 * R + o.wall) / 2));
+      kit.add(look.wood, rbox(0.05, 0.34, 0.03, 0.006).translate(x, top - 0.14, zl - 2 * R - 0.1));
+      return { x, v, top, low, n, L, s0: vat.top - low, dy: l.ballRadius };
+    });
+    const w = 0.125;
+    // (Plus de deux mille godets de quelques centimètres, redessinés dans chaque ombre : des tôles à arêtes vives.)
+    const sheet = (...size) => new THREE.BoxGeometry(...size);
+    const cup = new Kit();
+    cup.add(look.brace, sheet(w, 0.01, 0.115).translate(0, -0.006, 0));
+    cup.add(look.brace, sheet(w, 0.075, 0.008).translate(0, 0.03, -0.058));
+    cup.add(look.brace, sheet(w, 0.026, 0.008).translate(0, 0.004, 0.055));
+    for (const s of [-1, 1]) cup.add(look.brace, sheet(0.007, 0.032, 0.115).translate((s * w) / 2, 0.006, 0));
+    const holder = new THREE.Group();
+    const [mesh] = cup.build(holder, 'godet');
+    this.cups = this.instanced(mesh.geometry, look.brace, this.chains.reduce((q, c) => q + c.n, 0), 'godets');
+    const wheel = new Kit();
+    wheel.add(look.steel, toX(ring(R - 0.004, R * 0.62, 0.06, 0.006, 24)));
+    wheel.add(look.steel, toX(cylinder(R * 0.3, 0.1, 0.006, 16)));
+    for (let k = 0; k < 4; k++) wheel.add(look.steel, rbox(0.03, 2 * R * 0.8, 0.018, 0.003).rotateX((k * Math.PI) / 4));
+    this.sprockets = this.instanced(wheel.build(holder, 'pignon')[0].geometry, look.steel, 2 * this.chains.length, 'pignons');
+  }
+
+  updateLift(t) {
+    const { zl, options: o } = this.tower;
+    const R = o.sprocket;
+    let i = 0;
+    this.chains.forEach((c, k) => {
+      const H = c.top - c.low;
+      const arc = Math.PI * R;
+      for (let j = 0; j < c.n; j++) {
+        let s = (c.s0 + c.v * t + j * o.pitch) % c.L;
+        if (s < 0) s += c.L;
+        // Montée devant, demi-tour en haut, descente derrière, demi-tour dans la cuve.
+        let a = 0;
+        let y;
+        if (s < H) y = c.low + s;
+        else if (s < H + arc) (a = (s - H) / R), (y = c.top);
+        else if (s < 2 * H + arc) (a = Math.PI), (y = c.top - (s - H - arc));
+        else (a = Math.PI + (s - 2 * H - arc) / R), (y = c.low);
+        // (0 : le godet est devant l'axe, sa bille à 7,5 cm de la bande.)
+        const d = R + 0.075;
+        const e = -c.dy;
+        this._p.set(c.x, y + Math.sin(a) * d + Math.cos(a) * e, zl - R + Math.cos(a) * d - Math.sin(a) * e);
+        this.cups.setMatrixAt(i++, this._m.compose(this._p, this._q.setFromAxisAngle(X, -a), this._one));
+      }
+      const turn = this._q.setFromAxisAngle(X, -((c.v * t) / R) % (2 * Math.PI));
+      this.sprockets.setMatrixAt(2 * k, this._m.compose(this._p.set(c.x, c.top, zl - R), turn, this._one));
+      this.sprockets.setMatrixAt(2 * k + 1, this._m.compose(this._p.set(c.x, c.low, zl - R), turn, this._one));
+    });
+    this.cups.instanceMatrix.needsUpdate = true;
+    this.sprockets.instanceMatrix.needsUpdate = true;
+  }
+
+  /**
+   * Cylindre : la partition enroulée sur un tambour de noyer (voir scoreOf). Les notes y descendent vers la ligne de
+   * lecture ; chacune soulève le doigt de sa hauteur et s'allume, juste quand on l'entend.
+   */
+  buildDrum(kit) {
+    const { look } = this;
+    const { drum: d, score } = this.tower;
+    this.omega = (2 * Math.PI) / d.turn;
+    const g = (this.drum = new THREE.Group());
+    g.position.set(0, d.y, d.z);
+    this.group.add(g);
+    const body = new Kit();
+    const staves = 28;
+    const walnut = mat.wood(0x4a3222);
+    for (let k = 0; k < staves; k++) {
+      const w = 2 * d.r * Math.tan(Math.PI / staves) - 0.004;
+      body.add(walnut, rbox(2 * d.half, 0.03, w, 0.003).translate(0, d.r * Math.cos(Math.PI / staves) - 0.019, 0).rotateX((k / staves) * 2 * Math.PI));
+    }
+    for (const x of score.lines) body.add(look.brace, toX(ring(d.r + 0.003, d.r - 0.02, 0.007, 0.001, 72)).translate(x, 0, 0));
+    for (const s of [-1, 1]) {
+      body.add(look.brace, toX(ring(d.r + 0.012, d.r - 0.05, 0.03, 0.005, 72)).translate(s * (d.half - 0.012), 0, 0));
+      for (let k = 0; k < 6; k++) body.add(look.pale, rbox(0.03, d.r - 0.04, 0.09, 0.006).translate(s * (d.half - 0.05), (d.r - 0.04) / 2, 0).rotateX((k / 6) * 2 * Math.PI));
+    }
+    body.add(look.steel, toX(cylinder(0.04, 2 * d.half + 0.3, 0.006, 20)));
+    body.build(g, 'cylindre');
+    // Seules existent les notes du tour en cours ; elles se posent et s'effacent derrière, hors de vue.
+    this.ahead = d.turn * 0.55;
+    this.behind = d.turn * 0.36;
+    const { pins } = score;
+    let most = 1;
+    for (let i = 0, j = 0; i < pins.length; i++) {
+      while (pins[j].time < pins[i].time - this.ahead - this.behind) j++;
+      most = Math.max(most, i - j + 1);
+    }
+    // Chaque note garde son rang (son numéro modulo la réserve) tant qu'elle est là : l'anticrénelage compare une
+    // instance à elle-même, d'une image à l'autre. Décalées d'un rang, toutes baveraient.
+    this.slots = most + 1;
+    const bar = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+    this.glow = new THREE.InstancedBufferAttribute(new Float32Array(this.slots), 1);
+    bar.setAttribute('instanceGlow', this.glow);
+    this.pinMesh = this.instanced(bar, scoreMaterial(), this.slots, 'notes');
+    this.pinMesh.castShadow = false;
+    this.pinMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.slots * 3).fill(1), 3);
+    // Peigne : un doigt par hauteur, articulé sur la barre, posé sur la ligne de lecture.
+    this.levers = this.instanced(rbox(1, 0.012, 1, 0.003).translate(0, 0.006, 0.5), look.brace, score.comb.length, 'peigne');
+    const [y, z] = combAt(d);
+    kit.add(look.deep, rbox(2 * d.half + 0.16, 0.045, 0.045, 0.01).translate(0, y + 0.03, z));
+  }
+
+  updateDrum(t) {
+    const { drum: d, score } = this.tower;
+    const { pins, comb } = score;
+    this.drum.rotation.x = (this.omega * t) % (2 * Math.PI);
+    const c = (this._c ??= new THREE.Color());
+    const s = (this._s ??= new THREE.Vector3());
+    const { pinMesh, slots, glow } = this;
+    const used = (this._used ??= new Uint8Array(slots));
+    used.fill(0);
+    for (let i = lowerBound(pins, t - this.behind, (p) => p.time); i < pins.length && pins[i].time < t + this.ahead; i++) {
+      const p = pins[i];
+      const k = i % slots;
+      used[k] = 1;
+      // Le début de la barre arrive le premier à la ligne.
+      const a = d.read - this.omega * (p.time + p.len / 2 - t);
+      this._p.set(p.x, d.y + Math.cos(a) * (d.r - 0.006), d.z + Math.sin(a) * (d.r - 0.006));
+      pinMesh.setMatrixAt(k, this._m.compose(this._p, this._q.setFromAxisAngle(X, a), s.set(p.w, NOTE, p.len * this.omega * d.r + 0.002)));
+      const on = t >= p.on && t < p.off + 0.12;
+      glow.array[k] = on ? 0.75 + 2.2 * Math.exp(-(t - p.on) * 7) : t < p.on ? 0.22 : 0;
+      pinMesh.setColorAt(k, c.copy(this.colors[p.track]).lerp(SPENT, t < p.off ? 0 : 0.75 * Math.min(1, (t - p.off) / 0.3)));
+    }
+    for (let k = 0; k < slots; k++) if (!used[k]) pinMesh.setMatrixAt(k, NOWHERE);
+    pinMesh.instanceMatrix.needsUpdate = pinMesh.instanceColor.needsUpdate = glow.needsUpdate = true;
+    const [y, z] = combAt(d);
+    comb.forEach((k, i) => {
+      const j = upperBound(k.notes, t, (v) => v[0]) - 1;
+      const since = j >= 0 ? t - k.notes[j][0] : 9;
+      const past = j >= 0 ? t - k.notes[j][1] : 9;
+      // Le doigt monte sur la note, y reste tant qu'elle passe, et retombe.
+      const up = past < 0 ? Math.min(1, since / 0.02) : Math.max(0, 1 - past / 0.05);
+      const r = d.r + 0.004 + up * (NOTE + 0.004);
+      const dy = d.y + r * Math.cos(d.read) - y;
+      const dz = d.z + r * Math.sin(d.read) - z;
+      this.levers.setMatrixAt(i, this._m.compose(this._p.set(k.x, y, z), this._q.setFromAxisAngle(X, Math.atan2(-dy, dz)), s.set(k.w, 1, Math.hypot(dy, dz))));
+    });
+    this.levers.instanceMatrix.needsUpdate = true;
+  }
+
+  /** L'auge de verre sous le cylindre, son déflecteur, et ce qui les suspend aux flasques (voir mint.js). */
+  buildMint(kit) {
+    const { look } = this;
+    const { drum: d, mint: m } = this.tower;
+    const at = (pts) => pts.map(([z, y]) => [z + d.z, y + d.y]);
+    const [tray, guide] = [at(m.tray), at(m.guide)];
+    const half = m.half + 0.012;
+    kit.add(look.glass, slab(tray, m.wall, half));
+    kit.add(look.brace, slab(guide, m.wall, half));
+    // Joues de bois aux deux bouts, et une baguette de laiton sur le nez.
+    for (const s of [-1, 1]) kit.add(look.pale, slab(tray, 0.05, 0.012).translate(s * (half + 0.012), 0, 0));
+    kit.add(look.brace, rod([-half - 0.024, tray[0][1], tray[0][0] + 0.008], [half + 0.024, tray[0][1], tray[0][0] + 0.008], 0.008, 8));
+    const arm = d.half + 0.1;
+    for (const k of [Math.round(tray.length * 0.55), tray.length - 1]) {
+      const [z, y] = tray[k];
+      for (const s of [-1, 1]) {
+        kit.add(look.steel, rod([s * arm, d.y - 0.14, Math.min(z, d.z + 0.15)], [s * arm, y, z], 0.014, 10));
+        kit.add(look.steel, rod([s * arm, y, z], [s * (half + 0.012), y, z], 0.014, 10));
+      }
+    }
+  }
+
+  buildGears(kit) {
+    const { look } = this;
+    const { gears, belts, options: o } = this.tower;
+    // Les roues de même taille : un seul maillage instancié.
+    const sets = new Map();
+    for (const g of gears) {
+      const key = `${g.kind} ${g.r.toFixed(3)}`;
+      if (!sets.has(key)) sets.set(key, []);
+      sets.get(key).push(g);
+      const wheel = g.kind === 'flywheel'; // (les voies passent juste devant)
+      const front = wheel ? 0.06 : 0.12;
+      kit.add(look.steel, rod([g.x, g.y, g.z - 0.2], [g.x, g.y, g.z + front], 0.035, 16));
+      kit.add(look.brace, toZ(cylinder(0.07, 0.03, 0.008, 24)).translate(g.x, g.y, g.z + (wheel ? 0.055 : 0.075)));
+    }
+    this.gears = [...sets.values()].map((list) => ({ list, mesh: this.instanced(wheelGeometry(list[0], o.module), list[0].kind === 'gear' ? look.pale : look.wood, list.length, 'roues') }));
+    // Courroies : deux brins et les poulies qu'elles serrent.
+    for (const { a, b, r, z } of belts) {
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const L = Math.hypot(dx, dy);
+      const n = [-dy / L, dx / L];
+      for (const s of [-1, 1]) kit.add(look.rubber, rod([a.x + s * n[0] * r, a.y + s * n[1] * r, z], [b.x + s * n[0] * r, b.y + s * n[1] * r, z], 0.012, 8));
+      for (const q of [a, b]) {
+        kit.add(look.steel, toZ(ring(r, r * 0.6, 0.04, 0.005, 32)).translate(q.x, q.y, z));
+        kit.add(look.steel, rod([q.x, q.y, z], [q.x, q.y, q.z], 0.03, 12));
+        for (let k = 0; k < 2; k++) kit.add(look.steel, rbox(2 * r * 0.9, 0.03, 0.02, 0.004).rotateZ((k * Math.PI) / 2).translate(q.x, q.y, z));
+      }
+    }
+  }
+
+  collar(at, next, R) {
+    const g = collarRing(R).translate(0, -0.011, 0);
+    const d = new THREE.Vector3(next[0] - at[0], next[1] - at[1], next[2] - at[2]).normalize();
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(Y, d));
+    return g.translate(...at);
+  }
+
+  update(t) {
+    for (const { lanes, pool } of this.pools) {
+      pool.begin();
+      for (const lane of lanes) towerBalls(this.tower, lane, t, (b, p, v, played) => pool.add(p, v, played ? RAW : this.colors[b.track], 1, null, null, t));
+      pool.end();
+    }
+    // Les billes que frappe le cylindre : chauffées à blanc à leur naissance, puis encore vives jusqu'à la cuve.
+    const hot = (this._hot ??= new THREE.Color());
+    this.mintPool.begin();
+    mintBalls(this.tower, t, (b, p, v, age) => this.mintPool.add(p, v, hot.copy(this.colors[b.track]).multiplyScalar(2.2 + 5 * Math.exp(-age * 5)), Math.min(1, 0.15 + age / 0.07), null, null, t));
+    this.mintPool.end();
+    this.updateLift(t);
+    this.updateDrum(t);
+    this.updateFlaps(t);
+    for (const { list, mesh } of this.gears) {
+      list.forEach((g, i) => mesh.setMatrixAt(i, this._m.compose(this._p.set(g.x, g.y, g.z), this._q.setFromAxisAngle(Z, (g.phase + g.omega * t) % (2 * Math.PI)), this._one)));
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+}
+const RAW = new THREE.Color(0x9ba0a8); // une bille qui a joué : de l'acier
+const SPENT = new THREE.Color(0x3a2c22); // une note passée : sa couleur est partie avec sa bille
+const NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
+
+/** Feuille d'épaisseur e, de part et d'autre de x = 0, qui suit la ligne `pts` [[z, y]…]. */
+function slab(pts, e, half) {
+  const side = (d) =>
+    pts.map((p, i) => {
+      const [a, b] = [pts[Math.max(0, i - 1)], pts[Math.min(pts.length - 1, i + 1)]];
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      return new THREE.Vector2(p[0] - ((b[1] - a[1]) / l) * d, p[1] + ((b[0] - a[0]) / l) * d);
+    });
+  const s = new THREE.Shape([...side(e / 2), ...side(-e / 2).reverse()]);
+  return new THREE.ExtrudeGeometry(s, { depth: 2 * half, bevelEnabled: false }).translate(0, 0, -half).rotateY(-Math.PI / 2);
+}
+
+/** Bague au bout d'un tube de verre : il y en a des centaines, un anneau de section carrée suffit. */
+const collarRing = (R) => {
+  const [a, b, h] = [R + 0.012, R + 0.001, 0.011];
+  return new THREE.LatheGeometry([[b, -h], [a, -h], [a, h], [b, h]].map((q) => new THREE.Vector2(...q)), 16);
+};
+
+/** Roue de contreplaqué d'axe z, centrée : denture (sauf volants), jante, rayons ajourés, moyeu. */
+function wheelGeometry({ r, teeth, kind }, module) {
+  const s = new THREE.Shape();
+  const at = (a, q) => [q * Math.cos(a), q * Math.sin(a)];
+  if (kind === 'flywheel') s.absarc(0, 0, r, 0, 2 * Math.PI);
+  else {
+    const p = (2 * Math.PI) / teeth;
+    const [tip, root] = [r + 0.72 * module, r - 0.86 * module];
+    // (Le milieu d'une dent est à l'angle 0 : l'engrènement compte là-dessus, voir drivetrain.)
+    for (let k = 0; k < teeth; k++) {
+      const a = k * p;
+      for (const [f, q] of [[-0.34, root], [-0.13, tip], [0.13, tip], [0.34, root]]) {
+        const v = at(a + f * p, q);
+        k || q !== root || f > 0 ? s.lineTo(...v) : s.moveTo(...v);
+      }
+    }
+    s.closePath();
+  }
+  const rim = r - (kind === 'gear' ? Math.max(0.16, r * 0.22) : Math.max(0.2, r * 0.15));
+  const hub = Math.max(0.12, r * 0.2);
+  const spokes = kind === 'main' ? 10 : r > 0.75 ? 6 : 5;
+  const half = 0.5 * Math.max(0.07, r * 0.08); // demi-largeur d'un rayon
+  if (rim - hub > 0.08)
+    for (let k = 0; k < spokes; k++) {
+      const [a0, a1] = [(k / spokes) * 2 * Math.PI, ((k + 1) / spokes) * 2 * Math.PI];
+      const h = new THREE.Path();
+      const [i0, i1] = [a0 + half / hub, a1 - half / hub];
+      const [o0, o1] = [a0 + half / rim, a1 - half / rim];
+      if (i1 - i0 < 0.1) continue;
+      h.moveTo(...at(o0, rim));
+      h.absarc(0, 0, rim, o0, o1, false);
+      h.lineTo(...at(i1, hub));
+      h.absarc(0, 0, hub, i1, i0, true);
+      h.closePath();
+      s.holes.push(h);
+    }
+  const depth = 0.075;
+  return new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelOffset: -0.008, bevelSegments: 1, curveSegments: kind === 'flywheel' ? 28 : 9 }).translate(0, 0, -depth / 2);
+}

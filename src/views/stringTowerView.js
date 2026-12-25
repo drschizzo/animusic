@@ -1,7 +1,7 @@
 import { InstrumentView } from './instrumentView.js';
 import { StringsView } from './stringsView.js';
 import { harpColumn } from './luthier.js';
-import { plinth } from './parts.js';
+import { MACHINE_WOOD, plinth } from './parts.js';
 import * as THREE from 'three';
 import { mat } from '../render/materials.js';
 import { Kit, rbox, ring, rod, toX, softTorus } from './machineKit.js';
@@ -18,15 +18,16 @@ export class StringTowerView extends InstrumentView {
     const g = this.group;
     const { half, places } = model;
     const { shelf } = STRING_TOWER;
-    const wood = mat.wood(0x3a2012);
+    const wood = mat.wood(model.mounted ? MACHINE_WOOD : 0x3a2012);
     const gold = mat.brass();
     const dark = mat.gunmetal();
+    if (model.mounted) for (const t of model.tiers) t.mounted = true;
     this.tiers = model.tiers.map((t) => new StringsView(t, trackColors, g));
 
     // Socle d'un seul tenant, sous la rampe du bas et les colonnes du fond.
     const front = Math.max(...model.row.stations.filter((st) => st.tier === 0).map((st) => st.feed.points[0][2])) + 0.2;
     const back = places.at(-1)[2] - 0.35;
-    const base = plinth(2 * half - 0.12, front - back, shelf.top, {});
+    const base = plinth(2 * half - 0.12, front - back, shelf.top, { mounted: model.mounted });
     base.group.position.z = (front + back) / 2;
     g.add(base.group);
     this.leds = [base.led];

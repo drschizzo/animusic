@@ -46,7 +46,7 @@ export class WindsView extends InstrumentView {
     // (Étage d'une tour : le bâti porte la tablette et le circuit, voir windTowerView.js.)
     const tier = o.tier !== undefined;
     if (!tier) {
-      const base = plinth(model.width, 1.1, riser + 0.14, { bottom: -riser, color: [0xffc46b, 0x49d8ff, 0xff4fa3][finish] });
+      const base = plinth(model.width, 1.1, riser + 0.14, { bottom: -riser, color: [0xffc46b, 0x49d8ff, 0xff4fa3][finish], mounted: model.mounted });
       this.led = base.led;
       g.add(base.group);
     }

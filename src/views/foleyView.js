@@ -29,7 +29,7 @@ export class FoleyView extends InstrumentView {
       glass: mat.glass(),
     });
     const baseH = 0.35;
-    const base = plinth(model.width, 0.9, baseH, { color: 0xffa95c });
+    const base = plinth(model.width, 0.9, baseH, { color: 0xffa95c, mounted: model.mounted });
     this.led = base.led;
     g.add(base.group);
     const floor = baseH + 0.027;

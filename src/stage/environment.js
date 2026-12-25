@@ -25,6 +25,9 @@ const HAZE_TINT = 0.2; // part de la couleur d'horizon de la section dans la bru
 const FOLLOW_HEADS = [7, 1];
 const HOLD = 2.5; // (s) une tête de poursuite garde son instrument au moins ce temps, s'il joue
 const SLEW = 3; // (m/s) vitesse maximale du point visé au sol par une tête
+// Machine unique : ses instruments sont empilés, les poursuites les prennent de face, depuis le balcon de la salle.
+// (De face, elles portent bien plus que du pont : la première modèle, la seconde débouche les ombres.)
+const BALCONY = { slew: 9, beam: 0.25, gain: [0.3, 0.12], far: 0.5, base: 1.5 }; // (m/s) vitesse du point visé ; part de brume (le faisceau passe devant l'objectif) ; puissance, de près et de loin ; base relevée de loin
 const FOLLOW_RANK = { 7: 0, 1: 1, 3: 2, 5: 3 };
 
 /**
@@ -690,6 +693,14 @@ export class Environment {
       h.angle = a;
       h.throw = rigY * 1.1;
     });
+    // Machine unique (`facade`) : les deux poursuites quittent le pont, d'où chaque étage ferait de l'ombre à celui
+    // du dessous, pour le balcon ; leurs lampes y sont hors de vue.
+    for (const [k, i] of FOLLOW_HEADS.entries()) {
+      const { pivot } = this.heads[i];
+      pivot.visible = !this.facade;
+      if (this.facade) pivot.position.set((k ? -1 : 1) * this.facade.half * 0.75, this.facade.height * 0.8, this.facade.front + 17).sub(this.rig.position);
+      else this.follows[k].light.angle = 0.21;
+    }
     this.reach = { ax, az };
 
     // Contre-jours : accrochés au gril derrière l'ensemble, répartis sur sa largeur, chacun
@@ -768,9 +779,19 @@ export class Environment {
     const ranked = spots.filter((s) => s.level > 0.05).sort((p, q) => q.level - p.level);
     const speed = 0.6 + 0.9 * energy + 1.6 * lit.tension; // une montée affole les têtes
     const taken = new Set();
+    // Machine unique : les sujets du plan d'abord (seul, il prend les deux poursuites). Elles y sont dès la coupe.
+    const leads = this.facade ? spots.filter((s) => s.featured) : [];
+    const jumps = new Set();
+    for (const [k, i] of leads.length ? FOLLOW_HEADS.entries() : []) {
+      const h = this.heads[i];
+      const want = leads[k % leads.length];
+      if (h.spot !== want) jumps.add(h);
+      [h.spot, h.since] = [want, h.spot === want ? h.since : wall];
+      taken.add(want);
+    }
     for (const i of Object.keys(FOLLOW_RANK).map(Number).sort((a, b) => FOLLOW_RANK[a] - FOLLOW_RANK[b])) {
       const h = this.heads[i];
-      if (!h) continue;
+      if (!h || (leads.length && FOLLOW_HEADS.includes(i))) continue;
       const kept = h.spot && h.spot.level > 0.05 && wall - h.since < HOLD && !taken.has(h.spot);
       if (!kept) {
         // Le plus actif des instruments libres ; s'il y a moins d'instruments que de têtes, comme avant.
@@ -783,7 +804,8 @@ export class Environment {
       const spot = i % 2 === 1 ? h.spot : null;
       h.level = spot ? spot.level : 0;
       if (spot) {
-        h.goal.set(spot.center.x, 0, spot.center.z);
+        h.goal.set(spot.center.x, this.facade ? spot.center.y : 0, spot.center.z);
+        if (jumps.has(h)) h.target.copy(h.goal);
       } else {
         // Point qui se promène sur le plateau, d'autant plus vite que la section est intense.
         const a = h.angle + Math.sin(wall * 0.13 * speed + h.phase) * 0.9;
@@ -793,7 +815,7 @@ export class Environment {
       // Rotation d'un vrai projecteur motorisé : départ et arrivée en douceur, vitesse au sol
       // bornée (SLEW m/s), réglée sur le temps et non sur le nombre d'images.
       const gap = dir.subVectors(h.goal, h.target).length();
-      if (gap > 1e-4) h.target.addScaledVector(dir, Math.min(gap, SLEW * dt, gap * (1 - Math.exp(-dt * 3))) / gap);
+      if (gap > 1e-4) h.target.addScaledVector(dir, Math.min(gap, (this.facade ? BALCONY.slew : SLEW) * dt, gap * (1 - Math.exp(-dt * 3))) / gap);
       dir.copy(h.target).sub(this.rig.position).sub(h.pivot.position);
       // Faisceau un peu plus long que la distance au sol visé (le cône s'y éteint).
       h.throw = dir.length() * 1.15;
@@ -811,16 +833,23 @@ export class Environment {
       f.level += (h.level - f.level) * (h.level > f.level ? 0.18 : 0.05);
       f.light.position.copy(this.rig.position).add(h.pivot.position);
       f.light.target.position.copy(h.target);
+      if (this.facade && h.spot) {
+        // Assez large pour tout l'instrument.
+        const angle = Math.atan((h.spot.size ?? 3) / f.light.position.distanceTo(h.target));
+        f.light.angle = jumps.has(h) ? angle : f.light.angle + (angle - f.light.angle) * (1 - Math.exp(-dt * 3));
+        if (jumps.has(h)) f.level = h.level;
+      }
       // Courbe douce : les dernières marches de l'intensité se gagnent lentement, le plein feu reste rare.
       const x = Math.min(1, f.level * 1.4);
       // Hiérarchie : en plan d'ensemble aussi, la poursuite désigne nettement ceux qui jouent
       // (la base y est retenue, voir plus bas) ; l'œil sait où regarder.
-      f.light.intensity = this.followGain * scale('follow') * (0.4 + 0.6 * x * x * (3 - 2 * x)) * Math.min(1.4, lit.beams);
+      f.light.intensity = this.followGain * scale('follow') * (0.4 + 0.6 * x * x * (3 - 2 * x)) * Math.min(1.4, lit.beams) * (this.facade ? BALCONY.gain[leads.length > 1 ? 0 : this.follows.indexOf(f)] * (1 - this.wide) + BALCONY.far * this.wide : 1);
     }
     // Base du plateau : en retrait dans les plans d'ensemble (voir SCALE_LIGHT).
     for (const l of this.washes) l.intensity = this.frontGain * scale('front') * house * lit.base;
-    this.key.intensity = scale('key') * house * lit.base;
-    this.fill.intensity = scale('fill') * house * lit.base;
+    const lift = this.facade ? 1 + (BALCONY.base - 1) * this.wide : 1;
+    this.key.intensity = scale('key') * house * lit.base * lift;
+    this.fill.intensity = scale('fill') * house * lit.base * lift;
     this.sky.intensity = 0.2 * (0.15 + 0.85 * lit.base);
     this.scene.environmentIntensity = scale('env') * house * (this.theme.light?.env ?? 1) * (0.12 + 0.88 * lit.base);
     // Contre-jours : stables (un liseré qui clignote se lirait comme une panne), à peine animés.
@@ -887,7 +916,7 @@ export class Environment {
       // Une poursuite est aussi large que sa flaque au sol et brille avec elle.
       // Têtes d'ambiance : même respiration que leurs cônes (énergie de la section, battue), en retrait.
       const breath = h.beamMat.uniforms.uIntensity.value / Math.max(this.beamGain, 1e-4);
-      beam.intensity = this.volumeGain * (follow ? follow.light.intensity / (this.followGain * atScale('follow', this.wide)) : 0.3 * breath);
+      beam.intensity = this.volumeGain * (follow && this.facade ? BALCONY.beam : 1) * (follow ? follow.light.intensity / (this.followGain * atScale('follow', this.wide)) : 0.3 * breath);
       beam.angle = follow ? follow.light.angle : 0.13;
       beam.length = h.throw * 1.3;
       beam.shadow = follow && follow.light.castShadow ? follow.light.shadow : null;

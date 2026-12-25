@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { hammerAngle, bellState } from '../models/bells.js';
 import { mat, glassy } from '../render/materials.js';
-import { rod, plinth, lathe, V } from './parts.js';
+import { MACHINE_WOOD, rod, plinth, lathe, V } from './parts.js';
 import { softCylinder, softTorus, CHUNK } from './machineKit.js';
 
 /** Rendu du carillon de cloches tubulaires (voir bells.js). */
@@ -14,6 +14,7 @@ export class BellsView extends InstrumentView {
 
     const chrome = mat.chrome();
     const dark = mat.gunmetal();
+    const post = model.mounted ? mat.wood(MACHINE_WOOD) : dark; // dans la machine unique, le portique est du châssis
     const felt = mat.felt(0x4a2c26);
     const half = model.width / 2;
     const top = o.top;
@@ -22,19 +23,19 @@ export class BellsView extends InstrumentView {
     // Avec les billes, l'estrade s'avance jusque sous la rampe des buses.
     const row = model.row;
     const front = row ? row.extent.maxZ + 0.25 : 1.1;
-    const base = plinth(model.width + 1.2, front + 1.1, model.origin[1] + 0.001, { bottom: -model.origin[1], color: 0xffc46b });
+    const base = plinth(model.width + (model.mounted ? 0.3 : 1.2), front + 1.1, model.origin[1] + 0.001, { bottom: -model.origin[1], color: 0xffc46b, mounted: model.mounted });
     base.group.position.z = (front - 1.1) / 2;
     this.led = base.led;
     g.add(base.group);
     this.attachRow();
     for (const x of [-half, half]) {
-      g.add(rod(V(x, 0, 0), V(x, top + 0.25, 0), 0.07, dark));
-      g.add(rod(V(x, 0, -0.42), V(x, top - 0.1, -0.42), 0.045, dark));
-      g.add(rod(V(x, top + 0.25, 0), V(x, top - 0.1, -0.42), 0.035, dark));
+      g.add(rod(V(x, 0, 0), V(x, top + 0.25, 0), 0.07, post));
+      g.add(rod(V(x, 0, -0.42), V(x, top - 0.1, -0.42), 0.045, post));
+      g.add(rod(V(x, top + 0.25, 0), V(x, top - 0.1, -0.42), 0.035, post));
       // Fleuron tourné en tête de montant (collet, bulbe, bouton).
       const cap = lathe([[0.001, 0], [0.075, 0], [0.09, 0.02], [0.065, 0.04], [0.1, 0.09], [0.11, 0.14], [0.085, 0.19], [0.04, 0.22], [0.05, 0.245], [0.001, 0.27]], 24, chrome);
       cap.position.set(x, top + 0.2, 0);
-      const foot = new THREE.Mesh(softCylinder(0.16, 0.2, 0.06, 24), dark);
+      const foot = new THREE.Mesh(softCylinder(0.16, 0.2, 0.06, 24), post);
       foot.position.set(x, 0.03, 0);
       g.add(cap, foot);
     }
@@ -42,7 +43,7 @@ export class BellsView extends InstrumentView {
     // Couronnement : une seconde traverse au-dessus, reliée à la première par des balustres, et
     // un fronton doré cintré d'un montant à l'autre.
     const gold = mat.gold();
-    g.add(rod(V(-half, top + 0.2, 0), V(half, top + 0.2, 0), 0.03, dark, 16));
+    g.add(rod(V(-half, top + 0.2, 0), V(half, top + 0.2, 0), 0.03, post, 16));
     const nb = Math.max(2, Math.round((2 * half) / 0.45));
     for (let i = 0; i <= nb; i++) {
       const x = -half + (2 * half * i) / nb;

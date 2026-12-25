@@ -483,6 +483,12 @@ export function ballGlow(material) {
   return overrideVelocity(material, r.velocity);
 }
 
+/** Notes de la partition (towerView.js) : chacune luit de sa couleur, à la force de son attribut `instanceGlow`. */
+export function scoreGlow(material) {
+  material.emissiveNode = recipe('scoreGlow', () => diffuseColor.rgb.mul(attribute('instanceGlow', 'float')));
+  return material;
+}
+
 /**
  * Billotes (creatureSkin.js) : le corps est tourné vers la caméra et un peu vers là où il va,
  * toujours debout, avant l'écrasement et la position de l'instance. Le visage est dessiné

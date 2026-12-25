@@ -108,7 +108,8 @@ export class BallRowView {
       const track = [...played].sort((a, b) => b[1] - a[1])[0]?.[0];
       this.machines = buildMachines(row, group, { metal: steel, dark, chrome, paint: ridePaint(trackColors, track) });
     }
-    for (const [x, y, z] of row.posts) {
+    // (Trappes de la machine unique : le bâti porte la rangée.)
+    for (const [x, y, z] of row.gated ? [] : row.posts) {
       group.add(rod(V(x, 0, z), V(x, y, z), 0.04, dark, 12));
       const foot = new THREE.Mesh(softCylinder(0.12, 0.15, 0.05, 20), dark);
       foot.position.set(x, 0.025, z);

@@ -1,0 +1,369 @@
+// Caméra de la machine unique (voir models/tower.js) : une conduite propre à ce mode. Module pur.
+//
+// D'abord les instruments. Par ordre de priorité : celui qui joue pour la première fois, cadré juste avant sa note ;
+// le soliste ; puis la voix qu'on entend le mieux, chacun son tour. Les circuits (le cylindre, les billes qu'il frappe
+// — voir models/mint.js —, une bille suivie jusqu'à sa note) et les vues d'ensemble viennent entre deux, jamais
+// pendant une entrée, et un plan s'interrompt quand un instrument va entrer.
+
+import { queueAt } from '../models/tower.js';
+import { frameOf } from '../models/passes.js';
+import { findSolos } from './director.js';
+import { listen } from './listen.js';
+import { lowerBound, clamp, lerp, smoothstep } from './util.js';
+
+const LENS = { wide: 34, bay: 30, ride: 34, heart: 32, mint: 38 };
+const tan = (fov) => Math.tan((fov * Math.PI) / 360);
+// Entre les entrées et les solos : un ou deux instruments, puis autre chose.
+const ROUND = ['bay', 'bay', 'circuit', 'bay', 'wide', 'bay', 'circuit'];
+const CIRCUITS = ['heart', 'mint', 'ride', 'heart', 'ride', 'mint'];
+const WIDES = ['three', 'wide', 'low'];
+const WANT = { bay: 6, solo: 6.5, debut: 5, ride: 9, heart: 6, mint: 7, wide: 6, three: 6, low: 6 }; // (s) durées visées
+const LEAD = 0.9; // (s) avance du plan sur une première note
+const LATE = 16; // (s) passé ce délai, une entrée n'en est plus une
+const LEAST = 2.2; // (s) plan le plus court
+
+export function planTowerShots(ensemble) {
+  const { tower, instruments, meter = [] } = ensemble;
+  const bars = meter.filter((m) => m.bar).map((m) => m.time);
+  const beats = meter.map((m) => m.time);
+  const start = Math.min(0, ensemble.start) - 6;
+  const end = ensemble.end + 6;
+  const ear = earOf(ensemble);
+  const bayOf = new Map(tower.bays.map((b) => [b.instrument, b]));
+  const solos = findSolos(ensemble).filter((s) => bayOf.has(s.k));
+  const first = instruments.map((ins) => ins.onsets[0] ?? Infinity);
+  // Instruments jamais montrés. (Une première note que personne n'entend n'est pas une entrée.)
+  const fresh = new Set(first.map((_, k) => k).filter((k) => bayOf.has(k) && Number.isFinite(first[k]) && ear(k, first[k], first[k] + 4) > 0));
+  const shots = [];
+  const shown = new Map(); // instrument → fin de son dernier plan
+  const rode = new Map();
+  const turn = { round: 0, circuit: 0, wide: 0, solo: 0 };
+
+  /** Une coupe sur la mesure, ou à défaut sur le temps, aux environs de t + want. */
+  const cutAfter = (t, want) => {
+    const bar = bars[lowerBound(bars, t + want * 0.8)];
+    if (bar <= t + want * 1.45) return bar;
+    const beat = beats[lowerBound(beats, t + want)];
+    return beat <= t + want * 1.45 ? beat : t + want;
+  };
+  /** Le prochain événement qui mérite qu'on coupe : une entrée, un solo. */
+  const eventAfter = (t) => {
+    let next = Infinity;
+    for (const k of fresh) if (first[k] - LEAD > t + 0.5) next = Math.min(next, first[k] - LEAD);
+    for (const s of solos) if (s.start - 0.4 > t + 0.5) next = Math.min(next, s.start - 0.4);
+    return next;
+  };
+  const plays = (k, a, b) => instruments[k].onsets[lowerBound(instruments[k].onsets, a)] < b;
+  /** Le plus à entendre sur [a, b), et le moins vu ces derniers temps. */
+  const listenTo = (a, b) => {
+    let best = null;
+    for (const k of bayOf.keys()) {
+      const n = ear(k, a, b);
+      if (!n || !plays(k, a - 0.3, a + 1.5)) continue;
+      const rest = clamp((a - (shown.get(k) ?? -60)) / 24, 0, 1);
+      const score = Math.sqrt(n) * (0.12 + rest);
+      if (!best || score > best.score) best = { score, k };
+    }
+    return best?.k ?? -1;
+  };
+  const push = (shot, t, next) => {
+    const side = shots.length % 2 ? 1 : -1;
+    const s = { subject: -1, side, ...shot, start: t, end: next, cut: true };
+    if (s.type === 'bay') {
+      // Serré sur ce qui joue, si rien ne le cache ; sinon l'instrument entier.
+      if (s.close) s.close = playedZone(ensemble, s.bays[0], t, next);
+      let view = clearView(tower, s.bays, side, s.close);
+      if (s.close && view.hidden > 0.2) {
+        s.close = null;
+        view = clearView(tower, s.bays, side);
+      }
+      Object.assign(s, view);
+    }
+    for (const k of s.subjects ?? (s.subject >= 0 ? [s.subject] : [])) {
+      shown.set(k, next);
+      if (first[k] < next - 0.8) fresh.delete(k);
+    }
+    shots.push(s);
+  };
+  const portrait = (ks, extra = {}) => ({ type: 'bay', subject: ks[0], subjects: ks, bays: ks.map((k) => bayOf.get(k)), bay: bayOf.get(ks[0]), ...extra });
+
+  // Ouverture : toute la machine, jusqu'à la première note.
+  let t = start;
+  const opening = Math.min(...[...fresh].map((k) => first[k]), end) - LEAD;
+  push({ type: 'wide' }, t, (t = clamp(opening, start + 3, end - 5)));
+
+  while (t < end - 0.01) {
+    const last = ensemble.end - 2;
+    const event = eventAfter(t);
+    const close = (want, least = LEAST) => {
+      let next = cutAfter(t, want);
+      if (event < next + LEAST) next = Math.max(t + least, event);
+      return next > last - 1 ? (t < last - LEAST ? last : end) : next;
+    };
+    for (const k of fresh) if (first[k] < t - LATE) fresh.delete(k);
+    if (t >= last - 0.01) {
+      push({ type: 'wide' }, t, end);
+      break;
+    }
+    const newcomers = [...fresh].filter((k) => first[k] <= t + LEAD + 0.6 && plays(k, t - 0.3, t + LEAD + 2.5)).sort((a, b) => ear(b, t, t + 5) - ear(a, t, t + 5));
+    const solo = solos.find((s) => s.start - 0.6 <= t && s.end - 1.5 > t);
+    let next;
+    if (newcomers.length) {
+      // Une entrée ; ceux qui entrent ensemble et voisinent tiennent dans le même cadre.
+      const group = [newcomers[0]];
+      for (const k of newcomers.slice(1)) if (group.length < 3 && Math.abs(first[k] - first[group[0]]) < 1.5 && fits(group.concat(k).map((i) => bayOf.get(i)))) group.push(k);
+      // (Plus il en reste à présenter, plus on va vite.)
+      next = close(Math.max(2.6, WANT.debut - 0.7 * (newcomers.length - group.length)), 1.6);
+      push(portrait(group, { debut: true }), t, next);
+    } else if (solo) {
+      // Le soliste d'un bout à l'autre : entier, puis de près, de l'autre côté ; une respiration de temps en temps.
+      next = close(WANT.solo);
+      if (next > solo.end - LEAST && next < solo.end + 4) next = Math.min(last, Math.max(t + LEAST, solo.end), Math.max(t + LEAST, event));
+      const breath = turn.solo % 5 === 4 && solo.end - next > 5;
+      push(breath ? { type: WIDES[turn.wide++ % WIDES.length] } : portrait([solo.k], { solo: true, close: turn.solo % 2 === 1 }), t, next);
+      turn.solo++;
+    } else {
+      let kind = ROUND[turn.round++ % ROUND.length];
+      if (kind === 'circuit') kind = CIRCUITS[turn.circuit++ % CIRCUITS.length];
+      else if (kind === 'wide') kind = WIDES[turn.wide++ % WIDES.length];
+      let shot = null;
+      if (kind !== 'bay') {
+        next = close(WANT[kind]);
+        // (Trop court pour raconter un circuit : mieux vaut un instrument.)
+        shot = next - t < 4.5 ? null : kind === 'ride' ? rideShot(tower, t, next, rode, ear) : { type: kind };
+      }
+      if (!shot) {
+        next = close(WANT.bay);
+        const k = listenTo(t, next);
+        shot = k < 0 ? { type: 'wide' } : portrait([k], { close: shots.at(-1)?.type === 'bay' && !shots.at(-1).close });
+      }
+      push(shot, t, next);
+    }
+    t = next;
+  }
+  const plan = { shots, solos, options: {}, tower, instruments };
+  plan.poseAt = (time, aspect) => towerPose(plan, time, aspect);
+  return plan;
+}
+
+/** Ce que l'oreille distingue de chaque instrument sur [a, b) (voir listen.js). */
+function earOf(ensemble) {
+  const { heard } = listen(ensemble);
+  const times = heard.map((l) => l.map((n) => n.time));
+  return (k, a, b) => {
+    let sum = 0;
+    for (let i = lowerBound(times[k], a); i < times[k].length && times[k][i] < b; i++) sum += heard[k][i].heard ** 2;
+    return sum;
+  };
+}
+
+/** Où tombent les billes sur l'instrument pendant le plan : le milieu de ce qui joue. */
+function playedZone({ instruments }, bay, a, b) {
+  const ins = instruments[bay.instrument];
+  const shots = (ins.model.row?.shots ?? []).filter((q) => q.time >= a && q.time < b && q.station?.hit);
+  if (!shots.length) return null;
+  const f = frameOf(ins);
+  const at = shots.map((q) => f.toWorld(q.station.hit));
+  const mid = (k) => (Math.min(...at.map((p) => p[k])) + Math.max(...at.map((p) => p[k]))) / 2;
+  const half = Math.max(...at.map((p) => Math.abs(p[0] - mid(0)))) + 0.5;
+  // Trop étendu pour un plan serré : la caméra suit les notes.
+  return { x: mid(0), y: mid(1), half: Math.min(half, 1.6), path: half > 1.6 ? shots.map((q, i) => [q.time, at[i][0]]) : null };
+}
+
+/** Le même cadre à l'instant t : il glisse avec les notes, lissées sur quelques secondes. */
+function zoneAt(close, t) {
+  if (!close?.path) return close;
+  let [sum, x] = [0.02, 0.02 * close.x];
+  for (const [time, at] of close.path) {
+    const d = (time - t) / 2.6;
+    if (Math.abs(d) >= 1) continue;
+    const w = (1 - d * d) ** 2;
+    sum += w;
+    x += w * at;
+  }
+  return { ...close, x: x / sum };
+}
+
+/** Des étages voisins qui tiennent ensemble dans un cadre sans y devenir trop petits. */
+const fits = (bays) => bayFrame(bays, 16 / 9).dist < 1.75 * Math.min(...bays.map((b) => bayFrame([b], 16 / 9).dist));
+
+// Hauteurs de caméra possibles pour un étage (pente de la visée) : un peu au-dessus, à niveau, d'en dessous.
+const SLOPES = [0.13, 0, -0.13, -0.26];
+
+/** Cadre d'un étage (ou de plusieurs voisins) : la visée et le recul qui le font tenir dans l'image ; `close` : de plus près. */
+function bayFrame(bays, aspect, close = null) {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (const bay of bays) {
+    const d = bay.deck;
+    // (Le plancher d'un étage part du mur ; l'instrument, lui, est tout devant.)
+    const [z0, z1] = bay.boxes ? [Math.min(...bay.boxes.map((b) => b[0])), Math.max(...bay.boxes.map((b) => b[1]))] : [d.z0, d.z1];
+    // (La batterie : ses fûts, tout devant, pas le grand huit qui la surplombe.)
+    const h = d.kit ? Math.min(bay.height, 2.7) : Math.max(2.4, bay.height - 0.3);
+    const inset = d.kit ? 0.7 : 0;
+    [d.x0 + inset, bay.y, d.kit ? Math.max(z0, z1 - 2.6) : z0].forEach((v, k) => (lo[k] = Math.min(lo[k], v)));
+    [d.x1 - inset, bay.y + h, z1].forEach((v, k) => (hi[k] = Math.max(hi[k], v)));
+  }
+  const h = hi[1] - lo[1];
+  const deep = (hi[2] - lo[2]) / 2;
+  const target = [(lo[0] + hi[0]) / 2, lo[1] + h * 0.47, (lo[2] + hi[2]) / 2];
+  const dist = (Math.max((hi[0] - lo[0]) / 2 / aspect, h / 2) / tan(LENS.bay)) * 1.08;
+  if (!close) return { target, dist: dist + deep };
+  // (Assez de recul pour voir d'où vient la bille, et toutes les notes jouées.)
+  const near = clamp(close.half / aspect / tan(LENS.bay), dist * 0.55, dist * 0.9);
+  const k = 1 - near / dist;
+  return { target: [lerp(target[0], close.x, Math.min(1, k * 2.6)), lerp(target[1], close.y, Math.min(1, k * 1.6)), target[2]], dist: near + deep };
+}
+
+function bayEye({ target, dist }, side, slope, u) {
+  const a = side * lerp(0.3, 0.12, u);
+  return [target[0] + Math.sin(a) * dist, Math.max(0.7, target[1] + dist * slope), target[2] + Math.cos(a) * dist];
+}
+
+/** Le côté et la hauteur d'où les voisins, qui avancent parfois au-dessus d'un étage, le cachent le moins. */
+export function clearView(tower, bays, side, close = null) {
+  const frame = bayFrame(bays, 16 / 9, close);
+  let best = null;
+  for (const [i, slope] of SLOPES.entries())
+    for (const way of [side, -side]) {
+      const eyes = [0, 1].map((u) => bayEye(frame, way, slope, u));
+      const hidden = bays.reduce((sum, bay) => sum + eyes.reduce((q, eye) => q + hiddenPart(tower, bay, eye, close), 0) / 2, 0) / bays.length;
+      const cost = hidden + i * 0.05 + (way === side ? 0 : 0.02);
+      if (!best || cost < best.cost) best = { cost, hidden, side: way, slope };
+    }
+  return { side: best.side, slope: best.slope, hidden: best.hidden };
+}
+
+/** Part d'un étage cachée par ses voisins, vue de `eye` (0 : tout se voit). */
+function hiddenPart(tower, bay, eye, close = null) {
+  const solids = tower.bays.filter((b) => b !== bay && b.boxes).flatMap((b) => b.boxes.map(([z0, z1, top]) => [[b.x0, b.y, z0], [b.x1, top, z1]]));
+  let { x0, x1, z0, z1 } = bay.deck;
+  if (close) [x0, x1] = [Math.max(x0, close.x - close.half), Math.min(x1, close.x + close.half)];
+  const front = (y) => (bay.boxes ? Math.max(...bay.boxes.filter((b) => b[2] >= y).map((b) => b[1])) : (z0 + z1) / 2);
+  const [n, m] = [6, 5];
+  let count = 0;
+  for (let i = 0; i < n; i++)
+    for (let j = 0; j < m; j++) {
+      const y = bay.y + bay.height * lerp(0.1, 0.85, j / (m - 1));
+      const q = [lerp(x0, x1, (i + 0.5) / n), y, front(y)];
+      if (solids.some(([lo, hi]) => crosses(eye, q, lo, hi))) count++;
+    }
+  return count / (n * m);
+}
+
+/** Vrai si le segment [a, b] traverse la boîte [lo, hi]. */
+function crosses(a, b, lo, hi) {
+  let [s0, s1] = [0, 1];
+  for (let k = 0; k < 3; k++) {
+    const d = b[k] - a[k];
+    if (Math.abs(d) < 1e-9) {
+      if (a[k] < lo[k] || a[k] > hi[k]) return false;
+      continue;
+    }
+    const [p0, p1] = [(lo[k] - a[k]) / d, (hi[k] - a[k]) / d];
+    s0 = Math.max(s0, Math.min(p0, p1));
+    s1 = Math.min(s1, Math.max(p0, p1));
+  }
+  return s0 < s1;
+}
+
+/** Une bille qu'on entendra jouer un peu avant la fin du plan : elle descend déjà vers son instrument quand il s'ouvre. */
+function rideShot(tower, a, b, rode, ear) {
+  let best = null;
+  for (const lane of tower.lanes) {
+    if (lane.kit || lane.ride) continue;
+    const top = lane.feed.clock[lane.feed.pieces[0].points.length + lane.feed.pieces[1].points.length - 2];
+    for (const q of lane.feeding.slice(lowerBound(lane.feeding, a, (v) => v.time))) {
+      if (q.strike > b - 1) break;
+      const crest = q.time - lane.feed.span + top;
+      if (crest > a + 1.5 || crest < a - lane.feed.span * 0.6) continue;
+      const miss = Math.abs(q.strike - b + 2) + (q.strike - q.time) * 0.5 - Math.min(40, a - (rode.get(lane) ?? -60)) * 0.1 - 3 * Math.min(1, ear(lane.instrument, q.strike - 0.02, q.strike + 0.02));
+      if (!best || miss < best.miss) best = { miss, lane, ball: q };
+    }
+  }
+  if (!best) return null;
+  rode.set(best.lane, b);
+  return { type: 'ride', lane: best.lane, ball: best.ball, subject: best.lane.instrument };
+}
+
+const p = [0, 0, 0];
+const v = [0, 0, 0];
+function ballAt({ lane, ball }, t, out) {
+  const { feed } = lane;
+  if (t <= ball.time) feed.at(clamp(feed.span - (ball.time - t), 0, feed.span), p, v);
+  else ball.run.pointAt(queueAt(ball, t, lane.run, lane.ballRadius), p);
+  for (let k = 0; k < 3; k++) out[k] = p[k];
+  return out;
+}
+
+function frameShot(plan, shot, t, aspect) {
+  const { tower } = plan;
+  const u = smoothstep(clamp((t - shot.start) / (shot.end - shot.start), 0, 1));
+  if (shot.type === 'bay') {
+    const frame = bayFrame(shot.bays, aspect, zoneAt(shot.close, t));
+    return { position: bayEye(frame, shot.side, shot.slope, u), target: frame.target, aperture: 0.6, fov: LENS.bay };
+  }
+  if (shot.type === 'ride') {
+    // Visée lissée : elle descend avec la bille, qui va et vient dans le cadre.
+    const target = [0, 0, 0];
+    const q = [0, 0, 0];
+    const n = 25;
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      const x = (i / (n - 1)) * 2 - 1;
+      const w = (1 - x * x) ** 2;
+      ballAt(shot, t + x * 1.1, q);
+      for (let k = 0; k < 3; k++) target[k] += q[k] * w;
+      sum += w;
+    }
+    for (let k = 0; k < 3; k++) target[k] /= sum;
+    // Arrivée à sa goulotte, la bille n'est plus seule en cause : le cadre s'ouvre sur l'instrument qu'elle va jouer.
+    const bay = tower.bays.find((b) => b.instrument === shot.subject);
+    const frame = bayFrame([bay], aspect);
+    const open = smoothstep(clamp((t - shot.ball.time + 1.2) / 2, 0, 1)) * 0.6;
+    for (let k = 0; k < 3; k++) target[k] = lerp(target[k], frame.target[k], open);
+    const dist = lerp(5.6, Math.max(5.6, frame.dist), open);
+    return { position: [target[0] + shot.side * 1.1, target[1] + 0.7, Math.max(target[2], 0) + dist], target, aperture: 0.7, fov: LENS.ride };
+  }
+  if (shot.type === 'heart') {
+    // Le cœur, presque de face : les notes descendent le long du cylindre et s'allument sur la ligne de lecture.
+    const d = tower.drum;
+    const a = shot.side * lerp(0.3, 0.1, u);
+    const target = [0, d.y + 0.3, d.z];
+    const dist = lerp(7.4, 6.5, u);
+    const position = [Math.sin(a) * dist, d.y + 1.2, d.z + Math.cos(a) * dist];
+    // Net sur la ligne de lecture, pas sur l'axe, un rayon plus loin.
+    const line = [0, d.y + d.r * Math.cos(d.read), d.z + d.r * Math.sin(d.read)];
+    return { position, target, focus: Math.hypot(...position.map((c, k) => c - line[k])), aperture: 0.2, fov: LENS.heart };
+  }
+  if (shot.type === 'mint') {
+    // La frappe : la ligne de lecture d'abord, puis la caméra descend avec les billes, de l'auge à la cuve et aux godets.
+    const d = tower.drum;
+    const down = Math.min(1.5, (d.y - d.r - tower.vat.top) * 0.4);
+    const target = [0, d.y - 0.45 - down * u, lerp(d.z, tower.zl, u * 0.5)];
+    const a = shot.side * lerp(0.62, 0.42, u);
+    const dist = lerp(5.6, 6.2, u);
+    const position = [Math.sin(a) * dist, Math.max(0.8, target[1] + lerp(0.5, 0.1, u)), target[2] + Math.cos(a) * dist];
+    return { position, target, focus: dist - lerp(d.r, 0, u), aperture: 0.2, fov: LENS.mint };
+  }
+  const half = tower.half + 0.4;
+  const high = tower.crest + 0.6;
+  const fit = Math.max(half / aspect, high / 2) / tan(LENS.wide) + 2.5;
+  if (shot.type === 'three' || shot.type === 'low') {
+    const low = shot.type === 'low';
+    const a = shot.side * lerp(low ? 0.5 : 0.62, low ? 0.34 : 0.42, u);
+    const dist = fit * (low ? 0.62 : 0.8);
+    const target = [shot.side * half * (low ? 0.15 : 0.1), high * (low ? 0.52 : 0.46), 0];
+    return { position: [Math.sin(a) * dist, low ? 1.5 : high * 0.62, Math.cos(a) * dist], target, aperture: 0.25, fov: LENS.wide };
+  }
+  const dist = fit * lerp(1.04, 0.96, u);
+  return { position: [shot.side * lerp(1.6, 0.4, u), high * 0.5, dist], target: [0, high * 0.485, 0], aperture: 0.1, fov: LENS.wide };
+}
+
+function towerPose(plan, t, aspect) {
+  const { shots } = plan;
+  const shot = shots.find((s) => t < s.end) ?? shots[shots.length - 1];
+  const pose = frameShot(plan, shot, t, aspect);
+  const focus = pose.focus ?? Math.hypot(...pose.position.map((c, k) => c - pose.target[k]));
+  return { ...pose, focus, featured: shot.subjects ?? (shot.subject >= 0 ? [shot.subject] : []) };
+}

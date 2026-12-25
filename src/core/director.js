@@ -2191,6 +2191,7 @@ function shotPose(plan, shot, t, aspect = 16 / 9) {
  * (`focus`) et ouverture relative du diaphragme (`aperture`, 0 = tout net).
  */
 export function cameraAt(plan, t, aspect = 16 / 9) {
+  if (plan.poseAt) return plan.poseAt(t, aspect); // machine unique : sa conduite à elle (voir towerShots.js)
   const { shots, options } = plan;
   if (!shots.length) return { position: [0, 8, 14], target: [0, 1, 0], focus: 15, aperture: 0, fov: REFERENCE_FOV };
   let i = shots.findIndex((s) => t < s.end);

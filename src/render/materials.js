@@ -969,6 +969,11 @@ export function ballMaterial() {
   return nodes.ballGlow(material);
 }
 
+/** Notes de la partition du cylindre (towerView.js) : émail teinté par l'instance, allumé par son attribut `instanceGlow`. */
+export function scoreMaterial() {
+  return nodes.scoreGlow(S({ color: 0xffffff, metalness: 0, roughness: 0.38 }));
+}
+
 /** Émail des billotes, avec leur visage (creatureSkin.js), pour un corps de rayon r. */
 export function creatureMaterial(r) {
   const material = S({ color: 0xffffff, metalness: 0, roughness: 0.3, envMapIntensity: 0.9 });

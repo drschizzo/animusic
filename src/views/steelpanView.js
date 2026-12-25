@@ -26,7 +26,7 @@ export class SteelpanView extends InstrumentView {
     const dark = mat.gunmetal();
     const groove = mat.bore();
     const baseH = 0.35;
-    const base = plinth(model.width, 1.0, baseH, { color: 0xffd36b });
+    const base = plinth(model.width, 1.0, baseH, { color: 0xffd36b, mounted: model.mounted });
     this.led = base.led;
     g.add(base.group);
     const floor = baseH + 0.027;

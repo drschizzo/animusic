@@ -223,7 +223,7 @@ export function* planTourSteps(ensemble, build, options = {}) {
  */
 export function tourTrack(ensemble, rate = 60) {
   const tr = ensemble.trunks;
-  const legs = tr.tour?.legs;
+  const legs = tr?.tour?.legs; // (la machine unique n'a pas de réseau, donc pas de tournée)
   if (!legs?.length) return null;
   const first = legs[0];
   const end = legs[legs.length - 1];

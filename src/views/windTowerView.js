@@ -27,7 +27,7 @@ export class WindTowerView extends InstrumentView {
     this.tiers = model.tiers.map((t) => new WindsView(t, trackColors, g));
 
     // Étage du bas : un socle, comme les autres vents. Il recule jusque sous le pied des montants.
-    const base = plinth(2 * half + 0.3, 1.1, riser + WIND_DECK, { bottom: -riser });
+    const base = plinth(2 * half + 0.3, 1.1, riser + WIND_DECK, { bottom: -riser, mounted: model.mounted });
     base.group.position.z = places[0][2];
     g.add(base.group);
     this.leds = [base.led];

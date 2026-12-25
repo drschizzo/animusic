@@ -40,7 +40,7 @@ export const DRUM_DEFAULTS = {
 
 // Disposition (repère local du kit : +z vers la caméra). armDir = direction du socle du bras.
 export const PIECES = {
-  kick: { kind: 'kick', radius: 0.45, depth: 0.4, y: 0.45, pos: [0, -0.75] },
+  kick: { kind: 'kick', radius: 0.45, depth: 0.4, y: 0.5, pos: [0, -0.75] },
   snare: { kind: 'drum', radius: 0.3, depth: 0.16, y: 0.72, pos: [-0.85, 0.25], armDir: [-0.5, 0.87] },
   hihat: { kind: 'cymbal', radius: 0.32, y: 1.0, pos: [-1.65, -0.05], armDir: [-0.98, 0.2] },
   tomHigh: { kind: 'drum', radius: 0.24, depth: 0.22, y: 0.98, pos: [-0.45, -0.25], armDir: [-0.4, -0.92] },

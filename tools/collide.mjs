@@ -9,6 +9,7 @@
 //   node tools/collide.mjs [fichier.mid ...]     (sans argument : morceau de démonstration)
 //
 // PLAN=canyon impose un plan de scène (voir src/core/stagePlans.js).
+// PRESENTATION=machine contrôle la machine unique (voir src/models/tower.js), en style « billes ».
 // Chaque morceau, dans chaque style, est contrôlé dans son propre processus, plusieurs à la fois.
 //
 // Code de sortie 1 s'il reste une collision. Les constats sur les robots-caméras, qu'on ne voit
@@ -34,12 +35,14 @@ const { assignRoles, ensembleSteps, groupParts } = await import('../src/core/arr
 const { exploreSteps } = await import('../src/models/trunks.js');
 const { ballPosition, ballScale, activeBallRange } = await import('../src/models/choreography.js');
 const { laneBall, laneBalls } = await import('../src/models/kitLane.js');
-const { stationBall } = await import('../src/models/ballistics.js');
+const { stationBall, polyline } = await import('../src/models/ballistics.js');
 const { lowerBound, upperBound, sliced, drain } = await import('../src/core/util.js');
 const { mountInstruments } = await import('../src/stage/scene.js');
 const { SHEAF_HUB, BRIDGE, REVOLVER, RAMP, RELAY } = await import('../src/models/passes.js');
 const { planShots } = await import('../src/core/director.js');
 const { planCrew, robotAt } = await import('../src/core/crew.js');
+const { towerBalls } = await import('../src/models/tower.js');
+const { mintBalls } = await import('../src/models/mint.js');
 
 const { BallPool } = await import('../src/views/ballPool.js');
 const { mood, TROUPE } = await import('../src/models/creature.js');
@@ -140,7 +143,7 @@ async function check(name, song, style) {
   song.tracks.forEach((t, i) => (t.role = roles[i]));
   const parts = groupParts(song.tracks);
   const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
-  const ens = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style, plan: process.env.PLAN ?? null, passes: { trunkOptions: { pool: appRouting }, ...(process.env.KINDS ? { kinds: process.env.KINDS.split(',') } : {}) } }));
+  const ens = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style, plan: process.env.PLAN ?? null, presentation: process.env.PRESENTATION ?? 'orchestra', passes: { trunkOptions: { pool: appRouting }, ...(process.env.KINDS ? { kinds: process.env.KINDS.split(',') } : {}) } }));
   ens.meter = song.meter;
   const colors = song.tracks.map(() => new THREE.Color(1, 1, 1));
   const scene = new THREE.Group();
@@ -362,7 +365,7 @@ async function check(name, song, style) {
   }
 
   // 1 quater. Robots-caméras (crew.js) : aucune bille ne touche un mât, un bras ou une tête.
-  {
+  if (!ens.tower) {
     const plan = planShots(ens);
     const crew = planCrew(ens, plan);
     for (const i of crew.issues) warnings.push(`robots-caméras : ${i.t.toFixed(1)} s, ${i.what}`);
@@ -427,6 +430,110 @@ async function check(name, song, style) {
       }
       for (const [name, at] of found) problems.push(`bille ${l.kind} de ${views[k].inst.kind}#${k} ↔ ${name}, ex. ${at}`);
     }
+  }
+  // Machine unique (models/tower.js) : chaque bille, tout le long de sa voie, contre toute la scène ; puis les
+  // tubes, le bâti et les planchers contre les instruments.
+  if (ens.tower) {
+    const { lanes, frame } = ens.tower;
+    const grid = new Map();
+    collectTriangles(scene, 'scène', grid, []);
+    const walk = (points, r, grids, label, skip = null, step = 0.012) => {
+      const found = new Map();
+      for (let i = 1; i < points.length; i++) {
+        const [a, b] = [points[i - 1], points[i]];
+        const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / step));
+        for (let q = 0; q < n; q++) {
+          p.set(...a.map((v, c) => v + ((b[c] - v) * q) / n));
+          for (const g of grids) {
+            const hit = sphereHit(g, p, r, skip);
+            if (!hit) continue;
+            const f = found.get(hit.e.name) ?? { depth: 0 };
+            if (r - hit.d > Math.max(f.depth, 0.001)) found.set(hit.e.name, { depth: r - hit.d, at: fmt(p) });
+          }
+        }
+      }
+      for (const [name, f] of found) problems.push(`${label} ↔ ${name} : ${(f.depth * 100).toFixed(1)} cm, ex. ${f.at}`);
+    };
+    // Les billes d'une même voie entre elles : elles se suivent dans les godets, les goulottes, derrière les trappes.
+    for (const l of lanes) {
+      let worst = { d: 0 };
+      let count = 0;
+      for (let t = ens.start - 1; t < ens.end + 1; t += 1 / 30) {
+        const at = [];
+        towerBalls(ens.tower, l, t, (b, q) => at.push([...q]));
+        at.sort((a, b) => a[1] - b[1]);
+        for (let i = 0; i < at.length; i++)
+          for (let j = i + 1; j < at.length && at[j][1] - at[i][1] < 2 * l.ballRadius; j++) {
+            const d = 2 * l.ballRadius - Math.hypot(...at[i].map((v, c) => v - at[j][c]));
+            if (d > 0.002) count++;
+            if (d > worst.d) worst = { d, t, at: at[i].map((v) => v.toFixed(2)) };
+          }
+      }
+      if (count) problems.push(`billes de la voie ${ens.instruments[l.instrument].kind}#${l.instrument} : ${count} contacts, pire ${(worst.d * 100).toFixed(1)} cm à t=${worst.t.toFixed(2)} (${worst.at})`);
+    }
+    const every = solids.map((x) => x.grid);
+    // (Sans les bouts, où un tuyau se raccorde à l'instrument.)
+    const cropped = (points, d) => {
+      const path = polyline(points);
+      const out = [];
+      for (let s = d; s <= path.length - d; s += 0.02) out.push(path.pointAt(s));
+      return out;
+    };
+    const spans = (d, z) => {
+      const out = [];
+      let from = d.x0;
+      for (const [x, wz, r] of [...d.wells].sort((a, b) => a[0] - b[0])) if (Math.abs(wz - z) < r + 0.09) out.push([from, x - r - 0.04]), (from = x + r + 0.04);
+      return [...out, [from, d.x1]].filter(([a, b]) => b > a);
+    };
+    for (const l of lanes) {
+      const who = `${ens.instruments[l.instrument].kind}#${l.instrument}`;
+      for (const [way, path] of [['aller', l.feed], ['retour', l.back]]) {
+        // (Aux deux bouts, elle sort de la cuve et entre dans l'instrument, par des brides.)
+        const inner = [];
+        for (let s = 0.12; s <= path.length - 0.12; s += 0.012) inner.push(path.pointAt(s));
+        walk(inner, l.ballRadius * 0.95, [grid], `bille ${way} de ${who}`);
+        for (const piece of path.pieces) if (piece.look === 'glass') walk(cropped(piece.points, 0.13), l.tube, every, `tube ${way} de ${who}`, null, 0.03);
+      }
+    }
+    // Les billes que frappe le cylindre (models/mint.js) : tout leur chemin, à chaque hauteur, contre toute la scène ;
+    // puis entre elles.
+    const { mint, drum } = ens.tower;
+    for (const x of new Set(mint.births.map((b) => b.x))) {
+      // (Sans la naissance, au contact de sa note, ni le contact du verre où elle roule : rayon × 0,95.)
+      const road = mint.table.filter((q, i) => i * mint.dt > 0.06 && i % 2 === 0).map(([z, y]) => [x, y + drum.y, z + drum.z]);
+      walk(road, mint.radius * 0.95, [grid], 'bille frappée par le cylindre');
+    }
+    let touch = 0;
+    for (let t = ens.start; t < ens.end + 1; t += 1 / 30) {
+      const at = [];
+      mintBalls(ens.tower, t, (b, q) => at.push([...q]));
+      for (let i = 0; i < at.length; i++) for (let j = 0; j < i; j++) touch = Math.max(touch, 2 * mint.radius - Math.hypot(...at[i].map((v, c) => v - at[j][c])));
+    }
+    if (touch > 0.002) problems.push(`billes frappées par le cylindre entre elles : ${(touch * 100).toFixed(1)} cm`);
+    for (const b of frame.bars) walk(cropped([b.a, b.b], b.r * 1.3), b.r * 1.3, every, `bâti (${b.look})`, null, 0.02);
+    // Planches : des files de billes d'essai dans leur épaisseur.
+    for (const b of frame.boards) {
+      const r = Math.min(...b.size) / 2;
+      if (b.gusset) b.size = [b.size[0], 0.05, b.size[2]]; // (effilé : seul son dessus est plein sur toute la longueur)
+      const long = b.size.indexOf(Math.max(...b.size));
+      const [u, v] = [0, 1, 2].filter((k) => k !== long);
+      const files = (k) => {
+        const n = Math.max(1, Math.ceil(b.size[k] / (2.5 * r)));
+        return Array.from({ length: n }, (_, i) => b.c[k] + (n === 1 ? 0 : (b.size[k] - 2 * r) * (i / (n - 1) - 0.5)));
+      };
+      for (const p of files(u))
+        for (const q of files(v)) {
+          const [m, n] = [[...b.c], [...b.c]];
+          for (const e of [m, n]) (e[u] = p), (e[v] = q);
+          m[long] -= b.size[long] / 2 - r;
+          n[long] += b.size[long] / 2 - r;
+          walk([m, n], r * 0.95, every, `planche ${b.gusset ? 'console' : b.rib ? 'montant' : ''} (${b.c.map((x) => x.toFixed(1))} ; ${b.size.map((x) => x.toFixed(2))})`, null, 0.03);
+        }
+    }
+    for (const d of frame.decks)
+      for (let z = d.z0 + 0.05; z < d.z1; z += 0.1)
+        // (Le plancher s'ouvre sous les puits du kit ; un socle peut y être encastré de 4 cm.)
+        for (const [x0, x1] of spans(d, z)) walk([[x0, d.y - 0.055, z], [x1, d.y - 0.055, z]], 0.034, every, `plancher de ${ens.instruments[d.instrument].kind}#${d.instrument}`, null, 0.05);
   }
   // 2 bis. Réseau de tuyaux contre chaque instrument, dans les deux sens.
   if (mounted.trunkView) {

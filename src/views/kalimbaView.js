@@ -25,7 +25,7 @@ export class KalimbaView extends InstrumentView {
     const dark = mat.gunmetal();
     const wood = mat.wood(0x8a4a22);
     const baseH = 0.35;
-    const base = plinth(model.width, 0.9, baseH, { color: 0xffb35c });
+    const base = plinth(model.width, 0.9, baseH, { color: 0xffb35c, mounted: model.mounted });
     this.led = base.led;
     g.add(base.group);
     const floor = baseH + 0.027;

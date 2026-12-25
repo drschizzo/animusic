@@ -10,6 +10,7 @@ import { INSTRUMENTS, ROLES } from './core/instruments.js';
 import { planShots, cameraAt } from './core/director.js';
 import { planCrew } from './core/crew.js';
 import { TrunkPool } from './core/trunkPool.js';
+import { planTowerShots } from './core/towerShots.js';
 import { planPov } from './core/pov.js';
 import { showLead } from './core/show.js';
 import { THEMES, setTheme, retheme, noteColor } from './core/theme.js';
@@ -150,14 +151,15 @@ async function construct() {
     await breathe();
     // Expression (pédale de sustain, pitch bend, modulation) de chaque piste.
     const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
-    const built = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style: $('style').value, plan: $('plan').value || null, passes: { trunkOptions: { memo: trunkMemo, pool: trunkPool } } }));
+    const built = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style: $('style').value, plan: $('plan').value || null, presentation: $('presentation').value, passes: { trunkOptions: { memo: trunkMemo, pool: trunkPool } } }));
     performance.mark('charge:ensemble');
     loader.progress(0.15, 'machines');
     built.meter = song.meter; // temps et mesures du fichier (voir listen.js)
     // Plans du réalisateur, et les robots qui les tournent (montés avec la scène).
-    const plan = planShots(built);
+    const plan = built.tower ? planTowerShots(built) : planShots(built);
     await breathe();
-    const crew = planCrew(built, plan);
+    const crew = built.tower ? null : planCrew(built, plan); // (les robots-caméras roulent entre les estrades : la machine unique n'en a pas)
+    if ($('presentation').value === 'machine' && $('style').value === 'balls' && !built.tower) toast('povInfo', 'Ce morceau ne tient pas dans la machine unique (il lui faut de 2 à 24 instruments) : le voici en orchestre.', 6000);
     performance.mark('charge:plans');
     await stage.build(built, trackColors(), (f, step) => loader.progress(0.15 + 0.85 * f, step), { crew });
     performance.mark('charge:fin');
@@ -603,6 +605,13 @@ $('style').addEventListener('change', (e) => {
   if (ensemble) rebuild();
 });
 
+// Orchestre d'instruments séparés, ou tous sur le même bâti (voir models/tower.js ; style « billes » seulement).
+$('presentation').value = load('presentation') === 'machine' ? 'machine' : 'orchestra';
+$('presentation').addEventListener('change', (e) => {
+  save('presentation', e.target.value);
+  if (ensemble) rebuild();
+});
+
 // Plan de scène : celui du morceau (par défaut), ou le même pour tous (voir stagePlans.js).
 $('plan').innerHTML = '<option value="">Selon le morceau</option>' + Object.entries(STAGE_PLANS).map(([key, p]) => `<option value="${key}">${p.name}</option>`).join('');
 $('plan').value = load('plan') in STAGE_PLANS ? load('plan') : '';
@@ -772,8 +781,8 @@ window.animusic = {
   },
   /** Recalcule les plans du réalisateur avec d'autres réglages (essais, captures). */
   replan(options) {
-    shotPlan = planShots(ensemble, options);
-    stage.setCrew(planCrew(ensemble, shotPlan));
+    shotPlan = ensemble.tower ? planTowerShots(ensemble) : planShots(ensemble, options);
+    stage.setCrew(ensemble.tower ? null : planCrew(ensemble, shotPlan));
     return shotPlan.shots.map(({ type, machine, start, end }) => ({ type, machine, start, end }));
   },
 };

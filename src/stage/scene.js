@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VIEWS } from '../views/instrumentViews.js';
 import { PassesView } from '../views/passesView.js';
+import { TowerView } from '../views/towerView.js';
 import { AirView } from '../views/airView.js';
 import { CrewView } from '../views/crewView.js';
 import { riserDuty, PIT } from '../models/trunks.js';
@@ -19,7 +20,7 @@ import { RIDE } from '../models/ride.js';
 import { Kit, boltCircle, turn } from '../views/machineKit.js';
 import { cutDeck, ditchMeshes, floorDitches, piercedFloor } from '../views/trenchView.js';
 import { buildProps, buildTape } from '../views/backstage.js';
-import { lowerBound, drain, sliced, spreadOf } from '../core/util.js';
+import { lowerBound, lerp, drain, sliced, spreadOf } from '../core/util.js';
 import { freezeStatic, batchStage, dropUnusedUV } from './freeze.js';
 import { ClippingGroup } from 'three/webgpu';
 import { gpuRenderer, NodePostFX } from '../render/gpu.js';
@@ -163,7 +164,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     let rear = null;
     const mouths = deckMouths(ensemble, k);
     const runs = deckRuns(ensemble, k, mouths);
-    lifts[k].add(...mouthMeshes(mouths));
+    if (mouths.length) lifts[k].add(...mouthMeshes(mouths));
     const carved = (parts, volume) => {
       const group = new THREE.Group();
       group.add(...parts);
@@ -203,6 +204,8 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
         lifts[k].add(rod(base.clone().setY(riser - 0.85), base.clone().addScaledVector(fwd, 0.55).setY(riser - 0.25), 0.035, steel, 10));
       }
       rear = { center: [rc.x, rc.z], yaw, halfW: g.halfW, halfD: rearHalf };
+    } else if (ensemble.tower) {
+      root.position.y += riser + 0.003; // sur un plancher du bâti (voir towerView.js)
     } else if (riser > 0) {
       root.position.y += riser + 0.003;
       const block = riserBlock(halfX + 0.2, halfZ + 0.2, riser, inst.estrade ?? 0);
@@ -213,6 +216,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     root.updateMatrixWorld(true);
     const box = solidBox(lifts[k]);
     const height = Number.isFinite(box.max.y) ? box.max.y + 0.1 : 4;
+    if (ensemble.tower) return { height, halo: null, block: null, solids: [] }; // ses lisières l'identifient
     // Liseré au sol (autour de l'estrade s'il y en a une) : il identifie l'instrument,
     // s'avive quand il joue et éclate pendant qu'il sort du sol.
     const pad = riser > 0 ? 0.35 : 0;
@@ -285,6 +289,9 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     frozen += freezeStatic(trunkView.group, trunkView, trunkView.group, (t) => trunkView.update(t), times);
     yield;
   }
+  // Machine unique (voir tower.js) : son bâti est déjà fusionné, seules ses billes et ses lisières bougent.
+  const towerView = ensemble.tower ? new TowerView(ensemble, trackColors, content) : null;
+  yield;
   // Puis tout le plateau d'un coup : pièces fixes et mobiles de même apparence, d'un
   // instrument à l'autre, en un seul maillage chacune (voir batchStage).
   let batch = null;
@@ -301,7 +308,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     batch = batchStage(content, entries);
     yield;
   }
-  return { lifts, views, hatches, frozen, passView, trunkView, airView, batch };
+  return { lifts, views, hatches, frozen, passView, trunkView, airView, towerView, batch };
 }
 
 /** Scène brute (?raw, voir gpu.js) : même interface que la chaîne d'effets, mais rendu direct de la scène. */
@@ -416,7 +423,9 @@ export class Stage {
     this.environment.setTheme(theme());
     // Style « billes » : le mur du fond porte le réseau d'air, juste derrière le dernier gradin.
     this.environment.wallGap = ensemble.air ? ensemble.air.options.wallGap : 5;
-    this.environment.airTop = ensemble.air ? ensemble.air.headerY + ensemble.air.options.headerR : 0;
+    this.environment.airTop = ensemble.air ? ensemble.air.headerY + ensemble.air.options.headerR : ensemble.tower ? ensemble.tower.crest + 0.6 : 0;
+    const tower = ensemble.tower;
+    this.environment.facade = tower ? { half: tower.half, height: tower.crest, front: Math.max(...tower.bays.map((b) => b.deck.z1)) } : null;
     this.environment.setRadius(ensemble.radius, ensemble.stageRadius, spreadOf(ensemble));
     this.kick = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
     this.kickPiece = this.kick?.pieces.find((p) => p.name === 'kick');
@@ -448,6 +457,11 @@ export class Stage {
     this.lifts.forEach((lift, k) => lift.traverse((o) => o.userData.lamp && this.lamps.push({ o, k })));
     this.mood = sectionAt(this.song, 0);
     this.spots = ensemble.instruments.map((inst) => ({ center: new THREE.Vector3(...inst.focus.center), level: 0 }));
+    // Machine unique : chacun à son étage, avec sa taille.
+    for (const { instrument, deck, y, height, x0, x1 } of tower?.bays ?? []) {
+      this.spots[instrument].center.set((x0 + x1) / 2, y + height * 0.5, lerp(deck.z0, deck.z1, 0.6));
+      this.spots[instrument].size = Math.hypot(x1 - x0, height) / 2 + 0.6;
+    }
     this.showTrails();
     // La colonne de lumière de la harpe laser s'arrête sous le gril (elle mesure 16 m).
     const base = new THREE.Vector3();
@@ -605,6 +619,12 @@ export class Stage {
     // au-dessus du gril, entrent par le haut du cadre.
     const S = this.ensemble?.stageRadius ?? 14.2;
     this.setLens(50);
+    const tower = this.ensemble?.tower;
+    if (tower) {
+      this.controls.target.set(0, tower.crest * 0.47, 0);
+      this.camera.position.set(0, tower.crest * 0.55, Math.max(tower.half * 1.35, tower.crest * 1.2) + 2);
+      return;
+    }
     this.controls.target.set(0, 1.5 + S * 0.25, -S * 0.42);
     this.camera.position.set(0, 1.5 + S * 0.42 + 1, S * 0.73 + 8);
   }
@@ -637,6 +657,7 @@ export class Stage {
       const activity = i >= 0 ? Math.exp(-(t - on[i]) * 1.5) : 0;
       // Le sujet du plan garde sa poursuite entre deux phrases : l'œil va où la caméra regarde.
       const lead = featured?.includes(k) ? 0.75 : 0;
+      this.spots[k].featured = Boolean(featured?.includes(k));
       this.spots[k].level = d >= 1 ? Math.max(activity, lead) : 0;
       if (halo) {
         const rising = d > 0 && d < 1 ? Math.sin(Math.PI * Math.min(1, d)) : 0;
@@ -651,6 +672,7 @@ export class Stage {
     this.passView?.update(t);
     this.airView?.update(t);
     this.trunkView?.update(t);
+    this.towerView?.update(t);
     this.crewView?.update(t, onAir);
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();
     this.assignLamps();

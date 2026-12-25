@@ -26,7 +26,7 @@ export class ChoirView extends InstrumentView {
     const dark = mat.gunmetal();
     const wood = mat.wood(0x3e2414);
     const baseH = 0.35;
-    const base = plinth(model.width, 1.1, baseH, { color: [0xffc46b, 0xff8a5c, 0x9ad8ff][model.finish] });
+    const base = plinth(model.width, 1.1, baseH, { color: [0xffc46b, 0xff8a5c, 0x9ad8ff][model.finish], mounted: model.mounted });
     this.led = base.led;
     g.add(base.group);
 

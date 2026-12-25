@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { carrierPose, stringVibration, damperLift, DAMPER, harpFrame } from '../models/strings.js';
 import { mat, fx } from '../render/materials.js';
-import { rod, plinth, roundedBox, lathe, V } from './parts.js';
+import { MACHINE_WOOD, rod, plinth, roundedBox, lathe, V } from './parts.js';
 import { softCylinder, softBox, softTorus } from './machineKit.js';
 import { blade, harpColumn, swell, curve, BLADE_V } from './luthier.js';
 
@@ -37,7 +37,7 @@ export class StringsView extends InstrumentView {
     // d'acier ; 2 bois sombre, garnitures chromées.
     const finish = (model.variant ?? 0) % 3;
     const plucked = model.style === 'plucked';
-    const frame = [plucked ? mat.wood(0x6a3414) : mat.lacquer(0x2a1216, 0.3), mat.lacquer(0x10161f, 0.4), mat.wood(plucked ? 0x43200e : 0x6b2a12)][finish];
+    const frame = model.mounted ? mat.wood(MACHINE_WOOD) : [plucked ? mat.wood(0x6a3414) : mat.lacquer(0x2a1216, 0.3), mat.lacquer(0x10161f, 0.4), mat.wood(plucked ? 0x43200e : 0x6b2a12)][finish];
     const chrome = mat.chrome();
     const gold = [mat.gold(), mat.brass(), mat.chrome()][finish];
     const stringMat = finish === 1 ? mat.machined : mat.copper;
@@ -54,7 +54,7 @@ export class StringsView extends InstrumentView {
     // (Gradin d'une machine à étages : le bâti porte le socle et le circuit, voir stringTowerView.js.)
     const tier = o.tier !== undefined;
     if (!tier) {
-      const base = plinth(baseW, front + 0.55, 0.12, { color: [0x3dc6ff, 0x8f7bff, 0x49d8ff][finish] });
+      const base = plinth(baseW, front + 0.55, 0.12, { color: [0x3dc6ff, 0x8f7bff, 0x49d8ff][finish], mounted: model.mounted });
       base.group.position.x = row ? (x0 + x1) / 2 : 0;
       base.group.position.z = (front - 0.55) / 2;
       this.led = base.led;
