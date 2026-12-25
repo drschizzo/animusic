@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { nodes, shared } from './gpu.js';
+import { surface, timber } from './bakery.js';
 import { tone, metal, woodTone, onRetheme, theme } from '../core/theme.js';
 
 /**
@@ -96,32 +97,6 @@ const gray = (v) => {
   return [g, g, g];
 };
 
-/**
- * Bois débité sur dosse (le fil suit l'axe u), en niveaux de brun à teinter : cernes
- * irréguliers très étirés dans le sens du fil, fibres fines, pores sombres en tirets.
- */
-function woodTexture() {
-  const n = makeNoise(11);
-  return pixelTexture(
-    'wood',
-    512,
-    (u, v) => {
-      // Les cernes ondulent lentement le long de la planche.
-      const drift = (n(u * 2, v * 3, 2, 3) - 0.5) * 1.1 + (n(u * 5, v * 9, 5, 9) - 0.5) * 0.3;
-      const ring = v * 14 + drift;
-      // Bois d'été sombre et étroit, bois de printemps clair : dent de scie adoucie.
-      const f = ring - Math.floor(ring);
-      const late = Math.pow(f, 3) * (1 - Math.pow(f, 24));
-      const band = n(u * 3, Math.floor(ring) * 7.3, 3, 64);
-      const fibre = n(u * 6, v * 240, 6, 60) * 0.6 + n(u * 24, v * 480, 24, 60) * 0.4;
-      const pore = n(u * 40, v * 320, 40, 64) > 0.78 ? 0.1 : 0;
-      const k = 0.82 + 0.1 * band - 0.2 * late - 0.1 * (fibre - 0.5) - pore;
-      return [255 * Math.min(1, k), 255 * Math.min(1, k * 0.8), 255 * Math.min(1, k * 0.64)];
-    },
-    { srgb: true },
-  );
-}
-
 /** Peau de fût sablée : grain fin, zone de frappe polie et grisée au centre, traces de baguettes. */
 function drumheadTexture() {
   const n = makeNoise(53);
@@ -141,78 +116,6 @@ function drumheadTexture() {
     },
     { srgb: true },
   );
-}
-
-/**
- * Texture de détail partagée par toutes les matières : relief fin isotrope (pente en
- * rouge et vert, 0,5 = plat) et marbrures larges (bleu : traces de doigts, usure du
- * poli). Projetée par axes sur les pièces (voir `detail`), jamais par leurs UV.
- */
-function detailTexture() {
-  const n = makeNoise(71);
-  // Trois couches de fréquences sans rapport simple, dont une tournée de 45° : un bruit
-  // de valeur seul laisse voir sa grille (une trame de points), leur mélange non.
-  const height = (u, v) =>
-    0.12 * n(u * 23, v * 23, 23, 23) + 0.4 * n((u + v) * 29 + 7.3, (u - v) * 29 + 2.1, 29, 29) + 0.48 * n(u * 53 + 11.7, v * 53 + 5.9, 53, 53);
-  // Appelée à chaque matériau : le champ de marbrures (0,15 s de calcul) ne se fait qu'une fois.
-  if (textures.has('detail')) return textures.get('detail');
-  const e = 1 / 256;
-  const smudge = smudgeField(256, 71);
-  return pixelTexture('detail', 256, (u, v) => {
-    const dx = (height(u + e, v) - height(u - e, v)) * 1.6;
-    const dy = (height(u, v + e) - height(u, v - e)) * 1.6;
-    return [255 * Math.min(1, Math.max(0, 0.5 + dx)), 255 * Math.min(1, Math.max(0, 0.5 + dy)), 255 * smudge(u, v)];
-  });
-}
-
-/**
- * Marbrures sans trame (canal bleu de la texture de détail) : somme d'ondes de directions et de
- * phases tirées au hasard, de vecteurs d'onde entiers (la texture se raccorde à elle-même).
- * Un bruit de valeur dessine sa grille : ses taches s'alignent sur un réseau, qui reparaissait en
- * losanges réguliers sur les grandes faces. Ici, aucune direction ni aucun pas privilégiés.
- * Taches de 1/26 à 1/5 de la texture ; moyenne 0,5, écart type 0,125 (ceux de l'ancien bruit).
- */
-function smudgeField(size, seed) {
-  let s = seed >>> 0;
-  const random = () => {
-    s ^= s << 13;
-    s ^= s >>> 17;
-    s ^= s << 5;
-    return (s >>> 0) / 4294967296;
-  };
-  const waves = [];
-  for (const [k, weight, count] of [[5, 0.5, 12], [9, 0.3, 16], [15, 0.17, 22], [26, 0.09, 28]]) {
-    for (let j = 0; j < count; j++) {
-      const a = random() * 2 * Math.PI;
-      const r = k * (0.75 + 0.5 * random());
-      const kx = Math.round(r * Math.cos(a));
-      const ky = Math.round(r * Math.sin(a));
-      const phase = random() * 2 * Math.PI;
-      if (kx || ky) waves.push([kx, ky, Math.cos(phase), Math.sin(phase), weight / Math.sqrt(count)]);
-    }
-  }
-  // Angles entiers modulo la taille : une table de cosinus et de sinus suffit.
-  const cos = Float32Array.from({ length: size }, (_, i) => Math.cos((2 * Math.PI * i) / size));
-  const sin = Float32Array.from({ length: size }, (_, i) => Math.sin((2 * Math.PI * i) / size));
-  const field = new Float32Array(size * size);
-  for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++) {
-      let sum = 0;
-      for (const [kx, ky, cp, sp, w] of waves) {
-        const i = (((kx * x + ky * y) % size) + size) % size;
-        sum += w * (cos[i] * cp - sin[i] * sp);
-      }
-      field[y * size + x] = sum;
-    }
-  let mean = 0;
-  let square = 0;
-  for (const f of field) (mean += f), (square += f * f);
-  mean /= field.length;
-  const spread = Math.sqrt(square / field.length - mean * mean) || 1;
-  return (u, v) => {
-    const f = field[Math.round(v * size) % size * size + (Math.round(u * size) % size)];
-    return Math.min(1, Math.max(0, 0.5 + ((f - mean) / spread) * 0.125));
-  };
 }
 
 /** Stries de métal brossé (le long de u) : sert de carte de rugosité. */
@@ -630,7 +533,7 @@ function screenTexture() {
   return tex;
 }
 
-export const tex = { console: consoleTexture, screen: screenTexture, grille: grilleTexture, cloth: clothTexture, stencil: stencilTexture, barrel: barrelTexture, wood: woodTexture, brushed: brushedTexture, blotch: blotchTexture, gobo: goboTexture, drumhead: drumheadTexture, detail: detailTexture };
+export const tex = { console: consoleTexture, screen: screenTexture, grille: grilleTexture, cloth: clothTexture, stencil: stencilTexture, barrel: barrelTexture, wood: timber, brushed: brushedTexture, blotch: blotchTexture, gobo: goboTexture, drumhead: drumheadTexture };
 
 // Matériaux à nœuds (WebGPURenderer, voir gpu.js) : les retouches sont écrites en TSL (nodes.js).
 const P = (o) => nodes.physical(o);
@@ -643,7 +546,7 @@ export const base = { standard: S, physical: P, basic: (o) => nodes.basic(o) };
  * de détail. Aucune surface réelle n'est parfaitement lisse ni uniformément polie ; c'est
  * ce qui manque à une image de synthèse « propre ».
  *
- * La texture est projetée selon l'axe dominant de la normale, dans le repère de la pièce
+ * La carte (bakery.js) est projetée selon l'axe dominant de la normale, dans le repère de la pièce
  * et en mètres : même densité sur une tige et sur un socle, quels que soient leurs UV,
  * et le grain reste collé aux pièces qui bougent. Deux lectures de texture par pixel : le
  * grain fin, et la même texture tournée de 37° et trois fois plus large pour les grandes
@@ -658,7 +561,14 @@ export const base = { standard: S, physical: P, basic: (o) => nodes.basic(o) };
 function detail(material, { scale = 8, bump = 0.2, rough = 0.1, tarnish = 0, tint = [1, 1, 1], wear = null } = {}) {
   // Le grain est exprimé dans le repère de la pièce : la fusion des pièces fixes le conserve.
   material.userData.freezable = true;
-  return nodes.detail(material, detailTexture(), { scale, bump, rough, tarnish, tint, wear });
+  return nodes.detail(material, surface(), { scale, bump, rough, tarnish, tint, wear });
+}
+
+/** Bois (voir nodes.timber) : `timber` demande aux vues de poser le fil pièce par pièce (views/grain.js). */
+function wooden(material, bump = 1) {
+  material.userData.freezable = true;
+  material.userData.timber = true;
+  return nodes.timber(material, timber(), { bump, wear: WEAR.wood });
 }
 
 /**
@@ -743,7 +653,7 @@ export const mat = {
   deck: (color = 0x6a4630) => {
     const m = P({ color: new THREE.Color(woodTone(color)).multiplyScalar(theme().deck ?? 1), roughness: 0.4, metalness: 0, clearcoat: 0.75, clearcoatRoughness: 0.14 });
     m.userData.freezable = true;
-    return nodes.deckBoards(m, woodTexture());
+    return nodes.deckBoards(m, timber());
   },
   /** Carter d'aluminium moulé, peint gris chaud (bras des robots). */
   shell: () => detail(P({ color: 0xb4b0a6, roughness: 0.5, metalness: 0, clearcoat: 0.3, clearcoatRoughness: 0.35 }), { scale: 5, bump: 0.045, rough: 0.12, wear: WEAR.shell }),
@@ -774,8 +684,8 @@ export const mat = {
   /** Écran rétroéclairé de la console, sous sa vitre. */
   screen: (intensity = 1.4) => P({ color: 0x020203, roughness: 0.15, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05, emissive: 0xffffff, emissiveMap: screenTexture(), emissiveIntensity: intensity }),
   rubber: () => detail(S({ color: 0x0b0c10, roughness: 0.85, metalness: 0 }), { scale: 5, bump: 0.1, rough: 0.1, tarnish: 0.4, tint: [1.7, 1.65, 1.55], wear: WEAR.rubber }),
-  wood: (color = 0xb5562a) => detail(P({ color: woodTone(color), map: woodTexture(), roughness: 0.42, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.25 }), { scale: 3, bump: 0.01, rough: 0.08, wear: WEAR.wood }),
-  paleWood: () => detail(S({ color: woodTone(0xf0d6a4), map: woodTexture(), roughness: 0.55 }), { scale: 3, bump: 0.01, rough: 0.08, wear: WEAR.wood }),
+  wood: (color = 0xb5562a) => wooden(P({ color: woodTone(color), roughness: 0.42, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.25 }), 0.5),
+  paleWood: () => wooden(S({ color: woodTone(0xf0d6a4), roughness: 0.55 })),
   /** Peau de fût : la vue y greffe sa vibration (voir drumsView.js), donc pas de grain ici. */
   skin: () => P({ color: 0xb8b1a2, map: drumheadTexture(), roughness: 0.66, metalness: 0, emissive: 0x000000, sheen: 0.6, sheenRoughness: 0.55, sheenColor: 0xfff4e0 }),
   ivory: () => detail(P({ color: 0xc9c5b8, roughness: 0.3, clearcoat: 0.6, clearcoatRoughness: 0.2, emissive: 0x000000 }), { scale: 6, bump: 0, rough: 0.12, wear: WEAR.lacquer }),
@@ -895,6 +805,7 @@ export function glassy(material, kind) {
   // Recette à part : la fusion des pièces fixes ne doit pas la confondre avec la matière d'origine.
   if (material.userData.recipe) material.userData.recipe += `|cristal:${kind}`;
   const solid = Object.fromEntries(GLASS_KEYS.map((k) => [k, material[k]]));
+  const grain = { colorNode: material.colorNode, roughnessNode: material.roughnessNode, metalnessNode: material.metalnessNode, normalNode: material.normalNode };
   let glass = false;
   const apply = () => {
     const look = theme().crystal?.[kind];
@@ -904,10 +815,9 @@ export function glassy(material, kind) {
         // Le rebord n'est lu que si le matériau est transparent : sans effet sur la version opaque.
         if (!material.opacityNode) rimmed(material, Math.max(0.75, look.opacity ?? 0.3)); // bords au moins aussi opaques que la face
         Object.assign(material, { transparent: true, depthWrite: false, map: null, roughnessMap: null, metalnessMap: null, metalness: 0, roughness: 0.04, side: THREE.DoubleSide });
-        material.colorNode = look.tint === undefined ? null : nodes.tint(look.tint);
+        Object.assign(material, { roughnessNode: null, metalnessNode: null, normalNode: null, colorNode: look.tint === undefined ? null : nodes.tint(look.tint) });
       } else {
-        Object.assign(material, solid);
-        material.colorNode = null;
+        Object.assign(material, solid, grain);
       }
       material.needsUpdate = true;
     }
@@ -965,8 +875,8 @@ export function slotGlow(source, sources) {
 
 /** Chrome des billes, teinté par la couleur de l'instance et légèrement lumineux dans cette couleur. */
 export function ballMaterial() {
-  const material = S({ color: 0xffffff, metalness: 1, roughness: 0.14, envMapIntensity: 1.6 });
-  return nodes.ballGlow(material);
+  const material = P({ color: 0xffffff, metalness: 0, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05 });
+  return nodes.ballSurface(nodes.ballGlow(material), surface());
 }
 
 /** Mécanisme de la machine unique : peintures et patines mates, une teinte par roue (instanceColor). */
@@ -977,6 +887,13 @@ export function mechanismMaterial(color = 0xffffff) {
 /** Notes de la partition du cylindre (towerView.js) : émail teinté par l'instance, allumé par son attribut `instanceGlow`. */
 export function scoreMaterial() {
   return nodes.scoreGlow(S({ color: 0xffffff, metalness: 0, roughness: 0.38 }));
+}
+
+/** Métal en fusion (dropView.js) : la couleur de la note, et son incandescence par sommet (attribut `heat`). */
+export function moltenMaterial() {
+  const material = nodes.molten(P({ color: 0xffffff, metalness: 0.35, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.05 }));
+  material.lamp = true; // sa lueur est réelle : la prise de vue ne l'éteint pas
+  return material;
 }
 
 /** Émail des billotes, avec leur visage (creatureSkin.js), pour un corps de rayon r. */

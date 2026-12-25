@@ -45,7 +45,7 @@ const unit = (a) => {
   return a.map((v) => v / l);
 };
 const same = (a, b) => Math.abs(a[1] - b[1]) < 1e-3 && Math.abs(a[2] - b[2]) < 1e-3;
-const GATE = { behind: 0.24, above: 0.17, hide: 0.09, start: 0.7 };
+const GATE = { behind: 0.24, above: 0.17, hide: 0.09, start: 0.35 };
 
 /**
  * Lâcher d'une station : la bille ne monte plus d'une buse, elle tombe d'une trappe. Sur une cible
@@ -141,6 +141,10 @@ export function gateRow(row) {
       const { vIn, v0, mouth, vOut, vCatch, flightIn, flightOut, feed: f, drain, speedIn, speedOut, hideIn, hideOut, before, after } = made;
       Object.assign(st, { vIn, v0, mouth, vOut, vCatch, flightIn, flightOut, feed: f, drain, speedIn, speedOut, hideIn, hideOut, before, after, kick: undefined });
     }
+    // Rendue par son cornet, une bille peut devoir attendre une place dans le collecteur : elle le fait assez haut
+    // pour laisser passer les autres, puis y descend à leur allure.
+    st.hideOut = Math.min(st.hideOut, Math.max(0.02, st.drain.length - 3.4 * st.ballRadius - 0.05));
+    st.after = st.flightOut + st.hideOut / st.speedOut;
     known(ramps, st.feed.points[0]);
     known(drains, st.drain.points[st.drain.points.length - 1]);
   });

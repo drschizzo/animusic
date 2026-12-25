@@ -1,5 +1,6 @@
 // La frappe des billes (machine unique, voir tower.js) : chaque note lue par le cylindre devient une bille de sa
-// couleur. Elle se détache de la ligne de lecture à l'instant où on l'entend, saute dans l'auge de verre qui passe
+// couleur. Elle perle sous la ligne de lecture à l'instant où on l'entend, goutte de métal fondu que le cylindre porte
+// un moment (voir views/dropView.js) ; elle s'en détache, tombe dans l'auge de verre qui passe
 // sous le cylindre, roule vers l'arrière et tombe dans la cuve. Les godets y puisent les billes qui joueront la suite ;
 // une bille qui a joué, elle, revient en acier. Tout est une fonction de t. Module pur.
 //
@@ -11,8 +12,9 @@ import { lowerBound } from '../core/util.js';
 const G = 9.81;
 export const MINT = {
   angle: 0.09, // (rad) la bille sort juste sous le doigt
-  hop: [0.55, 0.5], // (m/s) son saut : vers l'avant, vers le haut
-  grow: 0.07, // (s) le temps qu'elle se forme
+  hop: [0.55, 0.1], // (m/s) son départ : vers l'avant, vers le haut
+  form: 0.3, // (s) le temps qu'elle se forme, portée par le cylindre…
+  pull: 0.1, // … et, à la fin, qu'elle s'en écarte
   lip: 0.3, // rayon du nez de l'auge, qui la reçoit et la retourne vers l'arrière
   slope: 0.2, // (rad) pente de l'auge
   clear: 0.05, // jour entre les notes du cylindre et une bille dans l'auge
@@ -42,8 +44,17 @@ export function mintOf(tower, notes, step, relief, options = {}) {
   }
 
   const R = d.r + relief + radius;
-  const a0 = d.read + o.angle;
-  const start = [R * Math.sin(a0), R * Math.cos(a0)];
+  const root = d.read + o.angle;
+  const omega = (2 * Math.PI) / d.turn;
+  const away = (o.hop[0] * o.pull) / 2; // ce que gagne son écart, d'un mouvement uniformément accéléré
+  /** Son centre, tant que le cylindre la porte. */
+  const carried = (t) => {
+    const u = Math.min(1, t / o.form);
+    const late = Math.max(0, t - o.form + o.pull);
+    const far = d.r + radius + 0.0005 + relief * u * u * (3 - 2 * u) + (away * late * late) / o.pull ** 2;
+    return [far * Math.sin(root + omega * t), far * Math.cos(root + omega * t)];
+  };
+  const start = carried(o.form);
   const end = -Math.PI + o.slope;
   const reach = R + o.clear; // l'axe de la bille, au plus près du cylindre
   // Où couper la chute pour que l'auge passe juste sous le cylindre : la hauteur du nez est la seule inconnue.
@@ -71,11 +82,13 @@ export function mintOf(tower, notes, step, relief, options = {}) {
   // Horaire : position au 1/240 s.
   const table = [];
   const dt = 1 / 240;
+  const held = Math.round(o.form / dt);
+  for (let i = 0; i < held; i++) table.push(carried(i * dt));
   for (let t = 0; t < drop; t += dt) table.push([start[0] + o.hop[0] * t, start[1] + o.hop[1] * t - (G * t * t) / 2]);
   const road = [...arc, ...guide];
   const bent = lengthOf(arc);
   const total = lengthOf(road);
-  let s = v * (table.length * dt - drop);
+  let s = v * ((table.length - held) * dt - drop);
   let speed = v;
   const pull = (5 / 7) * G * Math.sin(o.slope);
   while (s < total) {
@@ -93,7 +106,7 @@ export function mintOf(tower, notes, step, relief, options = {}) {
   const skin = radius + o.wall / 2 + 0.001;
   // (La goulotte est du côté extérieur du virage ; le déflecteur, de l'autre.)
   const tray = shift([...arc, w], skin);
-  return { radius, step, foot: road[road.length - 1], births, table, dt, span: (table.length - 1) * dt, tray, guide: shift(guide, -skin), wall: o.wall, half: Math.min(d.half, Math.max(0, ...births.map((b) => Math.abs(b.x))) + radius + 0.02) };
+  return { radius, form: held * dt, root, omega, step, foot: road[road.length - 1], births, table, dt, span: (table.length - 1) * dt, tray, guide: shift(guide, -skin), wall: o.wall, half: Math.min(d.half, Math.max(0, ...births.map((b) => Math.abs(b.x))) + radius + 0.02) };
 }
 
 /** Billes en route à l'instant t : emit(naissance, position, vitesse, âge) (tableaux réutilisés). */

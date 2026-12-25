@@ -73,6 +73,12 @@ import {
   positionLocal,
   positionWorld,
   positionViewDirection,
+  normalWorldGeometry,
+  normalWorld,
+  materialMetalness,
+  interleavedGradientNoise,
+  vogelDiskSample,
+  Loop,
   positionView,
   normalGeometry,
   normalLocal,
@@ -122,6 +128,9 @@ export function uniforms(spec) {
   for (const [name, u] of Object.entries(spec)) out[name] = uniform(u.value);
   return out;
 }
+
+export const scalar = (v) => uniform(v);
+export const vector = (x, y, z) => uniform(new Vector3(x, y, z));
 
 const refType = (v) =>
   typeof v === 'number' ? 'float' : v?.isColor ? 'color' : v?.isVector2 ? 'vec2' : v?.isVector3 ? 'vec3' : v?.isVector4 ? 'vec4' : null;
@@ -294,13 +303,87 @@ export function voiced(material) {
   return material;
 }
 
+/**
+ * Prise de vue réaliste (machine unique, voir Environment) : réglages communs à toutes les
+ * matières. uGlow : part gardée de ce qui luit (cordes, lames, filets : une vraie machine n'est
+ * pas faite de néons) ; uGlass : verre de laboratoire, aux bords épais ; uDust : poussière posée sur ce qui regarde le ciel.
+ */
+export const realism = { uGlow: uniform(1), uDust: uniform(0), uGlass: uniform(0) };
+
+/** Luminosité propre des matières éclairées, mise à l'échelle commune (sauf `lamp` : une vraie ampoule). */
+function installGlowScale() {
+  for (const Material of [MeshStandardNodeMaterial, MeshPhysicalNodeMaterial]) {
+    const setup = Material.prototype.setupLighting;
+    Material.prototype.setupLighting = function (builder) {
+      if (this.lamp || !(this.emissiveNode || this.emissive)) return setup.call(this, builder);
+      const own = this.emissiveNode;
+      this.emissiveNode = vec3(own ?? materialEmissive).mul(realism.uGlow);
+      try {
+        return setup.call(this, builder);
+      } finally {
+        this.emissiveNode = own;
+      }
+    };
+  }
+}
+installGlowScale();
+
+/** Poussière (0..1) sur les faces tournées vers le ciel ; `veil` : nappes, pour qu'elle ne soit jamais égale. */
+const dustOn = (veil) => smoothstep(0.55, 0.98, normalWorldGeometry.y).mul(smoothstep(0.25, 0.7, veil).mul(0.75).add(0.25)).mul(realism.uDust);
+const DUST = vec3(0.36, 0.33, 0.29);
+
+/**
+ * Bois débité (materials.js, `wood`) : `map` est une planche de 2,4 m sur 60 cm (bakery.js), lue
+ * par des coordonnées posées pièce par pièce, dans le fil (views/grain.js). Le bois d'été fonce et
+ * rougit au lieu de noircir ; pores et cernes creusent le bois nu, le vernis les remplit.
+ */
+export function timber(material, map, { bump = 1, wear = null } = {}) {
+  const r = recipe(`timber|${map.uuid}|${bump}|${wear ? JSON.stringify(wear) : ''}`, () => {
+    // Une pièce plus large qu'un arbre est un panneau collé : des lames de 12 à 20 cm, aboutées en quinconce,
+    // chacune tirée d'un autre endroit de la planche (grain.js marque ces pièces en décalant v de 64).
+    const wide = step(32, uv().y);
+    const row = floor(uv().y.mul(4));
+    const cell = vec2(floor(uv().x.mul(1.1).add(fract(sin(row.mul(12.9898)).mul(437.585)))), row);
+    const jump = fract(sin(vec2(cell.dot(vec2(127.1, 311.7)), cell.dot(vec2(269.5, 183.3)))).mul(437.585));
+    const t = texture(map, uv().add(jump.mul(wide))).grad(dFdx(uv()), dFdy(uv())).toVar();
+    // Joint entre deux lames : un trait fin, qui s'efface de loin.
+    const seam = fract(uv().y.mul(4));
+    const width = fwidth(uv().y.mul(4)).max(0.006);
+    const joint = smoothstep(width, 0, min(seam, seam.oneMinus())).mul(float(0.006).div(width)).mul(wide);
+    const shade = jump.x.sub(0.5).mul(0.22).mul(wide).add(1).mul(joint.mul(0.6).oneMinus());
+    const tone = t.r.mul(1.45);
+    // Teinte : la couleur au carré, plus dense, dans les veines sombres.
+    const c = materialColor;
+    const deep = c.mul(c).mul(1.6).add(c.mul(0.12));
+    let color = mix(deep, c.mul(1.12), smoothstep(0.35, 1.15, tone)).mul(tone.mul(0.45).add(0.6)).mul(t.a.mul(0.4).add(0.8)).mul(shade);
+    let rough = materialRoughness.add(t.g.oneMinus().mul(0.35)).add(t.a.sub(0.5).mul(0.16));
+    if (wear) {
+      const k = curvature();
+      const edge = smoothstep(wear.from ?? 14, wear.to ?? 50, k).mul(smoothstep(0.3, 0.7, t.a)).mul(wear.amount);
+      color = mix(color, c.mul(1.5).add(0.05), edge).mul(smoothstep(-14, -70, k).mul(-0.4).add(1));
+    }
+    const dust = dustOn(t.a);
+    // Relief : pente du bois lue à l'écran (la carte n'a pas de repère tangent commun aux pièces).
+    const h = t.b.mul(0.0011 * bump);
+    const [px, py] = [dFdx(positionView), dFdy(positionView)];
+    const n = normalView;
+    const [r1, r2] = [cross(py, n), cross(n, px)];
+    const det = px.dot(r1);
+    const lift = r1.mul(dFdx(h)).add(r2.mul(dFdy(h))).mul(sign(det));
+    return { color: mix(color, DUST, dust), rough: mix(rough, float(0.95), dust).clamp(0.05, 1), normal: unit(n.mul(det.abs()).sub(lift), 1e-12) };
+  });
+  Object.assign(material, { colorNode: r.color, roughnessNode: r.rough, normalNode: r.normal });
+  return material;
+}
+
 /** Grain de surface (materials.js, `detail`). */
 export function detail(material, map, { scale, bump, rough, tarnish = 0, tint = [1, 1, 1], wear = null }) {
   const key = `detail|${map.uuid}|${scale}|${bump}|${rough}|${tarnish}|${tint}|${wear ? JSON.stringify(wear) : ''}`;
-  const { roughnessNode, normalNode, colorNode } = recipe(key, () => detailNodes(map, { scale, bump, rough, tarnish, tint, wear }));
+  const { roughnessNode, normalNode, colorNode, metalnessNode } = recipe(key, () => detailNodes(map, { scale, bump, rough, tarnish, tint, wear }));
   material.roughnessNode = roughnessNode;
   if (normalNode) material.normalNode = normalNode;
   if (colorNode) material.colorNode = colorNode;
+  material.metalnessNode = metalnessNode;
   return material;
 }
 
@@ -341,11 +424,14 @@ function detailNodes(map, { scale, bump, rough, tarnish, tint, wear }) {
   // satinés (dessus d'estrade) d'un quadrillage de losanges bien visible dans les reflets.
   const wideA = (v) => turn(v).mul(0.25);
   const wideB = (v) => vec2(v.x.mul(0.111).add(v.y.mul(0.2003)), v.y.mul(0.111).sub(v.x.mul(0.2003))).mul(0.25);
-  const smudgeA = texture(map, wideA(uv).add(vec2(0.37, 0.61))).grad(wideA(gx), wideA(gy)).b;
-  const smudgeB = texture(map, wideB(uv).add(vec2(0.13, 0.83))).grad(wideB(gx), wideB(gy)).b;
+  const smudgeA = texture(map, wideA(uv).add(vec2(0.37, 0.61))).grad(wideA(gx), wideA(gy)).a;
+  const smudgeB = texture(map, wideB(uv).add(vec2(0.13, 0.83))).grad(wideB(gx), wideB(gy)).a;
   // Moyenne recentrée, écart rendu (deux bruits indépendants moyennés perdent un facteur √2).
   const broad = { b: smudgeA.add(smudgeB).sub(1).mul(0.72).add(0.5).clamp(0, 1), g: smudgeB };
-  let roughnessNode = materialRoughness.add(broad.b.sub(0.5).mul(2 * rough));
+  const fine = texture(map, uv).grad(gx, gy).toVar();
+  // Rayures : au bord d'un reflet, elles accrochent la lumière ; ailleurs, on ne les voit pas.
+  const scratched = fine.b.mul(smoothstep(0.35, 0.75, broad.g));
+  let roughnessNode = materialRoughness.add(broad.b.sub(0.5).mul(2.6 * rough)).add(scratched.mul(0.22));
   // Usure de la teinte, par plaques (les mêmes marbrures) : laiton bruni, chrome voilé,
   // poussière claire sur les matières sombres.
   let colorNode = tarnish > 0 ? materialColor.mul(mix(vec3(1, 1, 1), vec3(...tint), smoothstep(0.42, 0.78, broad.b).mul(tarnish))) : null;
@@ -360,10 +446,11 @@ function detailNodes(map, { scale, bump, rough, tarnish, tint, wear }) {
     colorNode = mix(colorNode ?? materialColor, vec3(...wear.color), edge).mul(cavity.mul(-0.55).add(1));
     roughnessNode = roughnessNode.sub(edge.mul(wear.polish ?? 0)).add(cavity.mul(0.15));
   }
-  out.roughnessNode = roughnessNode.clamp(0.04, 1);
-  if (colorNode) out.colorNode = colorNode;
+  const dust = dustOn(broad.b).toVar();
+  out.roughnessNode = mix(roughnessNode, float(0.92), dust).clamp(0.04, 1);
+  out.metalnessNode = materialMetalness.mul(dust.oneMinus());
+  out.colorNode = mix(colorNode ?? materialColor, DUST, dust);
   if (bump > 0) {
-    const fine = texture(map, uv).grad(gx, gy);
     const b = broadRelief.rg.sub(0.5);
     const broadSlope = vec2(b.x.mul(0.7986).add(b.y.mul(0.6018)), b.y.mul(0.7986).sub(b.x.mul(0.6018)));
     const slope = fine.rg.sub(0.5).add(broadSlope.mul(0.7)).mul(2 * bump);
@@ -383,9 +470,13 @@ function detailNodes(map, { scale, bump, rough, tarnish, tint, wear }) {
 export function rimmed(material, edge) {
   const r = recipe(`rimmed|${edge}`, () => {
     const glance = positionViewDirection.dot(normalView).abs().saturate().oneMinus();
-    return { opacity: mix(materialOpacity.mul(0.35), edge * 0.62, glance.pow(4)) };
+    // Un vrai tube se lit à ses bords : on y traverse la paroi dans sa longueur, elle y fonce et verdit.
+    const thick = realism.uGlass.mul(edge / 0.7);
+    const opacity = mix(materialOpacity.mul(mix(float(0.35), float(0.8), thick)), mix(float(edge * 0.62), float(edge * 1.15), thick), glance.pow(mix(float(4), float(1.7), thick)));
+    return { opacity: opacity.clamp(0, 1), color: mix(materialColor, mix(vec3(0.62, 0.74, 0.7), vec3(0.8, 0.95, 0.9), glance.pow(1.5)), thick) };
   });
   material.opacityNode = r.opacity;
+  material.colorNode = r.color;
   material.clearGlass = 1; // propriété propre : elle entre dans la clé de cache du programme
   material.blending = CustomBlending;
   material.blendSrc = material.blendSrcAlpha = OneFactor;
@@ -476,11 +567,42 @@ export function seeThrough(material) {
  */
 export function ballGlow(material) {
   const r = recipe('ballGlow', () => ({
-    emissive: diffuseColor.rgb.mul(0.16),
+    // Chauffée à blanc à sa naissance (couleur au-delà de 1), elle rayonne ; ensuite, c'est une bille.
+    emissive: max(diffuseColor.rgb.sub(1.2), 0).mul(0.3),
     velocity: mrt({ velocity: screenVelocity(positionWorld, positionWorld.sub(attribute('instanceVelocity', 'vec3').mul(motion.uDt))) }),
   }));
   material.emissiveNode = r.emissive;
   return overrideVelocity(material, r.velocity);
+}
+
+/**
+ * Billes de la machine : laquées dans la couleur de leur voix sous un vernis tendu ; grises, celles
+ * qui ont joué sont d'acier poli. Rayures et traces de graisse dans le repère de la bille.
+ */
+export function ballSurface(material, map) {
+  const r = recipe(`ballSurface|${map.uuid}`, () => {
+    const c = diffuseColor.rgb;
+    const top = max(c.r, max(c.g, c.b));
+    const steel = smoothstep(0.3, 0.16, top.sub(min(c.r, min(c.g, c.b))).div(max(top, 1e-4)));
+    const q = varying(positionGeometry.mul(9), 'vBallP');
+    const a = q.abs();
+    const s = texture(map, select(a.x.greaterThan(max(a.y, a.z)), q.yz, select(a.y.greaterThan(a.z), q.xz, q.xy)));
+    // Gorge tournée à l'équateur et trous de centre aux pôles : on voit rouler la bille.
+    const y = varying(normalGeometry, 'vBallN').y.abs();
+    const px = fwidth(y).max(0.02);
+    const groove = smoothstep(float(0.085).add(px), float(0.085).sub(px), y).max(smoothstep(float(0.965).sub(px.mul(0.5)), float(0.965).add(px.mul(0.5)), y));
+    return { color: materialColor.mul(groove.mul(-0.72).add(1)), metal: steel, rough: mix(float(0.3), float(0.09), steel).add(s.a.sub(0.5).mul(0.22)).add(s.b.mul(0.3)).clamp(0.05, 1) };
+  });
+  material.colorNode = r.color;
+  material.metalnessNode = r.metal;
+  material.roughnessNode = r.rough;
+  return material;
+}
+
+/** Métal en fusion (materials.js, `moltenMaterial`). */
+export function molten(material) {
+  const r = recipe('molten', () => ({ color: attribute('color', 'vec3'), heat: attribute('heat', 'vec3') }));
+  return Object.assign(material, { colorNode: r.color, emissiveNode: r.heat });
 }
 
 /** Notes de la partition (towerView.js) : chacune luit de sa couleur, à la force de son attribut `instanceGlow`. */
@@ -949,7 +1071,7 @@ function boards(p, width, length) {
 
 /** Fil du bois lu lame par lame (chacune à sa place dans la texture), dérivées explicites. */
 const boardGrain = (map, p, b, scale) => {
-  const at = vec2(p.x.mul(0.55), b.across.mul(1.7)).mul(scale);
+  const at = vec2(p.x.mul(0.42), b.across.mul(1.7)).mul(scale);
   const dx = vec2(dFdx(p.x).mul(0.55), dFdx(p.y).mul(1.7)).mul(scale);
   const dy = vec2(dFdy(p.x).mul(0.55), dFdy(p.y).mul(1.7)).mul(scale);
   return texture(map, at.add(b.shift)).grad(dx, dy).r;
@@ -967,14 +1089,14 @@ export function deckBoards(material, map) {
     const b = boards(p, 0.09, 1.35);
     const up = smoothstep(0.7, 0.95, varying(normalGeometry, 'vDeckN').y); // dessus seulement, pas le chant
     const grain = boardGrain(map, p, b, 1);
-    const shade = b.tone.mul(0.7).add(0.62).mul(smoothstep(0.55, 1, grain).mul(0.75).add(0.45)).mul(b.seam.mul(0.8).oneMinus());
+    const shade = b.tone.mul(0.7).add(0.62).mul(smoothstep(0.25, 0.9, grain).mul(0.8).add(0.35)).mul(b.seam.mul(0.8).oneMinus());
     const right = varying(axisView(vec3(1, 0, 0)), 'vDeckX');
     const front = varying(axisView(vec3(0, 0, 1)), 'vDeckZ');
     const lean = b.slope.add(b.tilt.mul(0.012)).mul(up);
     const bent = unit(normalView.add(unit(right).mul(lean.x)).add(unit(front).mul(lean.y)));
     return {
       color: materialColor.mul(mix(float(0.8), shade, up)),
-      rough: materialRoughness.add(grain.sub(0.8).mul(-0.35)).add(b.seam.mul(0.3)).clamp(0.05, 1),
+      rough: materialRoughness.add(grain.sub(0.62).mul(-0.3)).add(b.seam.mul(0.3)).clamp(0.05, 1),
       normal: bent,
     };
   });
@@ -1015,11 +1137,154 @@ export function stageFloor(material, u, wood) {
   // écran), usé par plaques. Les lampes, elles, voient une surface satinée (installLampModel).
   const varnish = mix(0.2, 0.42, wear).add(b.tone.sub(0.5).mul(0.06)).add(scuff.mul(0.3)).add(b.seam.mul(0.35));
   const dull = mix(1, 0.86, smoothstep(0.5, 0.95, wear));
-  const plank = b.tone.mul(0.55).add(0.7).mul(smoothstep(0.55, 1, grain).mul(0.7).add(0.5)).mul(b.seam.mul(0.7).oneMinus());
+  const plank = b.tone.mul(0.55).add(0.7).mul(smoothstep(0.25, 0.9, grain).mul(0.75).add(0.4)).mul(b.seam.mul(0.7).oneMinus());
   material.colorNode = materialColor.mul(mix(0.3, plank.mul(dull).mul(scuff.mul(0.5).add(1)), onStage));
   material.roughnessNode = mix(0.88, varnish, onStage);
   const lean = b.slope.mul(0.7).add(b.tilt.mul(0.006)).mul(onStage);
   material.normalNode = cameraViewMatrix.mul(vec4(unit(vec3(lean.y, 1, lean.x)), 0)).xyz.normalize();
+  return material;
+}
+
+/**
+ * Ombre d'une source étendue (une boîte à lumière, une verrière) : nette au contact, de plus en
+ * plus large à mesure que ce qui la porte s'éloigne. Recherche de ce qui cache la lumière autour du
+ * point, d'où la largeur de la pénombre, puis moyenne sur ce disque. Le tirage tourne d'une image à
+ * l'autre, TAAU en fait la moyenne. Pour une lumière directionnelle.
+ * u : { uSpread : demi-ouverture apparente de la source (tangente), uExtent : largeur, hauteur et profondeur (m)
+ * du cadre d'ombre, uFrame }
+ */
+export function areaShadow(u) {
+  const BLOCKERS = 12;
+  const TAPS = 16;
+  return ({ depthTexture, shadowCoord, shadow }) =>
+    Fn(() => {
+      const c = shadowCoord.toVar();
+      const size = vec2(textureLoad(depthTexture, ivec2(0, 0)).size(0)).toVar();
+      const toUV = vec2(1).div(u.uExtent.xy);
+      const phi = interleavedGradientNoise(screenCoordinate.xy.add(u.uFrame.mul(5.588238))).mul(6.2831853).toVar();
+      // Pente de la surface dans la carte : sans elle, une face inclinée s'ombre elle-même sous un disque large.
+      const dx = dFdx(shadowCoord.xyz).toVar();
+      const dy = dFdy(shadowCoord.xyz).toVar();
+      const det = dx.x.mul(dy.y).sub(dx.y.mul(dy.x));
+      const inv = select(det.abs().greaterThan(1e-14), float(1).div(det), float(0));
+      const steep = float(2.2).mul(u.uExtent.x).div(u.uExtent.z); // (en profondeur de carte par largeur de carte)
+      const slope = vec2(dy.y.mul(dx.z).sub(dx.y.mul(dy.z)), dx.x.mul(dy.z).sub(dy.x.mul(dx.z))).mul(inv).clamp(steep.negate(), steep).toVar();
+      const reach = u.uSpread.mul(3.2); // (m) on cherche ce qui cache jusqu'à 3,2 m devant
+      const sum = float(0).toVar();
+      const count = float(0).toVar();
+      Loop(BLOCKERS, ({ i }) => {
+        const d = vogelDiskSample(i, BLOCKERS, phi).mul(reach).mul(toUV).toVar();
+        const at = c.xy.add(d);
+        const z = textureLoad(depthTexture, ivec2(at.mul(size).clamp(vec2(0), size.sub(1)))).r.toVar();
+        const here = c.z.add(d.dot(slope).min(0)).sub(d.length().mul(steep).mul(0.12)).toVar();
+        If(z.lessThan(here), () => {
+          sum.addAssign(here.sub(z));
+          count.addAssign(1);
+        });
+      });
+      const lit = float(1).toVar();
+      If(count.greaterThan(0), () => {
+        const gap = sum.div(count).mul(u.uExtent.z); // (m)
+        const r = gap.mul(u.uSpread).clamp(0.016, reach).toVar();
+        lit.assign(0);
+        Loop(TAPS, ({ i }) => {
+          const d = vogelDiskSample(i, TAPS, phi).mul(r).mul(toUV).toVar();
+          const here = c.z.add(d.dot(slope).min(0)).sub(d.length().mul(steep).mul(0.12));
+          lit.addAssign(texture(depthTexture, c.xy.add(d)).compare(here));
+        });
+        lit.divAssign(TAPS);
+      });
+      return lit;
+    })();
+}
+
+/**
+ * Béton de l'atelier (stage/workshop.js) : la carte lue à deux échelles sans rapport, tournées l'une
+ * par rapport à l'autre, si bien qu'aucun motif ne revient sur un mur de cinquante mètres. p : point du plan (m).
+ */
+const concreteAt = (map, p) => {
+  const q = vec2(p.x.mul(0.79).sub(p.y.mul(0.61)), p.x.mul(0.61).add(p.y.mul(0.79)));
+  const near = texture(map, p.div(4)).toVar();
+  const far = texture(map, q.div(15.7).add(0.31)).toVar();
+  return { tone: near.r.mul(0.55).add(far.r.mul(0.45)), grain: near.g, height: near.b, broad: far.a, stain: near.a };
+};
+
+/** Relief d'une hauteur h (m) lue à l'écran, sur la normale géométrique. */
+const embossed = (h) => {
+  const [px, py] = [dFdx(positionView), dFdy(positionView)];
+  const n = normalView;
+  const [r1, r2] = [cross(py, n), cross(n, px)];
+  const det = px.dot(r1);
+  return unit(n.mul(det.abs()).sub(r1.mul(dFdx(h)).add(r2.mul(dFdy(h))).mul(sign(det))), 1e-12);
+};
+
+/**
+ * Mur de béton banché : panneaux de 1,25 × 2,5 m, chacun d'une nuance, joints creux, trous
+ * des tiges de coffrage, coulures sous les joints, crasse au pied. `side` : mur dans le plan (z, y).
+ */
+export function castWall(material, map, side = false) {
+  const r = recipe(`castWall|${map.uuid}|${side}`, () => {
+    const p = side ? positionWorld.zy : positionWorld.xy;
+    const c = concreteAt(map, p);
+    const panel = vec2(2.5, 1.25);
+    const cell = floor(p.div(panel));
+    const f = fract(p.div(panel)).sub(0.5).mul(panel).toVar();
+    const hash = (k) => fract(sin(cell.dot(vec2(127.1, 311.7)).add(k)).mul(43758.5453));
+    const px = max(fwidth(p.x), fwidth(p.y));
+    const toEdge = min(float(1.25).sub(f.x.abs()), float(0.625).sub(f.y.abs()));
+    const seam = smoothstep(float(0.004), px.add(0.012), toEdge).oneMinus().mul(smoothstep(0.35, 0.03, px));
+    const tie = length(vec2(f.x.abs().sub(0.78), f.y.abs().sub(0.34)));
+    const hole = smoothstep(px.add(0.024), float(0.017), tie).mul(smoothstep(0.06, 0.012, px));
+    const drip = smoothstep(0.5, 0.95, texture(map, vec2(p.x.mul(0.9), p.y.mul(0.05))).r).mul(smoothstep(-0.6, 0.6, f.y));
+    const foot = smoothstep(2.6, 0, p.y).mul(c.stain.mul(0.7).add(0.3));
+    const tone = c.tone.mul(0.95).add(0.36).mul(hash(1).mul(0.16).add(0.92)).mul(c.broad.mul(0.35).add(0.8)).mul(drip.mul(-0.16).add(1)).mul(foot.mul(-0.35).add(1));
+    return {
+      color: materialColor.mul(tone).mul(seam.mul(-0.55).add(1)).mul(hole.mul(-0.75).add(1)),
+      rough: materialRoughness.add(c.grain.oneMinus().mul(0.25)).sub(c.stain.sub(0.5).mul(0.2)).clamp(0.3, 1),
+      normal: embossed(c.height.mul(0.004).sub(seam.mul(0.006)).sub(hole.mul(0.01)).add(hash(2).mul(0.002))),
+    };
+  });
+  return Object.assign(material, { colorNode: r.color, roughnessNode: r.rough, normalNode: r.normal });
+}
+
+/** Sol de béton lissé à la machine : flaques de cire, joints de dilatation, traces de pneus, taches d'huile. */
+export function trowelFloor(material, map) {
+  const r = recipe(`trowelFloor|${map.uuid}`, () => {
+    const p = positionWorld.xz;
+    const c = concreteAt(map, p.mul(0.8));
+    const px = max(fwidth(p.x), fwidth(p.y));
+    const bay = fract(p.div(6).add(0.5)).sub(0.5).abs().mul(6);
+    const joint = smoothstep(px.mul(0.4).add(0.003), px.mul(1.2).add(0.006), min(bay.x, bay.y)).oneMinus().mul(smoothstep(0.3, 0.02, px));
+    const track = texture(map, vec2(p.x.mul(0.031).add(p.y.mul(0.004)), p.y.mul(0.17))).a;
+    const worn = smoothstep(0.45, 0.8, track).mul(0.6).add(c.broad.mul(0.4)).toVar();
+    const oil = smoothstep(0.72, 0.86, texture(map, p.mul(0.071).add(0.4)).a);
+    const tone = c.tone.mul(0.85).add(0.36).mul(c.broad.mul(0.4).add(0.76)).mul(joint.mul(-0.7).add(1)).mul(oil.mul(-0.45).add(1));
+    return {
+      color: materialColor.mul(tone),
+      rough: materialRoughness.add(worn.sub(0.45).mul(0.34)).add(c.grain.oneMinus().mul(0.2)).sub(oil.mul(0.14)).add(joint.mul(0.4)).clamp(0.1, 1),
+      normal: embossed(c.height.mul(0.0012).sub(joint.mul(0.004)).add(c.broad.mul(0.004))),
+    };
+  });
+  return Object.assign(material, { colorNode: r.color, roughnessNode: r.rough, normalNode: r.normal });
+}
+
+/**
+ * Verre dépoli d'une verrière, éclairé par le jour : plus clair vers le ciel, sali vers les fers,
+ * carreau par carreau d'une nuance. u : { uDay } (couleur × intensité) ; `size` : largeur et hauteur d'un carreau (m).
+ */
+export function skylight(u, map, size, side = false) {
+  const material = new NodeMaterial();
+  material.fog = true;
+  material.lights = false;
+  const p = side ? positionWorld.zy : positionWorld.xy;
+  const pane = vec2(...size);
+  const cell = floor(p.div(pane));
+  const f = fract(p.div(pane)).sub(0.5).abs().mul(2);
+  const h = fract(sin(cell.dot(vec2(41.3, 289.1))).mul(43758.5453));
+  const dirt = texture(map, p.div(3.1)).r;
+  const rim = max(f.x, f.y).pow(9);
+  const level = h.mul(0.16).add(0.86).mul(dirt.mul(0.5).add(0.68)).mul(rim.mul(-0.4).add(1)).mul(smoothstep(-2, 16, positionWorld.y).mul(0.5).add(0.6));
+  material.colorNode = u.uDay.mul(level);
   return material;
 }
 

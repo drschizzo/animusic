@@ -665,7 +665,7 @@ export class DrumKitView {
       laneBalls(lane, t, (p, ball) => {
         const moving = laneBall(lane, ball, t - VELOCITY_STEP, q);
         for (let i = 0; i < 3; i++) v[i] = moving ? (p[i] - q[i]) / VELOCITY_STEP : 0;
-        pool.add(p, v, this.trackColors[ball.track], 1, null, creatures.on && this.laneMood(lane, ball, t), t);
+        pool.add(p, v, this.trackColors[ball.track], 1, null, creatures.on && this.laneMood(lane, ball, t), t, ball);
       });
   }
 

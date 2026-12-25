@@ -293,7 +293,8 @@ export class PostFX {
     const blurred = Fn(() => {
       const base = lit.sample(uv());
       const result = base.toVar();
-      const noise = interleavedGradientNoise(screenCoordinate.xy);
+      // (Le tirage change à chaque image : figé, il laissait une trame sur ce qui file.)
+      const noise = interleavedGradientNoise(screenCoordinate.xy.add(fract(u.time.mul(9.7)).mul(64).floor().mul(5.588238)));
       // Portée d'un pixel le long de la direction du flou : sa vitesse projetée sur cette
       // direction, pas sa longueur. Un disque qui tourne sur son axe a, au bord, une vitesse
       // tangente à sa silhouette : comptée en longueur, elle l'étalait hors du disque.
@@ -695,6 +696,22 @@ export class PostFX {
     shadowLift(u.shadowTint.value, shadow.toArray());
     u.highlightTint.value.copy(high);
     u.saturation.value = sat;
+  }
+
+  /**
+   * `filmed` : la machine unique, filmée comme un objet réel. Courbe de tons plus douce, grain plus fin,
+   * ni traînées anamorphiques ni halation appuyée ; l'occlusion porte plus loin, une machine a de la profondeur.
+   */
+  setLook(filmed) {
+    const u = this.uniforms;
+    u.contrast.value = filmed ? 1.42 : 1.7;
+    u.toe.value = filmed ? 1.16 : 1.25;
+    u.grain.value = filmed ? 0.018 : 0.03;
+    u.vignette.value = filmed ? 0.36 : 0.3;
+    u.squeeze.value = filmed ? 0.9 : 0.62;
+    u.streak.value = filmed ? 0 : 0.022;
+    u.halation.value.set(0.15, 0.035, 0.003).multiplyScalar(filmed ? 0.4 : 1);
+    this.occlusion.radius.value = filmed ? 1.1 : 0.5;
   }
 
   /** Mise au point : distance (m) et ouverture relative (0 = tout net). Appelée à chaque image. */

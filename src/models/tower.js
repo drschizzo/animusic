@@ -22,13 +22,13 @@ import { timedPath } from './trunks.js';
 import { wellsOf } from './tour.js';
 import { frameOf } from './passes.js';
 import { MINT, mintOf } from './mint.js';
-import { drawersOf, followBack, followFeed, slideAt } from './drawers.js';
 import { layTrain, spin } from './geartrain.js';
 import { duosOf } from './duo.js';
 import { sorterOf } from './sorter.js';
 import { crownOf, escapementOf } from './escapement.js';
 import { clearanceOf } from './clearance.js';
 import { commandOf } from './command.js';
+import { staysOf } from './stays.js';
 import { segment } from './figures.js';
 import { lowerBound, upperBound } from '../core/util.js';
 
@@ -350,7 +350,7 @@ export function planTower(ensemble, plan) {
         T.follow(world.slice(ride.crest), ride.times.slice(ride.crest));
         dropColumn(ride);
       }
-      const feed = T.done();
+      const feed = T.done({ to: row ? o.run : null });
       // --- Retour : collecteur, bord de la colonne, gouttière du socle, cuve
       const B = track(r, o);
       let Q = row ? f.toWorld(row.ports.back) : f.toWorld(ride.points[ride.points.length - 1]);
@@ -371,7 +371,7 @@ export function planTower(ensemble, plan) {
         B.tube([B.last(), [corner, low, z], [corner, low - 0.01, zc], [corner, g, zc], [corner - side * 0.3, g, zc]], o.low, 0.075);
       }
       B.add('rails', fillet([B.last(), [t, g, zc], [t, g, vat.z1]], 0.075, 0.02), o.low);
-      const ret = B.done();
+      const ret = B.done({ from: row ? o.run : null });
       lanes.push({
         instrument: bay.instrument,
         side,
@@ -406,7 +406,7 @@ export function planTower(ensemble, plan) {
   if (tower.sorter) hangPlates(tower, clear);
   tower.duos = duosOf(tower, { clear, track, lineUp, blocked: (l) => blockers(l, l.run) });
   tower.command = commandOf(tower, inst, clear);
-  tower.drawers = drawersOf(tower, ensemble, clear);
+  tower.stays = staysOf(tower, inst, clear);
   return tower;
 }
 
@@ -491,14 +491,17 @@ function rowBalls(row, f, o) {
         for (let s = 0.03; s < neck - 0.01; s += 0.03) pts.push(key.pointAt(s));
         pts.push(key.pointAt(neck));
       } else pts.push(key.pointAt(Math.min(key.length, st.hideOut)), ...rowRun(row, kind, key.points[key.points.length - 1]));
-      runs.set(key, polyline(pts.map(f.toWorld).filter((q, i, all) => !i || Math.hypot(...q.map((v, k) => v - all[i - 1][k])) > 1e-6)));
+      const line = polyline(fillet(pts.map(f.toWorld).filter((q, i, all) => !i || Math.hypot(...q.map((v, k) => v - all[i - 1][k])) > 1e-6), 0.055, 0.012));
+      // La descente du cornet au collecteur n'est qu'à elle : elle y règle son allure avant de rejoindre les autres.
+      line.own = kind === 'back' ? Math.min(line.length, Math.max(0.02, key.length - st.hideOut - 3.4 * st.ballRadius)) : 0;
+      runs.set(key, line);
     }
     return runs.get(key);
   };
   return {
     runOf,
-    feeds: () => row.shots.map((q) => ({ track: q.track, strike: q.time, station: q.station, fired: q.time - q.station.before, run: runOf('feed', q.station), time: q.time - q.station.before - runOf('feed', q.station).length / o.run - 0.03 })),
-    backs: () => row.shots.map((q) => ({ track: q.track, strike: q.time, run: runOf('back', q.station), time: q.time + (q.hold ?? 0) + q.station.after + runOf('back', q.station).length / o.run + 0.03 })),
+    feeds: () => row.shots.map((q) => ({ track: q.track, strike: q.time, station: q.station, fired: q.time - q.station.before, run: runOf('feed', q.station), time: q.time - q.station.before - runOf('feed', q.station).length / o.run - SETTLE / o.run })),
+    backs: () => row.shots.map((q) => ({ track: q.track, strike: q.time, station: q.station, freed: q.time + (q.hold ?? 0) + q.station.after, speed: q.station.speedOut, run: runOf('back', q.station), time: q.time + (q.hold ?? 0) + q.station.after + runOf('back', q.station).length / o.run + 0.03 })),
   };
 }
 
@@ -642,7 +645,7 @@ function frameOfTower(tower, inst) {
   const bars = [];
   const boards = [];
   const decks = [];
-  const bar = (a, b, r = 0.045, look = 'steel', bay = null) => bars.push({ a, b, r, look, bay }); // (`bay` : il suit cet étage, voir drawers.js)
+  const bar = (a, b, r = 0.045, look = 'steel') => bars.push({ a, b, r, look });
   const board = (x0, x1, y0, y1, z0, z1, extra = {}) => boards.push({ c: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], size: [Math.abs(x1 - x0), y1 - y0, z1 - z0], ...extra });
   const rib = (x, high) => high > 0.3 && board(x - 0.045, x + 0.045, 0, high, w - 0.17, w + 0.15, { rib: true });
   const head = tower.crest + 0.3;
@@ -713,13 +716,6 @@ function frameOfTower(tower, inst) {
           for (const x of [b.x0 + 0.15, b.x1 - 0.15]) board(x - 0.035, x + 0.035, sole - 0.065, sole, z, Math.max(deepest, z + 0.2));
         }
       }
-      // … et béquilles de sa goulotte, à ses deux bouts, tenues par son propre cadre.
-      if (row.gated)
-        for (const [y, z] of row.ramps)
-          for (const [x, way] of [[b.x0 - 0.045, 1], [b.x1 + 0.045, -1]]) {
-            bar([x, b.y - 0.085, b.z + z], [x, b.y + y - 0.095, b.z + z], 0.018, 'steel', b);
-            bar([x, b.y - 0.085, b.z + z], [x + way * 0.7, b.y - 0.085, b.z + z], 0.018, 'steel', b);
-          }
     }
   }
   const G = o.gutter;
@@ -946,6 +942,7 @@ function track(b, o) {
   const pieces = [];
   const pads = [];
   const hoops = [];
+  const held = new Set(); // pas dont la durée est imposée : godets, vols, grand huit
   const T = {
     b,
     pieces,
@@ -954,15 +951,30 @@ function track(b, o) {
     last: () => points[points.length - 1],
     add(look, pts, speed, extra = {}) {
       const from = Math.max(0, points.length - 1);
+      if (look === 'rails') pts = finely(pts);
       pts.forEach((p, i) => {
         const d = points.length ? Math.hypot(...p.map((v, k) => v - T.last()[k])) : 0;
         if (points.length && d < 1e-6) return;
         times.push(points.length ? d / (typeof speed === 'function' ? speed(p, i / Math.max(1, pts.length - 1)) : speed) : 0);
+        if (look === 'lift') held.add(points.length);
         points.push(p);
       });
       pieces.push({ look, points: points.slice(from), ...extra });
     },
-    tube: (corners, speed, radius) => T.add('glass', fillet(corners, radius, 0.03), speed),
+    /** Un tube : la bille prend de la vitesse en tombant, puis le verre la ramène à son allure. */
+    tube(corners, speed, radius) {
+      const pts = finely(fillet(corners, radius, 0.03));
+      let v2 = speed * speed;
+      let last = null;
+      T.add('glass', pts, (p) => {
+        if (last) {
+          const ds = Math.hypot(...p.map((v, k) => v - last[k]));
+          v2 = Math.max(speed * speed, v2 + 2 * GRAVITY * 0.6 * (last[1] - p[1]) - ((v2 - speed * speed) * ds) / 0.8);
+        }
+        last = p;
+        return Math.sqrt(v2);
+      });
+    },
     /** Vol libre, de vitesse (vx, vy), pendant `time`. */
     fly(vx, vy, time) {
       const P = T.last();
@@ -970,6 +982,7 @@ function track(b, o) {
       const from = points.length - 1;
       for (let i = 1; i <= n; i++) {
         const t = (time * i) / n;
+        held.add(points.length);
         points.push([P[0] + vx * t, P[1] + vy * t - (GRAVITY * t * t) / 2, P[2]]);
         times.push(time / n);
       }
@@ -978,13 +991,55 @@ function track(b, o) {
     follow(pts, dts) {
       pts.forEach((p, i) => {
         if (!i) return;
+        held.add(points.length);
         points.push(p);
         times.push(dts[i]);
       });
     },
-    done: () => Object.assign(timedPath(points, times, 1), { pieces, pads, hoops, slowest: slowest(points, times) }),
+    /** `from`, `to` : vitesse de la bille qui y entre, et qui en sort. */
+    done({ from = null, to = null } = {}) {
+      soften(points, times, held, from, to);
+      return Object.assign(timedPath(points, times, 1), { pieces, pads, hoops, slowest: slowest(points, times) });
+    },
   };
   return T;
+}
+
+/** Les mêmes points, et d'autres entre eux : jamais plus de 5 cm de l'un au suivant. */
+const finely = (points) =>
+  points.flatMap((p, i) => {
+    const q = points[i - 1];
+    const n = q ? Math.max(1, Math.ceil(Math.hypot(...p.map((v, k) => v - q[k])) / 0.05)) : 1;
+    return Array.from({ length: n }, (_, j) => (j === n - 1 ? p : q.map((v, k) => v + ((p[k] - v) * (j + 1)) / n)));
+  });
+
+/** D'un tronçon à l'autre, la bille change d'allure sur une vingtaine de centimètres, jamais d'un coup. */
+function soften(points, times, held, from, to, reach = 0.22) {
+  const n = points.length;
+  const d = points.map((p, i) => (i ? Math.hypot(...p.map((v, k) => v - points[i - 1][k])) : 0));
+  const v = d.map((l, i) => (i ? l / Math.max(1e-9, times[i]) : 0));
+  const at = [0];
+  for (let i = 1; i < n; i++) at.push(at[i - 1] + d[i]);
+  const mid = (i) => at[i] - d[i] / 2;
+  const L = at[n - 1];
+  for (let i = 1; i < n; i++) {
+    if (held.has(i)) continue;
+    const s = mid(i);
+    let [sum, all] = [0, 0];
+    const weigh = (dist, speed, long) => {
+      const w = Math.max(0, 1 - dist / reach) * long;
+      sum += speed * w;
+      all += w;
+    };
+    for (let j = i; j > 0 && s - mid(j) < reach; j--) weigh(s - mid(j), v[j], d[j]);
+    for (let j = i + 1; j < n && mid(j) - s < reach; j++) weigh(mid(j) - s, v[j], d[j]);
+    // (Au-delà des bouts, l'allure de ce qui précède ou de ce qui suit.)
+    for (let e = 0.01; e < reach; e += 0.02) {
+      if (from) weigh(s + e, from, 0.02);
+      if (to) weigh(L - s + e, to, 0.02);
+    }
+    if (all) times[i] = d[i] / (sum / all);
+  }
 }
 
 const slowest = (points, times) => {
@@ -1083,13 +1138,15 @@ export function scheduleTower(tower) {
   for (const l of tower.lanes) {
     const tau = o.pitch / (o.lift * l.pace); // d'un godet au suivant
     const run = (l.run = o.run * l.pace);
-    const gap = (path, k = 2.3) => (k * l.ballRadius) / Math.min(path.slowest, run);
     const by = (a, b) => a.time - b.time;
     // (Au retour, chacune débouche dans le flot des autres à un coude, où la corde est plus courte que le chemin.)
-    const h = gap(l.back, 3.2);
-    const g = Math.max(tau, gap(l.feed), l.ride ? h : 0);
+    const h = Math.max(headway(l.back, l.ballRadius), (3.1 * l.ballRadius) / run);
+    const g = Math.max(tau, headway(l.feed, l.ballRadius), (2.3 * l.ballRadius) / run, l.ride ? h : 0);
     const cup = (t) => Math.floor((t - l.feed.span) / tau + 1e-6) * tau + l.feed.span;
-    if (l.row) thinOut(l, g, run);
+    if (l.row) {
+      unclog(l, h, run);
+      thinOut(l, g, run);
+    }
     for (let pass = 0; pass < 5; pass++) {
       l.feeding = l.feeds().sort(by);
       for (let i = l.feeding.length - 1; i >= 0; i--) l.feeding[i].time = cup(i === l.feeding.length - 1 ? l.feeding[i].time : Math.min(l.feeding[i].time, l.feeding[i + 1].time - g));
@@ -1101,8 +1158,45 @@ export function scheduleTower(tower) {
     if (l.ride) l.returning.forEach((b, i) => (b.time = l.feeding[i].time));
     else for (let i = 1; i < l.returning.length; i++) l.returning[i].time = Math.max(l.returning[i].time, l.returning[i - 1].time + h);
     l.late = Math.max(0, ...l.feeding.map((b) => (b.fired ?? b.time) - b.time));
-    l.early = Math.max(0, ...l.returning.map((b) => (b.run?.length ?? 0) / run));
+    l.early = Math.max(0, ...l.returning.map((b) => (b.run ? b.time - b.freed : 0)));
   }
+}
+
+/** Écart de temps (s) au-delà duquel deux billes d'un même tracé ne se touchent nulle part. */
+function headway(path, r) {
+  const [p, q, v] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  let gap = 0;
+  for (let u = 0; u < path.span; u += 0.012) {
+    path.at(u, p, v);
+    for (;;) {
+      if (u + gap > path.span) break;
+      path.at(u + gap, q, v);
+      if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) >= 2.08 * r) break;
+      gap += 0.002;
+    }
+  }
+  return gap + 0.002;
+}
+
+/**
+ * Un trait trop dense pour le collecteur : les billes d'une même cible s'empileraient dans son cornet. Celle qui
+ * trouverait la précédente encore à sa place ne part pas : sa note se joue sans bille.
+ */
+function unclog(l, h, run) {
+  const gone = new Map();
+  const last = new Map();
+  let next = -Infinity;
+  for (const b of l.backs().sort((p, q) => p.time - q.time)) {
+    const before = last.get(b.station);
+    if (before && b.freed > before.freed && returnAt(before, b.freed, run) < 2.15 * l.ballRadius) {
+      gone.set(b.station, (gone.get(b.station) ?? new Set()).add(b.strike));
+      continue;
+    }
+    b.time = Math.max(b.time, next + h);
+    next = b.time;
+    last.set(b.station, b);
+  }
+  forget(l.row, gone);
 }
 
 /**
@@ -1184,8 +1278,26 @@ const STEP = 0.07; // (s) le temps qu'une file avance d'un cran quand sa trappe 
 /** Abscisse d'une bille qui attend sa trappe : au bout de la goulotte, derrière celles qui la précèdent. */
 export function queueAt(b, t, v, r) {
   let end = b.run.length;
-  for (const f of b.ahead) end -= 2.12 * r * Math.max(0, Math.min(1, 1 - (t - f) / STEP));
-  return Math.max(0, Math.min(v * (t - b.time), end));
+  for (const f of b.ahead) {
+    const u = Math.max(0, Math.min(1, 1 - (t - f) / STEP));
+    end -= 2.12 * r * u * u * (3 - 2 * u);
+  }
+  // Elle ralentit avant de toucher la trappe, ou la bille qui l'y précède.
+  const over = v * (t - b.time) - (end - SETTLE);
+  return Math.max(0, over <= 0 ? end - SETTLE + over : over < 2 * SETTLE ? end - SETTLE + over - (over * over) / (4 * SETTLE) : end);
+}
+const SETTLE = 0.04; // (m) freinage devant une trappe
+
+/** Abscisse d'une bille rendue par son cornet : elle y tombe à sa vitesse, et rejoint le flot du collecteur à la sienne. */
+export function returnAt(b, t, v) {
+  const L = b.run.length;
+  const late = L - v * (b.time - t);
+  const { own } = b.run;
+  const T = b.time - (L - own) / v - b.freed; // durée de sa descente
+  if (!own || late >= own || T <= 1e-6) return late;
+  const u = Math.max(0, (t - b.freed) / T);
+  const [m0, m1] = [Math.min(b.speed * T, 3 * own), Math.min(v * T, 3 * own)];
+  return own * u * u * (3 - 2 * u) + m0 * u * (1 - u) ** 2 - m1 * u * u * (1 - u);
 }
 
 /** Billes d'une voie à l'instant t : emit(bille, position, vitesse, a-t-elle joué ?) (tableaux réutilisés). */
@@ -1193,15 +1305,12 @@ export function towerBalls(tower, lane, t, emit) {
   const v = lane.run;
   const p = [0, 0, 0];
   const vel = [0, 0, 0];
-  // L'étage est-il sorti ? (voir drawers.js) La bille le suit, à mesure qu'elle parcourt le tube télescopique.
-  const out = slideAt(tower, lane.instrument, t);
-  const slide = out && tower.drawers.slides.get(lane.instrument);
-  const inRun = (b, d, queue = false, played = false) => {
+  const inRun = (b, place, played = false) => {
+    const d = place(t);
     b.run.pointAt(d, p);
-    p[2] += out;
     const u = b.run.tangentAt(Math.max(0, Math.min(b.run.length, d)));
-    const moving = d > 0 && d < b.run.length && !(queue && d < v * (t - b.time) - 1e-6);
-    for (let c = 0; c < 3; c++) vel[c] = moving ? u[c] * v : 0;
+    const speed = (d - place(t - 1 / 240)) * 240;
+    for (let c = 0; c < 3; c++) vel[c] = u[c] * speed;
     emit(b, p, vel, played);
   };
   const { feeding, returning, feed, back } = lane;
@@ -1212,18 +1321,16 @@ export function towerBalls(tower, lane, t, emit) {
       const path = b.duo ? b.duo.path : feed;
       if (t < b.time - path.span) continue;
       path.at(path.span - (b.time - t), p, vel);
-      if (out) p[2] += out * (b.duo ? 1 : followFeed(slide, path.span - (b.time - t)));
       emit(b, p, vel);
-    } else if (b.run && t < b.fired) inRun(b, queueAt(b, t, v, lane.ballRadius), true);
+    } else if (b.run && t < b.fired) inRun(b, (u) => queueAt(b, u, v, lane.ballRadius));
   }
   for (let i = lowerBound(returning, t - back.span, (b) => b.time), n = upperBound(returning, t + lane.early, (b) => b.time); i < n; i++) {
     const b = returning[i];
     if (t >= b.time) {
       if (b.duo) continue; // elle joue encore, chez le voisin
       back.at(t - b.time, p, vel);
-      if (out) p[2] += out * followBack(slide, t - b.time);
       emit(b, p, vel, true);
-    } else if (b.run && t >= b.time - b.run.length / v) inRun(b, b.run.length - v * (b.time - t), false, true);
+    } else if (b.run && t >= b.freed) inRun(b, (u) => returnAt(b, u, v), true);
   }
 }
 

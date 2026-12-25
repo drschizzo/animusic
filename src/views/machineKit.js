@@ -8,6 +8,7 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { grained } from './grain.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -29,7 +30,8 @@ export class Kit {
   add(material, geometry, matrix) {
     if (matrix) geometry.applyMatrix4(matrix);
     if (!this.lists.has(material)) this.lists.set(material, []);
-    this.lists.get(material).push(plain(geometry));
+    const g = plain(geometry);
+    this.lists.get(material).push(material.userData?.timber ? grained(g) : g);
     return geometry;
   }
 
@@ -39,6 +41,7 @@ export class Kit {
     for (const [material, list] of this.lists) {
       if (!list.length) continue;
       const mesh = new THREE.Mesh(mergeGeometries(list), material);
+      mesh.geometry.userData.grained = true;
       mesh.name = `${name} (${material.name || material.type})`;
       mesh.castShadow = mesh.receiveShadow = !material.transparent;
       parent.add(mesh);

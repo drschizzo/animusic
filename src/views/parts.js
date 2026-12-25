@@ -56,7 +56,7 @@ function cabinet(width, depth, height, bottom, radius) {
 
 // Machine unique, trois plans de valeur : le mécanisme, sombre et mat, au fond ; le châssis, chêne fumé ; devant, les
 // instruments, seuls bois clairs ou vifs, chacun le sien.
-export const MACHINE_WOOD = 0x5e4434;
+export const MACHINE_WOOD = 0x564638;
 export const LUTHIER_WOODS = { honey: 0xd39a55, maple: 0xeacb94, mahogany: 0x9a3a20, walnut: 0x9c6a42 };
 
 /**

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mat, fx, ballMaterial } from '../render/materials.js';
 import { stationBall } from '../models/ballistics.js';
 import { lowerBound, upperBound } from '../core/util.js';
-import { ballMatrix, flightEase, stationImpacts } from './squash.js';
+import { ballMatrix, elastic, flightEase, rolling, stationImpacts } from './squash.js';
 import { CreatureSkin, creatures } from './creatureSkin.js';
 
 const TRAIL_STEP = 0.012; // écart (s) entre deux fantômes d'une bille
@@ -27,7 +27,7 @@ export class BallPool {
     this.trailSize = comet ? 1.05 : 1;
     const pool = Math.max(1, count);
     this.skin = creature ? new CreatureSkin(radius, pool, { limbs }) : null;
-    const balls = (this.balls = this.skin?.mesh ?? new THREE.InstancedMesh(new THREE.SphereGeometry(radius, 16, 10), ballMaterial(), pool));
+    const balls = (this.balls = this.skin?.mesh ?? new THREE.InstancedMesh(new THREE.SphereGeometry(radius, 24, 16), ballMaterial(), pool));
     if (!creature) balls.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(pool * 3), 3);
     // Vitesse de chaque bille (m/s), lue par le tampon géométrique pour le flou de mouvement.
     this.velocity = new THREE.InstancedBufferAttribute(new Float32Array(pool * 3), 3);
@@ -74,7 +74,7 @@ export class BallPool {
       if (stationBall(st, dt - VELOCITY_STEP, this._q, hold)) for (let c = 0; c < 3; c++) this._v[c] = (this._p[c] - this._q[c]) / VELOCITY_STEP;
       else this._v[0] = this._v[1] = this._v[2] = 0;
       const deform = this.stationDeform(st, dt, hold);
-      this.add(this._p, this._v, color, 1, deform, this.skin && this.stationMood(shot, st, dt, hold, deform, this._p), t);
+      this.add(this._p, this._v, color, 1, deform, this.skin && this.stationMood(shot, st, dt, hold, deform, this._p), t, shot);
       // Pas de fantôme dans les tuyaux : il brillerait à travers le métal.
       if (dt >= hold + st.flightOut || (dt >= 0 && dt < hold)) continue;
       for (let j = 1; j <= TRAIL; j++) {
@@ -143,12 +143,13 @@ export class BallPool {
     this.k = 0;
   }
 
-  /** Bille au point p (tableau), de vitesse v (m/s), dans la couleur donnée (et à l'échelle donnée), déformée selon `deform` (voir stationDeform). Billote : `mood` donne sa situation à l'instant t. */
-  add(p, v, color, scale = 1, deform = null, mood = null, t = 0) {
+  /** Bille au point p (tableau), de vitesse v (m/s), dans la couleur donnée (et à l'échelle donnée), déformée selon `deform` (voir stationDeform). Billote : `mood` donne sa situation à l'instant t ; `key` : ce qui l'identifie d'une image à l'autre, pour qu'elle roule (voir rolling). */
+  add(p, v, color, scale = 1, deform = null, mood = null, t = 0, key = null) {
     if (this.n >= this.balls.instanceMatrix.count) return;
     if (deform) ballMatrix(this._m, p, this.radius, v, deform.flight, deform.hit, scale);
     else if (scale === 1) this._m.makeTranslation(p[0], p[1], p[2]);
     else this._m.makeScale(scale, scale, scale).setPosition(p[0], p[1], p[2]);
+    if (key && !elastic.on && !this.skin) rolling(this._m, key, v, this.radius, t);
     this.balls.setMatrixAt(this.n, this._m);
     if (this.skin) this.skin.set(this.n, p, v, color, t, mood);
     else this.balls.setColorAt(this.n, color);

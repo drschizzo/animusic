@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VIEWS } from '../views/instrumentViews.js';
 import { PassesView } from '../views/passesView.js';
-import { slideAt } from '../models/drawers.js';
 import { TowerView } from '../views/towerView.js';
 import { AirView } from '../views/airView.js';
 import { CrewView } from '../views/crewView.js';
@@ -10,7 +9,7 @@ import { riserDuty, PIT } from '../models/trunks.js';
 import { TRENCH } from '../models/trench.js';
 import { TrunksView } from '../views/trunksView.js';
 import { Environment } from './environment.js';
-import { theme, noteColor, onRetheme, clearRetheme } from '../core/theme.js';
+import { theme, noteColor, onRetheme, clearRetheme, themed } from '../core/theme.js';
 import { hitPulse } from '../models/drums.js';
 import { analyzeSong, deployAt, sectionAt } from '../core/sections.js';
 import { updateVoices, voiceOnsets } from '../core/voices.js';
@@ -22,9 +21,11 @@ import { Kit, boltCircle, turn } from '../views/machineKit.js';
 import { cutDeck, ditchMeshes, floorDitches, piercedFloor } from '../views/trenchView.js';
 import { buildProps, buildTape } from '../views/backstage.js';
 import { lowerBound, lerp, drain, sliced, spreadOf } from '../core/util.js';
+import { grainAll } from '../views/grain.js';
 import { freezeStatic, batchStage, dropUnusedUV } from './freeze.js';
 import { ClippingGroup } from 'three/webgpu';
 import { gpuRenderer, NodePostFX } from '../render/gpu.js';
+import { elastic } from '../views/squash.js';
 import { withAsyncPipelines, checkInternals } from '../render/threeInternals.js';
 
 /** Résolution interne par niveau : rapport maximal et nombre de pixels maximal. */
@@ -135,6 +136,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     views.push(new VIEWS[inst.kind](inst.model, trackColors, lifts[k]));
     yield;
   }
+  for (const lift of lifts) grainAll(lift);
   const ditch = ditchMats();
   const hatches = views.map((view, k) => {
     const inst = ensemble.instruments[k];
@@ -312,6 +314,9 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
   return { lifts, views, hatches, frozen, passView, trunkView, airView, towerView, batch };
 }
 
+/** Couleur `c` telle qu'une laque peut la rendre : plus dense, moins claire qu'un écran. */
+const pigment = (out, c) => out.setRGB(...[c.r, c.g, c.b].map((v) => 0.012 + 0.74 * v ** 1.45));
+
 /** Scène brute (?raw, voir gpu.js) : même interface que la chaîne d'effets, mais rendu direct de la scène. */
 class RawRender {
   constructor(renderer, scene, camera) {
@@ -426,6 +431,11 @@ export class Stage {
     this.environment.wallGap = ensemble.air ? ensemble.air.options.wallGap : 5;
     this.environment.airTop = ensemble.air ? ensemble.air.headerY + ensemble.air.options.headerR : ensemble.tower ? ensemble.tower.summit : 0;
     const tower = ensemble.tower;
+    // Machine unique : filmée comme un objet réel. Des pigments au lieu de lumières, des billes rigides.
+    elastic.on = !tower;
+    this.post.setLook?.(Boolean(tower));
+    const paints = tower ? trackColors.map((c) => c.clone()) : trackColors;
+    if (tower) themed(() => paints.forEach((p, i) => pigment(p, trackColors[i])));
     this.environment.facade = tower ? { half: tower.half, height: tower.crest, front: Math.max(...tower.bays.map((b) => b.deck.z1)) } : null;
     this.environment.setRadius(ensemble.radius, ensemble.stageRadius, spreadOf(ensemble));
     this.kick = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
@@ -436,7 +446,7 @@ export class Stage {
     this.showPlan = planShow(ensemble, this.song);
     this.lights = showAt(this.showPlan, ensemble.start, {});
     onProgress(0, 'machines');
-    Object.assign(this, await sliced(mountSteps(ensemble, trackColors, this.content, { ceiling: this.environment.grilY, battens: this.environment.rigging.battens, rig: { at: this.environment.rigging.at, cz: this.environment.rig.position.z } })));
+    Object.assign(this, await sliced(mountSteps(ensemble, paints, this.content, { ceiling: this.environment.grilY, battens: this.environment.rigging.battens, rig: { at: this.environment.rigging.at, cz: this.environment.rig.position.z } })));
     // Tranchées du plancher (voir trench.js) : le plancher est vraiment percé.
     const pit = ensemble.trunks && piercedFloor(floorDitches(ensemble.trunks));
     this.environment.floor.pierce(pit?.floor);
@@ -598,6 +608,16 @@ export class Stage {
   /** Place la caméra (pose calculée par le réalisateur) ; `fov` = champ vertical de l'objectif. */
   setCamera({ position, target, focus, aperture = 0.5, fov = BASE_FOV, featured = null }) {
     this.camera.position.set(...position);
+    if (this.environment.filmed) {
+      // Tenue par un opérateur : la caméra respire, d'une fraction de degré, sans jamais trembler.
+      const t = this.time ?? 0;
+      const sway = (a, b, c) => Math.sin(t * a + c) * 0.6 + Math.sin(t * b + 2.3 * c) * 0.4;
+      const far = Math.hypot(...position.map((v, k) => v - target[k]));
+      const [yaw, pitch] = [0.0021 * far * sway(1.13, 2.71, 0.4), 0.0016 * far * sway(1.47, 3.37, 1.9)];
+      target = [target[0] + yaw, target[1] + pitch, target[2]];
+      this.camera.position.x += 0.012 * sway(0.83, 1.9, 3.1);
+      this.camera.position.y += 0.009 * sway(1.01, 2.3, 5.2);
+    }
     this.environment.confine(this.camera.position); // avant la visée : abaissée par le gril, la caméra garde son sujet au centre
     this.controls.target.set(...target);
     this.setLens(fov);
@@ -649,8 +669,6 @@ export class Stage {
       const { height, halo } = this.hatches[k];
       lift.visible = d > 0;
       lift.position.y = d < 1 ? -height * (1 - d) : Math.min(0.08, (d - 1) * 0.6);
-      const out = this.ensemble.tower ? slideAt(this.ensemble.tower, k, t) : 0; // (au refrain, les étages sortent : voir drawers.js)
-      lift.position.z = out;
       if (d > 0) {
         v.update(t);
         // Lueurs des pièces fusionnées (freeze.js) : recopiées de leurs matériaux animés.
@@ -663,7 +681,6 @@ export class Stage {
       // Le sujet du plan garde sa poursuite entre deux phrases : l'œil va où la caméra regarde.
       const lead = featured?.includes(k) ? 0.75 : 0;
       this.spots[k].featured = Boolean(featured?.includes(k));
-      if (this.spots[k].z !== undefined) this.spots[k].center.z = this.spots[k].z + out;
       this.spots[k].level = d >= 1 ? Math.max(activity, lead) : 0;
       if (halo) {
         const rising = d > 0 && d < 1 ? Math.sin(Math.PI * Math.min(1, d)) : 0;

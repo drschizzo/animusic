@@ -66,7 +66,7 @@ export function duosOf(tower, { clear, track, lineUp, blocked }, options = {}) {
 }
 
 /** Écart de temps entre deux billes à l'entrée de la goulotte, où deux tuyaux se rejoignent. */
-const gapOf = (to, path) => (3.4 * to.ballRadius) / Math.min(path.slowest, to.feed.slowest, to.run);
+const gapOf = (to, path) => (4.4 * to.ballRadius) / Math.min(path.slowest, to.feed.slowest, to.run);
 
 /** Paires { a, b, time } : a, bille rendue par `from` ; b, bille attendue par `to` ; time, l'instant où a entre chez lui. */
 function match(from, to, path, o) {
@@ -79,7 +79,7 @@ function match(from, to, path, o) {
     // La première bille attendue qui pourrait encore l'être par celle-ci, dans l'ordre.
     for (let i = Math.max(last + 1, lowerBound(list, time - 1, (b) => b.time)); i < list.length && list[i].time < time + 1; i++) {
       const b = list[i];
-      const latest = b.fired - b.run.length / to.run - 0.03;
+      const latest = b.fired - (b.run.length + 0.04) / to.run;
       if (time > latest || time < Math.min(b.time, latest) - o.wait) continue;
       const before = list[i - 1] && (out.at(-1)?.i === i - 1 ? out.at(-1).time : list[i - 1].time);
       if ((before !== undefined && time < before + g) || (list[i + 1] && time > list[i + 1].time - g)) continue;

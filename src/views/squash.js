@@ -21,6 +21,9 @@ const STRETCH_PER_MS = 0.045; // allongement par m/s de vitesse
 const STRETCH_MAX = 0.32;
 const STRETCH_EASE = 0.035; // (s) l'étirement s'efface à moins de ce temps d'un choc
 
+/** Machine unique : ses billes sont d'acier et de laque, elles ne se déforment pas (voir Stage.build). */
+export const elastic = { on: true };
+
 const _a = new THREE.Matrix4();
 const _b = new THREE.Matrix4();
 const _n = new THREE.Vector3();
@@ -64,6 +67,7 @@ export function squashAmount(since, dv, max = SQUASH_MAX) {
  */
 export function ballMatrix(m, p, r, v, flight, hit, scale = 1) {
   m.makeScale(scale, scale, scale);
+  if (!elastic.on) return m.setPosition(p[0], p[1], p[2]);
   let x = p[0];
   let y = p[1];
   let z = p[2];
@@ -88,6 +92,30 @@ export function ballMatrix(m, p, r, v, flight, hit, scale = 1) {
   }
   return m.setPosition(x, y, z);
 }
+
+const spins = new WeakMap(); // bille (ou frappe) → son orientation
+const _s = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+/**
+ * Roulement d'une bille rigide de rayon r : elle tourne autour de l'axe horizontal en travers de sa course,
+ * d'un tour par circonférence parcourue ; portée à la verticale, elle ne tourne pas. L'orientation
+ * se cumule d'une image à l'autre (un saut dans le morceau la laisse telle quelle). Tourne la matrice `m`.
+ */
+export function rolling(m, key, v, r, t) {
+  let s = spins.get(key);
+  if (!s) {
+    // À sa naissance, une orientation quelconque : deux voisines ne se ressemblent pas.
+    const a = p2(v, t);
+    spins.set(key, (s = { q: new THREE.Quaternion().setFromEuler(new THREE.Euler(a * 7, a * 13, a * 5)), t }));
+  }
+  const dt = t - s.t;
+  s.t = t;
+  const flat = Math.hypot(v[0], v[2]);
+  if (dt > 0 && dt < 0.1 && flat > 1e-3) s.q.premultiply(_q.setFromAxisAngle(_s.set(v[2] / flat, 0, -v[0] / flat), (flat * dt) / r)).normalize();
+  const [x, y, z] = [m.elements[12], m.elements[13], m.elements[14]];
+  return m.multiply(_a.makeRotationFromQuaternion(s.q)).setPosition(x, y, z);
+}
+const p2 = (v, t) => (Math.abs(Math.sin(t * 91.7 + v[0] * 13.1 + v[1] * 7.7 + v[2] * 3.3)) * 43.7) % 1;
 
 /** Part d'étirement permise en vol, `t0` s après le départ et `t1` s avant l'arrivée. */
 export const flightEase = (sinceStart, untilEnd) => Math.min(ease(sinceStart, STRETCH_EASE), ease(untilEnd, STRETCH_EASE));

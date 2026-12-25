@@ -6,12 +6,13 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { tex, mat, fx, base } from '../render/materials.js';
-import { RAW, nodes, shared } from '../render/gpu.js';
+import { RAW, WEBGPU, nodes, shared } from '../render/gpu.js';
 import { moodFor, moodGain, theme } from '../core/theme.js';
 // Préfiltrage d'environnement en une passe pour tous les niveaux (three en fait une par
 // face et par niveau) : la sonde de reflets le refait toutes les six images.
 import { SlicedPMREMGenerator as PMREM } from '../render/vendor/three-advanced-techniques/rendering/environment-lighting/SlicedPMREMGenerator.js';
 import { softCylinder, softTorus, CHUNK } from '../views/machineKit.js';
+import { HALL, Workshop } from './workshop.js';
 
 const HAZE_TINT = 0.2; // part de la couleur d'horizon de la section dans la brume
 
@@ -53,6 +54,25 @@ const FULL_POWER = { base: 1, rims: 1, beams: 1, house: 1, flash: 0, tension: 0,
 
 const PROBE_LAYER = 1; // objets visibles seulement par la sonde de reflets
 const PROBE_BLEND = 0.35; // part de la face nouvelle dans la sonde (le reste : l'ancienne)
+
+/**
+ * Machine unique : elle est filmée dans un atelier (workshop.js), éclairée comme un tournage. Une grande boîte à
+ * lumière devant, à jardin, en hauteur (`key` : direction, puissance, demi-ouverture apparente) ; le jour des
+ * verrières et ses rebonds sur la halle (`env`) ; les deux poursuites du balcon en renfort discret sur ce qui joue.
+ * Ni contre-jour sans ombre, ni liseré calculé : tout ce qui éclaire une pièce peut être caché par une autre.
+ */
+export const FILM = {
+  key: { from: [-0.62, 0.66, 0.78], power: 5.6, spread: 0.13, color: 0xffe6c8 },
+  day: 2.1, // luminance des verrières
+  env: 0.6,
+  follow: 0.55, // part des poursuites
+  volume: 0.35,
+  haze: 0x15181b,
+  fog: 0.005,
+  glow: 0.3, // part gardée de ce qui luit (nodes.realism)
+  dust: 0.24,
+  tint: 0.22, // nuance que la section donne au jour
+};
 
 /** Boîtes à lumière du « studio » : elles n'existent que dans les reflets. */
 function studioPanels(t = theme()) {
@@ -487,6 +507,10 @@ export class Environment {
     key.shadow.normalBias = 0.03;
     key.shadow.radius = 5;
     key.shadow.blurSamples = 16;
+    // Source étendue : ombres nettes au contact, fondues au loin (nodes.areaShadow).
+    this.keyArea = { uSpread: nodes.scalar(0.05), uExtent: nodes.vector(30, 30, 60), uFrame: nodes.scalar(0) };
+    // (WebGL 2 ne sait pas relire une carte d'ombre comparée : il garde le filtre ordinaire.)
+    if (WEBGPU) key.shadow.filterNode = nodes.areaShadow(this.keyArea);
     root.add(key, key.target);
     // Projecteurs sans ombres (aucun appel de rendu en plus) et en nombre fixe : les shaders
     // ne se recompilent jamais. Seules leur visée, leur couleur et leur intensité changent.
@@ -536,6 +560,13 @@ export class Environment {
     root.add(this.backdrop);
     this.shell = new StageShell();
     root.add(this.shell.group);
+    this.workshop = new Workshop();
+    this.workshop.group.visible = false;
+    root.add(this.workshop.group);
+    // La boîte à lumière principale de l'atelier : ses reflets sont dans les métaux et les vernis.
+    this.softbox = new THREE.Mesh(new THREE.PlaneGeometry(8, 5.5), new THREE.MeshBasicMaterial({ color: new THREE.Color(FILM.key.color).multiplyScalar(13), side: THREE.DoubleSide, fog: false }));
+    this.softbox.layers.set(PROBE_LAYER);
+    root.add(this.softbox);
 
     // Bordure lumineuse du plateau.
     this.edgeMat = mat.glow(this.theme.accents[0], 1);
@@ -723,6 +754,66 @@ export class Environment {
       // Portée bornée : la lumière s'éteint au fond du plateau, la conque reste dans l'ombre.
       l.distance = throwTo + az * 1.1;
     });
+    this.setPlace();
+    const c = this.key.shadow.camera;
+    this.keyArea.uExtent.value.set(c.right - c.left, c.top - c.bottom, c.far - c.near);
+  }
+
+  /** Le lieu : l'atelier de la machine unique, ou la salle de concert. Suit `facade` (voir setRadius). */
+  setPlace() {
+    const film = (this.filmed = Boolean(this.facade));
+    const g = this.rigging;
+    for (const o of [this.floor.mesh, this.shell.group, this.backdrop, this.edge, this.curb, this.rig, this.panels, g.pipes, g.cables, g.hoists, g.links, g.bags]) o.visible = !film;
+    // Les projecteurs sans ombre éclairaient à travers les pièces : la salle seule s'en sert.
+    for (const l of [this.fill, this.sky, ...this.rims, ...this.washes]) l.visible = !film;
+    this.workshop.group.visible = this.softbox.visible = film;
+    nodes.realism.uGlow.value = film ? FILM.glow : 1;
+    nodes.realism.uGlass.value = film ? 1 : 0;
+    nodes.realism.uDust.value = film ? FILM.dust : 0.12;
+    for (const f of this.follows) f.light.map = f.light.castShadow && !film ? this.gobo : null;
+    this.probe.filled.clear();
+    this.keyArea.uSpread.value = film ? FILM.key.spread : 0.05;
+    this.scene.fog.density = film ? FILM.fog : 0.016;
+    if (!film) {
+      if (!this.probeFaces) this.scene.environment = this.studio;
+      return;
+    }
+    const { half, height: crest, front } = this.facade;
+    this.workshop.layout(this.grilY, crest);
+    const target = new THREE.Vector3(0, crest * 0.45, 0);
+    const from = new THREE.Vector3(...FILM.key.from).normalize();
+    this.key.target.position.copy(target);
+    this.key.position.copy(target).addScaledVector(from, 45);
+    this.softbox.position.copy(target).addScaledVector(from, 21);
+    this.softbox.lookAt(target);
+    this.probePosition.set(0, crest * 0.42, front + 3.5);
+    // Cadre d'ombre au plus juste : la machine, le mur derrière elle et le sol devant.
+    const c = this.key.shadow.camera;
+    c.position.copy(this.key.position);
+    c.lookAt(target);
+    c.updateMatrixWorld();
+    const box = new THREE.Box3();
+    for (const x of [-half - 1.5, half + 1.5]) for (const y of [0, crest + 3]) for (const z of [HALL.back, front + 1.5]) box.expandByPoint(c.worldToLocal(_p.set(x, y, z)));
+    Object.assign(c, { left: box.min.x, right: box.max.x, bottom: box.min.y, top: box.max.y, near: -box.max.z - 2, far: -box.min.z + 1 });
+    c.updateProjectionMatrix();
+  }
+
+  /** Éclairage de l'atelier : même conduite que la salle (allumage, extinction, éclats), en lumières de tournage. */
+  film(lit, mood) {
+    const on = 0.1 + 0.9 * lit.base;
+    this.key.color.setHex(FILM.key.color);
+    this.key.intensity = FILM.key.power * on;
+    this.scene.environmentIntensity = FILM.env * (0.3 + 0.7 * lit.base);
+    nodes.rimLight.uColor.value.setRGB(0, 0, 0);
+    if (mood) this._tmpColor.setHex(moodFor(this.theme, mood.fromRole).accent).lerp(_c2.setHex(moodFor(this.theme, mood.role).accent), mood.blend);
+    this.workshop.setDay(FILM.day * (0.35 + 0.65 * lit.base), this._tmpColor, mood ? FILM.tint : 0);
+    this.scene.fog.color.setHex(FILM.haze);
+    for (const f of this.follows) f.light.intensity *= FILM.follow;
+    // Étalonnage : presque neutre, l'ambiance de la section n'est plus qu'une inflexion.
+    const g = this.grade;
+    g.shadow.multiplyScalar(0.3);
+    g.high.lerp(_p.set(1, 1, 1), 0.65);
+    g.sat = 0.9;
   }
 
   /**
@@ -882,6 +973,7 @@ export class Environment {
     this.shell.uniforms.uWash.value = this.washGain * scale('wall') * tone * (0.45 + 0.45 * vivid + 0.6 * vivid * vivid + 0.35 * pulse) * (lit.house + 0.6 * lit.surge);
     // Les liserés des estrades sont les veilleuses de la machine : ils restent faiblement allumés dans le noir.
     this.edgeMat.emissiveIntensity = (0.4 + 0.8 * energy + 2 * pulse) * (0.25 + 0.75 * lit.house);
+    if (this.filmed) this.film(lit, mood);
   }
 
   /**
@@ -889,6 +981,12 @@ export class Environment {
    * la conque est ouverte : on peut reculer, jusqu'à ce que la brume avale la scène.
    */
   confine(p) {
+    if (this.filmed) {
+      p.x = THREE.MathUtils.clamp(p.x, -HALL.half + 1, HALL.half - 1);
+      p.z = THREE.MathUtils.clamp(p.z, HALL.back + 0.7, HALL.front - 1);
+      p.y = Math.min(p.y, this.grilY - 1.2);
+      return;
+    }
     const wallR = this.wallRadius;
     const r = Math.hypot(p.x, p.z);
     // La conque couvre 210° : ses bords sont à z = 0,26 × rayon ; au-delà, c'est la salle.
@@ -916,7 +1014,7 @@ export class Environment {
       // Une poursuite est aussi large que sa flaque au sol et brille avec elle.
       // Têtes d'ambiance : même respiration que leurs cônes (énergie de la section, battue), en retrait.
       const breath = h.beamMat.uniforms.uIntensity.value / Math.max(this.beamGain, 1e-4);
-      beam.intensity = this.volumeGain * (follow && this.facade ? BALCONY.beam : 1) * (follow ? follow.light.intensity / (this.followGain * atScale('follow', this.wide)) : 0.3 * breath);
+      beam.intensity = (this.filmed ? (follow ? FILM.volume : 0) : 1) * this.volumeGain * (follow && this.facade ? BALCONY.beam : 1) * (follow ? follow.light.intensity / (this.followGain * atScale('follow', this.wide)) : 0.3 * breath);
       beam.angle = follow ? follow.light.angle : 0.13;
       beam.length = h.throw * 1.3;
       beam.shadow = follow && follow.light.castShadow ? follow.light.shadow : null;
@@ -937,6 +1035,7 @@ export class Environment {
    */
   scheduleShadows() {
     const n = (this.shadowFrame = (this.shadowFrame ?? 0) + 1);
+    this.keyArea.uFrame.value = n % 64;
     this.key.shadow.autoUpdate = false;
     this.key.shadow.needsUpdate = n % 3 === 0 || !this.key.shadow.map;
     for (const f of this.follows) {
@@ -973,7 +1072,8 @@ export class Environment {
 
   /** @param faces faces à rendre d'un coup, hors cadence (rodage) ; par défaut, la cadence normale. */
   renderProbe(faces) {
-    if (!this.probeFaces) return;
+    // (Qualité basse : l'atelier garde la sonde faite au rodage ; les reflets du studio sont ceux de la salle.)
+    if (!this.probeFaces && !(this.filmed && faces && !RAW)) return;
     // Une face toutes les six images : chaque face se fond dans l'ancienne (ReflectionProbe),
     // l'éclairage réfléchi suit donc en douceur, pour six fois moins d'appels de rendu.
     // Jamais la même image que la carte d'ombres de la lumière d'ensemble (scheduleShadows).
@@ -1021,14 +1121,14 @@ export class Environment {
     // qualité haute, 128 en moyenne ; aucune en qualité basse ni en scène brute (?raw).
     this.probeFaces = level === 'low' || RAW ? 0 : 1;
     this.probe.setSize(level === 'high' ? 256 : 128);
-    if (!this.probeFaces || !this.probe.filtered) this.scene.environment = this.studio;
+    if ((!this.probeFaces && !(this.filmed && !RAW)) || !this.probe.filtered) this.scene.environment = this.studio;
     // Trois cartes d'ombres (ensemble + deux poursuites) : 2K en qualité haute, 1K en moyenne.
     for (const light of [this.key, ...this.follows.map((f) => f.light)]) {
       light.castShadow = level !== 'low';
       // Le gobo est projeté par la matrice d'ombre : sans carte d'ombres, pas de gobo.
-      if (light !== this.key) light.map = light.castShadow ? this.gobo : null;
+      if (light !== this.key) light.map = light.castShadow && !this.filmed ? this.gobo : null;
       // WebGPURenderer redimensionne lui-même la carte à la taille demandée.
-      light.shadow.mapSize.setScalar(level === 'high' ? 2048 : 1024);
+      light.shadow.mapSize.setScalar((level === 'high' ? 2048 : 1024) * (light === this.key && level === 'high' ? 2 : 1));
     }
     this.followGain = 7;
     this.frontGain = 1;

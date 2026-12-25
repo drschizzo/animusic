@@ -11,6 +11,8 @@
 // Hors navigateur (tests, outils sous Node), les matériaux à nœuds sont créés de même,
 // sans moteur de rendu.
 
+import { useBakery } from './bakery.js';
+
 const browser = typeof window !== 'undefined' && typeof document !== 'undefined';
 const params = browser ? new URLSearchParams(location.search) : new URLSearchParams();
 
@@ -43,6 +45,7 @@ export const shared = (spec) => nodes.uniforms(spec);
 /** Moteur de rendu, déjà initialisé (null hors navigateur). */
 export const gpuRenderer = browser ? await createRenderer() : null;
 nodes.useRenderer(gpuRenderer);
+useBakery(gpuRenderer);
 
 /** Scène brute : demandée (?raw), ou chaîne d'effets impossible (WebGL 2 sans assez de tampons). */
 export const RAW = params.has('raw') || (gpuRenderer !== null && !WEBGPU && drawBuffers(gpuRenderer) < SCENE_TARGETS);

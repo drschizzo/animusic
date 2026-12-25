@@ -63,7 +63,7 @@ export class BallRowView {
     pipe.renderOrder = 2;
     group.add(pipe);
     // Bagues de laiton, régulières : elles disent la forme du verre.
-    const bands = Math.max(2, Math.round(path.length / 0.55));
+    const bands = row.gated ? 0 : Math.max(2, Math.round(path.length / 0.55)); // (trappes : les brides des cornets suffisent)
     const bandGeo = softTorus(R + 0.003, 0.006, 8, 32);
     for (let i = 1; i < bands; i++) {
       const band = new THREE.Mesh(bandGeo, brass);
@@ -359,7 +359,21 @@ export class BallRowView {
     bottom.quaternion.setFromUnitVectors(Z, into);
     this.catchRest[i] = { p: caught.clone().addScaledVector(into, -0.008), q: q.clone().setFromUnitVectors(Z, into) };
     this.catchRings.setMatrixAt(i, m.compose(this.catchRest[i].p, this.catchRest[i].q, one));
-    group.add(horn, bottom);
+    group.add(horn);
+    if (!this.row.gated) group.add(bottom);
+    else {
+      // Té du collecteur : un épaulement au pied du cornet, une bride autour du verre.
+      const R = this.row.options.pipeRadius;
+      const rt = this.row.tubeRadius;
+      const foot = lathe([[rt + 0.001, 0.03], [rt + 0.006, 0.03], [rt + 0.007, 0.012], [rt + 0.013, 0.004], [rt + 0.013, -0.012], [rt + 0.001, -0.012]], 24, brass);
+      const end = V(...st.drain.points.at(-1));
+      foot.position.copy(end).addScaledVector(into, -R);
+      foot.quaternion.copy(horn.quaternion);
+      const strap = new THREE.Mesh(softTorus(R + 0.003, 0.0045, 8, 28), brass);
+      strap.position.copy(end);
+      strap.quaternion.setFromUnitVectors(Z, V(1, 0, 0));
+      group.add(foot, strap);
+    }
   }
 
   /**
