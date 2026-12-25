@@ -101,6 +101,34 @@ body.idle {
   font-size: 12px;
 }
 
+/* Compteur de billes de la machine unique : reste lisible quand le reste s'efface. */
+#ballCount {
+  position: fixed;
+  top: var(--gutter);
+  right: var(--gutter);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.7);
+  transition: opacity 0.6s var(--ease);
+  cursor: default;
+}
+#ballCount i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff, #9ba0a8 45%, #4a4e57);
+}
+#ballCount .unit {
+  color: var(--ink-3);
+}
+body.idle #ballCount {
+  opacity: 0.6;
+}
+
 /* Grand bouton de lecture du premier lancement. */
 .big-play {
   position: fixed;

@@ -706,6 +706,20 @@ export class Stage {
     this.pulse = this.kickPiece ? hitPulse(this.kick, this.kickPiece, t).pulse : 0;
   }
 
+  /**
+   * Billes à l'image dans la machine unique (null en orchestre) : toutes celles que les réservoirs viennent
+   * de dessiner, sur les voies, aux instruments, en l'air, et les gouttes qui se forment sous le peigne.
+   */
+  ballsInPlay() {
+    if (!this.towerView) return null;
+    if (this._ballsOf !== this.towerView) {
+      this._ballsOf = this.towerView;
+      this._ballMeshes = [];
+      this.content.traverse((o) => o.isInstancedMesh && o.geometry.attributes.instanceVelocity && this._ballMeshes.push(o));
+    }
+    return this._ballMeshes.reduce((n, mesh) => n + mesh.count, this.towerView.drops.count);
+  }
+
   /** Confie les lumières réservées aux lampes d'instruments les plus vives (sans allocation : appelé à chaque image). */
   assignLamps() {
     const pool = this.lampPool;

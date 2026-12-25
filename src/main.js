@@ -58,6 +58,7 @@ let shotPlan = null;
 let duration = 0;
 // Scène en construction : ni rendu ni lecture tant qu'elle n'est pas complète.
 let building = false;
+let countedAt = 0; // dernier relevé du compteur de billes (ms)
 
 const showError = (msg) => toast('error', msg, 8000);
 /** Message d'export ou d'import : un message de fin s'efface, un état en cours reste. */
@@ -681,6 +682,13 @@ function frame(now = performance.now()) {
     if (second !== shownSecond) {
       shownSecond = second;
       $('time').textContent = fmt(ui);
+    }
+    // Billes en circulation dans la machine unique : relevé cinq fois par seconde, lisible sans papillonner.
+    if (now - countedAt > 200) {
+      countedAt = now;
+      const balls = stage.ballsInPlay();
+      $('ballCount').hidden = balls === null;
+      if (balls !== null) $('ballCountValue').textContent = balls;
     }
     if (!seeking) {
       $('seek').value = Math.max(0, ui);
