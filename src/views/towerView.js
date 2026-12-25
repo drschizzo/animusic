@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mat, mechanismMaterial, scoreMaterial } from '../render/materials.js';
-import { towerBalls, towerCrowd, combAt, NOTE } from '../models/tower.js';
+import { towerBalls, towerCrowd, combAt, NOTE, STAR } from '../models/tower.js';
 import { mintBalls, mintCrowd } from '../models/mint.js';
 import { pullAt } from '../models/command.js';
 import { frameOf } from '../models/passes.js';
@@ -234,47 +234,112 @@ export class TowerView {
     this.flapMesh.instanceMatrix.needsUpdate = true;
   }
 
-  /** Élévateur : une chaîne sans fin par voie, ses godets, ses deux pignons. */
+  /** Élévateurs (voir LIFTS, tower.js) : chacun son mécanisme, tous au même pas ; la bille est posée, poussée, pincée ou relayée. */
   buildLift(kit) {
     const { look } = this;
     const { options: o, zl, vat, lanes } = this.tower;
     const R = o.sprocket;
-    this.chains = lanes.map((l) => {
+    const zb = zl + 0.075; // plan des billes
+    // (Des milliers de petites pièces, redessinées dans chaque ombre : des tôles à arêtes vives.)
+    const sheet = (...size) => new THREE.BoxGeometry(...size);
+    const of = (kind) => lanes.filter((l) => l.chain.kind === kind);
+    const holder = new THREE.Group();
+    const merged = (build) => {
+      const k = new Kit();
+      build(k);
+      return k.build(holder, 'élévateur')[0].geometry;
+    };
+    // Boucles sans fin : godets et chapelets.
+    this.chains = [...of('cups'), ...of('discs')].map((l) => {
       const v = o.lift * l.pace;
-      const top = l.chain.top;
+      const { top, x, kind } = l.chain;
       const n = Math.ceil((2 * (top - 0.36) + 2 * Math.PI * R) / o.pitch);
       const L = n * o.pitch;
       const low = top - (L / 2 - Math.PI * R);
-      const x = l.chain.x;
-      for (const z of [zl - 0.004, zl - 2 * R + 0.004]) kit.add(look.rubber, rbox(0.05, top - low, 0.006, 0.002).translate(x, (top + low) / 2, z));
-      kit.add(look.pale, rbox(0.03, top - low - 0.3, 2 * R - 0.07, 0.006).translate(x, (top + low) / 2, zl - R));
-      // Le palier du haut revient au linteau par une jambe de bois.
+      if (kind === 'cups') {
+        for (const z of [zl - 0.004, zl - 2 * R + 0.004]) kit.add(look.rubber, rbox(0.05, top - low, 0.006, 0.002).translate(x, (top + low) / 2, z));
+        kit.add(look.pale, rbox(0.03, top - low - 0.3, 2 * R - 0.07, 0.006).translate(x, (top + low) / 2, zl - R));
+      } else {
+        // Un câble au milieu des disques, et le tube de verre où ils poussent les billes.
+        kit.add(look.mast, rod([x, low, zl - 2 * R - 0.075], [x, top, zl - 2 * R - 0.075], 0.004, 5));
+        kit.add(look.glass, sweepGeometry([[x, vat.top - 0.1, zb], [x, top - 0.14, zb]], l.ballRadius + 0.016, 14));
+        for (let y = vat.top + 0.25; y < top - 0.2; y += 1.3) kit.add(look.brace, ring(l.ballRadius + 0.024, l.ballRadius + 0.017, 0.03, 0.003, 18).translate(x, y, zb));
+      }
+      return { x, v, top, low, n, L, s0: vat.top - low, dy: l.ballRadius, kind };
+    });
+    // Le palier du haut revient au linteau par une jambe de bois.
+    for (const { chain: { x, top } } of lanes) {
       kit.add(look.wood, rbox(0.04, 0.05, zl - 2 * R - o.wall + 0.02, 0.006).translate(x, top - 0.28, (zl - 2 * R + o.wall) / 2));
       kit.add(look.wood, rbox(0.05, 0.34, 0.03, 0.006).translate(x, top - 0.14, zl - 2 * R - 0.1));
-      return { x, v, top, low, n, L, s0: vat.top - low, dy: l.ballRadius };
-    });
+    }
     const w = 0.125;
-    // (Plus de deux mille godets de quelques centimètres, redessinés dans chaque ombre : des tôles à arêtes vives.)
-    const sheet = (...size) => new THREE.BoxGeometry(...size);
-    const cup = new Kit();
-    cup.add(look.brace, sheet(w, 0.01, 0.115).translate(0, -0.006, 0));
-    cup.add(look.brace, sheet(w, 0.075, 0.008).translate(0, 0.03, -0.058));
-    cup.add(look.brace, sheet(w, 0.026, 0.008).translate(0, 0.004, 0.055));
-    for (const s of [-1, 1]) cup.add(look.brace, sheet(0.007, 0.032, 0.115).translate((s * w) / 2, 0.006, 0));
-    const holder = new THREE.Group();
-    const [mesh] = cup.build(holder, 'godet');
-    this.cups = this.instanced(mesh.geometry, mechanismMaterial(0x6a5236), this.chains.reduce((q, c) => q + c.n, 0), 'godets');
-    const wheel = new Kit();
-    wheel.add(look.steel, toX(ring(R - 0.004, R * 0.62, 0.06, 0.006, 24)));
-    wheel.add(look.steel, toX(cylinder(R * 0.3, 0.1, 0.006, 16)));
-    for (let k = 0; k < 4; k++) wheel.add(look.steel, rbox(0.03, 2 * R * 0.8, 0.018, 0.003).rotateX((k * Math.PI) / 4));
-    this.sprockets = this.instanced(wheel.build(holder, 'pignon')[0].geometry, look.steel, 2 * this.chains.length, 'pignons');
+    const cup = merged((k) => {
+      k.add(look.brace, sheet(w, 0.01, 0.115).translate(0, -0.006, 0));
+      k.add(look.brace, sheet(w, 0.075, 0.008).translate(0, 0.03, -0.058));
+      k.add(look.brace, sheet(w, 0.026, 0.008).translate(0, 0.004, 0.055));
+      for (const s of [-1, 1]) k.add(look.brace, sheet(0.007, 0.032, 0.115).translate((s * w) / 2, 0.006, 0));
+    });
+    const disc = merged((k) => k.add(look.brace, new THREE.CylinderGeometry(0.044, 0.044, 0.012, 14).translate(0, -0.007, 0)));
+    const crowd = (kind) => this.chains.reduce((q, c) => q + (c.kind === kind ? c.n : 0), 0);
+    this.loops = {
+      cups: this.instanced(cup, mechanismMaterial(0x6a5236), crowd('cups'), 'godets'),
+      discs: this.instanced(disc, mechanismMaterial(0x9a4a32), crowd('discs'), 'chapelets'),
+    };
+    const wheel = merged((k) => {
+      k.add(look.steel, toX(ring(R - 0.004, R * 0.62, 0.06, 0.006, 24)));
+      k.add(look.steel, toX(cylinder(R * 0.3, 0.1, 0.006, 16)));
+      for (let q = 0; q < 4; q++) k.add(look.steel, rbox(0.03, 2 * R * 0.8, 0.018, 0.003).rotateX((q * Math.PI) / 4));
+    });
+    this.sprockets = this.instanced(wheel, look.steel, 2 * this.chains.length, 'pignons');
+
+    // Vis d'Archimède : un filet à deux entrées. Une hélice qui tourne et une hélice qui monte sont la même image ;
+    // celle-ci monte, par quarts de tour, si bien que chaque morceau reste le même d'une image à l'autre.
+    const lead = 2 * o.pitch;
+    const D = 0.082; // de l'axe de la vis à la bille
+    this.screws = of('screw').map((l) => {
+      const { x, top } = l.chain;
+      const [from, to] = [vat.top - lead, top - 0.13];
+      const turns = Math.ceil((to - from) / lead);
+      const axis = zb - D;
+      kit.add(look.steel, rod([x, to - turns * lead, axis], [x, to + 0.03, axis], 0.02, 14));
+      kit.add(look.brace, cylinder(0.03, 0.03, 0.005, 18).translate(x, to + 0.02, axis));
+      // Deux guides retiennent la bille, qui ne peut que monter.
+      for (const s of [-1, 1]) kit.add(look.steel, rod([x + s * 0.03, vat.top - 0.1, zb + l.ballRadius * 0.9], [x + s * 0.03, top - 0.2, zb + l.ballRadius * 0.9], 0.005, 6));
+      for (let y = to - 0.12; y > vat.top; y -= 1.1) for (const s of [-1, 1]) kit.add(look.mast, sweepGeometry([[x + s * 0.03, y, zb + l.ballRadius * 0.9], [x + s * 0.09, y, zb], [x + s * 0.09, y, axis - 0.1], [x, y, axis - 0.13]], 0.005, 5));
+      return { x, v: o.lift * l.pace, n: 4 * turns, low: to - turns * lead, H: turns * lead, axis, y0: vat.top - l.ballRadius - 0.004 };
+    });
+    this.threads = this.instanced(threadGeometry(lead, 0.018, D + 0.022, 2, 4), mechanismMaterial(0xa07a3c), this.screws.reduce((q, c) => q + c.n, 0), 'vis');
+
+    // Courroies jumelles : la bille monte, pincée entre leurs brins intérieurs.
+    this.belts2 = of('belts').map((l) => {
+      const { x, top } = l.chain;
+      const r = 0.018;
+      const [low, high] = [vat.top - 0.2, top - 0.13];
+      const c = l.ballRadius + 0.008 + r;
+      const n = Math.round((2 * (high - low) + 2 * Math.PI * r) / 0.07);
+      for (const s of [-1, 1]) {
+        for (const q of [-1, 1]) kit.add(look.rubber, sheet(0.004, high - low, 0.045).translate(x + s * (c + q * r), (low + high) / 2, zb));
+        for (const y of [low, high]) kit.add(look.steel, cylinder(r - 0.001, 0.05, 0.003, 14).rotateX(Math.PI / 2).translate(x + s * c, y, zb));
+        kit.add(look.pale, sheet(0.016, high - low - 0.06, 0.02).translate(x + s * c, (low + high) / 2, zb));
+      }
+      for (let y = high - 0.1; y > vat.top; y -= 1.4) kit.add(look.mast, sheet(2 * c + 0.03, 0.02, 0.012).translate(x, y, zb - 0.05));
+      return { x, c, r, low, high, n, L: 2 * (high - low) + 2 * Math.PI * r, v: o.lift * l.pace };
+    });
+    this.cleats = this.instanced(sheet(0.006, 0.02, 0.05), mechanismMaterial(0x4f6b74), this.belts2.reduce((q, c) => q + 2 * c.n, 0), 'taquets');
+
+    // Étoiles : chacune prend la bille au bas de sa course et la rend en haut à la suivante, qui tourne à l'envers.
+    this.starAt = of('stars').flatMap((l) => Array.from({ length: l.chain.stars }, (_, k) => {
+      const { x, top, stars: n } = l.chain;
+      return { x, y: top - 0.09 - 2 * STAR.r * (n - k - 0.5), z: zl + STAR.back, way: (n - k) % 2 ? 1 : -1, omega: (o.lift * l.pace * Math.PI) / (2 * STAR.r) };
+    }));
+    for (const l of of('stars')) for (const s of [-1, 1]) kit.add(look.pale, sheet(0.01, l.chain.top - vat.top + 0.05, 0.05).translate(l.chain.x + s * 0.057, (l.chain.top + vat.top) / 2 - 0.12, zl + STAR.back));
+    this.stars = this.instanced(starGeometry(STAR), mechanismMaterial(0x5a4c68), this.starAt.length, 'étoiles');
   }
 
   updateLift(t) {
     const { zl, options: o } = this.tower;
     const R = o.sprocket;
-    let i = 0;
+    const at = { cups: 0, discs: 0 };
     this.chains.forEach((c, k) => {
       const H = c.top - c.low;
       const arc = Math.PI * R;
@@ -292,14 +357,43 @@ export class TowerView {
         const d = R + 0.075;
         const e = -c.dy;
         this._p.set(c.x, y + Math.sin(a) * d + Math.cos(a) * e, zl - R + Math.cos(a) * d - Math.sin(a) * e);
-        this.cups.setMatrixAt(i++, this._m.compose(this._p, this._q.setFromAxisAngle(X, -a), this._one));
+        this.loops[c.kind].setMatrixAt(at[c.kind]++, this._m.compose(this._p, this._q.setFromAxisAngle(X, -a), this._one));
       }
       const turn = this._q.setFromAxisAngle(X, -((c.v * t) / R) % (2 * Math.PI));
       this.sprockets.setMatrixAt(2 * k, this._m.compose(this._p.set(c.x, c.top, zl - R), turn, this._one));
       this.sprockets.setMatrixAt(2 * k + 1, this._m.compose(this._p.set(c.x, c.low, zl - R), turn, this._one));
     });
-    this.cups.instanceMatrix.needsUpdate = true;
-    this.sprockets.instanceMatrix.needsUpdate = true;
+    let i = 0;
+    for (const c of this.screws) {
+      const step = o.pitch / 2; // (un quart de tour du filet)
+      for (let j = 0; j < c.n; j++) {
+        // Il passe à l'aplomb de la bille à la hauteur où elle est posée.
+        let s = (c.y0 - c.low + c.v * t + j * step) % c.H;
+        if (s < 0) s += c.H;
+        this.threads.setMatrixAt(i++, this._m.compose(this._p.set(c.x, c.low + s, c.axis), this._q.setFromAxisAngle(Y, (j * Math.PI) / 2), this._one));
+      }
+    }
+    i = 0;
+    for (const c of this.belts2) {
+      const H = c.high - c.low;
+      const arc = Math.PI * c.r;
+      for (const side of [-1, 1])
+        for (let j = 0; j < c.n; j++) {
+          let s = (c.v * t + (j * c.L) / c.n) % c.L;
+          if (s < 0) s += c.L;
+          let a = 0;
+          let y;
+          if (s < H) y = c.low + s;
+          else if (s < H + arc) (a = (s - H) / c.r), (y = c.high);
+          else if (s < 2 * H + arc) (a = Math.PI), (y = c.high - (s - H - arc));
+          else (a = Math.PI + (s - 2 * H - arc) / c.r), (y = c.low);
+          const d = c.r + 0.001;
+          this._p.set(c.x + side * (c.c - Math.cos(a) * d), y + Math.sin(a) * d, zl + 0.075);
+          this.cleats.setMatrixAt(i++, this._m.compose(this._p, this._q.setFromAxisAngle(Z, -side * a), this._one));
+        }
+    }
+    this.starAt.forEach((s, k) => this.stars.setMatrixAt(k, this._m.compose(this._p.set(s.x, s.y, s.z), this._q.setFromAxisAngle(X, (-s.way * s.omega * t) % (2 * Math.PI)), this._one)));
+    for (const mesh of [this.loops.cups, this.loops.discs, this.sprockets, this.threads, this.cleats, this.stars]) mesh.instanceMatrix.needsUpdate = true;
   }
 
   /**
@@ -400,7 +494,7 @@ export class TowerView {
       // La touche pivote sur le bras du peigne.
       kit.add(look.steel, toX(cylinder(0.007, 0.07, 0.002, 10)).translate(c.key[0] - c.side * 0.025, c.key[1] - 0.024, c.key[2]));
     }
-    const bead = rbox(1, 1, 1, 0.3);
+    const bead = new THREE.CylinderGeometry(0.5, 0.5, 1, 7).rotateX(Math.PI / 2);
     this.pull = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, n)), 1);
     bead.setAttribute('instanceGlow', this.pull);
     this.beads = this.instanced(bead, scoreMaterial(), n, 'olives');
@@ -623,4 +717,48 @@ function wheelGeometry({ r, teeth, kind, design = 'spokes' }, module) {
     }
   const depth = 0.075;
   return new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelOffset: -0.008, bevelSegments: 1, curveSegments: kind === 'flywheel' ? 28 : 9 }).translate(0, 0, -depth / 2);
+}
+
+/** Un quart de tour de vis (axe Y) : `starts` filets, de rayon r0 à r1, qui montent de `lead` par tour ; devant (+Z) à la hauteur 0. */
+function threadGeometry(lead, r0, r1, starts, parts) {
+  const pos = [];
+  const steps = parts;
+  for (let k = 0; k < starts; k++)
+    for (let i = 0; i < steps; i++) {
+      const at = (q, r, dy) => {
+        const a = (q / steps - 0.5) * (Math.PI / 2);
+        const b = a + (k * 2 * Math.PI) / starts;
+        return [Math.sin(b) * r, (-a / (2 * Math.PI)) * lead + dy, Math.cos(b) * r];
+      };
+      const h = 0.007;
+      const quad = (a, b, c, d) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+      quad(at(i, r0, 0), at(i, r1, 0), at(i + 1, r1, 0), at(i + 1, r0, 0));
+      quad(at(i, r0, -h), at(i + 1, r0, -h), at(i + 1, r1, -h), at(i, r1, -h));
+      quad(at(i, r1, 0), at(i, r1, -h), at(i + 1, r1, -h), at(i + 1, r1, 0));
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Étoile à crans (axe X) : une bille se loge dans chaque creux, au rayon r ; un creux est en bas à l'instant 0. */
+function starGeometry({ r, notches }) {
+  const shape = new THREE.Shape();
+  const n = notches * 24;
+  const pitch = (2 * Math.PI) / notches;
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n) * 2 * Math.PI;
+    const d = Math.abs(((a + pitch / 2) % pitch) - pitch / 2); // depuis le creux
+    // Le creux épouse la bille ; entre deux, une dent qui n'atteint pas l'étoile voisine.
+    const R = Math.max(0.042, Math.min(r - 0.012, r * Math.cos(d) - Math.sqrt(Math.max(0, 0.05 ** 2 - (r * Math.sin(d)) ** 2)) + (r * Math.sin(d) > 0.05 ? 1 : 0)));
+    shape[i ? 'lineTo' : 'moveTo'](Math.cos(a) * R, Math.sin(a) * R);
+  }
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, 0.012, 0, 2 * Math.PI, true);
+  shape.holes.push(hole);
+  const g = new THREE.ExtrudeGeometry(shape, { depth: 0.022, bevelEnabled: false, curveSegments: 8 }).translate(0, 0, -0.011);
+  // Du plan (x, y) au plan (z, y).
+  return g.toNonIndexed().rotateY(Math.PI / 2);
 }

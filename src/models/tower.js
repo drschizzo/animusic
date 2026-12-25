@@ -320,7 +320,8 @@ export function planTower(ensemble, plan) {
       const zc = o.rail - m * o.gutter.step;
       // --- Aller : godet, crête, puits, goulotte
       const T = track(r, o);
-      liftTo(T, t, H, zl, vat, o);
+      const kind = liftOf(pace, m + (side > 0 ? 2 : 0));
+      const stars = liftTo(T, t, H, zl, vat, o, kind);
       const E = row ? f.toWorld(row.ports.feed) : add(f.toWorld(ride.points[0]), [0, ride.points[ride.crest][1] + 0.34, 0]);
       let turn;
       if (c === heart) {
@@ -372,7 +373,7 @@ export function planTower(ensemble, plan) {
         column: columns.indexOf(c),
         plane: z,
         pace,
-        chain: { x: t, top: H },
+        chain: { x: t, top: H, kind, stars },
         ballRadius: r,
         tube: row ? row.options.pipeRadius : 0.058,
         ride: !row,
@@ -417,9 +418,33 @@ function paceOf(times, o) {
 
 const add = (a, b) => a.map((v, k) => v + b[k]);
 
-/** Du fond de la cuve à la crête, dans un godet ; il bascule en haut de sa chaîne. */
-function liftTo(T, x, H, zl, vat, o) {
+/**
+ * Les élévateurs : chaque voie a le sien, et deux voisines n'ont pas le même. Tous portent une bille par cran, au
+ * même pas et à la même allure moyenne : godets, vis d'Archimède, chapelet (des disques dans un tube de verre),
+ * courroies jumelles qui la pincent, étoiles qui se la passent de l'une à l'autre. Une voie très vive (elle monte
+ * de deux à quatre mètres par seconde) garde un mouvement que l'œil suit : godets, chapelet ou courroies.
+ */
+export const LIFTS = ['stars', 'screw', 'belts', 'discs', 'cups'];
+const BRISK = ['belts', 'cups', 'discs'];
+export const STAR = { r: 0.14, notches: 4, back: -0.03 }; // rayon où roule la bille, crans, plan des axes (depuis celui des chaînes)
+const liftOf = (pace, k) => (pace > 1.3 ? BRISK[k % BRISK.length] : LIFTS[k % LIFTS.length]);
+
+/** De la cuve à la crête ; en haut, la bille bascule vers l'avant. */
+function liftTo(T, x, H, zl, vat, o, kind = 'cups') {
   const z = zl + 0.075;
+  if (kind === 'stars') {
+    // Un demi-tour sur chaque étoile, tantôt devant, tantôt derrière ; à vitesse constante le long de l'arc.
+    const a = zl + STAR.back;
+    const end = H - 0.09;
+    const n = Math.ceil((end - vat.top) / (2 * STAR.r));
+    const arc = Array.from({ length: n }, (_, k) => Array.from({ length: 13 }, (_, i) => {
+      const q = (Math.PI * i) / 12;
+      return [x, end - 2 * STAR.r * (n - k - 0.5) - STAR.r * Math.cos(q), a + ((n - k) % 2 ? 1 : -1) * STAR.r * Math.sin(q)];
+    })).flat();
+    T.add('lift', arc, (o.lift * Math.PI) / 2);
+    T.add('lift', fillet([[x, end, a], [x, H, a], [x, H, z + 0.1]], 0.08, 0.012), o.lift);
+    return n;
+  }
   T.add('lift', [[x, vat.top, z], [x, H - 0.09, z]], o.lift);
   T.add('lift', fillet([[x, H - 0.09, z], [x, H, z], [x, H, z + 0.1]], 0.08, 0.012), o.lift);
 }
@@ -495,7 +520,7 @@ function kitLaneOf(ins, bay, { zl, zb, vat, ensemble }, base) {
     side: 0,
     kit: true,
     pace,
-    chain: { x: 0, top: c[1] + 0.05 },
+    chain: { x: 0, top: c[1] + 0.05, kind: 'cups' },
     ballRadius: r,
     tube: 0.066,
     feed,

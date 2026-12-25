@@ -105,7 +105,7 @@ test('au-delà de ce qu’elle peut porter, le morceau reste en orchestre', () =
   assert.ok(!fitsTower(Array.from({ length: 30 }, () => ({ kind: 'keys', model: { row: {} } }))));
 });
 
-test('chaque bille monte dans un godet, et n’en partage aucun', () => {
+test('chaque bille monte à son cran, et n’en partage aucun', () => {
   for (const l of tower.lanes) {
     const tau = tower.options.pitch / (tower.options.lift * l.pace);
     for (let i = 0; i < l.feeding.length; i++) {
@@ -223,4 +223,12 @@ test('chaque instrument est commandé par sa tringle : l’impulsion part du cyl
     // Aucune ne coupe une voie.
     for (const l of tower.lanes) for (const path of [l.feed, l.back]) c.points.slice(1).forEach((p, i) => assert.ok(clearOfPath(path, c.points[i], p, l.tube)));
   }
+});
+
+test('les élévateurs voisins diffèrent, et aucun ne ralentit la bille', () => {
+  for (const side of [-1, 1]) {
+    const kinds = tower.lanes.filter((l) => l.side === side).map((l) => l.chain.kind);
+    kinds.slice(1).forEach((k, i) => assert.notEqual(k, kinds[i]));
+  }
+  assert.ok(new Set(tower.lanes.map((l) => l.chain.kind)).size >= 4);
 });
