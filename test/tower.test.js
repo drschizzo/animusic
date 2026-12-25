@@ -4,6 +4,7 @@ import { buildEnsemble } from '../src/core/arranger.js';
 import { mintBalls } from '../src/models/mint.js';
 import { pullAt } from '../src/models/command.js';
 import { clearOfPath, fitsTower, scoreOf, towerBalls } from '../src/models/tower.js';
+import { slideAt } from '../src/models/drawers.js';
 import { stringVibration, wheelPress } from '../src/models/strings.js';
 import { planPov } from '../src/core/pov.js';
 import { clearView, planTowerShots } from '../src/core/towerShots.js';
@@ -289,6 +290,39 @@ test('une bille qui joue deux instruments arrive chez le second à temps pour sa
       const seen = [];
       for (const l of [from, to]) towerBalls(e.tower, l, t, (q) => (q === one || q === b) && seen.push(q));
       assert.deepEqual(seen, [b]);
+    }
+  }
+});
+
+test('au refrain, les étages sortent à temps, et les billes ne quittent jamais leur voie', () => {
+  // Doux, fort, doux : la machine s'ouvre sur le passage fort.
+  const kinds = ['marimba', 'plucked', 'bells', 'winds', 'bass', 'glass'];
+  const notes = (i) => {
+    const list = scale(8 + i, 50 + 2 * i, 180, 0.25, 1 + i * 0.03);
+    list.forEach((n) => (n.velocity = n.time > 16 && n.time < 32 ? 1 : 0.2));
+    return list;
+  };
+  const e = build(parts(kinds.map((kind, i) => ({ kind, notes: notes(i) }))));
+  const { tower: T } = e;
+  assert.ok(T.drawers, 'aucun étage ne sort');
+  const { slides, spans } = T.drawers;
+  for (const [k, s] of slides) {
+    assert.ok(s.travel >= 0.25 && s.travel <= 0.9 + 1e-9);
+    for (const [a, b] of spans) for (const t of [a, (a + b) / 2, b]) assert.ok(Math.abs(slideAt(T, k, t) - s.travel) < 1e-6);
+    assert.equal(slideAt(T, k, spans[0][0] - 4), 0);
+    // Le tronçon télescopique est assez long pour garder son recouvrement.
+    for (const leg of [s.feed, s.back]) assert.ok(leg.length >= s.travel + 0.1);
+  }
+  // D'une image à l'autre, aucune bille ne saute.
+  for (const [, s] of slides) {
+    const last = new Map();
+    for (let t = spans[0][0] - 3; t < spans[0][0] + 1; t += 1 / 60) {
+      towerBalls(T, s.lane, t, (b, p, v, played) => {
+        const key = `${b.strike} ${b.time} ${played}`;
+        const q = last.get(key);
+        if (q && t - q.t < 0.02) assert.ok(Math.hypot(p[0] - q.p[0], p[1] - q.p[1], p[2] - q.p[2]) < 0.2, `saut à ${t}`);
+        last.set(key, { t, p: [...p] });
+      });
     }
   }
 });

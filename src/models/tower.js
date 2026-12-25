@@ -22,6 +22,7 @@ import { timedPath } from './trunks.js';
 import { wellsOf } from './tour.js';
 import { frameOf } from './passes.js';
 import { MINT, mintOf } from './mint.js';
+import { drawersOf, followBack, followFeed, slideAt } from './drawers.js';
 import { duosOf } from './duo.js';
 import { sorterOf } from './sorter.js';
 import { crownOf, escapementOf } from './escapement.js';
@@ -404,6 +405,7 @@ export function planTower(ensemble, plan) {
   if (tower.sorter) hangPlates(tower, clear);
   tower.duos = duosOf(tower, { clear, track, lineUp, blocked: (l) => blockers(l, l.run) });
   tower.command = commandOf(tower, inst, clear);
+  tower.drawers = drawersOf(tower, ensemble, clear);
   return tower;
 }
 
@@ -672,7 +674,7 @@ function frameOfTower(tower, inst) {
   const bars = [];
   const boards = [];
   const decks = [];
-  const bar = (a, b, r = 0.045, look = 'steel') => bars.push({ a, b, r, look });
+  const bar = (a, b, r = 0.045, look = 'steel', bay = null) => bars.push({ a, b, r, look, bay }); // (`bay` : il suit cet étage, voir drawers.js)
   const board = (x0, x1, y0, y1, z0, z1, extra = {}) => boards.push({ c: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], size: [Math.abs(x1 - x0), y1 - y0, z1 - z0], ...extra });
   const rib = (x, high) => high > 0.3 && board(x - 0.045, x + 0.045, 0, high, w - 0.17, w + 0.15, { rib: true });
   const head = tower.crest + 0.3;
@@ -747,8 +749,8 @@ function frameOfTower(tower, inst) {
       if (row.gated)
         for (const [y, z] of row.ramps)
           for (const [x, way] of [[b.x0 - 0.045, 1], [b.x1 + 0.045, -1]]) {
-            bar([x, b.y - 0.085, b.z + z], [x, b.y + y - 0.095, b.z + z], 0.018);
-            bar([x, b.y - 0.085, b.z + z], [x + way * 0.7, b.y - 0.085, b.z + z], 0.018);
+            bar([x, b.y - 0.085, b.z + z], [x, b.y + y - 0.095, b.z + z], 0.018, 'steel', b);
+            bar([x, b.y - 0.085, b.z + z], [x + way * 0.7, b.y - 0.085, b.z + z], 0.018, 'steel', b);
           }
     }
   }
@@ -1223,8 +1225,12 @@ export function towerBalls(tower, lane, t, emit) {
   const v = lane.run;
   const p = [0, 0, 0];
   const vel = [0, 0, 0];
+  // L'étage est-il sorti ? (voir drawers.js) La bille le suit, à mesure qu'elle parcourt le tube télescopique.
+  const out = slideAt(tower, lane.instrument, t);
+  const slide = out && tower.drawers.slides.get(lane.instrument);
   const inRun = (b, d, queue = false, played = false) => {
     b.run.pointAt(d, p);
+    p[2] += out;
     const u = b.run.tangentAt(Math.max(0, Math.min(b.run.length, d)));
     const moving = d > 0 && d < b.run.length && !(queue && d < v * (t - b.time) - 1e-6);
     for (let c = 0; c < 3; c++) vel[c] = moving ? u[c] * v : 0;
@@ -1238,6 +1244,7 @@ export function towerBalls(tower, lane, t, emit) {
       const path = b.duo ? b.duo.path : feed;
       if (t < b.time - path.span) continue;
       path.at(path.span - (b.time - t), p, vel);
+      if (out) p[2] += out * (b.duo ? 1 : followFeed(slide, path.span - (b.time - t)));
       emit(b, p, vel);
     } else if (b.run && t < b.fired) inRun(b, queueAt(b, t, v, lane.ballRadius), true);
   }
@@ -1246,6 +1253,7 @@ export function towerBalls(tower, lane, t, emit) {
     if (t >= b.time) {
       if (b.duo) continue; // elle joue encore, chez le voisin
       back.at(t - b.time, p, vel);
+      if (out) p[2] += out * followBack(slide, t - b.time);
       emit(b, p, vel, true);
     } else if (b.run && t >= b.time - b.run.length / v) inRun(b, b.run.length - v * (b.time - t), false, true);
   }

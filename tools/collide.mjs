@@ -42,6 +42,7 @@ const { SHEAF_HUB, BRIDGE, REVOLVER, RAMP, RELAY } = await import('../src/models
 const { planShots } = await import('../src/core/director.js');
 const { planCrew, robotAt } = await import('../src/core/crew.js');
 const { towerBalls } = await import('../src/models/tower.js');
+const { slideAt } = await import('../src/models/drawers.js');
 const { mintBalls } = await import('../src/models/mint.js');
 
 const { BallPool } = await import('../src/views/ballPool.js');
@@ -403,7 +404,8 @@ async function check(name, song, style) {
 
   // 2. Instruments entre eux : une surface de l'un passe-t-elle par une surface de
   // l'autre ? (points semés tous les 5 cm sur les triangles de l'un, distance à l'autre.)
-  const solids = views.map((v) => {
+  let inTower = null;
+  const relief = () => views.map((v) => {
     const grid = new Map();
     const list = [];
     collectTriangles(v.lift, v.inst.kind, grid, list);
@@ -411,6 +413,7 @@ async function check(name, song, style) {
     for (const e of list) box.expandByPoint(e.tri.a).expandByPoint(e.tri.b).expandByPoint(e.tri.c);
     return { grid, list, box };
   });
+  const solids = relief();
   const p = new THREE.Vector3();
   // 1 ter. Billes dans les machines d'alimentation et de retour (élévateurs, rails, roues) :
   // le long de tout leur tracé, contre les pièces de leur instrument (la vis qui les pousse exceptée).
@@ -436,6 +439,7 @@ async function check(name, song, style) {
     const { lanes, frame } = ens.tower;
     const grid = new Map();
     collectTriangles(scene, 'scène', grid, []);
+    const every = solids.map((x) => x.grid);
     const walk = (points, r, grids, label, skip = null, step = 0.012) => {
       const found = new Map();
       for (let i = 1; i < points.length; i++) {
@@ -470,7 +474,6 @@ async function check(name, song, style) {
       }
       if (count) problems.push(`billes de la voie ${ens.instruments[l.instrument].kind}#${l.instrument} : ${count} contacts, pire ${(worst.d * 100).toFixed(1)} cm à t=${worst.t.toFixed(2)} (${worst.at})`);
     }
-    const every = solids.map((x) => x.grid);
     // (Sans les bouts, où un tuyau se raccorde à l'instrument.)
     const cropped = (points, d) => {
       const path = polyline(points);
@@ -484,16 +487,31 @@ async function check(name, song, style) {
       for (const [x, wz, r] of [...d.wells].sort((a, b) => a[0] - b[0])) if (Math.abs(wz - z) < r + 0.09) out.push([from, x - r - 0.04]), (from = x + r + 0.04);
       return [...out, [from, d.x1]].filter(([a, b]) => b > a);
     };
+    const own = (e) => e.name.includes('/tiroir'); // (ce qui avance avec l'étage, monté sur ses propres voies)
+    inTower = (solids, note = '') => {
+    const every = solids.map((x) => x.grid);
+    const grid = new Map();
+    collectTriangles(scene, 'scène', grid, []);
     for (const l of lanes) {
-      const who = `${ens.instruments[l.instrument].kind}#${l.instrument}`;
+      const who = `${ens.instruments[l.instrument].kind}#${l.instrument}${note}`;
+      const slide = note && ens.tower.drawers.slides.get(l.instrument);
+      const dz = slide ? slideAt(ens.tower, l.instrument, 0) : 0;
       for (const [way, path] of [['aller', l.feed], ['retour', l.back]]) {
         // (Aux deux bouts, elle sort de la cuve et entre dans l'instrument, par des brides.)
         const inner = [];
-        for (let s = 0.12; s <= path.length - 0.12; s += 0.012) inner.push(path.pointAt(s));
+        const leg = slide && (way === 'aller' ? slide.feed : slide.back);
+        const follow = (q, s) => {
+          if (!leg) return q;
+          const w = Math.max(0, Math.min(1, (s - path.cum[leg.from]) / (path.cum[leg.to] - path.cum[leg.from])));
+          return [q[0], q[1], q[2] + dz * (way === 'aller' ? w : 1 - w)];
+        };
+        for (let s = 0.12; s <= path.length - 0.12; s += 0.012) inner.push(follow(path.pointAt(s), s));
         walk(inner, l.ballRadius * 0.95, [grid], `bille ${way} de ${who}`);
-        for (const piece of path.pieces) if (piece.look === 'glass') walk(cropped(piece.points, 0.13), l.tube, every, `tube ${way} de ${who}`, null, 0.03);
+        for (const piece of path.pieces) if (piece.look === 'glass') walk(cropped(piece.points.map((q) => follow(q, path.cum[path.points.indexOf(q)])), 0.13), l.tube, every, `tube ${way} de ${who}`, own, 0.03);
       }
     }
+    };
+    inTower(solids);
     // Les billes que frappe le cylindre (models/mint.js) : tout leur chemin, à chaque hauteur, contre toute la scène ;
     // puis entre elles.
     const { mint, drum } = ens.tower;
@@ -529,11 +547,12 @@ async function check(name, song, style) {
       const inner = [];
       for (let s = 0.3; s <= path.length - 0.3; s += 0.012) inner.push(path.pointAt(s));
       walk(inner, from.ballRadius * 0.95, [grid], `bille en duo ${who}`);
-      walk(inner, from.tube, every, `tube en duo ${who}`, null, 0.03);
+      walk(inner, from.tube, every, `tube en duo ${who}`, own, 0.03);
     }
+    const fixed = (every, note = '') => {
     // Les tringles de commande (models/command.js), contre les instruments.
-    for (const c of ens.tower.command) walk(c.points, 0.012, every, `tringle de ${ens.instruments[c.instrument].kind}#${c.instrument}`, null, 0.02);
-    for (const b of frame.bars) walk(cropped([b.a, b.b], b.r * 1.3), b.r * 1.3, every, `bâti (${b.look})`, null, 0.02);
+    for (const c of ens.tower.command) walk(c.points, 0.012, every, `tringle de ${ens.instruments[c.instrument].kind}#${c.instrument}${note}`, own, 0.02);
+    for (const b of frame.bars) if (!note || !ens.tower.drawers.slides.has(b.bay?.instrument)) walk(cropped([b.a, b.b], b.r * 1.3), b.r * 1.3, every, `bâti (${b.look})${note}`, own, 0.02);
     // Planches : des files de billes d'essai dans leur épaisseur.
     for (const b of frame.boards) {
       const r = Math.min(...b.size) / 2;
@@ -550,13 +569,17 @@ async function check(name, song, style) {
           for (const e of [m, n]) (e[u] = p), (e[v] = q);
           m[long] -= b.size[long] / 2 - r;
           n[long] += b.size[long] / 2 - r;
-          walk([m, n], r * 0.95, every, `planche ${b.gusset ? 'console' : b.rib ? 'montant' : ''} (${b.c.map((x) => x.toFixed(1))} ; ${b.size.map((x) => x.toFixed(2))})`, null, 0.03);
+          walk([m, n], r * 0.95, every, `planche ${b.gusset ? 'console' : b.rib ? 'montant' : ''} (${b.c.map((x) => x.toFixed(1))} ; ${b.size.map((x) => x.toFixed(2))})${note}`, own, 0.03);
         }
     }
     for (const d of frame.decks)
       for (let z = d.z0 + 0.05; z < d.z1; z += 0.1)
         // (Le plancher s'ouvre sous les puits du kit ; un socle peut y être encastré de 4 cm.)
-        for (const [x0, x1] of spans(d, z)) walk([[x0, d.y - 0.055, z], [x1, d.y - 0.055, z]], 0.034, every, `plancher de ${ens.instruments[d.instrument].kind}#${d.instrument}`, null, 0.05);
+        for (const [x0, x1] of spans(d, z)) walk([[x0, d.y - 0.055, z], [x1, d.y - 0.055, z]], 0.034, every, `plancher de ${ens.instruments[d.instrument].kind}#${d.instrument}${note}`, own, 0.05);
+    };
+    fixed(solids.map((x) => x.grid));
+    const roads = inTower;
+    inTower = (moved, note) => (roads(moved, note), fixed(moved.map((x) => x.grid), note));
   }
   // 2 bis. Réseau de tuyaux contre chaque instrument, dans les deux sens.
   if (mounted.trunkView) {
@@ -771,6 +794,7 @@ async function check(name, song, style) {
       }
     }
   }
+  const pairs = (solids, note = '') => {
   for (let a = 0; a < views.length; a++)
     for (let b = 0; b < views.length; b++) {
       if (a === b) continue;
@@ -791,13 +815,34 @@ async function check(name, song, style) {
             const hit = sphereHit(B.grid, p, 0.008);
             if (!hit) continue;
             const key = `${e.name} ↔ ${hit.e.name}`;
+            // (Deux étages qui se passent des billes, models/duo.js : leurs tubes se rejoignent.)
+            if (/\/tiroir/.test(e.name) && /\/tiroir/.test(hit.e.name) && ens.tower.duos.some((d) => [a, b].includes(d.from.instrument) && [a, b].includes(d.to.instrument))) continue;
             if (!found.has(key)) found.set(key, fmt(p));
           }
       }
       if (b > a || !problems.some((x) => x.startsWith(`${views[b].inst.kind}#${b}`)))
-        for (const [key, at] of found) problems.push(`${views[a].inst.kind}#${a} ↔ ${views[b].inst.kind}#${b} : ${key}, ex. ${at}`);
+        for (const [key, at] of found) problems.push(`${views[a].inst.kind}#${a} ↔ ${views[b].inst.kind}#${b}${note} : ${key}, ex. ${at}`);
     }
+  };
+  pairs(solids);
+  // La machine ouverte (models/drawers.js), à mi-course et à fond : ses étages entre eux, puis contre le bâti et les
+  // voies, dont les tubes s'allongent.
+  const { drawers } = ens.tower ?? {};
+  if (drawers) {
+    for (const held of [0.5, 1]) {
+      drawers.held = held;
+      views.forEach((v, k) => (v.lift.position.z = slideAt(ens.tower, k, 0)));
+      const moved = relief();
+      pairs(moved, ` (ouverte à ${held * 100} %)`);
+      inTower(moved, ` (ouverte à ${held * 100} %)`);
+    }
+    delete drawers.held;
+    for (const v of views) v.lift.position.z = 0;
+    scene.updateMatrixWorld(true);
+  }
 
+  // (Les tubes et vérins des étages, montés sur leur élévateur, ne sont pas l'instrument.)
+  for (const v of views) for (const o of [...v.lift.children]) if (o.name.startsWith('tiroir')) v.lift.remove(o);
   // 3. Encombrement déclaré (footprint, utilisé par le réalisateur) ≥ encombrement réel,
   // pièces mobiles comprises : vérifié au repos et à 40 instants répartis sur le morceau.
   const over = views.map(() => ({ w: 0, d: 0, h: 0 }));

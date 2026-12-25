@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VIEWS } from '../views/instrumentViews.js';
 import { PassesView } from '../views/passesView.js';
+import { slideAt } from '../models/drawers.js';
 import { TowerView } from '../views/towerView.js';
 import { AirView } from '../views/airView.js';
 import { CrewView } from '../views/crewView.js';
@@ -290,7 +291,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     yield;
   }
   // Machine unique (voir tower.js) : son bâti est déjà fusionné, seules ses billes et ses lisières bougent.
-  const towerView = ensemble.tower ? new TowerView(ensemble, trackColors, content) : null;
+  const towerView = ensemble.tower ? new TowerView(ensemble, trackColors, content, lifts) : null;
   yield;
   // Puis tout le plateau d'un coup : pièces fixes et mobiles de même apparence, d'un
   // instrument à l'autre, en un seul maillage chacune (voir batchStage).
@@ -461,6 +462,7 @@ export class Stage {
     for (const { instrument, deck, y, height, x0, x1 } of tower?.bays ?? []) {
       const high = deck.kit ? 2.4 : height; // (la batterie : ses fûts, pas le grand huit qui la surplombe)
       this.spots[instrument].center.set((x0 + x1) / 2, y + high * 0.5, lerp(deck.z0, deck.z1, 0.6));
+      this.spots[instrument].z = this.spots[instrument].center.z;
       this.spots[instrument].size = Math.hypot(x1 - x0, high) / 2 + 0.6;
     }
     this.showTrails();
@@ -647,6 +649,8 @@ export class Stage {
       const { height, halo } = this.hatches[k];
       lift.visible = d > 0;
       lift.position.y = d < 1 ? -height * (1 - d) : Math.min(0.08, (d - 1) * 0.6);
+      const out = this.ensemble.tower ? slideAt(this.ensemble.tower, k, t) : 0; // (au refrain, les étages sortent : voir drawers.js)
+      lift.position.z = out;
       if (d > 0) {
         v.update(t);
         // Lueurs des pièces fusionnées (freeze.js) : recopiées de leurs matériaux animés.
@@ -659,6 +663,7 @@ export class Stage {
       // Le sujet du plan garde sa poursuite entre deux phrases : l'œil va où la caméra regarde.
       const lead = featured?.includes(k) ? 0.75 : 0;
       this.spots[k].featured = Boolean(featured?.includes(k));
+      if (this.spots[k].z !== undefined) this.spots[k].center.z = this.spots[k].z + out;
       this.spots[k].level = d >= 1 ? Math.max(activity, lead) : 0;
       if (halo) {
         const rising = d > 0 && d < 1 ? Math.sin(Math.PI * Math.min(1, d)) : 0;

@@ -3,6 +3,7 @@ import { mat, mechanismMaterial, scoreMaterial } from '../render/materials.js';
 import { towerBalls, towerCrowd, combAt, NOTE, STAR } from '../models/tower.js';
 import { mintBalls, mintCrowd } from '../models/mint.js';
 import { plateAt } from '../models/sorter.js';
+import { slideAt } from '../models/drawers.js';
 import { pullAt } from '../models/command.js';
 import { frameOf } from '../models/passes.js';
 import { sweepGeometry } from './trunksView.js';
@@ -21,7 +22,7 @@ const Z = new THREE.Vector3(0, 0, 1);
  * engrenages, voies, goulottes et leurs trappes. Tout ce qui bouge est une fonction de t.
  */
 export class TowerView {
-  constructor(ensemble, trackColors, parent) {
+  constructor(ensemble, trackColors, parent, lifts = []) {
     const tower = (this.tower = ensemble.tower);
     this.ensemble = ensemble;
     this.colors = trackColors;
@@ -33,7 +34,10 @@ export class TowerView {
     const wood = waxed(MACHINE_WOOD);
     const look = (this.look = { wood, pale: waxed(0x6f5140), deep: waxed(0x4a3428), trim: mat.wood(0xc48a4e), steel: mat.steel(), mast: mat.gunmetal(), brace: mat.brass(), glass: mat.glass(), rubber: mat.rubber() });
     const kit = new Kit();
-    for (const b of tower.frame.bars) kit.add(look[b.look], rod(b.a, b.b, b.r, b.r > 0.03 ? 14 : 8));
+    // Ce qui avance avec un étage (voir drawers.js) se monte sur l'élévateur de son instrument, qui le porte.
+    this.trays = new Map([...(tower.drawers?.slides.keys() ?? [])].filter((k) => lifts[k]).map((k) => [k, new Kit()]));
+    const on = (k) => this.trays.get(k) ?? kit;
+    for (const b of tower.frame.bars) on(b.bay?.instrument).add(look[b.look], rod(b.a, b.b, b.r, b.r > 0.03 ? 14 : 8));
     for (const b of tower.frame.boards) this.buildBoard(kit, b);
     this.buildDecks(kit);
     this.buildVat(kit);
@@ -42,8 +46,8 @@ export class TowerView {
       // Les rails d'une voie ont la couleur de son instrument : on la suit des yeux, d'un bout à l'autre.
       const ins = ensemble.instruments[lane.instrument];
       const rail = ridePaint(trackColors, ins.mainTrack ?? ins.tracks[0]);
-      this.buildLane(kit, rail, lane);
-      if (ins.model.row?.gated) this.buildGates(kit, rail, lane, ins);
+      this.buildLane(kit, rail, lane, on(lane.instrument));
+      if (ins.model.row?.gated) this.buildGates(on(lane.instrument), rail, lane, ins);
     }
     this.buildLift(kit);
     this.buildDrum(kit);
@@ -53,7 +57,9 @@ export class TowerView {
     this.buildDuos(kit);
     this.buildGears(kit);
     this.buildCrown(kit);
+    this.buildJacks(kit);
     kit.build(this.group, 'machine');
+    for (const [k, tray] of this.trays) tray.build(lifts[k], 'tiroir');
     this.mountFlaps();
 
     // Une réserve de billes par rayon.
@@ -152,7 +158,46 @@ export class TowerView {
     }
   }
 
-  buildLane(kit, rail, lane) {
+  /** Vérins des étages : le fût tient au châssis, la tige pousse l'étage ; au bout de sa tringle, une tige plus fine la prolonge. */
+  buildJacks(kit) {
+    const { look } = this;
+    for (const [k, tray] of this.trays) {
+      const { jacks, travel } = this.tower.drawers.slides.get(k);
+      for (const { x, y, z0, z1 } of jacks) {
+        const end = z1 - 0.05;
+        kit.add(look.mast, rod([x, y, z0], [x, y, end], 0.021, 12));
+        kit.add(look.brace, toZ(ring(0.027, 0.0135, 0.035, 0.004, 18)).translate(x, y, end));
+        tray.add(look.steel, rod([x, y, end - travel - 0.04], [x, y, z1], 0.012, 12));
+        tray.add(look.brace, toZ(cylinder(0.036, 0.014, 0.003, 18)).translate(x, y, z1));
+      }
+      const c = this.tower.command.find((q) => q.instrument === k);
+      if (c) {
+        const [x, y, z] = c.points.at(-1);
+        tray.add(look.steel, rod([x, y, z - travel - 0.03], [x, y, z], 0.003, 6));
+      }
+    }
+  }
+
+  /** Un tube de verre qui s'allonge : le fût fixe, et un manchon plus large, qui part avec l'étage. */
+  buildTelescope(kit, tray, piece, path, leg, travel, R, tube, feed) {
+    const { look } = this;
+    const at = path.points.indexOf(piece.points[0]);
+    const [a, b] = [leg.from - at, leg.to - at];
+    const still = feed ? piece.points.slice(0, b + 1) : piece.points.slice(a);
+    const moving = feed ? piece.points.slice(b) : piece.points.slice(0, a + 1);
+    const [near, far] = feed ? [piece.points[b], piece.points[a]] : [piece.points[a], piece.points[b]];
+    const f = (travel + this.tower.drawers.options.overlap) / Math.hypot(...near.map((v, k) => v - far[k]));
+    const mouth = near.map((v, k) => v + (far[k] - v) * f);
+    kit.add(look.glass, tube(still, R));
+    if (moving.length > 1) tray.add(look.glass, tube(moving, R));
+    tray.add(look.glass, tube([near, mouth], R + 0.008));
+    tray.add(look.brace, this.collar(mouth, near, R + 0.008));
+    const [first, last] = feed ? [kit, tray] : [tray, kit];
+    first.add(look.brace, this.collar(piece.points[0], piece.points[1], R));
+    last.add(look.brace, this.collar(piece.points.at(-1), piece.points.at(-2), R));
+  }
+
+  buildLane(kit, rail, lane, tray = kit) {
     const { look } = this;
     const b = lane.ballRadius;
     const R = lane.tube;
@@ -160,7 +205,13 @@ export class TowerView {
       for (const p of path.pieces) {
         if (p.look === 'glass') {
           const joins = this.tower.duos.filter((d) => d.from === lane || d.to === lane);
-          kit.add(look.glass, joins.length ? opened(sweepGeometry(p.points, R, 12), joins.map((d) => d.path), R) : sweepGeometry(p.points, R, 12));
+          const tube = (points, r) => (joins.length ? opened(sweepGeometry(points, r, 12), joins.map((d) => d.path), R) : sweepGeometry(points, r, 12));
+          const slide = tray !== kit && this.tower.drawers.slides.get(lane.instrument);
+          if (slide && p === (path === lane.feed ? path.pieces.at(-1) : path.pieces[0])) {
+            this.buildTelescope(kit, tray, p, path, path === lane.feed ? slide.feed : slide.back, slide.travel, R, tube, path === lane.feed);
+            continue;
+          }
+          kit.add(look.glass, tube(p.points, R));
           for (const [q, r] of [[p.points[0], p.points[1]], [p.points[p.points.length - 1], p.points[p.points.length - 2]]]) kit.add(look.brace, this.collar(q, r, R));
         } else if (p.look === 'rails') for (const pts of railPair(p.points, b, 0.0115)) kit.add(rail, sweepGeometry(pts, 0.0115, 8));
       }
@@ -174,7 +225,7 @@ export class TowerView {
     if (!lane.kit && !lane.ride) {
       const [p, q] = lane.back.points;
       const d = Math.sign(q[0] - p[0]);
-      kit.add(look.brace, ring(R + 0.014, R + 0.001, 0.12, 0.005, 24).rotateZ(-Math.PI / 2).translate(p[0] - 0.02 * d, p[1], p[2]));
+      tray.add(look.brace, ring(R + 0.014, R + 0.001, 0.12, 0.005, 24).rotateZ(-Math.PI / 2).translate(p[0] - 0.02 * d, p[1], p[2]));
     }
   }
 
@@ -211,7 +262,7 @@ export class TowerView {
       const t = st.feed.tangentAt(neck);
       const way = Math.sign(t[2]) || 1;
       const at = toWorld(st.feed.pointAt(Math.min(st.feed.length, neck + b + 0.008)));
-      this.flaps.push({ at, r: b, way, rest: Math.atan2(-t[1] * way, t[2] * way), times: st.shots.map((h) => h.time - st.before).sort((p, q) => p - q) });
+      this.flaps.push({ instrument: lane.instrument, at, r: b, way, rest: Math.atan2(-t[1] * way, t[2] * way), times: st.shots.map((h) => h.time - st.before).sort((p, q) => p - q) });
     }
   }
 
@@ -233,7 +284,7 @@ export class TowerView {
       this._p.set(0, h, 0).applyQuaternion(this._q);
       this._p.x += f.at[0];
       this._p.y += f.at[1];
-      this._p.z += f.at[2];
+      this._p.z += f.at[2] + slideAt(this.tower, f.instrument, t);
       this.flapMesh.setMatrixAt(i, this._m.compose(this._p, this._q.setFromAxisAngle(X, a), s.set(1.7 * f.r, 1.7 * f.r, 0.006)));
     });
     this.flapMesh.instanceMatrix.needsUpdate = true;
@@ -539,7 +590,7 @@ export class TowerView {
       const end = c.points[c.points.length - 1];
       const open = pullAt(c, c.path.length, t);
       this._q.setFromAxisAngle(X, -0.7 * open);
-      this._p.set(end[0], end[1], end[2]);
+      this._p.set(end[0], end[1], end[2] + slideAt(this.tower, c.instrument, t));
       put(open, s.set(0.03, 0.12, 0.03));
     }
     this.beads.instanceMatrix.needsUpdate = this.pull.needsUpdate = true;
@@ -553,7 +604,7 @@ export class TowerView {
       const R = from.tube;
       const pts = [];
       for (let s = 0.08; s <= path.length - 0.08; s += 0.025) pts.push(path.pointAt(s));
-      kit.add(look.glass, opened(sweepGeometry(pts, R, 12), [from.back, to.feed], R));
+      (this.trays.get(from.instrument) ?? kit).add(look.glass, opened(sweepGeometry(pts, R, 12), [from.back, to.feed], R));
     }
     this.points = this.instanced(rbox(0.022, 0.16, 0.012, 0.004).translate(0, 0.08, 0), scoreMaterial(), duos.length, 'aiguilles');
     this.points.geometry.setAttribute('instanceGlow', (this.pointed = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, duos.length)), 1)));
@@ -561,18 +612,18 @@ export class TowerView {
       const ins = this.ensemble.instruments[to.instrument];
       this.points.setColorAt(i, this.colors[ins.mainTrack ?? ins.tracks[0]]);
       const [x, y, z] = path.pointAt(0.1);
-      kit.add(look.steel, toZ(cylinder(0.02, 0.03, 0.004, 14)).translate(x, y + from.tube + 0.03, z));
-      return { at: [x, y + from.tube + 0.03, z + 0.02], side: from.side, times: to.feeding.filter((b) => b.duo).map((b) => b.time - path.span) };
+      (this.trays.get(from.instrument) ?? kit).add(look.steel, toZ(cylinder(0.02, 0.03, 0.004, 14)).translate(x, y + from.tube + 0.03, z));
+      return { from: from.instrument, at: [x, y + from.tube + 0.03, z + 0.02], side: from.side, times: to.feeding.filter((b) => b.duo).map((b) => b.time - path.span) };
     });
   }
 
   updateDuos(t) {
-    this.duoTimes.forEach(({ at, side, times }, i) => {
+    this.duoTimes.forEach(({ at, side, times, from }, i) => {
       // Elle bascule juste avant la bille, et revient derrière elle.
       const k = lowerBound(times, t - 0.12, (v) => v);
       const u = k < times.length ? Math.max(0, 1 - Math.max(0, Math.abs(t - times[k]) - 0.06) / 0.06) : 0;
       this.pointed.array[i] = 0.12 + 2 * u;
-      this.points.setMatrixAt(i, this._m.compose(this._p.set(...at), this._q.setFromAxisAngle(Z, side * (0.6 - 1.5 * u)), this._one));
+      this.points.setMatrixAt(i, this._m.compose(this._p.set(at[0], at[1], at[2] + slideAt(this.tower, from, t)), this._q.setFromAxisAngle(Z, side * (0.6 - 1.5 * u)), this._one));
     });
     if (this.duoTimes.length) this.points.instanceMatrix.needsUpdate = this.pointed.needsUpdate = true;
   }
