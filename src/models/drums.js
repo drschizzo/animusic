@@ -184,17 +184,17 @@ export function buildDrumKit(notes, options = {}) {
   const kit = { options: o, center, pieces, player: o.player, lead: o.strikeTime };
   if (o.player === 'balls') {
     // Toutes les billes du kit, triées par instant de frappe (réservoir de rendu).
-    kit.shots = pieces.flatMap((p, i) => p.shots.map((h) => ({ time: h.time, track: h.track, velocity: h.velocity, piece: i, station: p.station }))).sort((a, b) => a.time - b.time);
+    kit.shots = pieces.flatMap((p, i) => p.shots.map((h) => ({ time: h.time, track: h.track, velocity: h.velocity, hold: h.hold, hops: h.hops, piece: i, station: p.station }))).sort((a, b) => a.time - b.time);
     kit.jets = jets;
     // Collerette : les billes rebondies font le tour du kit et rentrent au bouquet (voir kitLane.js).
     kit.lanes = jets?.lanes ?? [];
     for (const lane of kit.lanes) {
-      const caught = lane.taps.flatMap((tap) => tap.piece.shots.map((h) => ({ time: h.time + tap.piece.station.flightOut, track: h.track, tap, shot: h }))).sort((a, b) => a.time - b.time);
+      const caught = lane.taps.flatMap((tap) => tap.piece.shots.map((h) => ({ time: h.time + (h.hold ?? 0) + tap.piece.station.flightOut, track: h.track, tap, shot: h }))).sort((a, b) => a.time - b.time);
       lane.balls = scheduleLane(lane, caught, o.ballRadius);
     }
     kit.maxBalls = maxConcurrent(kit.shots) + kit.lanes.reduce((n, lane) => n + laneCrowd(lane), 0);
     kit.before = Math.max(...pieces.map((p) => p.station.before));
-    kit.after = Math.max(...pieces.map((p) => p.station.after));
+    kit.after = Math.max(...pieces.map((p) => p.station.after)) + Math.max(0, ...kit.shots.map((h) => h.hold ?? 0));
     kit.lead = kit.before;
     kit.extent = extentOf(pieces, center, o, kit.lanes);
     // Grand huit au-dessus et derrière le kit (voir ride.js) : l'estrade le porte aussi.

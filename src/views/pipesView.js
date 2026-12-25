@@ -196,7 +196,7 @@ export class PipesView extends InstrumentView {
     for (const { st, tracker } of this.trackers) {
       const k = upperBound(st.shots, t, (s) => s.time) - 1;
       const shot = st.shots[k];
-      tracker.position.y = shot ? cupLift(st, t - shot.time, shot.hold) : 0;
+      tracker.position.y = shot ? cupLift(st, t - shot.time, shot.hold, shot.hops) : 0;
     }
     let total = 0;
     let best = 0;

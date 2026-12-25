@@ -8,7 +8,7 @@
 // Les trajectoires sont dans des plans x = constante, donc parallèles : deux billes de
 // cibles voisines ne peuvent pas se croiser.
 
-import { planStrike, buildStation, assignShots, maxConcurrent, fallTime, fillet, stationBall, GRAVITY, withKick } from './ballistics.js';
+import { planStrike, buildStation, assignShots, maxConcurrent, fallTime, fillet, stationBall, rowShots, holdShots, lastHop, GRAVITY, withKick } from './ballistics.js';
 import { planCircuit, CIRCUIT_RECIPES } from './circuits.js';
 
 export const ROW_DEFAULTS = {
@@ -62,7 +62,7 @@ export function buildBallRow(targets, face, spacing, options = {}) {
     station.target = target;
     return station;
   });
-  const shots = stations.flatMap((station, index) => station.shots.map((h) => ({ time: h.time, track: h.track, velocity: h.velocity, station, index }))).sort((a, b) => a.time - b.time);
+  const shots = rowShots(stations);
 
   const first = reference(targets[0].x);
   return {
@@ -74,7 +74,7 @@ export function buildBallRow(targets, face, spacing, options = {}) {
     shots,
     maxBalls: maxConcurrent(shots),
     before: Math.max(...stations.map((st) => st.before)),
-    after: Math.max(...stations.map((st) => st.after)),
+    after: afterOf(stations),
     ...circuit(first, ...(o.span ?? [targets[0].x - o.margin, targets[targets.length - 1].x + o.margin]), o.pipeRadius, o, ballRadius),
   };
 }
@@ -233,17 +233,10 @@ export function buildCupRow(targets, place, spacing, options = {}) {
     if (target.hit) station = onTarget(station, target.hit, lift, o, ballRadius);
     Object.assign(station, { cup: true, cupTravel: o.cupTravel, out0: station.out0 ?? out0, minGap: o.minGap, target });
     const exitMargin = Math.max(o.exitMargin, station.exitMargin ?? 0);
-    // Une bille par note, tenue jusqu'à la fin de la note ou jusqu'à l'arrivée de la suivante.
-    station.shots = [];
-    for (const note of target.notes) {
-      const last = station.shots[station.shots.length - 1];
-      if (last && note.start - last.time < Math.max(o.minGap, exitMargin + o.minHold)) continue;
-      if (last) last.hold = Math.max(o.minHold, Math.min(last.hold, note.start - last.time - exitMargin));
-      station.shots.push({ time: note.start, hold: Math.max(o.minHold, note.end - note.start), velocity: note.velocity, track: note.track });
-    }
+    station.shots = holdShots(target.notes, { need: Math.max(o.minGap, exitMargin + o.minHold), leave: exitMargin, minHold: o.minHold });
     return station;
   });
-  const shots = stations.flatMap((station, index) => station.shots.map((h) => ({ ...h, station, index }))).sort((a, b) => a.time - b.time);
+  const shots = rowShots(stations);
   // Le circuit (rampe, collecteur) est commun ; la palette la plus haute compte pour l'encombrement.
   const first = stations.reduce((a, b) => (b.mouth[1] > a.mouth[1] ? b : a), stations[0]);
   return {
@@ -288,6 +281,9 @@ export function rowRun(row, kind, p) {
   const path = pts.filter((q, i) => !i || Math.hypot(...q.map((v, k) => v - pts[i - 1][k])) > 1e-6);
   return kind === 'feed' ? path.reverse() : path;
 }
+
+/** Vie la plus longue d'une bille après sa première frappe (tenue ou sauts sur place compris). */
+const afterOf = (stations) => Math.max(...stations.map((st) => st.after)) + Math.max(0, ...stations.flatMap((st) => st.shots.map((h) => h.hold ?? 0)));
 
 /** Réunit des rangées de même largeur en une seule : celle du bas porte les machines du réseau. */
 export function joinRows(rows) {
@@ -503,8 +499,14 @@ export function buildKeyRow(groups, spacing, options = {}) {
     return stations;
   });
   const stations = sets.flat();
-  pruneConflicts(stations, 2 * ballRadius * 1.06);
-  const shots = stations.flatMap((station, index) => station.shots.map((h) => ({ time: h.time, track: h.track, velocity: h.velocity, station, index }))).sort((a, b) => a.time - b.time);
+  if (pruneConflicts(stations, 2 * ballRadius * 1.06) && !o.slim) {
+    // Des demi-tons joués presque ensemble : avec des billes un peu plus fines, celles de deux cibles voisines se
+    // croisent sans se toucher, et chaque note garde la sienne.
+    const xs = stations.map((st) => st.hit[0]).sort((a, b) => a - b);
+    const near = Math.min(...xs.map((x, i) => (i && x - xs[i - 1] > 1e-6 ? x - xs[i - 1] : Infinity)));
+    if (near / 2.13 > 0.6 * ballRadius) return buildKeyRow(groups, spacing, { ...options, maxBall: Math.min(ballRadius, near / 2.13), slim: true });
+  }
+  const shots = rowShots(stations);
   const xs = stations.map((st) => st.hit[0]);
   const [W0, W1] = o.span ?? [Math.min(...xs) - o.margin, Math.max(...xs) + o.margin];
   // Le circuit part du collecteur le plus en avant ; les autres s'y raccordent au coude.
@@ -532,7 +534,7 @@ export function buildKeyRow(groups, spacing, options = {}) {
     shots,
     maxBalls: maxConcurrent(shots),
     before: Math.max(...stations.map((st) => st.before)),
-    after: Math.max(...stations.map((st) => st.after)),
+    after: afterOf(stations),
     ...c,
     pipes: extra,
   };
@@ -540,11 +542,12 @@ export function buildKeyRow(groups, spacing, options = {}) {
 
 /**
  * Retire les billes qui toucheraient celle d'une cible voisine (demi-tons joués presque
- * ensemble sur deux rangées qui s'intercalent) : la première arrivée garde la sienne.
+ * ensemble sur deux rangées qui s'intercalent) : la première arrivée garde la sienne. Rend leur nombre.
  */
 function pruneConflicts(stations, need) {
   const all = stations.flatMap((station) => station.shots.map((shot) => ({ shot, station }))).sort((a, b) => a.shot.time - b.shot.time);
   const kept = [];
+  const longest = Math.max(0, ...all.map((c) => lastHop(c.shot)));
   const p = [0, 0, 0];
   const q = [0, 0, 0];
   for (const cand of all) {
@@ -553,16 +556,17 @@ function pruneConflicts(stations, need) {
     for (let i = kept.length - 1; i >= 0 && !clash; i--) {
       const other = kept[i];
       const gap = cand.shot.time - other.shot.time;
-      if (gap > st.before + other.station.after) break;
+      if (gap > st.before + other.station.after + longest) break;
       if (other.station === st || Math.abs(other.station.hit[0] - st.hit[0]) >= need) continue;
-      for (let dt = -st.before; dt < st.after && !clash; dt += 1 / 240) {
-        if (!stationBall(st, dt, p) || !stationBall(other.station, dt + gap, q)) continue;
+      for (let dt = -st.before; dt < st.after + (cand.shot.hold ?? 0) && !clash; dt += 1 / 240) {
+        if (!stationBall(st, dt, p, cand.shot.hold, cand.shot.hops) || !stationBall(other.station, dt + gap, q, other.shot.hold, other.shot.hops)) continue;
         clash = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < need;
       }
     }
     if (clash) st.shots.splice(st.shots.indexOf(cand.shot), 1);
     else kept.push(cand);
   }
+  return all.length - kept.length;
 }
 
 /**

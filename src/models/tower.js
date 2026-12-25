@@ -15,7 +15,7 @@
 // près du centre, sa crête plus haute (elle passe au-dessus des autres) et sa gouttière plus en avant.
 // Dans un puits, chacune a son plan (z constant). Rien n'est simulé : la place d'une bille ne dépend que de t.
 
-import { fillet, polyline, GRAVITY } from './ballistics.js';
+import { fillet, polyline, lastHop, HOP, GRAVITY } from './ballistics.js';
 import { bareRow, gateRow } from './bareRow.js';
 import { rowRun } from './ballRow.js';
 import { timedPath } from './trunks.js';
@@ -93,7 +93,7 @@ const BODY = {
   keys: [-0.95, 1.58, 0.8],
   bass: [-0.56, 0.72, -0.2],
   plucked: [-0.56, 0.75, -0.06],
-  bowed: [-0.56, 0.75, -0.06],
+  bowed: [-0.34, 1.0, 0],
   pads: [-0.42, 1.46, 0],
   winds: [-1.41, 1.23, 0.95],
   choir: [-1.61, 0.56, 0.2],
@@ -320,7 +320,7 @@ export function planTower(ensemble, plan) {
       const ins = inst[bay.instrument];
       const { row, ride } = ins.model;
       const f = frameOf(ins);
-      const pace = paceOf(row ? row.shots.map((q) => q.time - q.station.before) : ins.onsets, base);
+      const pace = paceOf(row ? row.shots.map((q) => q.time - q.station.before) : ins.onsets, base, row);
       const o = swift(base, pace);
       const r = row ? row.ballRadius : inst[bay.instrument].model.ride.ball;
       const j = c.bays.indexOf(bay);
@@ -444,16 +444,69 @@ function hangPlates(tower, clear) {
 const swift = (o, k) => ({ ...o, lift: o.lift * k, roll: o.roll * k, low: o.low * k, run: o.run * k });
 
 /** Allure d'une voie : la plus lente dont les godets suffisent sans que les billes s'entassent derrière les trappes. */
-function paceOf(times, o) {
+function paceOf(times, o, row = null) {
   const list = [...times].sort((a, b) => a - b);
-  for (const k of [1, 1.25, 1.5, 1.75, 2, 2.3]) {
+  let best = null;
+  for (const k of [1, 1.25, 1.5, 1.75, 2, 2.3, ...(row ? [2.6, 3] : [])]) {
     const tau = o.pitch / (o.lift * k);
     let at = Infinity;
     let late = 0;
     for (let i = list.length - 1; i >= 0; i--) late = Math.max(late, list[i] - (at = Math.min(list[i], at - tau)));
-    if (late < 0.6) return k;
+    const lost = row ? jamsOf(row, tau, o.run * k) : 0;
+    // (Presser une voie se voit : il faut que des notes y gagnent leur bille.)
+    const cost = lost + 0.004 * list.length * (k - 1) + (late < 0.6 ? 0 : 1e6 * late);
+    if (!best || cost < best.cost) best = { k, cost };
+    if (!lost && late < 0.6) break;
   }
-  return 2.3;
+  return best.k;
+}
+
+/**
+ * Billes qui, à cette allure, ne pourraient pas partir : au collecteur, celle d'avant serait encore dans son cornet ;
+ * à la trappe, trop d'autres attendraient déjà. Compte approché, avant que la voie soit tracée (voir unclog, thinOut).
+ */
+function jamsOf(row, tau, run) {
+  const [In, Out] = [row.ports.feed[0], row.ports.back[0]];
+  let lost = 0;
+  const back = row.shots.map((q) => ({ st: q.station, freed: q.time + (q.hold ?? 0) + q.station.after, far: Math.abs(q.station.hit[0] - Out) / run })).sort((a, b) => a.freed + a.far - b.freed - b.far);
+  const held = new Map();
+  let next = -Infinity;
+  for (const b of back) {
+    const before = held.get(b.st);
+    if (before && b.freed - before.freed - before.late < 0.12 / run + 0.025) {
+      lost++;
+      continue;
+    }
+    const time = Math.max(b.freed + b.far, next);
+    next = time + tau;
+    held.set(b.st, { freed: b.freed, late: time - b.freed - b.far });
+  }
+  const feed = row.shots.map((q) => ({ st: q.station, fired: q.time - q.station.before, far: Math.abs(q.station.hit[0] - In) / run })).sort((a, b) => a.fired - a.far - b.fired + b.far);
+  const after = new Map(); // ouvertures de la trappe déjà vues, plus tard dans le morceau
+  let prev = Infinity;
+  for (let i = feed.length - 1; i >= 0; i--) {
+    const b = feed[i];
+    const time = Math.min(b.fired - b.far, prev - tau) - tau;
+    const fired = after.get(b.st) ?? [];
+    const room = Math.max(1, Math.floor((b.st.feed.length - b.st.hideIn - 2 * b.st.ballRadius) / (2.12 * b.st.ballRadius)) + 1);
+    fired.push(b.fired);
+    after.set(b.st, fired);
+    b.ready = time + b.far;
+    b.room = room;
+    prev = time + tau;
+  }
+  // (Une bille attend avec celles qui la précèdent à sa trappe et ne sont pas encore parties.)
+  for (const f of after.values()) f.reverse();
+  const rank = new Map();
+  for (const b of [...feed].sort((p, q) => p.fired - q.fired)) {
+    const f = after.get(b.st);
+    const i = rank.get(b.st) ?? 0;
+    rank.set(b.st, i + 1);
+    let waiting = 0;
+    for (let j = i - 1; j >= 0 && f[j] > b.ready; j--) waiting++;
+    if (waiting >= b.room) lost++;
+  }
+  return lost;
 }
 
 const add = (a, b) => a.map((v, k) => v + b[k]);
@@ -467,6 +520,8 @@ const add = (a, b) => a.map((v, k) => v + b[k]);
 export const LIFTS = ['stars', 'screw', 'belts', 'discs', 'cups'];
 const BRISK = ['belts', 'cups', 'discs'];
 export const STAR = { r: 0.14, notches: 4, back: -0.03 }; // rayon où roule la bille, crans, plan des axes (depuis celui des chaînes)
+/** De quel côté l'étoile k (sur n, de bas en haut) porte la bille. La dernière la prend par derrière : elle la rend vers l'avant, dans le sens de la crête. */
+export const starWay = (n, k) => ((n - k) % 2 ? -1 : 1);
 const liftOf = (pace, k) => (pace > 1.3 ? BRISK[k % BRISK.length] : LIFTS[k % LIFTS.length]);
 
 /** De la cuve à la crête ; en haut, la bille bascule vers l'avant. */
@@ -479,7 +534,7 @@ function liftTo(T, x, H, zl, vat, o, kind = 'cups') {
     const n = Math.ceil((end - vat.top) / (2 * STAR.r));
     const arc = Array.from({ length: n }, (_, k) => Array.from({ length: 13 }, (_, i) => {
       const q = (Math.PI * i) / 12;
-      return [x, end - 2 * STAR.r * (n - k - 0.5) - STAR.r * Math.cos(q), a + ((n - k) % 2 ? 1 : -1) * STAR.r * Math.sin(q)];
+      return [x, end - 2 * STAR.r * (n - k - 0.5) - STAR.r * Math.cos(q), a + starWay(n, k) * STAR.r * Math.sin(q)];
     })).flat();
     T.add('lift', arc, (o.lift * Math.PI) / 2);
     T.add('lift', fillet([[x, end, a], [x, H, a], [x, H, z + 0.1]], 0.08, 0.012), o.lift);
@@ -1093,8 +1148,19 @@ function leapTo(T, corner, target, high, speed, o, others) {
       const t = (time * i) / 80;
       return [P[0] + v[0] * t, P[1] + v[1] * t - (GRAVITY * t * t) / 2, P[2] + v[2] * t];
     });
-    const near = others.some((q) => arc.some((p) => Math.abs(p[0] - q[0]) < 0.17 && Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 0.17));
-    if (near && high > 0.4) continue;
+    const beside = (list) => list.some((q) => arc.some((p) => Math.abs(p[0] - q[0]) < 0.17 && Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 0.17));
+    const near = beside(others);
+    const barred = beside(others.rails ?? []); // les rails d'une voisine qui roule ne se traversent pas
+    // … et pour que deux billes qui se suivent d'un godet ne se touchent pas au sommet, où elles vont le moins vite.
+    const slow = Math.hypot(v[0], v[2]) * (o.pitch / o.lift) < 2.14 * T.b;
+    if ((near && high > 0.4) || ((slow || barred) && high > 0.15)) continue;
+    if (slow || barred) {
+      // Pas de saut possible : elle y roule.
+      const Q = target([Math.sign(corner[0]), -1, 0]);
+      T.add('rails', fillet([T.last(), corner, [Q[0], corner[1], Q[2]]], 0.06, 0.02), speed);
+      (others.rails ??= []).push(...segment(corner, [Q[0], corner[1], Q[2]], 0.06));
+      return;
+    }
     others.push(...arc);
     slingTo(T, corner, v, speed, o);
     T.fly(v[0], v[1], time, v[2]);
@@ -1130,6 +1196,9 @@ function hopTo(T, side, end, o) {
   let n = 1;
   const total = (m) => Array.from({ length: m }, (_, k) => (2 * lift(high * keepOf(m) ** k)) / GRAVITY).reduce((a, b) => a + b, 0);
   while (span / total(n) > 2.7 && n < 9) n++;
+  // (Une voie vive saute plus loin : au sommet d'un rebond, deux billes qui se suivent ne se touchent pas.)
+  const least = (2.16 * T.b * o.lift) / o.pitch;
+  while (n > 1 && span / total(n) < least) n--;
   const vx = (-side * span) / total(n);
   const keep = keepOf(n);
   slingTo(T, [x - side * 0.1, y, z], [vx, lift(high), 0], o.low, o);
@@ -1301,18 +1370,23 @@ function bounceLeg(T, p, q, y0, y1, z, o) {
 export function scheduleTower(tower) {
   const o = tower.options;
   for (const l of tower.lanes) {
-    const tau = o.pitch / (o.lift * l.pace); // d'un godet au suivant
     const run = (l.run = o.run * l.pace);
     const by = (a, b) => a.time - b.time;
     // (Au retour, chacune débouche dans le flot des autres à un coude, où la corde est plus courte que le chemin.)
     const h = Math.max(headway(l.back, l.ballRadius), (3.1 * l.ballRadius) / run);
-    const g = Math.max(tau, headway(l.feed, l.ballRadius), (2.3 * l.ballRadius) / run, l.ride ? h : 0);
+    const near = Math.max(headway(l.feed, l.ballRadius), (2.3 * l.ballRadius) / run, l.ride ? h : 0);
+    // Un trajet où deux billes d'un godet à l'autre se toucheraient a des godets plus espacés : une bille sur deux
+    // godets, et l'élévateur ne suivrait plus. (Les étoiles ont leurs crans, la vis son filet.)
+    const lift = o.lift * l.pace;
+    l.pitch = ['stars', 'screw'].includes(l.chain.kind) ? o.pitch : Math.max(o.pitch, lift * near + 1e-6);
+    const tau = l.pitch / lift; // d'un godet au suivant
+    const g = Math.max(tau, near);
     const cup = (t) => Math.floor((t - l.feed.span) / tau + 1e-6) * tau + l.feed.span;
     if (l.row) {
       unclog(l, h, run);
       thinOut(l, g, run);
     }
-    for (let pass = 0; pass < 5; pass++) {
+    for (let pass = 0; pass < 16; pass++) {
       l.feeding = l.feeds().sort(by);
       for (let i = l.feeding.length - 1; i >= 0; i--) l.feeding[i].time = cup(i === l.feeding.length - 1 ? l.feeding[i].time : Math.min(l.feeding[i].time, l.feeding[i + 1].time - g));
       lineUp(l.feeding);
@@ -1348,20 +1422,35 @@ function headway(path, r) {
  * trouverait la précédente encore à sa place ne part pas : sa note se joue sans bille.
  */
 function unclog(l, h, run) {
+  // (Une bille qui ressaute à la place d'une autre reste plus longtemps dans sa coupelle : on revérifie.)
+  for (let pass = 0; pass < 8 && unclogOnce(l, h, run); pass++);
+}
+function unclogOnce(l, h, run) {
   const gone = new Map();
   const last = new Map();
   let next = -Infinity;
   for (const b of l.backs().sort((p, q) => p.time - q.time)) {
     const before = last.get(b.station);
-    if (before && b.freed > before.freed && returnAt(before, b.freed, run) < 2.15 * l.ballRadius) {
+    b.time = Math.max(b.time, next + h);
+    if (before && b.freed > before.freed && !follows(before, b, run, l.ballRadius)) {
       gone.set(b.station, (gone.get(b.station) ?? new Set()).add(b.strike));
       continue;
     }
-    b.time = Math.max(b.time, next + h);
     next = b.time;
     last.set(b.station, b);
   }
   forget(l.row, gone);
+  return gone.size;
+}
+
+/** Tombée dans le même cornet, une bille y suit-elle la précédente sans la rattraper, jusqu'au collecteur ? */
+function follows(before, b, run, r) {
+  const st = b.station;
+  for (let t = b.freed - st.hideOut / st.speedOut; t < b.time && t < before.time; t += 0.006) {
+    const at = t < b.freed ? (t - b.freed) * st.speedOut : returnAt(b, t, run);
+    if (returnAt(before, t, run) - at < 2.12 * r) return false;
+  }
+  return returnAt(before, b.freed, run) >= 2.15 * r;
 }
 
 /**
@@ -1389,9 +1478,28 @@ function thinOut(l, g, run) {
   forget(row, gone);
 }
 
-/** Retire des billes d'une rangée ; gone : station → instants de frappe. */
+/**
+ * Retire des billes d'une rangée ; gone : station → instants de frappe. Sur une cible où l'on peut retomber (lame,
+ * touche, coupelle), la bille d'avant joue leur note en ressautant sur place (voir HOP, ballistics.js).
+ */
 function forget(row, gone) {
   if (!gone.size) return;
+  for (const [st, times] of gone) {
+    if (st.normal[1] < 0.5) continue;
+    let prev = null;
+    for (const h of row.shots) {
+      if (h.station !== st) continue;
+      if (!times.has(h.time)) {
+        prev = h;
+        continue;
+      }
+      if (!prev || h.time - prev.time - lastHop(prev) > HOP.reach) continue;
+      const dt = h.time - prev.time;
+      const hops = [...(prev.hops ?? []), dt, ...(h.hops ?? []).map((q) => q + dt)];
+      const own = st.shots.find((q) => q.time === prev.time);
+      for (const q of [prev, own]) Object.assign(q, { hops, hold: dt + (h.hold ?? 0) });
+    }
+  }
   for (const [st, times] of gone) st.shots = st.shots.filter((h) => !times.has(h.time));
   row.shots = row.shots.filter((h) => !gone.get(h.station)?.has(h.time));
 }

@@ -1,7 +1,7 @@
 // Rangée sans machines à elle : dans la machine unique (voir tower.js), l'alimentation et le retour de
 // chaque instrument font partie du circuit commun. Module pur (sans Three.js).
 
-import { fillet, polyline, buildStation, maxConcurrent, GRAVITY } from './ballistics.js';
+import { fillet, polyline, buildStation, maxConcurrent, assignShots, holdShots, rowShots, GRAVITY } from './ballistics.js';
 
 const near = (a, b) => Math.abs(a - b) < 1e-6;
 
@@ -120,37 +120,26 @@ export function gateRow(row) {
       const strike = { hit: st.hit, normal: st.normal, vIn: d.vIn, v0: d.v0, mouth: M, vOut: d.vOut, catch: st.catch, vCatch: d.vCatch, flightIn: d.T, flightOut: d.flightOut, restitution: st.restitution };
       const path = polyline(feed);
       const made = buildStation(strike, { ballRadius: st.ballRadius, feed, drain: st.drain.points, hide: GATE.hide, hideOut: st.hideOut, feedSpeeds: path.cum.map((s) => speed * (GATE.start + (1 - GATE.start) * (s / path.length))) });
-      // Une bille trop proche de la précédente la toucherait dans la chute : sa note se joue sans elle.
-      let last = -Infinity;
+      // (Le partage des notes entre les billes dépend du chemin qu'elles prennent : il est refait.)
       if (st.cup) {
         // La coupelle éjecte sa bille assez tôt pour que la suivante, qui tombe, ne la rencontre pas.
-        const need = made.minGap + 0.02;
-        const out = [];
-        for (const h of st.shots) {
-          const prev = out[out.length - 1];
-          if (prev && h.time - prev.time < need + 0.05) continue;
-          if (prev) prev.hold = Math.min(prev.hold, h.time - prev.time - need);
-          out.push(h);
-        }
-        st.shots = out;
+        const leave = made.minGap + 0.02;
+        st.shots = holdShots(st.target.notes, { need: leave + 0.05, leave, minHold: 0.05 });
       } else {
-        const need = made.minGap;
-        st.shots = st.shots.filter((h) => h.time - last >= need && ((last = h.time), true));
-        st.minGap = need;
+        st.minGap = made.minGap;
+        st.shots = assignShots(st, st.target.hits);
       }
       const { vIn, v0, mouth, vOut, vCatch, flightIn, flightOut, feed: f, drain, speedIn, speedOut, hideIn, hideOut, before, after } = made;
       Object.assign(st, { vIn, v0, mouth, vOut, vCatch, flightIn, flightOut, feed: f, drain, speedIn, speedOut, hideIn, hideOut, before, after, kick: undefined });
     }
     // Rendue par son cornet, une bille peut devoir attendre une place dans le collecteur : elle le fait assez haut
-    // pour laisser passer les autres, puis y descend à leur allure.
-    st.hideOut = Math.min(st.hideOut, Math.max(0.02, st.drain.length - 3.4 * st.ballRadius - 0.05));
+    // pour laisser passer les autres, et assez bas pour que la suivante tienne derrière elle, puis y descend à leur allure.
+    st.hideOut = Math.min(st.hideOut, Math.max(0.02, st.drain.length - 5.8 * st.ballRadius - 0.05));
     st.after = st.flightOut + st.hideOut / st.speedOut;
     known(ramps, st.feed.points[0]);
     known(drains, st.drain.points[st.drain.points.length - 1]);
   });
-  const kept = new Set(sts.flatMap((st) => st.shots.map((h) => `${row.stations.indexOf(st)} ${h.time}`)));
-  const holds = new Map(sts.flatMap((st, i) => st.shots.map((h) => [`${i} ${h.time}`, h.hold])));
-  row.shots = row.shots.filter((h) => kept.has(`${h.index} ${h.time}`)).map((h) => (h.hold === undefined ? h : { ...h, hold: holds.get(`${h.index} ${h.time}`) }));
+  row.shots = rowShots(sts);
   row.maxBalls = maxConcurrent(row.shots);
   row.before = Math.max(...sts.map((st) => st.before));
   row.after = Math.max(...sts.map((st) => st.after)) + Math.max(0, ...row.shots.map((s) => s.hold ?? 0));

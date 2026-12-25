@@ -68,19 +68,19 @@ export class BallPool {
       const st = shot.station;
       const dt = t - shot.time;
       const hold = shot.hold ?? 0;
-      if (!stationBall(st, dt, this._p, hold)) continue;
+      if (!stationBall(st, dt, this._p, hold, shot.hops)) continue;
       const color = trackColors[shot.track];
       // Vitesse exacte : écart de trajectoire sur 1/120 s (nulle à la naissance).
-      if (stationBall(st, dt - VELOCITY_STEP, this._q, hold)) for (let c = 0; c < 3; c++) this._v[c] = (this._p[c] - this._q[c]) / VELOCITY_STEP;
+      if (stationBall(st, dt - VELOCITY_STEP, this._q, hold, shot.hops)) for (let c = 0; c < 3; c++) this._v[c] = (this._p[c] - this._q[c]) / VELOCITY_STEP;
       else this._v[0] = this._v[1] = this._v[2] = 0;
-      const deform = this.stationDeform(st, dt, hold);
+      const deform = this.stationDeform(st, dt, hold, shot.hops);
       this.add(this._p, this._v, color, 1, deform, this.skin && this.stationMood(shot, st, dt, hold, deform, this._p), t, shot);
       // Pas de fantôme dans les tuyaux : il brillerait à travers le métal.
       if (dt >= hold + st.flightOut || (dt >= 0 && dt < hold)) continue;
       for (let j = 1; j <= TRAIL; j++) {
         const dj = dt - j * this.trailStep;
         if (dj < -st.flightIn) break;
-        stationBall(st, dj, this._q, hold);
+        stationBall(st, dj, this._q, hold, shot.hops);
         this.ghost(this._q, color, j);
       }
     }
@@ -92,7 +92,7 @@ export class BallPool {
    * Écrasement et étirement d'une bille de station à dt s de sa frappe (voir squash.js) :
    * { flight, hit } ou null (dans un tuyau).
    */
-  stationDeform(st, dt, hold) {
+  stationDeform(st, dt, hold, hops = null) {
     const { hit, kick } = stationImpacts(st);
     const kT = st.kick ? st.kick.T : 0;
     const h = this._hit;
@@ -105,9 +105,11 @@ export class BallPool {
       out.flight = flightEase(dt + st.flightIn, -dt);
       if (kick) out.hit = Object.assign(h, { since: dt + st.flightIn, normal: kick.normal, dv: kick.dv, max: undefined });
     } else if (dt < hold + st.flightOut) {
+      let from = 0; // sa dernière retombée (voir HOP, ballistics.js)
+      if (hops) for (const h of hops) if (h <= dt) from = h;
       if (dt >= hold) out.flight = flightEase(dt - hold, hold + st.flightOut - dt);
       // Posée dans une coupelle, la bille s'écrase moins : son renflement reste dans le creux.
-      out.hit = Object.assign(h, { since: dt, normal: hit.normal, dv: hit.dv, max: hold > 0 ? 0.14 : undefined });
+      out.hit = Object.assign(h, { since: dt - from, normal: hit.normal, dv: from ? 0.4 * hit.dv : hit.dv, max: hold > 0 ? 0.14 : undefined });
     } else return null; // dans le cornet
     return out;
   }

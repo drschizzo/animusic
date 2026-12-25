@@ -217,30 +217,6 @@ export function carrierPose(model, carrier, t) {
   return { x, z, sway, tilt };
 }
 
-/**
- * Vielle à roue (`options.bowed`, cordes frottées de la machine unique) : derrière chaque corde, une petite roue
- * couchée, enduite de colophane, tourne sans cesse au bout d'un levier. La bille frappe la corde et déclenche le levier : la
- * roue vient contre la corde et la frotte tant que dure la note, comme un archet sans fin, puis s'écarte.
- */
-export const WHEEL = {
-  above: 0.27, // (m) au-dessus de la frappe commune
-  r: 0.115, // rayon de la roue, au plus
-  arm: 0.24, // du pivot à son axe
-  away: 0.3, // (rad) écart au repos
-  lead: 0.05, // (s) le levier part à la frappe : la roue touche la corde presque aussitôt
-  spin: 5.5, // (rad/s)
-};
-/** Appui de la roue sur sa corde à l'instant t, 0..1. */
-export function wheelPress(string, t, o = WHEEL) {
-  const i = upperBound(string.hits, t + o.lead, (h) => h.time) - 1;
-  if (i < 0) return 0;
-  const h = string.hits[i];
-  const off = h.time + Math.max(0.1, h.duration);
-  const before = string.hits[i - 1];
-  const held = before && before.time + Math.max(0.1, before.duration) > h.time - 0.12 ? 1 : 0; // (coup d'archet lié)
-  return Math.max(held, smoothstep((t - h.time + o.lead) / (o.lead + 0.02))) * (1 - smoothstep((t - off) / 0.1));
-}
-
 /** Amplitude de vibration d'une corde à l'instant t. */
 export function stringVibration(model, string, t) {
   const o = model.options;
@@ -248,11 +224,6 @@ export function stringVibration(model, string, t) {
   if (i < 0) return { amp: 0, since: Infinity, track: -1 };
   const h = string.hits[i];
   const since = t - h.time;
-  if (o.bowed) {
-    // Frottée : elle enfle, tient toute la note, et s'éteint quand la roue la quitte.
-    const over = Math.max(0, t - h.time - h.duration);
-    return { amp: (0.5 + 0.5 * h.velocity) * Math.min(1, 0.45 + since / 0.12) * Math.exp(-over * 6), since, track: h.track };
-  }
   let amp = h.velocity * Math.exp(-since * o.damp);
   const off = h.time + h.duration;
   if (t > off) amp *= Math.exp(-(t - off) * o.release);

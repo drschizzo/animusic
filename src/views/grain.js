@@ -25,7 +25,8 @@ export function grained(geometry, shared = false) {
   const k = Math.min(1, Math.max(0.22, 2.4 * Math.max(size[a], size[b])));
   const id = ++serial;
   // (Au-delà de 25 cm, c'est un panneau de lames collées : voir nodes.timber.)
-  const panel = Math.max(size[a], size[b]) > 0.25;
+  // (Sauf une pièce taillée dans la masse : la table d'un violoncelle.)
+  const panel = !geometry.userData.carved && Math.max(size[a], size[b]) > 0.25;
   const [u0, v0] = [draw(id), draw(id + 0.5) + (panel ? 64 : 0)];
   const uv = new Float32Array(p.count * 2);
   const n = g.attributes.normal;

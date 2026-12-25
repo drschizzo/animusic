@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mat, mechanismMaterial, scoreMaterial } from '../render/materials.js';
 import { beamOf } from '../models/stays.js';
-import { towerBalls, towerCrowd, combAt, NOTE, STAR } from '../models/tower.js';
+import { towerBalls, towerCrowd, combAt, NOTE, STAR, starWay } from '../models/tower.js';
 import { mintBalls, mintCrowd } from '../models/mint.js';
 import { plateAt } from '../models/sorter.js';
 import { pullAt } from '../models/command.js';
@@ -311,8 +311,8 @@ export class TowerView {
     this.chains = [...of('cups'), ...of('discs')].map((l) => {
       const v = o.lift * l.pace;
       const { top, x, kind } = l.chain;
-      const n = Math.ceil((2 * (top - 0.36) + 2 * Math.PI * R) / o.pitch);
-      const L = n * o.pitch;
+      const n = Math.ceil((2 * (top - 0.36) + 2 * Math.PI * R) / l.pitch);
+      const L = n * l.pitch;
       const low = top - (L / 2 - Math.PI * R);
       if (kind === 'cups') {
         for (const z of [zl - 0.004, zl - 2 * R + 0.004]) kit.add(look.rubber, rbox(0.05, top - low, 0.006, 0.002).translate(x, (top + low) / 2, z));
@@ -323,12 +323,19 @@ export class TowerView {
         kit.add(look.glass, sweepGeometry([[x, vat.top - 0.1, zb], [x, top - 0.14, zb]], l.ballRadius + 0.016, 14));
         for (let y = vat.top + 0.25; y < top - 0.2; y += 1.3) kit.add(look.brace, ring(l.ballRadius + 0.024, l.ballRadius + 0.017, 0.03, 0.003, 18).translate(x, y, zb));
       }
-      return { x, v, top, low, n, L, s0: vat.top - low, dy: l.ballRadius, kind };
+      return { x, v, top, low, n, L, pitch: l.pitch, s0: vat.top - low, dy: l.ballRadius, kind };
     });
     // Le palier du haut revient au linteau par une jambe de bois.
-    for (const { chain: { x, top } } of lanes) {
-      kit.add(look.wood, rbox(0.04, 0.05, zl - 2 * R - o.wall + 0.02, 0.006).translate(x, top - 0.28, (zl - 2 * R + o.wall) / 2));
-      kit.add(look.wood, rbox(0.05, 0.34, 0.03, 0.006).translate(x, top - 0.14, zl - 2 * R - 0.1));
+    for (const { chain: { x, top, kind } } of lanes) {
+      const post = zl - 2 * R - 0.1;
+      // (Des étoiles, la dernière porte sa bille par derrière : la jambe s'arrête au poteau, deux joues la prolongent.)
+      const end = kind === 'stars' ? post : zl - 2 * R + 0.01;
+      kit.add(look.wood, rbox(0.04, 0.05, end - o.wall + 0.01, 0.006).translate(x, top - 0.28, (end + o.wall - 0.01) / 2));
+      kit.add(look.wood, rbox(0.05, 0.34, 0.03, 0.006).translate(x, top - 0.14, post));
+      if (kind === 'stars') {
+        kit.add(look.pale, rbox(0.134, 0.05, 0.012, 0.003).translate(x, top - 0.28, post + 0.02));
+        for (const s of [-1, 1]) kit.add(look.pale, sheet(0.01, 0.05, zl + STAR.back - post - 0.02).translate(x + s * 0.062, top - 0.28, (zl + STAR.back + post + 0.02) / 2));
+      }
     }
     const w = 0.125;
     const cup = merged((k) => {
@@ -388,7 +395,7 @@ export class TowerView {
     // Étoiles : chacune prend la bille au bas de sa course et la rend en haut à la suivante, qui tourne à l'envers.
     this.starAt = of('stars').flatMap((l) => Array.from({ length: l.chain.stars }, (_, k) => {
       const { x, top, stars: n } = l.chain;
-      return { x, y: top - 0.09 - 2 * STAR.r * (n - k - 0.5), z: zl + STAR.back, way: (n - k) % 2 ? 1 : -1, omega: (o.lift * l.pace * Math.PI) / (2 * STAR.r) };
+      return { x, y: top - 0.09 - 2 * STAR.r * (n - k - 0.5), z: zl + STAR.back, way: starWay(n, k), omega: (o.lift * l.pace * Math.PI) / (2 * STAR.r) };
     }));
     for (const l of of('stars')) for (const s of [-1, 1]) kit.add(look.pale, sheet(0.01, l.chain.top - vat.top + 0.05, 0.05).translate(l.chain.x + s * 0.057, (l.chain.top + vat.top) / 2 - 0.12, zl + STAR.back));
     this.stars = this.instanced(starGeometry(STAR), mechanismMaterial(0x5a4c68), this.starAt.length, 'étoiles');
@@ -402,7 +409,7 @@ export class TowerView {
       const H = c.top - c.low;
       const arc = Math.PI * R;
       for (let j = 0; j < c.n; j++) {
-        let s = (c.s0 + c.v * t + j * o.pitch) % c.L;
+        let s = (c.s0 + c.v * t + j * c.pitch) % c.L;
         if (s < 0) s += c.L;
         // Montée devant, demi-tour en haut, descente derrière, demi-tour dans la cuve.
         let a = 0;

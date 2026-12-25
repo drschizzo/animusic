@@ -250,7 +250,7 @@ export function pistonLift(model, i, t) {
   const st = model.row?.stations[i];
   if (!st?.target.hit) return 0;
   const shot = st.shots[upperBound(st.shots, t, (s) => s.time) - 1];
-  return shot ? cupLift(st, t - shot.time, shot.hold) : 0;
+  return shot ? cupLift(st, t - shot.time, shot.hold, shot.hops) : 0;
 }
 
 /** État d'un tuyau : souffle (level 0..1), soupape (valve 0..1), piste, vibrato (modulation). */

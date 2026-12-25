@@ -29,6 +29,7 @@ import { planStage, overlaps } from './stagePlans.js';
 import { buildFoley, effectOf } from '../models/foley.js';
 import { buildKeyboard, KEY_FORMS } from '../models/keys.js';
 import { buildBowed } from '../models/bowed.js';
+import { buildConsort } from '../models/consort.js';
 import { buildWindTower } from '../models/windTower.js';
 import { buildStringTower } from '../models/stringTower.js';
 import { doubledGroups } from './doublings.js';
@@ -492,12 +493,10 @@ const FACTORIES = {
   },
   bowed: (notes, ctx) => {
     if (ctx.presentation === 'machine' && ctx.style === 'balls') {
-      // Machine unique : toute en façades ; une vielle à roue, pas un manège d'archets.
-      const model = buildBassStrings(notes, { bowed: true, lenLow: 2.5, lenHigh: 1.2, spacing: 0.27, maxWidth: 4.4, bottom: 0.75, kind: 'plucked', variant: ctx.variant, form: ctx.variant % 2 ? 'harp' : 'lyre', player: 'balls' });
-      model.style = 'bowed';
-      const seat = rowSeat(model, 'plucked').seat;
-      // (Les bras de lyre s'ouvrent plus haut que leurs montants.)
-      return { model, focusY: 1.5, seat: { ...seat, height: seat.height + 0.4 }, ...timing(model, notes, { lead: 0.3, after: 1 }) };
+      // Machine unique : toute en façades ; un consort de vrais instruments, pas un manège d'archets.
+      const model = buildConsort(notes, { variant: ctx.variant });
+      const { seat } = rowSeat(model, 'bowed');
+      return { model, focusY: 1.7, seat: { ...seat, height: Math.max(model.top + 0.08, model.row.extent.top + 0.1) }, ...sustained(model, notes) };
     }
     const model = buildBowed(notes, { player: playedBy(ctx, 'arms'), controls: ctx.controlsFor(['mod']) });
     const o = model.options;

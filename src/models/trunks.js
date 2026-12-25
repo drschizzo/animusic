@@ -103,7 +103,7 @@ const hash = (a, b) => {
 function ports(ensemble, o) {
   const out = [];
   // La note que joue chaque bille : c'est elle qui relie une bille d'alimentation à sa bille de retour (voir tour.js).
-  const note = (s) => ({ strike: s.time, station: s.station, hold: s.hold });
+  const note = (s) => ({ strike: s.time, station: s.station, hold: s.hold, hops: s.hops });
   ensemble.instruments.forEach((ins, k) => {
     const f = frameOf(ins);
     const g = ins.footprint;
@@ -162,7 +162,7 @@ function ports(ensemble, o) {
       if (battery) {
         const tubes = battery.launchers.map((i) => ensemble.passes.cannons[i]);
         const shots = () => tubes.flatMap((c) => c.shots);
-        const note = (s) => ({ strike: s.time, station: s.station, hold: s.hold, world: true }); // (stations en coordonnées de la scène)
+        const note = (s) => ({ strike: s.time, station: s.station, hold: s.hold, hops: s.hops, world: true }); // (stations en coordonnées de la scène)
         const rect = { center: battery.center, yaw: battery.yaw, halfW: battery.halfW, halfD: battery.halfD };
         out.push({ ...base, kind: 'feed', foot: battery.center, zone: rect, reservoir: null, riser: null, shots: () => shots().map((s) => ({ time: s.time - s.station.before - o.drumHidden, track: s.track, ...note(s) })) });
         const back = lifted(row.risers.back, row.machines?.back.times);

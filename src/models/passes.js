@@ -9,7 +9,7 @@
 // point d'impact, durée du lob, durée du rebond), trois équations (la parabole remontée
 // depuis l'impact passe par la bouche du canon) : résolues par Newton.
 
-import { GRAVITY, ballistic, buildStation, maxConcurrent, stationBall, polyline } from './ballistics.js';
+import { GRAVITY, ballistic, buildStation, maxConcurrent, stationBall, lastHop, polyline } from './ballistics.js';
 import { analyzeSong } from '../core/sections.js';
 import { drain, clamp, smoothstep, easeBack } from '../core/util.js';
 import { trunkWithin, floorGrid, TRUNK_DEFAULTS } from './trunks.js';
@@ -456,7 +456,7 @@ export function* planPassSteps(ensemble, options = {}) {
     const st = shot.station;
     const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     for (let dt = -st.before; dt < st.after + (shot.hold ?? 0); dt += 1 / 480) {
-      if (!stationBall(st, dt, p, shot.hold)) continue;
+      if (!stationBall(st, dt, p, shot.hold, shot.hops)) continue;
       for (let c = 0; c < 3; c++) (b[c] = Math.min(b[c], p[c])), (b[c + 3] = Math.max(b[c + 3], p[c]));
     }
     for (let c = 0; c < 3; c++) (b[c] -= 0.1), (b[c + 3] += 0.1);
@@ -481,10 +481,10 @@ export function* planPassSteps(ensemble, options = {}) {
       }
     if (!others.length) return true;
     for (let dt = -st.before; dt < st.after + shot.hold; dt += 1 / 120) {
-      if (!stationBall(st, dt, p, shot.hold)) continue;
+      if (!stationBall(st, dt, p, shot.hold, shot.hops)) continue;
       const t = shot.time + dt;
       for (const x of others) {
-        if (!stationBall(x.station, t - x.time, q, x.hold)) continue;
+        if (!stationBall(x.station, t - x.time, q, x.hold, x.hops)) continue;
         if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < (st.ballRadius + x.station.ballRadius) * o.clearance) return false;
       }
     }
@@ -806,14 +806,14 @@ export function* planPassSteps(ensemble, options = {}) {
         turrets.push(ok);
         ok.members.forEach((i, j) => (stations[i] = ok.sts[j]));
         // Une tourelle ne tire qu'une note à la fois : pas pour un groupe qui joue des accords (quelques
-        // doubles cordes, au plus `loss` de ses notes, partent sans bille).
+        // doubles cordes, au plus `MISS` de ses notes, partent sans bille).
         // (Deux notes de suite sur la même cible : la tourelle n'a pas à se retourner.)
         const exits = row.shots
           .filter((s2) => ok.members.includes(s2.index))
           .map((s2) => ({ t: s2.time - stations[s2.index].before, i: s2.index }))
           .sort((a2, b2) => a2.t - b2.t);
         const clash = exits.filter((e, u) => u && e.t - exits[u - 1].t < turnTime(stations[exits[u - 1].i], stations[e.i])).length;
-        if (clash > REVOLVER.loss * exits.length) {
+        if (clash > MISS * exits.length) {
           o.debug?.(`barillet : ${clash} notes trop serrées sur ${exits.length}`);
           return null;
         }
@@ -825,11 +825,13 @@ export function* planPassSteps(ensemble, options = {}) {
     // frôlerait une autre, n'est pas tirée.
     const buildTurrets = (launchers) => {
       for (const t of found.turrets) {
-        const own = row.shots.filter((s2) => t.members.includes(s2.index)).sort((a2, b2) => a2.time - b2.time);
+        // (Dans l'ordre des départs, qui n'est pas toujours celui des frappes : les vols n'ont pas tous la même durée.)
+        const exitOf = (s2) => s2.time - found.stations[s2.index].before;
+        const own = row.shots.filter((s2) => t.members.includes(s2.index)).sort((a2, b2) => exitOf(a2) - exitOf(b2));
         const shots = [];
         for (const s2 of own) {
           const st = found.stations[s2.index];
-          const shot = { time: s2.time, track: s2.track, velocity: s2.velocity, station: st, index: s2.index, hold: s2.hold ?? 0 };
+          const shot = { time: s2.time, track: s2.track, velocity: s2.velocity, station: st, index: s2.index, hold: s2.hold ?? 0, hops: s2.hops };
           const last = shots[shots.length - 1];
           if (last && shot.time - st.before - (last.time - last.station.before) < turnTime(last.station, st)) {
             dropped++;
@@ -837,7 +839,7 @@ export function* planPassSteps(ensemble, options = {}) {
           }
           const prev = [...shots].reverse().find((x) => x.index === shot.index);
           if (prev) {
-            while (!apart(st, prev, shot, o) && prev.hold > o.minHold) prev.hold = Math.max(o.minHold, prev.hold - 0.04);
+            while (!apart(st, prev, shot, o) && prev.hold > o.minHold + lastHop(prev)) prev.hold = Math.max(o.minHold + lastHop(prev), prev.hold - 0.04);
             if (!apart(st, prev, shot, o)) continue;
           }
           if (!clearOfOthers(shot)) {
@@ -848,6 +850,7 @@ export function* planPassSteps(ensemble, options = {}) {
           const b = Math.floor(shot.time);
           (flying.get(b) ?? flying.set(b, []).get(b)).push(shot);
         }
+        shots.sort((a2, b2) => a2.time - b2.time);
         for (const i of t.members) {
           const target = row.stations[i];
           for (const shot of shots.filter((x) => x.index === i)) {
@@ -873,7 +876,7 @@ export function* planPassSteps(ensemble, options = {}) {
           track: recv.mainTrack ?? recv.tracks?.[0] ?? 0,
           stations,
           // Visée calée dès que la bille paraît dans le fût.
-          launches: shots.map((x) => ({ time: x.time - x.station.before, dir: x.station.dir, velocity: x.velocity })),
+          launches: shots.map((x) => ({ time: x.time - x.station.before, dir: x.station.dir, velocity: x.velocity })).sort((a2, b2) => a2.time - b2.time),
           shots,
           before: Math.max(...t.sts.map((x) => x.before)),
           after: Math.max(...t.sts.map((x) => x.after)) + Math.max(0, ...shots.map((x) => x.hold)),
@@ -1069,10 +1072,10 @@ export function* planPassSteps(ensemble, options = {}) {
                 o.debug?.('tremplin : encombrement');
                 continue;
               }
-              // Rail commun : au plus `loss` des notes trop serrées pour y passer.
+              // Rail commun : au plus `MISS` des notes trop serrées pour y passer.
               const entries = row.shots.map((s2) => s2.time - stations[s2.index].before).sort((a2, b2) => a2 - b2);
               const clash = entries.filter((e, u) => u && e - entries[u - 1] < rampGap).length;
-              if (clash > RAMP.loss * entries.length) {
+              if (clash > MISS * entries.length) {
                 o.debug?.(`tremplin : ${clash} notes trop serrées sur ${entries.length}`);
                 continue;
               }
@@ -1110,7 +1113,7 @@ export function* planPassSteps(ensemble, options = {}) {
     // frôlerait une autre, n'est pas tirée. Un canon par cible (sa lèvre).
     const buildRamp = (launchers) => {
       const all2 = row.shots
-        .map((s2) => ({ time: s2.time, track: s2.track, velocity: s2.velocity, station: found.stations[s2.index], index: s2.index, hold: s2.hold ?? 0 }))
+        .map((s2) => ({ time: s2.time, track: s2.track, velocity: s2.velocity, station: found.stations[s2.index], index: s2.index, hold: s2.hold ?? 0, hops: s2.hops }))
         .sort((a2, b2) => a2.time - a2.station.before - (b2.time - b2.station.before));
       const kept = [];
       const lastOf = [];
@@ -1124,7 +1127,7 @@ export function* planPassSteps(ensemble, options = {}) {
         }
         const prev = lastOf[shot.index];
         if (prev) {
-          while (!apart(st, prev, shot, o) && prev.hold > o.minHold) prev.hold = Math.max(o.minHold, prev.hold - 0.04);
+          while (!apart(st, prev, shot, o) && prev.hold > o.minHold + lastHop(prev)) prev.hold = Math.max(o.minHold + lastHop(prev), prev.hold - 0.04);
           if (!apart(st, prev, shot, o)) {
             dropped++;
             continue;
@@ -1426,7 +1429,7 @@ export function* planPassSteps(ensemble, options = {}) {
           .map((s2) => ({ t: s2.time - stations[s2.index].before, i: s2.index }))
           .sort((a2, b2) => a2.t - b2.t);
         const clash = exits.filter((e, u) => u && e.t - exits[u - 1].t < turnTime(stations[exits[u - 1].i], stations[e.i])).length;
-        if (clash > REVOLVER.loss * exits.length) {
+        if (clash > MISS * exits.length) {
           o.debug?.(`relais : ${clash} notes trop serrées sur ${exits.length}`);
           return null;
         }
@@ -1496,10 +1499,37 @@ export function* planPassSteps(ensemble, options = {}) {
     const all = ['ramp', 'bridge', 'relay', 'revolver', 'sheaf'];
     const used = (kind) => batteries.filter((b) => b.kind === kind).length;
     const kinds = all.map((_, j) => all[(batteries.length + j) % all.length]).sort((a, b) => used(a) - used(b));
+    // Notes que ce mécanisme laisserait sans bille : elles en toucheraient une autre en vol. L'instrument garde ses
+    // propres buses plutôt que d'en perdre.
+    const missed = ({ stations }) => {
+      const trial = [];
+      const last = [];
+      let lost = 0;
+      for (const s2 of [...row.shots].sort((a, b) => a.time - b.time)) {
+        const st = stations[s2.index];
+        const shot = { ...s2, station: st, hold: s2.hold ?? 0 };
+        const prev = last[s2.index];
+        if (prev) while (!apart(st, prev, shot, o) && prev.hold > o.minHold + lastHop(prev)) prev.hold = Math.max(o.minHold + lastHop(prev), prev.hold - 0.04);
+        if ((prev && !apart(st, prev, shot, o)) || !clearOfOthers(shot)) {
+          lost++;
+          if (lost > MISS * row.shots.length) break;
+          continue;
+        }
+        last[s2.index] = shot;
+        const b = Math.floor(shot.time);
+        const list = flying.get(b) ?? flying.set(b, []).get(b);
+        list.push(shot);
+        trial.push([list, shot]);
+      }
+      for (const [list, shot] of trial) list.splice(list.indexOf(shot), 1);
+      return lost;
+    };
     let found = null;
     for (const kind of options.kinds ?? kinds) {
       found = kind === 'relay' ? yield* searchRelay() : { sheaf: searchSheaves, bridge: searchBridge, revolver: searchRevolver, ramp: searchRamp }[kind]();
-      if (found) break;
+      if (found && missed(found) <= MISS * row.shots.length) break;
+      if (found) o.debug?.(`${kind} : trop de notes sans bille`);
+      found = null;
     }
     yield;
     if (!found) continue;
@@ -1532,10 +1562,10 @@ export function* planPassSteps(ensemble, options = {}) {
       // Coupelles : la bille tenue est éjectée plus tôt s'il le faut pour laisser la place.
       const shots = [];
       for (const s of own) {
-        const shot = { time: s.time, track: s.track, velocity: s.velocity, station: st, index: i, hold: s.hold ?? 0 };
+        const shot = { time: s.time, track: s.track, velocity: s.velocity, station: st, index: i, hold: s.hold ?? 0, hops: s.hops };
         const prev = shots[shots.length - 1];
         if (prev) {
-          while (!apart(st, prev, shot, o) && prev.hold > o.minHold) prev.hold = Math.max(o.minHold, prev.hold - 0.04);
+          while (!apart(st, prev, shot, o) && prev.hold > o.minHold + lastHop(prev)) prev.hold = Math.max(o.minHold + lastHop(prev), prev.hold - 0.04);
           if (!apart(st, prev, shot, o)) continue;
         }
         // Les lobs de deux batteries voisines peuvent se croiser : une bille ne frôle jamais celle d'une autre.
@@ -1647,16 +1677,18 @@ export function* planPassSteps(ensemble, options = {}) {
   return { options: o, cannons, batteries, dropped };
 }
 
+/** Part des notes d'un instrument joué de loin qui peuvent rester sans bille : presque aucune. */
+const MISS = 0.002;
+
 /**
  * Tourelle à barillet : cibles par tourelle au plus (essais successifs), hauteurs essayées de la rotule, fût,
  * délai minimal entre deux tirs (la tourelle se retourne : délai entier pour un pivot
- * de `swing` rad ou plus, en proportion en deçà), part des notes qu'elle peut
- * sacrifier (au-delà, un autre mécanisme), écart entre deux tourelles et
+ * de `swing` rad ou plus, en proportion en deçà), écart entre deux tourelles et
  * rayon gardé libre autour d'elles pour les lobs, rayon du socle au sol ; `look` : hauteur
  * de la fourche (de la platine tournante à la rotule), axe du barillet sous l'axe de tir,
  * chambres, demi-écart des bras de la fourche.
  */
-export const REVOLVER = { per: [10, 7, 5], heights: [1.9, 2.3, 1.6, 2.7], barrel: 0.55, gap: 0.1, swing: 0.3, loss: 0.03, apart: 1.3, clear: 0.6, base: 0.24, look: { yoke: 0.48, rc: 0.09, chambers: 6, fork: 0.19 } };
+export const REVOLVER = { per: [10, 7, 5], heights: [1.9, 2.3, 1.6, 2.7], barrel: 0.55, gap: 0.1, swing: 0.3, apart: 1.3, clear: 0.6, base: 0.24, look: { yoke: 0.48, rc: 0.09, chambers: 6, fork: 0.19 } };
 
 /**
  * Passerelle suspendue : hauteurs essayées du bas de la poutre, hauteur de la poutre, longueur
@@ -1835,7 +1867,7 @@ function shotsApart(a, b, o) {
   const t0 = Math.max(a.time - a.station.before, b.time - b.station.before);
   const t1 = Math.min(a.time + a.hold + a.station.after, b.time + b.hold + b.station.after);
   for (let t = t0; t < t1; t += 1 / 240) {
-    if (!stationBall(a.station, t - a.time, p, a.hold) || !stationBall(b.station, t - b.time, q, b.hold)) continue;
+    if (!stationBall(a.station, t - a.time, p, a.hold, a.hops) || !stationBall(b.station, t - b.time, q, b.hold, b.hops)) continue;
     if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < need) return false;
   }
   return true;
@@ -1847,7 +1879,7 @@ function apart(st, a, b, o) {
   const p = [0, 0, 0];
   const q = [0, 0, 0];
   for (let t = b.time - st.before; t < a.time + a.hold + st.after; t += 1 / 240) {
-    if (!stationBall(st, t - a.time, p, a.hold) || !stationBall(st, t - b.time, q, b.hold)) continue;
+    if (!stationBall(st, t - a.time, p, a.hold, a.hops) || !stationBall(st, t - b.time, q, b.hold, b.hops)) continue;
     if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < need) return false;
   }
   return true;

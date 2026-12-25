@@ -5,7 +5,7 @@ import { mintBalls } from '../src/models/mint.js';
 import { pullAt } from '../src/models/command.js';
 import { clearOfPath, fitsTower, scoreOf, towerBalls } from '../src/models/tower.js';
 import { spin } from '../src/models/geartrain.js';
-import { stringVibration, wheelPress } from '../src/models/strings.js';
+import { archetPose, consortState, buildConsort, BODY } from '../src/models/consort.js';
 import { planPov } from '../src/core/pov.js';
 import { clearView, planTowerShots } from '../src/core/towerShots.js';
 
@@ -97,17 +97,47 @@ test('pas de tournée de bille dans la machine unique : la caméra « Bille » l
   assert.equal(planPov(ensemble), null);
 });
 
-test('les cordes frottées y sont une vielle à roue : une rangée comme les autres, dont la roue tient la note', () => {
-  const bowed = build(parts([{ kind: 'bowed', notes: scale(6, 60, 20, 0.6) }]));
-  const ins = bowed.instruments.find((i) => i.kind === 'bowed');
-  assert.ok(bowed.tower && ins.model.row && Number.isFinite(bowed.start) && Number.isFinite(bowed.end));
-  for (const s of ins.model.strings)
-    for (const h of s.hits) {
-      assert.ok(wheelPress(s, h.time + h.duration * 0.6) > 0.99);
-      assert.ok(stringVibration(ins.model, s, h.time + h.duration * 0.95).amp > 0.5);
+test('les cordes frottées y sont un consort : l’archet frotte la corde tant que la bille est dans sa coupelle', () => {
+  const bowed = build(parts([{ kind: 'bowed', notes: [...scale(6, 60, 20, 0.6), { time: 20, duration: 5, midi: 61, velocity: 0.8, track: 0 }] }]));
+  const m = bowed.instruments.find((i) => i.kind === 'bowed').model;
+  assert.ok(bowed.tower && m.row && Number.isFinite(bowed.start) && Number.isFinite(bowed.end));
+  let long = 0;
+  for (const a of m.archets) {
+    for (const s of a.strokes) long = Math.max(long, s.t1 - s.t0);
+    for (const s of a.strings)
+      for (const n of s.notes) {
+        const [mid, near] = [(n.start + n.end) / 2, 0.05];
+        const p = archetPose(m, a, mid);
+        assert.ok(p.press > 0.99 && consortState(m, s, mid).level > 0.4);
+        assert.ok(Math.abs(archetPose(m, a, mid + near).q - p.q) > 0.004, 'il avance');
+        // La mèche touche la corde de la note, et n'en traverse aucune.
+        const gaps = a.touch.map(([x, , z, r]) => p.z + Math.tan(p.slope) * a.side * (x - a.post) - z - r / Math.cos(p.slope) - m.options.hair);
+        assert.ok(Math.abs(gaps[s.place]) < 0.0015 && Math.min(...gaps) > -1e-6);
+      }
+    // Jamais de saut, et toujours sur la mèche.
+    for (let t = bowed.start; t < bowed.end; t += 1 / 120) {
+      const [p, q] = [archetPose(m, a, t), archetPose(m, a, t + 1 / 120)];
+      assert.ok(Math.abs(p.q - q.q) < 0.05 && Math.abs(p.z - q.z) < 0.03 && p.q > 0.05 && p.q < m.hair);
     }
+  }
+  assert.ok(long <= m.options.longest + 1e-6);
+  // Deux caisses voisines ne se touchent pas, si nombreuses que soient les hauteurs.
+  for (let n = 1; n <= 70; n++) {
+    const c = buildConsort(Array.from({ length: n }, (_, i) => ({ time: i, duration: 0.5, midi: 30 + i, velocity: 0.7, track: 0 })));
+    c.bodies.slice(1).forEach((b, i) => assert.ok(b.x - c.bodies[i].x > BODY.half * (b.L + c.bodies[i].L) + 0.04, `${n} hauteurs`));
+  }
   // L'orchestre garde son manège d'archets.
   assert.ok(buildEnsemble([{ kind: 'bowed', notes: scale(0, 60, 20, 0.6) }], [], [], { style: 'balls' }).instruments[0].model.bows);
+});
+
+test('chaque note a sa bille, même répétée très vite : la même ressaute sur sa cible', () => {
+  const quick = (k, midi, gap) => Array.from({ length: 60 }, (_, i) => ({ time: 6 + k * 0.4 + i * gap, duration: gap * 0.8, midi: midi + (i % 8 < 4 ? 0 : 3), velocity: 0.7, track: k }));
+  const ens = build(parts([{ kind: 'keys', notes: quick(0, 60, 0.09) }, { kind: 'bowed', notes: quick(1, 55, 0.12) }, { kind: 'pads', notes: quick(2, 50, 0.15) }]));
+  for (const { kind, model } of ens.instruments)
+    for (const st of model.row?.stations ?? []) {
+      const lands = model.row.shots.filter((s) => s.station === st).flatMap((s) => [s.time, ...(s.hops ?? []).map((h) => s.time + h)]);
+      for (const n of st.target.hits ?? st.target.notes) assert.ok(lands.some((t) => Math.abs(t - (n.time ?? n.start)) < 0.045), `${kind} : note sans bille à ${n.time ?? n.start}`);
+    }
 });
 
 test('au-delà de ce qu’elle peut porter, le morceau reste en orchestre', () => {
@@ -116,7 +146,7 @@ test('au-delà de ce qu’elle peut porter, le morceau reste en orchestre', () =
 
 test('chaque bille monte à son cran, et n’en partage aucun', () => {
   for (const l of tower.lanes) {
-    const tau = tower.options.pitch / (tower.options.lift * l.pace);
+    const tau = l.pitch / (tower.options.lift * l.pace);
     for (let i = 0; i < l.feeding.length; i++) {
       const k = (l.feeding[i].time - l.feed.span) / tau;
       if (l.feeding[i].duo) continue; // (venue du voisin, voir duo.js)

@@ -93,6 +93,17 @@ function match(from, to, path, o) {
 
 const undo = (p) => (p.b.time = p.was);
 
+/** Deux billes venues par deux chemins (`time` : leur arrivée au bout du sien) se touchent-elles avant d'y être ? */
+function touch(pb, b, pc, c, r) {
+  const [p, q, v] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (let t = Math.max(b.time - pb.span, c.time - pc.span, b.time - 1.5); t < b.time; t += 0.012) {
+    pb.at(pb.span - (b.time - t), p, v);
+    pc.at(pc.span - (c.time - t), q, v);
+    if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 2.04 * r) return true;
+  }
+  return false;
+}
+
 /** Applique les paires, et rend à l'élévateur celles qui en gêneraient d'autres derrière leur trappe. */
 function settle({ to, path, pairs }, { lineUp, blocked }) {
   const g = gapOf(to, path) - 1e-6;
@@ -106,6 +117,8 @@ function settle({ to, path, pairs }, { lineUp, blocked }) {
       const c = to.feeding[i + 1];
       // (Entre deux billes de l'élévateur, l'écart est déjà le bon.)
       if (c && (ours.has(b) || ours.has(c)) && c.time - b.time < g) bad.add(b).add(c);
+      // (Les deux tuyaux n'en font qu'un avant l'entrée, et l'on n'y roule pas à la même allure.)
+      for (const d of [c, to.feeding[i + 2]]) if (d && ours.has(b) !== ours.has(d) && touch(ours.has(b) ? path : to.feed, b, ours.has(d) ? path : to.feed, d, to.ballRadius)) bad.add(b).add(d);
     });
     const drop = kept.filter((p) => bad.has(p.b));
     if (!drop.length) return bad.size ? (kept.forEach(undo), []) : kept;

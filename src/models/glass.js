@@ -166,7 +166,7 @@ export function leverLift(model, i, t) {
   const st = model.row?.stations[i];
   if (!st) return -model.options.travel * glassState(model, model.bowls[i], t).valve;
   const shot = st.shots[upperBound(st.shots, t, (s) => s.time) - 1];
-  return shot ? cupLift(st, t - shot.time, shot.hold) : 0;
+  return shot ? cupLift(st, t - shot.time, shot.hold, shot.hops) : 0;
 }
 
 /**

@@ -232,7 +232,13 @@ export function buildStation(strike, { ballRadius, feed, drain, hide = 0.3, hide
  * de la bille l'enfonce (rebond amorti) ; à la fin de la note elle remonte d'un coup sec
  * et éjecte la bille.
  */
-export function cupLift(station, dt, hold) {
+export function cupLift(station, dt, hold, hops = null) {
+  if (hops && dt >= 0) {
+    // Entre deux sauts sur place, le poussoir s'enfonce puis donne son coup sec, comme à la fin d'une note.
+    const k = hopAt(hops, dt);
+    const from = k ? hops[k - 1] : 0;
+    return cupLift(station, dt - from, k < hops.length ? hops[k] - from - hopTime(station, hops[k] - from) : hold - from);
+  }
   const D = station.cupTravel;
   if (dt < 0) return 0;
   if (dt >= hold) return 0.4 * D * Math.exp(-(dt - hold) * 25);
@@ -244,11 +250,38 @@ export function cupLift(station, dt, hold) {
 }
 
 /**
+ * Sauts sur place. Deux notes trop serrées pour que deux billes se croisent sur la même cible sont jouées par une
+ * seule : elle retombe où elle a frappé, et c'est sa retombée qui joue la note suivante. Sur une coupelle, le
+ * poussoir la relance ; sur une lame, une touche ou une peau, elle rebondit à peine, comme une baguette qui roule.
+ * `hops` : instants des retombées, en secondes après la première frappe.
+ */
+export const HOP = { merge: 0.03, high: 0.17, share: 0.8, reach: 0.24 }; // (s) en deçà, une même frappe ; vol le plus long ; part de l'écart passée en l'air ; écart au-delà duquel elle ne ressaute plus
+const hopTime = (station, gap) => (station.cup ? Math.min(HOP.high, HOP.share * gap) : gap);
+/** Rang du saut en cours, dt secondes après la première frappe (hops.length : plus aucun). */
+const hopAt = (hops, dt) => {
+  let k = 0;
+  while (k < hops.length && dt >= hops[k]) k++;
+  return k;
+};
+function hopLift(station, dt, hold, hops) {
+  const k = hopAt(hops, dt);
+  if (k === hops.length) return cupLift0(station, dt, hold, hops);
+  const T = hopTime(station, hops[k] - (k ? hops[k - 1] : 0));
+  const left = hops[k] - dt;
+  if (left >= T) return cupLift0(station, dt, hold, hops);
+  return 0.4 * (station.cupTravel ?? 0) * (left / T) + 0.5 * GRAVITY * left * (T - left);
+}
+const cupLift0 = (station, dt, hold, hops) => (station.cup ? cupLift(station, dt, hold, hops) : 0);
+
+/** Dernière retombée d'une bille (0 : elle ne saute pas). */
+export const lastHop = (shot) => shot.hops?.[shot.hops.length - 1] ?? 0;
+
+/**
  * Centre de la bille d'une station, dt secondes après (ou avant, dt < 0) sa frappe.
  * @param hold durée pendant laquelle la bille reste posée sur sa cible (coupelles : la durée de la note)
  * @returns false hors de sa vie (bille cachée dans le tuyau ou le cornet)
  */
-export function stationBall(station, dt, out = [0, 0, 0], hold = 0) {
+export function stationBall(station, dt, out = [0, 0, 0], hold = 0, hops = null) {
   if (dt < -station.before || dt >= hold + station.after) return false;
   const kT = station.kick ? station.kick.T : 0;
   if (dt < -station.flightIn - kT) {
@@ -259,7 +292,7 @@ export function stationBall(station, dt, out = [0, 0, 0], hold = 0) {
   else if (dt < 0) ballistic(station.mouth, station.v0, dt + station.flightIn, out);
   else if (dt < hold) {
     out[0] = station.hit[0];
-    out[1] = station.hit[1] + cupLift(station, dt, hold);
+    out[1] = station.hit[1] + (hops ? hopLift(station, dt, hold, hops) : cupLift(station, dt, hold));
     out[2] = station.hit[2];
   } else if (dt - hold < station.flightOut) ballistic(station.out0 ?? station.hit, station.vOut, dt - hold, out);
   else station.drain.pointAt((dt - hold - station.flightOut) * station.speedOut, out);
@@ -286,19 +319,52 @@ function minShotGap(station) {
 }
 
 /**
- * Frappes servies par une bille : toutes, sauf celles qui suivent la précédente de trop
- * près pour que deux billes passent sans se toucher (fla, notes doublées).
+ * Frappes servies par une bille. Celles qui suivent la précédente de trop près pour que deux billes passent
+ * sans se toucher (roulement, trémolo) sont jouées par la même, qui saute sur place (voir HOP) ; sur une cible
+ * verticale, où elle ne peut pas retomber, elles n'en ont pas.
  */
 export function assignShots(station, hits) {
   const shots = [];
-  let last = -Infinity;
+  const flat = station.normal[1] > 0.5;
+  let last = -Infinity; // dernier contact
   for (const h of hits) {
-    if (h.time - last < station.minGap) continue;
-    shots.push(h);
+    if (h.time - last < station.minGap) {
+      if (!flat || h.time - last < HOP.merge) continue;
+      const k = shots.length - 1;
+      if (!shots[k].hops) shots[k] = { ...shots[k], hops: [] };
+      shots[k].hops.push((shots[k].hold = h.time - shots[k].time));
+    } else shots.push(h);
     last = h.time;
   }
   return shots;
 }
+
+/**
+ * Notes tenues servies par une coupelle : une bille par note, posée jusqu'à la fin de la note ou jusqu'à ce qu'il
+ * faille laisser la place à la suivante ; à moins de `need` s d'écart, la même bille ressaute (voir HOP).
+ * @param notes [{ start, end, velocity, track }] triées ; leave : délai entre l'éjection et la bille suivante
+ */
+export function holdShots(notes, { need, leave, minHold }) {
+  const shots = [];
+  for (const n of notes) {
+    const last = shots[shots.length - 1];
+    const long = Math.max(minHold, n.end - n.start);
+    const gap = last ? n.start - last.time - lastHop(last) : Infinity;
+    if (gap < need) {
+      const dt = n.start - last.time;
+      if (gap >= HOP.merge) (last.hops ??= []).push(dt);
+      last.hold = Math.max(last.hold, dt + long);
+      continue;
+    }
+    if (last) last.hold = Math.max(lastHop(last) + minHold, Math.min(last.hold, n.start - last.time - leave));
+    shots.push({ time: n.start, hold: long, velocity: n.velocity, track: n.track });
+  }
+  return shots;
+}
+
+/** Billes d'une rangée, toutes stations réunies, dans l'ordre des frappes. */
+export const rowShots = (stations) =>
+  stations.flatMap((station, index) => station.shots.map(({ time, track, velocity, hold, hops }) => ({ time, track, velocity, ...(hold !== undefined && { hold }), ...(hops && { hops }), station, index }))).sort((a, b) => a.time - b.time);
 
 /** Nombre maximal de billes en vie en même temps, pour des listes de { time, station }. */
 export function maxConcurrent(shots) {

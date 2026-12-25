@@ -16,6 +16,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 /** Géométrie réduite à position et normale, non indexée : fusionnable avec n'importe quelle autre. */
 function plain(g) {
   const out = g.index ? g.toNonIndexed() : g;
+  out.userData.carved = g.userData.carved;
   for (const k of Object.keys(out.attributes)) if (k !== 'position' && k !== 'normal') out.deleteAttribute(k);
   return out;
 }

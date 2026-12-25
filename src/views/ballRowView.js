@@ -511,7 +511,7 @@ export class BallRowView {
     row.stations.forEach((st, i) => {
       const k = upperBound(st.shots, t, (s) => s.time) - 1;
       const shot = st.shots[k];
-      const lift = shot ? cupLift(st, t - shot.time, shot.hold) : 0;
+      const lift = shot ? cupLift(st, t - shot.time, shot.hold, shot.hops) : 0;
       if (this.links?.[i]) this.links[i].position.y = lift;
       const held = shot && t - shot.time < shot.hold;
       this._m.makeTranslation(st.hit[0], st.hit[1] - b + lift, st.hit[2]);
@@ -563,15 +563,14 @@ export class BallRowView {
   updateCatchRings(t) {
     const m = (this._m ??= new THREE.Matrix4());
     const s = (this._sv ??= new THREE.Vector3());
-    const cups = this.row.kind === 'cups';
     this.row.stations.forEach((st, i) => {
       const rest = this.catchRest[i];
       if (!rest) return;
       // Même instant que l'éclat de l'anneau (voir update) : capture après le vol et la tenue.
       const flightOut = (st.passHorn ?? st).flightOut;
-      const k = upperBound(st.shots, t, (h) => h.time + flightOut + (cups ? h.hold ?? 0 : 0)) - 1;
+      const k = upperBound(st.shots, t, (h) => h.time + flightOut + (h.hold ?? 0)) - 1;
       const h = st.shots[k];
-      const since = h ? t - (h.time + flightOut + (cups ? h.hold ?? 0 : 0)) : Infinity;
+      const since = h ? t - (h.time + flightOut + (h.hold ?? 0)) : Infinity;
       const pop = since < 0.4 ? 0.3 * (0.4 + 0.6 * (h.velocity ?? 1)) * Math.exp(-since * 11) * Math.cos(since * 38) : 0;
       this.catchRings.setMatrixAt(i, m.compose(rest.p, rest.q, s.set(1 + pop, 1 + pop, 1 + pop * 0.5)));
     });
@@ -597,8 +596,8 @@ export class BallRowView {
       };
       glow(this.nozzleRings, -st.flightIn - (st.kick?.T ?? 0));
       // Coupelles : le cornet s'allume quand la bille éjectée y tombe, après la tenue de la note.
-      const k = row.kind === 'cups' ? upperBound(st.shots, t, (s) => s.time + s.hold) - 1 : -1;
-      glow(this.catchRings, (st.passHorn ?? st).flightOut + (k >= 0 ? st.shots[k].hold : 0));
+      const k = upperBound(st.shots, t, (s) => s.time + (s.hold ?? 0)) - 1;
+      glow(this.catchRings, (st.passHorn ?? st).flightOut + (k >= 0 ? st.shots[k].hold ?? 0 : 0));
     });
     this.nozzleRings.instanceColor.needsUpdate = true;
     this.catchRings.instanceColor.needsUpdate = true;

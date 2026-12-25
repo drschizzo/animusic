@@ -40,7 +40,7 @@ export function wellsOf(ensemble) {
         ballRadius: kit.options.ballRadius,
         // Du sommier, où finit la collerette, un caniveau du plateau la mène dehors (voir deckExit, exchange.js).
         exit: kit.lanes.length ? frameOf(ins).toWorld(kit.lanes[0].path.points.at(-1).map((v, i) => (i === 1 ? -0.07 : v))) : null,
-        shots: () => [...byTime].map(([h, station]) => ({ time: rolls.get(h)?.end ?? h.time + station.after, track: h.track, strike: h.time, station, roll: rolls.get(h) })),
+        shots: () => [...byTime].map(([h, station]) => ({ time: rolls.get(h)?.end ?? h.time + (h.hold ?? 0) + station.after, track: h.track, strike: h.time, station, roll: rolls.get(h) })),
       });
     } else if (ins.model.ride && ins.model.bows) {
       const e = ins.model.ride.points.at(-1);
@@ -261,7 +261,7 @@ export function tourTrack(ensemble, rate = 60) {
     if (station) {
       const hold = note.hold ?? 0;
       const world = note.world ? (q) => q : f.toWorld;
-      each(note.strike - station.before, note.strike + hold + station.after, (t) => stationBall(station, t - note.strike, p, hold) && world(p));
+      each(note.strike - station.before, note.strike + hold + station.after, (t) => stationBall(station, t - note.strike, p, hold, note.hops) && world(p));
     }
     if (after.roll) each(after.roll.b.out, after.roll.end, (t) => laneBall(after.roll.lane, after.roll.b, t, p) && f.toWorld(p));
     if (exit.kind === 'back') each(back.time - (back.span ?? 0), back.time + exit.after, on(exit, back));
