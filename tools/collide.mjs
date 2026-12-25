@@ -510,6 +510,8 @@ async function check(name, song, style) {
       for (let i = 0; i < at.length; i++) for (let j = 0; j < i; j++) touch = Math.max(touch, 2 * mint.radius - Math.hypot(...at[i].map((v, c) => v - at[j][c])));
     }
     if (touch > 0.002) problems.push(`billes frappées par le cylindre entre elles : ${(touch * 100).toFixed(1)} cm`);
+    // Les tringles de commande (models/command.js), contre les instruments.
+    for (const c of ens.tower.command) walk(c.points, 0.012, every, `tringle de ${ens.instruments[c.instrument].kind}#${c.instrument}`, null, 0.02);
     for (const b of frame.bars) walk(cropped([b.a, b.b], b.r * 1.3), b.r * 1.3, every, `bâti (${b.look})`, null, 0.02);
     // Planches : des files de billes d'essai dans leur épaisseur.
     for (const b of frame.boards) {

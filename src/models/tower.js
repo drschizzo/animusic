@@ -22,6 +22,8 @@ import { timedPath } from './trunks.js';
 import { wellsOf } from './tour.js';
 import { frameOf } from './passes.js';
 import { MINT, mintOf } from './mint.js';
+import { clearanceOf } from './clearance.js';
+import { commandOf } from './command.js';
 import { segment } from './figures.js';
 import { lowerBound, upperBound } from '../core/util.js';
 
@@ -392,6 +394,8 @@ export function planTower(ensemble, plan) {
   drum.play = Math.min(drum.half, clearWidth(tower) + 0.05);
   tower.score = scoreOf(drum, plan.bays.map(({ it }) => ({ kind: it.kind, notes: it.notes ?? it.line })));
   tower.mint = mintOf(tower, tower.score.attacks, tower.score.step, NOTE);
+  const clear = clearanceOf(tower);
+  tower.command = commandOf(tower, inst, clear);
   return tower;
 }
 

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mat, mechanismMaterial, scoreMaterial } from '../render/materials.js';
 import { towerBalls, towerCrowd, combAt, NOTE } from '../models/tower.js';
 import { mintBalls, mintCrowd } from '../models/mint.js';
+import { pullAt } from '../models/command.js';
 import { frameOf } from '../models/passes.js';
 import { sweepGeometry } from './trunksView.js';
 import { railPair, ridePaint } from './circuitView.js';
@@ -21,6 +22,7 @@ const Z = new THREE.Vector3(0, 0, 1);
 export class TowerView {
   constructor(ensemble, trackColors, parent) {
     const tower = (this.tower = ensemble.tower);
+    this.ensemble = ensemble;
     this.colors = trackColors;
     this.group = new THREE.Group();
     this.group.name = 'Machine unique';
@@ -45,6 +47,7 @@ export class TowerView {
     this.buildLift(kit);
     this.buildDrum(kit);
     this.buildMint(kit);
+    this.buildCommand(kit);
     this.buildGears(kit);
     kit.build(this.group, 'machine');
     this.mountFlaps();
@@ -386,6 +389,63 @@ export class TowerView {
     this.levers.instanceMatrix.needsUpdate = true;
   }
 
+  /** La commande : une tringle par instrument, ses renvois, ses olives de couleur et sa touche au bout du cylindre (voir command.js). */
+  buildCommand(kit) {
+    const { look } = this;
+    const { command } = this.tower;
+    const n = command.reduce((q, c) => q + c.beads.length + 2, 0);
+    for (const c of command) {
+      kit.add(look.steel, sweepGeometry(c.points, 0.0045, 5));
+      c.points.slice(1, -1).forEach((p) => kit.add(look.brace, ring(0.022, 0.006, 0.02, 0.004, 14).translate(...p)));
+      // La touche pivote sur le bras du peigne.
+      kit.add(look.steel, toX(cylinder(0.007, 0.07, 0.002, 10)).translate(c.key[0] - c.side * 0.025, c.key[1] - 0.024, c.key[2]));
+    }
+    const bead = rbox(1, 1, 1, 0.3);
+    this.pull = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, n)), 1);
+    bead.setAttribute('instanceGlow', this.pull);
+    this.beads = this.instanced(bead, scoreMaterial(), n, 'olives');
+    this.beads.castShadow = false;
+    let i = 0;
+    for (const c of command) {
+      const ins = this.ensemble.instruments[c.instrument];
+      const color = this.colors[ins.mainTrack ?? ins.tracks[0]];
+      for (let k = 0; k < c.beads.length + 2; k++) this.beads.setColorAt(i++, color);
+    }
+  }
+
+  updateCommand(t) {
+    const s = (this._s ??= new THREE.Vector3());
+    let i = 0;
+    const put = (glow) => {
+      this.pull.array[i] = 0.12 + 2.6 * glow;
+      this.beads.setMatrixAt(i++, this._m.compose(this._p, this._q, s));
+    };
+    for (const c of this.tower.command) {
+      for (const at of c.beads) {
+        const pull = pullAt(c, at, t);
+        // L'olive avance d'un cran vers le cylindre, puis le ressort la ramène.
+        const d = Math.max(0, at - 0.05 * pull);
+        const p = c.path.pointAt(d);
+        const u = c.path.tangentAt(d);
+        this._q.setFromUnitVectors(Z, this._p.set(...u));
+        this._p.set(...p);
+        s.set(0.026 + 0.012 * pull, 0.026 + 0.012 * pull, 0.085);
+        put(pull);
+      }
+      // La touche, puis le levier de la trappe, à l'autre bout.
+      const down = pullAt(c, 0, t);
+      this._q.setFromAxisAngle(X, 0.5 * down);
+      this._p.set(c.key[0], c.key[1], c.key[2] + 0.04);
+      put(down, s.set(0.03, 0.02, 0.15));
+      const end = c.points[c.points.length - 1];
+      const open = pullAt(c, c.path.length, t);
+      this._q.setFromAxisAngle(X, -0.7 * open);
+      this._p.set(end[0], end[1], end[2]);
+      put(open, s.set(0.03, 0.12, 0.03));
+    }
+    this.beads.instanceMatrix.needsUpdate = this.pull.needsUpdate = true;
+  }
+
   /** L'auge de verre sous le cylindre, son déflecteur, et ce qui les suspend aux flasques (voir mint.js). */
   buildMint(kit) {
     const { look } = this;
@@ -466,6 +526,7 @@ export class TowerView {
     this.mintPool.end();
     this.updateLift(t);
     this.updateDrum(t);
+    this.updateCommand(t);
     this.updateFlaps(t);
     for (const { list, mesh } of this.gears) {
       list.forEach((g, i) => mesh.setMatrixAt(i, this._m.compose(this._p.set(g.x, g.y, g.z), this._q.setFromAxisAngle(Z, (g.phase + g.omega * t) % (2 * Math.PI)), this._one)));

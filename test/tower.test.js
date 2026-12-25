@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildEnsemble } from '../src/core/arranger.js';
 import { mintBalls } from '../src/models/mint.js';
+import { pullAt } from '../src/models/command.js';
 import { clearOfPath, fitsTower, scoreOf, towerBalls } from '../src/models/tower.js';
 import { planPov } from '../src/core/pov.js';
 import { clearView, planTowerShots } from '../src/core/towerShots.js';
@@ -208,4 +209,18 @@ test('la caméra ne file pas : jamais plus de 65° par seconde à l’intérieur
       const [a, b] = [aim(t), aim(t + dt)];
       assert.ok(Math.hypot(...a.map((v, k) => v - b[k])) / dt < (65 * Math.PI) / 180);
     }
+});
+
+test('chaque instrument est commandé par sa tringle : l’impulsion part du cylindre et arrive quand la trappe s’ouvre', () => {
+  assert.equal(tower.command.length, tower.lanes.filter((l) => !l.kit).length);
+  for (const c of tower.command) {
+    const lane = tower.lanes.find((l) => l.instrument === c.instrument);
+    assert.equal(c.times.length, lane.feeding.length);
+    for (const b of lane.feeding.filter((q) => q.fired)) {
+      assert.ok(c.times.some(([a, e]) => a < e && Math.abs(e - b.fired) < 1e-9 && e < b.strike));
+      assert.ok(pullAt(c, c.path.length, b.fired) > 0.95);
+    }
+    // Aucune ne coupe une voie.
+    for (const l of tower.lanes) for (const path of [l.feed, l.back]) c.points.slice(1).forEach((p, i) => assert.ok(clearOfPath(path, c.points[i], p, l.tube)));
+  }
 });
