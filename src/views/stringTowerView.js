@@ -1,7 +1,7 @@
 import { InstrumentView } from './instrumentView.js';
 import { StringsView } from './stringsView.js';
 import { harpColumn } from './luthier.js';
-import { MACHINE_WOOD, plinth } from './parts.js';
+import { LUTHIER_WOODS, plinth } from './parts.js';
 import * as THREE from 'three';
 import { mat } from '../render/materials.js';
 import { Kit, rbox, ring, rod, toX, softTorus } from './machineKit.js';
@@ -18,7 +18,7 @@ export class StringTowerView extends InstrumentView {
     const g = this.group;
     const { half, places } = model;
     const { shelf } = STRING_TOWER;
-    const wood = mat.wood(model.mounted ? MACHINE_WOOD : 0x3a2012);
+    const wood = mat.wood(model.mounted ? LUTHIER_WOODS.honey : 0x3a2012);
     const gold = mat.brass();
     const dark = mat.gunmetal();
     if (model.mounted) for (const t of model.tiers) t.mounted = true;

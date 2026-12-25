@@ -27,7 +27,7 @@ const HOLD = 2.5; // (s) une tête de poursuite garde son instrument au moins ce
 const SLEW = 3; // (m/s) vitesse maximale du point visé au sol par une tête
 // Machine unique : ses instruments sont empilés, les poursuites les prennent de face, depuis le balcon de la salle.
 // (De face, elles portent bien plus que du pont : la première modèle, la seconde débouche les ombres.)
-const BALCONY = { slew: 9, beam: 0.25, gain: [0.3, 0.12], far: 0.5, base: 1.5 }; // (m/s) vitesse du point visé ; part de brume (le faisceau passe devant l'objectif) ; puissance, de près et de loin ; base relevée de loin
+const BALCONY = { slew: 9, beam: 0.25, gain: [0.3, 0.12], far: 0.6, base: 2 }; // (m/s) vitesse du point visé ; part de brume (le faisceau passe devant l'objectif) ; puissance, de près et de loin ; base relevée de loin
 const FOLLOW_RANK = { 7: 0, 1: 1, 3: 2, 5: 3 };
 
 /**

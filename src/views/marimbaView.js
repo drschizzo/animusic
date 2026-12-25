@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { barDip, barState, malletAngle } from '../models/marimba.js';
 import { mat, instanceGlow } from '../render/materials.js';
-import { MACHINE_WOOD, lathe, rod, roundedBox, V } from './parts.js';
+import { LUTHIER_WOODS, lathe, rod, roundedBox, V } from './parts.js';
 import { softCylinder } from './machineKit.js';
 
 const _m = new THREE.Matrix4();
@@ -70,7 +70,7 @@ export class MarimbaView extends InstrumentView {
       g.add(cheek);
       if (model.mounted) {
         // Dans la machine unique : les joues descendent jusqu'au châssis, sans pieds.
-        const panel = roundedBox(0.06, o.barTop - 0.18, 0.56, 0.015, mat.wood(MACHINE_WOOD));
+        const panel = roundedBox(0.06, o.barTop - 0.18, 0.56, 0.015, mat.wood(LUTHIER_WOODS.walnut));
         panel.position.set(s * (half - 0.035), (o.barTop - 0.18) / 2, 0);
         g.add(panel);
         continue;
@@ -84,7 +84,7 @@ export class MarimbaView extends InstrumentView {
       g.add(rod(V(s * (half - 0.035), 0.2, -0.24), V(s * (half - 0.035), 0.2, 0.24), 0.014, steel, 10));
     }
     if (model.mounted) {
-      const sole = roundedBox(2 * half, 0.1, 0.6, 0.015, mat.wood(MACHINE_WOOD));
+      const sole = roundedBox(2 * half, 0.1, 0.6, 0.015, mat.wood(LUTHIER_WOODS.walnut));
       sole.position.set(0, 0.05, 0);
       g.add(sole);
     } else g.add(rod(V(-half + 0.035, 0.12, -0.24), V(half - 0.035, 0.12, -0.24), 0.016, steel, 10));

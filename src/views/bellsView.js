@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { hammerAngle, bellState } from '../models/bells.js';
 import { mat, glassy } from '../render/materials.js';
-import { MACHINE_WOOD, rod, plinth, lathe, V } from './parts.js';
+import { LUTHIER_WOODS, rod, plinth, lathe, V } from './parts.js';
 import { softCylinder, softTorus, CHUNK } from './machineKit.js';
 
 /** Rendu du carillon de cloches tubulaires (voir bells.js). */
@@ -14,7 +14,7 @@ export class BellsView extends InstrumentView {
 
     const chrome = mat.chrome();
     const dark = mat.gunmetal();
-    const post = model.mounted ? mat.wood(MACHINE_WOOD) : dark; // dans la machine unique, le portique est du châssis
+    const post = model.mounted ? mat.wood(LUTHIER_WOODS.mahogany) : dark; // dans la machine unique, un portique d'acajou
     const felt = mat.felt(0x4a2c26);
     const half = model.width / 2;
     const top = o.top;

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { carrierPose, stringVibration, damperLift, DAMPER, harpFrame } from '../models/strings.js';
 import { mat, fx } from '../render/materials.js';
-import { MACHINE_WOOD, rod, plinth, roundedBox, lathe, V } from './parts.js';
+import { LUTHIER_WOODS, rod, plinth, roundedBox, lathe, V } from './parts.js';
 import { softCylinder, softBox, softTorus } from './machineKit.js';
 import { blade, harpColumn, swell, curve, BLADE_V } from './luthier.js';
 
@@ -37,7 +37,7 @@ export class StringsView extends InstrumentView {
     // d'acier ; 2 bois sombre, garnitures chromées.
     const finish = (model.variant ?? 0) % 3;
     const plucked = model.style === 'plucked';
-    const frame = model.mounted ? mat.wood(MACHINE_WOOD) : [plucked ? mat.wood(0x6a3414) : mat.lacquer(0x2a1216, 0.3), mat.lacquer(0x10161f, 0.4), mat.wood(plucked ? 0x43200e : 0x6b2a12)][finish];
+    const frame = model.mounted ? mat.wood((plucked ? [LUTHIER_WOODS.maple, LUTHIER_WOODS.mahogany, LUTHIER_WOODS.honey] : [LUTHIER_WOODS.mahogany, LUTHIER_WOODS.honey, LUTHIER_WOODS.walnut])[finish]) : [plucked ? mat.wood(0x6a3414) : mat.lacquer(0x2a1216, 0.3), mat.lacquer(0x10161f, 0.4), mat.wood(plucked ? 0x43200e : 0x6b2a12)][finish];
     const chrome = mat.chrome();
     const gold = [mat.gold(), mat.brass(), mat.chrome()][finish];
     const stringMat = finish === 1 ? mat.machined : mat.copper;

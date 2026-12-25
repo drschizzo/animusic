@@ -459,8 +459,9 @@ export class Stage {
     this.spots = ensemble.instruments.map((inst) => ({ center: new THREE.Vector3(...inst.focus.center), level: 0 }));
     // Machine unique : chacun à son étage, avec sa taille.
     for (const { instrument, deck, y, height, x0, x1 } of tower?.bays ?? []) {
-      this.spots[instrument].center.set((x0 + x1) / 2, y + height * 0.5, lerp(deck.z0, deck.z1, 0.6));
-      this.spots[instrument].size = Math.hypot(x1 - x0, height) / 2 + 0.6;
+      const high = deck.kit ? 2.4 : height; // (la batterie : ses fûts, pas le grand huit qui la surplombe)
+      this.spots[instrument].center.set((x0 + x1) / 2, y + high * 0.5, lerp(deck.z0, deck.z1, 0.6));
+      this.spots[instrument].size = Math.hypot(x1 - x0, high) / 2 + 0.6;
     }
     this.showTrails();
     // La colonne de lumière de la harpe laser s'arrête sous le gril (elle mesure 16 m).

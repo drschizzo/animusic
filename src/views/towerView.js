@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mat, scoreMaterial } from '../render/materials.js';
+import { mat, mechanismMaterial, scoreMaterial } from '../render/materials.js';
 import { towerBalls, towerCrowd, combAt, NOTE } from '../models/tower.js';
 import { mintBalls, mintCrowd } from '../models/mint.js';
 import { frameOf } from '../models/passes.js';
@@ -8,14 +8,14 @@ import { railPair, ridePaint } from './circuitView.js';
 import { Kit, rod, rbox, cylinder, ring, softCylinder, toX, toZ } from './machineKit.js';
 import { MACHINE_WOOD } from './parts.js';
 import { BallPool } from './ballPool.js';
-import { lowerBound, upperBound } from '../core/util.js';
+import { lerp, lowerBound, upperBound } from '../core/util.js';
 
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
 
 /**
- * Vue de la machine unique (voir tower.js) : châssis de contreplaqué, élévateur à godets, cylindre à picots,
+ * Vue de la machine unique (voir tower.js) : châssis de chêne fumé, élévateur à godets, cylindre à picots,
  * engrenages, voies, goulottes et leurs trappes. Tout ce qui bouge est une fonction de t.
  */
 export class TowerView {
@@ -25,8 +25,10 @@ export class TowerView {
     this.group = new THREE.Group();
     this.group.name = 'Machine unique';
     parent.add(this.group);
-    const wood = mat.wood(MACHINE_WOOD);
-    const look = (this.look = { wood, pale: mat.wood(0xe6d3b0), deep: mat.wood(0x9a7650), steel: mat.steel(), mast: mat.gunmetal(), brace: mat.brass(), glass: mat.glass(), rubber: mat.rubber() });
+    // Le châssis est ciré, pas verni : il n'accroche pas la lumière à la place des instruments.
+    const waxed = (color) => Object.assign(mat.wood(color), { clearcoat: 0.08, roughness: 0.75, envMapIntensity: 0.6 });
+    const wood = waxed(MACHINE_WOOD);
+    const look = (this.look = { wood, pale: waxed(0x6f5140), deep: waxed(0x4a3428), trim: mat.wood(0xc48a4e), steel: mat.steel(), mast: mat.gunmetal(), brace: mat.brass(), glass: mat.glass(), rubber: mat.rubber() });
     const kit = new Kit();
     for (const b of tower.frame.bars) kit.add(look[b.look], rod(b.a, b.b, b.r, b.r > 0.03 ? 14 : 8));
     for (const b of tower.frame.boards) this.buildBoard(kit, b);
@@ -258,7 +260,7 @@ export class TowerView {
     for (const s of [-1, 1]) cup.add(look.brace, sheet(0.007, 0.032, 0.115).translate((s * w) / 2, 0.006, 0));
     const holder = new THREE.Group();
     const [mesh] = cup.build(holder, 'godet');
-    this.cups = this.instanced(mesh.geometry, look.brace, this.chains.reduce((q, c) => q + c.n, 0), 'godets');
+    this.cups = this.instanced(mesh.geometry, mechanismMaterial(0x6a5236), this.chains.reduce((q, c) => q + c.n, 0), 'godets');
     const wheel = new Kit();
     wheel.add(look.steel, toX(ring(R - 0.004, R * 0.62, 0.06, 0.006, 24)));
     wheel.add(look.steel, toX(cylinder(R * 0.3, 0.1, 0.006, 16)));
@@ -318,7 +320,7 @@ export class TowerView {
     for (const x of score.lines) body.add(look.brace, toX(ring(d.r + 0.003, d.r - 0.02, 0.007, 0.001, 72)).translate(x, 0, 0));
     for (const s of [-1, 1]) {
       body.add(look.brace, toX(ring(d.r + 0.012, d.r - 0.05, 0.03, 0.005, 72)).translate(s * (d.half - 0.012), 0, 0));
-      for (let k = 0; k < 6; k++) body.add(look.pale, rbox(0.03, d.r - 0.04, 0.09, 0.006).translate(s * (d.half - 0.05), (d.r - 0.04) / 2, 0).rotateX((k / 6) * 2 * Math.PI));
+      for (let k = 0; k < 6; k++) body.add(look.trim, rbox(0.03, d.r - 0.04, 0.09, 0.006).translate(s * (d.half - 0.05), (d.r - 0.04) / 2, 0).rotateX((k / 6) * 2 * Math.PI));
     }
     body.add(look.steel, toX(cylinder(0.04, 2 * d.half + 0.3, 0.006, 20)));
     body.build(g, 'cylindre');
@@ -394,7 +396,7 @@ export class TowerView {
     kit.add(look.glass, slab(tray, m.wall, half));
     kit.add(look.brace, slab(guide, m.wall, half));
     // Joues de bois aux deux bouts, et une baguette de laiton sur le nez.
-    for (const s of [-1, 1]) kit.add(look.pale, slab(tray, 0.05, 0.012).translate(s * (half + 0.012), 0, 0));
+    for (const s of [-1, 1]) kit.add(look.trim, slab(tray, 0.05, 0.012).translate(s * (half + 0.012), 0, 0));
     kit.add(look.brace, rod([-half - 0.024, tray[0][1], tray[0][0] + 0.008], [half + 0.024, tray[0][1], tray[0][0] + 0.008], 0.008, 8));
     const arm = d.half + 0.1;
     for (const k of [Math.round(tray.length * 0.55), tray.length - 1]) {
@@ -411,16 +413,24 @@ export class TowerView {
     const { gears, belts, options: o } = this.tower;
     // Les roues de même taille : un seul maillage instancié.
     const sets = new Map();
-    for (const g of gears) {
-      const key = `${g.kind} ${g.r.toFixed(3)}`;
+    const sizes = [...new Set(gears.map((g) => g.teeth))].sort((a, b) => a - b);
+    gears.forEach((g, i) => {
+      // Deux dessins par taille, une patine par roue : deux voisines ne se ressemblent pas.
+      const design = g.kind === 'gear' ? DESIGNS[(sizes.indexOf(g.teeth) * 2 + (i % 2)) % DESIGNS.length] : g.kind === 'main' ? 'spokes' : 'curved';
+      const key = `${g.kind} ${g.r.toFixed(3)} ${design}`;
       if (!sets.has(key)) sets.set(key, []);
-      sets.get(key).push(g);
+      sets.get(key).push({ ...g, design, patina: PATINAS[i % PATINAS.length] });
       const wheel = g.kind === 'flywheel'; // (les voies passent juste devant)
       const front = wheel ? 0.06 : 0.12;
       kit.add(look.steel, rod([g.x, g.y, g.z - 0.2], [g.x, g.y, g.z + front], 0.035, 16));
-      kit.add(look.brace, toZ(cylinder(0.07, 0.03, 0.008, 24)).translate(g.x, g.y, g.z + (wheel ? 0.055 : 0.075)));
-    }
-    this.gears = [...sets.values()].map((list) => ({ list, mesh: this.instanced(wheelGeometry(list[0], o.module), list[0].kind === 'gear' ? look.pale : look.wood, list.length, 'roues') }));
+      kit.add(look.mast, toZ(cylinder(0.07, 0.03, 0.008, 24)).translate(g.x, g.y, g.z + (wheel ? 0.055 : 0.075)));
+    });
+    const paint = mechanismMaterial();
+    this.gears = [...sets.values()].map((list) => {
+      const mesh = this.instanced(wheelGeometry(list[0], o.module), paint, list.length, 'roues');
+      list.forEach((g, i) => mesh.setColorAt(i, new THREE.Color(g.patina)));
+      return { list, mesh };
+    });
     // Courroies : deux brins et les poulies qu'elles serrent.
     for (const { a, b, r, z } of belts) {
       const dx = b.x - a.x;
@@ -485,8 +495,12 @@ const collarRing = (R) => {
   return new THREE.LatheGeometry([[b, -h], [a, -h], [a, h], [b, h]].map((q) => new THREE.Vector2(...q)), 16);
 };
 
-/** Roue de contreplaqué d'axe z, centrée : denture (sauf volants), jante, rayons ajourés, moyeu. */
-function wheelGeometry({ r, teeth, kind }, module) {
+// Le mécanisme reste en retrait : des patines sourdes, proches en valeur, différentes en teinte.
+const PATINAS = [0x474b53, 0x573f2b, 0x3a5062, 0x625234, 0x47625a, 0x57332c]; // fonte, noyer, acier bleui, bronze, vert-de-gris, sang-de-bœuf
+const DESIGNS = ['spokes', 'holes', 'curved', 'plate', 'cross'];
+
+/** Roue d'axe z, centrée : denture (sauf volants), jante, rayons ajourés, moyeu. */
+function wheelGeometry({ r, teeth, kind, design = 'spokes' }, module) {
   const s = new THREE.Shape();
   const at = (a, q) => [q * Math.cos(a), q * Math.sin(a)];
   if (kind === 'flywheel') s.absarc(0, 0, r, 0, 2 * Math.PI);
@@ -505,9 +519,34 @@ function wheelGeometry({ r, teeth, kind }, module) {
   }
   const rim = r - (kind === 'gear' ? Math.max(0.16, r * 0.22) : Math.max(0.2, r * 0.15));
   const hub = Math.max(0.12, r * 0.2);
-  const spokes = kind === 'main' ? 10 : r > 0.75 ? 6 : 5;
-  const half = 0.5 * Math.max(0.07, r * 0.08); // demi-largeur d'un rayon
-  if (rim - hub > 0.08)
+  const spokes = kind === 'main' ? 10 : design === 'cross' ? 3 : r > 0.75 ? 6 : 5;
+  const half = 0.5 * Math.max(0.07, r * 0.08) * (design === 'cross' ? 1.9 : 1); // demi-largeur d'un rayon
+  if (design === 'holes' || design === 'plate') {
+    // Disque plein, percé de grands trous ou seulement allégé.
+    const n = design === 'plate' ? 5 : r > 0.75 ? 8 : 6;
+    const mid = design === 'plate' ? lerp(hub, rim, 0.55) : (hub + rim) / 2;
+    const hole = Math.min((rim - hub) * 0.4, mid * Math.sin(Math.PI / n) * 0.8) * (design === 'plate' ? 0.55 : 1);
+    for (let k = 0; k < n; k++) {
+      const h = new THREE.Path();
+      h.absarc(...at(((k + 0.5) / n) * 2 * Math.PI, mid), hole, 0, 2 * Math.PI, true);
+      s.holes.push(h);
+    }
+  } else if (design === 'curved') {
+    // Rayons galbés, comme ceux des vieilles poulies de fonte.
+    const bow = (a, w, q) => at(a + 0.55 * Math.sin((Math.PI / 2) * ((q - hub) / (rim - hub))) + w / q, q);
+    const steps = 7;
+    for (let k = 0; k < spokes; k++) {
+      const [a0, a1] = [(k / spokes) * 2 * Math.PI, ((k + 1) / spokes) * 2 * Math.PI];
+      const h = new THREE.Path();
+      const radius = (i) => hub + ((rim - hub) * i) / steps;
+      for (let i = 0; i <= steps; i++) (i ? h.lineTo.bind(h) : h.moveTo.bind(h))(...bow(a0, half, radius(i)));
+      const [o0, o1] = [a0 + 0.55 + half / rim, a1 + 0.55 - half / rim];
+      for (let i = 1; i < 8; i++) h.lineTo(...at(o0 + ((o1 - o0) * i) / 8, rim));
+      for (let i = steps; i >= 0; i--) h.lineTo(...bow(a1, -half, radius(i)));
+      h.closePath();
+      s.holes.push(h);
+    }
+  } else if (rim - hub > 0.08)
     for (let k = 0; k < spokes; k++) {
       const [a0, a1] = [(k / spokes) * 2 * Math.PI, ((k + 1) / spokes) * 2 * Math.PI];
       const h = new THREE.Path();

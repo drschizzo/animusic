@@ -969,6 +969,11 @@ export function ballMaterial() {
   return nodes.ballGlow(material);
 }
 
+/** Mécanisme de la machine unique : peintures et patines mates, une teinte par roue (instanceColor). */
+export function mechanismMaterial(color = 0xffffff) {
+  return detail(S({ color, roughness: 0.66, metalness: 0.3, envMapIntensity: 0.6 }), { scale: 3, bump: 0.035, rough: 0.12, tarnish: 0.35, tint: [0.7, 0.68, 0.66], wear: { ...WEAR.paintedIron, amount: 0.35 } });
+}
+
 /** Notes de la partition du cylindre (towerView.js) : émail teinté par l'instance, allumé par son attribut `instanceGlow`. */
 export function scoreMaterial() {
   return nodes.scoreGlow(S({ color: 0xffffff, metalness: 0, roughness: 0.38 }));
