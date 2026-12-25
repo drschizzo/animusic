@@ -541,7 +541,7 @@ async function check(name, song, style) {
     let touch = 0;
     for (let t = ens.start; t < ens.end + 1; t += 1 / 30) {
       const at = [];
-      mintBalls(ens.tower, t, (b, q) => at.push([...q]));
+      mintBalls(ens.tower, t, (b, q, v, age) => age > mint.form && at.push([...q])); // (une goutte qui se forme n'a pas encore sa taille)
       for (let i = 0; i < at.length; i++) for (let j = 0; j < i; j++) touch = Math.max(touch, 2 * mint.radius - Math.hypot(...at[i].map((v, c) => v - at[j][c])));
     }
     if (touch > 0.002) problems.push(`billes frappées par le cylindre entre elles : ${(touch * 100).toFixed(1)} cm`);

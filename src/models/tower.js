@@ -55,12 +55,16 @@ export const TOWER = {
   slope: 0.1, // pente d'un lacet
   storey: 0.82, // (m) hauteur moyenne d'un lacet et de son épingle : moins, la descente s'éternise
   crest: 0.45, // de l'instrument le plus haut à la crête la plus basse
-  crestStep: 0.2, // écart de hauteur entre deux crêtes
+  crestStep: 0.3, // écart de hauteur entre deux crêtes
   chains: 0.2, // écart entre deux chaînes de l'élévateur
   under: 0.55, // sous le cylindre : l'auge où roulent les billes qu'il frappe (voir mint.js)
   vat: { top: 0.76, front: 0.5, back: 0.55 }, // cuve commune, au pied de l'élévateur
   wall: -2.2, // plan des montants du châssis
   liftZ: -1.5, // plan des godets (plus en arrière si la batterie le demande)
+  sling: { r: 0.055, run: 0.24 }, // lanceur : deux volants qui pincent la bille ; longueur de sa rampe (voir slingTo)
+  leap: { base: 0.6, slope: 0.16, most: 2.3 }, // grands sauts du sommet : flèche (m), et ce qu'elle gagne par mètre franchi
+  hops: { high: 0.58, keep: 0.8, last: 0.3, near: 2.95 }, // rebonds du socle : flèche du premier, part gardée d'un rebond au suivant, où ils finissent
+  plunge: 1.7, // (m) chute libre la plus haute, dans un puits
   gutter: { y: 0.3, step: 0.15 }, // gouttière du socle : hauteur des voies, écart entre deux
   lift: 1.9, // (m/s) vitesse des godets
   pitch: 0.14, // (m) d'un godet au suivant
@@ -69,7 +73,7 @@ export const TOWER = {
   grip: 0.35, // part de la hauteur perdue qui devient de la vitesse
   low: 2.2, // (m/s) dans la gouttière du socle
   run: 2, // (m/s) dans la goulotte et le collecteur d'un instrument
-  drum: { r: 0.92, half: 2.05, read: 1.25, time: 11 }, // cylindre : rayon, demi-longueur, angle de lecture (depuis le haut, vers l'avant), durée d'un tour (s, environ)
+  drum: { r: 0.92, half: 2.05, read: 1.48, time: 11 }, // cylindre : rayon, demi-longueur, angle de lecture (depuis le haut, vers l'avant : presque à l'horizontale, pour que ce qui y fond tombe droit), durée d'un tour (s, environ)
   module: 0.085, // engrenages : diamètre = module × dents
 };
 
@@ -311,6 +315,7 @@ export function planTower(ensemble, plan) {
   ranks.forEach((list, k) => {
     const side = k ? 1 : -1;
     const s = (q) => side * q;
+    const leaps = [];
     list.forEach(({ c, bay }, m) => {
       const ins = inst[bay.instrument];
       const { row, ride } = ins.model;
@@ -336,8 +341,12 @@ export function planTower(ensemble, plan) {
         T.add('rails', fillet([T.last(), [t, H, zb], [turn + side * 0.2, H - 0.05, zb]], 0.1, 0.02), 1.7 * pace);
         T.tube([T.last(), [turn, H - 0.05, zb], [turn, E[1] + 0.03, zb], [turn, E[1] + 0.02, E[2]], E], 2.4 * pace, 0.1);
       } else {
-        const sx = s(c.shaft0 - 0.16);
-        T.add('rails', fillet([T.last(), [t, H, zb], [sx, H - 0.03, zb], [sx, H - 0.04, z], [s(c.shaft0 + 0.1), H - 0.06, z]], 0.1, 0.02), 1.7 * pace);
+        // Le grand saut : lancée du sommet, elle passe par-dessus la machine et plonge dans l'entonnoir de son puits.
+        // (Celle qui va le plus loin part la première et vole le plus haut : les paraboles s'emboîtent.)
+        const inlet = [s(c.shaft0 + 0.1), H - 0.06, z];
+        const far = Math.abs(c.shaft0) - Math.abs(t);
+        leapTo(T, [t, H, zb], (v) => [inlet[0] - s(0.2) - s(0.36 * Math.abs(v[0] / v[1])), H + 0.3, z], Math.min(o.leap.most, o.leap.base + o.leap.slope * far), 1.7 * pace, o, leaps);
+        T.land([[inlet[0] - s(0.2), H - 0.06, z], inlet], 1.7 * pace, 0.13, 0.05);
         descend(T, { x0: s(c.shaft0), x1: s(c.shaft1), y1: E[1] + 0.05, z, legs: 0, seed: m + (side > 0 ? 3 : 0) }, o);
         turn = s(c.shaft0 - o.turn);
       }
@@ -368,7 +377,8 @@ export function planTower(ensemble, plan) {
         const low = Math.min(g + 0.25 + j * 0.14, Q[1] - 0.2);
         descend(B, { x0: s(c.out), x1: s(c.outIn), y1: low + 0.04, z, legs: 0, seed: m + (side > 0 ? 5 : 1) }, o);
         const corner = s(c.out + 0.14 + j * 0.15); // chacune tourne à sa place : elles ne se croisent pas en descendant
-        B.tube([B.last(), [corner, low, z], [corner, low - 0.01, zc], [corner, g, zc], [corner - side * 0.3, g, zc]], o.low, 0.075);
+        B.tube([B.last(), [corner, low, z], [corner, low - 0.01, zc], [corner, g, zc], [s(c.out), g, zc]], o.low, 0.075); // (au-delà des coudes de sa colonne)
+        hopTo(B, side, side * (o.hops.near + (m % 2) * 0.16), o);
       }
       B.add('rails', fillet([B.last(), [t, g, zc], [t, g, vat.z1]], 0.075, 0.02), o.low);
       const ret = B.done({ from: row ? o.run : null });
@@ -383,6 +393,7 @@ export function planTower(ensemble, plan) {
         ballRadius: r,
         tube: row ? row.options.pipeRadius : 0.058,
         ride: !row,
+        slings: [...T.slings, ...B.slings],
         feed,
         back: ret,
         row,
@@ -392,10 +403,13 @@ export function planTower(ensemble, plan) {
   });
   if (kitBay) lanes.push(kitLaneOf(inst[kitBay.instrument], kitBay, { zl, zb: zl + 0.26, vat, ensemble }, o));
   const crest = Math.max(top + o.crest, ...lanes.map((l) => l.chain.top));
+  const leap = Math.max(...lanes.flatMap((l) => l.feed.points.map((p) => p[1])));
   const half = Math.max(o.core, ...columns.map((c) => c.edge));
   const tower = { options: o, bays, columns, lanes, vat, zl, back: zl, top, crest, drum, half };
   drivetrain(tower, ensemble);
   drum.turn = tower.bar * Math.max(1, Math.round(o.drum.time / tower.bar));
+  tower.summit = Math.max(tower.summit, leap + 0.15);
+  tower.leap = leap;
   tower.frame = frameOfTower(tower, inst);
   scheduleTower(tower);
   drum.play = Math.min(drum.half, clearWidth(tower) + 0.05);
@@ -744,9 +758,9 @@ function frameOfTower(tower, inst) {
   const comb = combAt(d);
   for (const s of [-1, 1]) bar([s * (d.half + 0.1), d.y, d.z], [s * (d.half + 0.1), comb[0], comb[1]], 0.02);
   bar([-d.half - 0.1, ...comb], [d.half + 0.1, ...comb], 0.018);
-  const span = Math.max(o.core, ...tower.columns.filter((c) => c.ring === 0).map((c) => c.inner));
+  const span = Math.max(o.core, ...tower.columns.filter((c) => c.ring === 0).map((c) => Math.abs(c.shaft1)));
   board(-span - 0.1, span + 0.1, head, head + 0.2, w - 0.2, w + 0.18, { lintel: true });
-  for (const c of tower.columns) if (c.ring > 0) board(c.side * (c.shaft0 - o.gap), c.side * (c.inner + 0.1), head, head + 0.2, w - 0.2, w + 0.18, { lintel: true });
+  for (const c of tower.columns) if (c.ring > 0) board(c.side * (c.shaft0 - o.gap), c.side * (c.shaft1 + 0.1), head, head + 0.2, w - 0.2, w + 0.18, { lintel: true });
   // Chaque volant a son montant.
   for (const g of tower.gears) if (g.kind === 'flywheel') rib(g.x, g.y + 0.2);
   // Puits : deux montants par plan, derrière la voie ; chaque lacet s'y accroche.
@@ -764,6 +778,7 @@ function frameOfTower(tower, inst) {
       for (const x of [a + (b - a) * 0.2, a + (b - a) * 0.8]) {
         bar([x, foot, z], [x, high, z], 0.011, 'mast');
         bar([x, high, z], [x, high, w], 0.014, 'mast');
+        if (up) bar([x, high, w], [x, head + 0.02, w], 0.014, 'mast');
         for (const p of legs) {
           if (p.bounce) continue;
           // (Le pas du lacet qui passe à cette abscisse : un toboggan n'est pas droit.)
@@ -779,6 +794,27 @@ function frameOfTower(tower, inst) {
         const [q, r] = [p.points[0], p.points[p.points.length - 1]];
         bar([q[0], q[1] - 0.1, z], [r[0], r[1] - 0.1, z], 0.009, 'brace');
       }
+    }
+  }
+  for (const l of tower.lanes) {
+    for (const [i, g] of (l.slings ?? []).entries()) {
+      const n = [-g.u[1] * Math.sign(g.u[0]), Math.abs(g.u[0])]; // en travers du jet, vers le haut
+      const reach = l.ballRadius + g.r;
+      g.axles = [1, -1].map((q) => [g.at[0] + q * n[0] * reach, g.at[1] + q * n[1] * reach, g.at[2]]);
+      const [zp, high] = [g.at[2] - 0.08, i === 0 && g.at[1] > G.y + 1];
+      // Au sommet, leur flasque pend au linteau ; au socle, elle est posée sur le plateau.
+      if (high) {
+        bar([g.at[0], g.at[1], zp], [g.at[0], g.at[1], w + 0.1], 0.011, 'mast');
+        bar([g.at[0], g.at[1], w + 0.1], [g.at[0], head + 0.02, w + 0.1], 0.014, 'mast');
+      } else bar([g.at[0], g.at[1], zp], [g.at[0], G.y - 0.12, zp], 0.009, 'mast');
+    }
+    if (l.kit || !l.slings?.length || tower.columns[l.column].ring < 0) continue;
+    const cup = l.feed.pieces.find((p) => p.horn);
+    const e = cup?.points.at(-1);
+    if (e) {
+      const [x, y] = [e[0] - l.side * 0.1, e[1] - l.tube - 0.016];
+      bar([x, y, e[2]], [x, y, w + 0.1], 0.011, 'mast');
+      bar([x, y, w + 0.1], [x, head + 0.02, w + 0.1], 0.014, 'mast');
     }
   }
   // Les montants des descentes de retour reviennent à deux poteaux, et ceux-ci au châssis.
@@ -872,7 +908,7 @@ export function scoreOf(drum, parts) {
   }
   const pins = [];
   const comb = [];
-  const chunk = 0.1 * (r / speed); // (s) au-delà, une barre se plie : elle est faite de tronçons
+  const chunk = 0.06 * (r / speed); // (s) au-delà, une barre se plie : elle est faite de tronçons
   for (const [c, list] of columns) {
     const x = x0 + step * (c + 0.5);
     list.sort((a, b) => a.time - b.time || a.track - b.track);
@@ -912,7 +948,7 @@ export function scoreOf(drum, parts) {
       until = Math.max(until, n.end);
     }
     close();
-    comb.push({ x, w: step * 0.5, notes: pins.filter((q) => q.time === q.on && Math.abs(q.x - x) < step / 2).map((q) => [q.on, q.off]).sort((a, b) => a[0] - b[0]) });
+    comb.push({ x, w: step * 0.3, notes: pins.filter((q) => q.time === q.on && Math.abs(q.x - x) < step / 2).map((q) => [q.on, q.off]).sort((a, b) => a[0] - b[0]) });
   }
   // Un filet à chaque do, un autre entre la percussion et les hauteurs.
   const lines = [];
@@ -942,12 +978,16 @@ function track(b, o) {
   const pieces = [];
   const pads = [];
   const hoops = [];
+  const slings = [];
   const held = new Set(); // pas dont la durée est imposée : godets, vols, grand huit
   const T = {
     b,
+    count: () => points.length,
+    hold: (from) => { for (let i = from; i < points.length; i++) held.add(i); },
     pieces,
     pads,
     hoops,
+    slings,
     last: () => points[points.length - 1],
     add(look, pts, speed, extra = {}) {
       const from = Math.max(0, points.length - 1);
@@ -975,15 +1015,29 @@ function track(b, o) {
         return Math.sqrt(v2);
       });
     },
-    /** Vol libre, de vitesse (vx, vy), pendant `time`. */
-    fly(vx, vy, time) {
+    /** Réception d'un vol : elle entre dans l'entonnoir à sa vitesse, et le feutre du tube la ramène à son allure. */
+    land(corners, speed, radius, horn) {
+      const n = points.length - 1;
+      const v0 = Math.hypot(...points[n].map((v, k) => v - points[n - 1][k])) / times[n];
+      const pts = finely(fillet([T.last(), ...corners], radius, 0.02));
+      const L = Math.min(0.75, polyline(pts).length);
+      let [s, last] = [0, pts[0]];
+      T.add('glass', pts, (p) => {
+        s += Math.hypot(...p.map((v, k) => v - last[k]));
+        last = p;
+        return Math.sqrt(speed ** 2 + Math.max(0, v0 ** 2 - speed ** 2) * Math.max(0, 1 - s / L));
+      }, { horn });
+      for (let i = n + 1; i < points.length; i++) held.add(i);
+    },
+    /** Vol libre, de vitesse (vx, vy, vz), pendant `time`. */
+    fly(vx, vy, time, vz = 0) {
       const P = T.last();
       const n = Math.max(4, Math.ceil(time / 0.02));
       const from = points.length - 1;
       for (let i = 1; i <= n; i++) {
         const t = (time * i) / n;
         held.add(points.length);
-        points.push([P[0] + vx * t, P[1] + vy * t - (GRAVITY * t * t) / 2, P[2]]);
+        points.push([P[0] + vx * t, P[1] + vy * t - (GRAVITY * t * t) / 2, P[2] + vz * t]);
         times.push(time / n);
       }
       pieces.push({ look: 'air', points: points.slice(from) });
@@ -1003,6 +1057,100 @@ function track(b, o) {
     },
   };
   return T;
+}
+
+/**
+ * Un lanceur : la bille roule jusqu'à deux volants qui tournent sans arrêt en sens contraire, une bille d'écart entre
+ * eux ; ils la pincent et la jettent à la vitesse de leur jante, au bout de sa rampe. (Machine à balles.)
+ * @param corner coin de la rampe, sous les volants ; v : vitesse voulue
+ */
+function slingTo(T, corner, v, speed, o) {
+  const V = Math.hypot(...v);
+  const u = v.map((q) => q / V);
+  const { r, run } = o.sling;
+  const ramp = fillet([T.last(), corner, corner.map((q, k) => q + u[k] * run)], 0.09, 0.012);
+  // Entre les volants, elle prend sa vitesse en quelques centimètres.
+  let left = polyline(ramp).length;
+  let last = ramp[0];
+  const from = T.count();
+  T.add('rails', ramp, (p) => {
+    left -= Math.hypot(...p.map((q, k) => q - last[k]));
+    last = p;
+    const f = Math.max(0, Math.min(1, 1 - (left - 0.05) / 0.07));
+    return speed + (V - speed) * f;
+  }, { slack: 0.004 }); // (les volants la soulèvent des rails)
+  T.hold(from);
+  T.slings.push({ at: corner.map((q, k) => q + u[k] * (run - 0.085)), u, v: V, r });
+}
+
+/** Le grand saut, de flèche `high` au-dessus du point le plus haut, jusqu'au point target(vitesse d'arrivée). */
+function leapTo(T, corner, target, high, speed, o, others) {
+  // Plus bas, s'il le faut, pour rester sous les paraboles déjà tracées.
+  for (; ; high -= 0.1) {
+    const { v, time } = leapOf(corner, target, high, o);
+    const P = corner.map((q, k) => q + (v[k] / Math.hypot(...v)) * o.sling.run);
+    const arc = Array.from({ length: 81 }, (_, i) => {
+      const t = (time * i) / 80;
+      return [P[0] + v[0] * t, P[1] + v[1] * t - (GRAVITY * t * t) / 2, P[2] + v[2] * t];
+    });
+    const near = others.some((q) => arc.some((p) => Math.abs(p[0] - q[0]) < 0.17 && Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 0.17));
+    if (near && high > 0.4) continue;
+    others.push(...arc);
+    slingTo(T, corner, v, speed, o);
+    T.fly(v[0], v[1], time, v[2]);
+    return;
+  }
+}
+function leapOf(corner, target, high, o) {
+  let v = [Math.sign(corner[0]) * 2, 4, 0];
+  let time = 1;
+  let land = [v[0], -4, 0];
+  for (let i = 0; i < 12; i++) {
+    const V = Math.hypot(...v);
+    const P = corner.map((q, k) => q + (v[k] / V) * o.sling.run);
+    const Q = target(land);
+    const top = Math.max(P[1], Q[1]) + high;
+    const [up, down] = [Math.sqrt(2 * GRAVITY * (top - P[1])), Math.sqrt(2 * GRAVITY * (top - Q[1]))];
+    time = (up + down) / GRAVITY;
+    v = [(Q[0] - P[0]) / time, up, (Q[2] - P[2]) / time];
+    land = [v[0], -down, v[2]];
+  }
+  return { v, time };
+}
+
+/** Le long du socle : jetée en l'air, elle rebondit d'enclume en enclume, chaque fois un peu moins haut, jusqu'à `end`. */
+function hopTo(T, side, end, o) {
+  const [x, y, z] = T.last();
+  const { high, last } = o.hops;
+  // (Chaque enclume rend la même part de la hauteur ; le dernier rebond passe encore le bord de l'entonnoir.)
+  const keepOf = (m) => Math.max(o.hops.keep, (last / high) ** (1 / Math.max(1, m - 1)));
+  const span = Math.abs(x) - Math.abs(end) - 0.3;
+  if (span < 0.7) return;
+  const lift = (h) => Math.sqrt(2 * GRAVITY * h);
+  let n = 1;
+  const total = (m) => Array.from({ length: m }, (_, k) => (2 * lift(high * keepOf(m) ** k)) / GRAVITY).reduce((a, b) => a + b, 0);
+  while (span / total(n) > 2.7 && n < 9) n++;
+  const vx = (-side * span) / total(n);
+  const keep = keepOf(n);
+  slingTo(T, [x - side * 0.1, y, z], [vx, lift(high), 0], o.low, o);
+  // Du lanceur à la première enclume, puis de l'une à l'autre.
+  const P = T.last();
+  let vy = lift(high);
+  for (let k = 0; k < n; k++) {
+    const drop = k ? 0 : P[1] - y;
+    // (Le dernier vol finit dans un entonnoir, un peu plus haut.)
+    const rise = k === n - 1 ? 0.12 : 0;
+    const time = (vy + Math.sqrt(vy * vy + 2 * GRAVITY * (drop - rise))) / GRAVITY;
+    T.fly(vx, vy, time);
+    if (k === n - 1) {
+      const down = Math.sqrt(vy * vy + 2 * GRAVITY * (drop - rise));
+      const c = T.last()[0] + (vx * rise) / down;
+      T.land([[c, y, z], [c - side * 0.3, y, z]], o.low, 0.07, 0.012);
+      break;
+    }
+    T.pads.push([T.last()[0], y - T.b, z, o.gutter.y - 0.12]);
+    vy = lift(high * keep ** (k + 1));
+  }
 }
 
 /** Les mêmes points, et d'autres entre eux : jamais plus de 5 cm de l'un au suivant. */
@@ -1068,6 +1216,12 @@ function descend(T, { x0, x1, y1, z, legs, seed }, o) {
   const pins = Array.from({ length: n - 1 }, () => 0);
   const deep = pins.map((_, i) => i).filter((i) => (i + seed) % 3 === 1);
   (deep.length ? deep : pins.map((_, i) => i)).forEach((i, _, all) => (pins[i] = slack / all.length));
+  // Tout le jeu en une ou deux grandes chutes libres, d'une buse à un entonnoir.
+  const falls = Math.max(1, Math.ceil(slack / o.plunge));
+  if (pins.length >= falls && slack / falls > 0.62) {
+    pins.fill(0);
+    for (let i = 0; i < falls; i++) pins[(Math.floor(((i + 0.5) * pins.length) / falls) + (seed % 2 && pins.length > falls + 1 ? 1 : 0)) % pins.length] += slack / falls;
+  }
   const a = x0 + dir * r;
   const b = x1 - dir * r;
   let y = top;
@@ -1094,6 +1248,17 @@ function descend(T, { x0, x1, y1, z, legs, seed }, o) {
       const t = from + ((to - from) * i) / 8;
       return [q + s * r * Math.sin(t), c + r * Math.cos(t), z];
     });
+    if (deepPin > 0.62) {
+      const [xq, high, low] = [q + s * r, y - r - 0.05, y - r - deepPin + 0.24];
+      T.add('glass', [...arc(y - r, 0, Math.PI / 2), [xq, high, z]], rolling(rest), { pin: true });
+      const v = rolling(rest);
+      T.hold(T.count() - 1);
+      T.fly(0, -v, (Math.sqrt(v * v + 2 * GRAVITY * (high - low)) - v) / GRAVITY);
+      T.land(arc(y - r - deepPin, Math.PI / 2, Math.PI), o.roll, 0, 0.04);
+      T.pieces.at(-1).pin = true;
+      y -= 2 * r + deepPin;
+      continue;
+    }
     const pts = [...arc(y - r, 0, Math.PI / 2), ...segment([q + s * r, y - r, z], [q + s * r, y - r - deepPin, z], 0.08), ...arc(y - r - deepPin, Math.PI / 2, Math.PI)];
     const y2 = y;
     const v0 = rolling(rest);

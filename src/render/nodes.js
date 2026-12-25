@@ -1204,9 +1204,10 @@ export function areaShadow(u) {
  */
 const concreteAt = (map, p) => {
   const q = vec2(p.x.mul(0.79).sub(p.y.mul(0.61)), p.x.mul(0.61).add(p.y.mul(0.79)));
-  const near = texture(map, p.div(4)).toVar();
   const far = texture(map, q.div(15.7).add(0.31)).toVar();
-  return { tone: near.r.mul(0.55).add(far.r.mul(0.45)), grain: near.g, height: near.b, broad: far.a, stain: near.a };
+  // (Le motif de 4 m, seul, se lisait en damier sur un grand mur : un second, tourné, le relaie par plages.)
+  const near = mix(texture(map, p.div(4)), texture(map, q.div(5.3).add(0.67)), smoothstep(0.4, 0.6, far.a)).toVar();
+  return { tone: near.r.mul(0.35).add(far.r.mul(0.65)), grain: near.g, height: near.b, broad: far.a, stain: near.a };
 };
 
 /** Relief d'une hauteur h (m) lue à l'écran, sur la normale géométrique. */

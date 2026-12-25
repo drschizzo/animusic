@@ -40,7 +40,7 @@ const PIXEL_BUDGET = {
 const LAMP_POOL = 4;
 
 /** Temps de pose du flou de mouvement : 1/48 s, l'obturateur à 180° d'une caméra à 24 images/s. */
-const SHUTTER = 1 / 48;
+const SHUTTER = 1 / 48; // (moitié moins pour la machine unique : les billes y volent vite, et il faut les voir)
 /** Focale de référence (champ vertical, degrés) : celle des cadrages du réalisateur et de la vue libre. */
 const BASE_FOV = 40;
 
@@ -778,7 +778,7 @@ export class Stage {
     const frame = wall - last.wall;
     const dt = this.time - last.time;
     const steady = frame > 1e-3 && frame < 0.25 && Math.abs(dt) < 0.25 && this.camera.position.distanceTo(last.eye) / frame < 60;
-    this.post.setMotion(steady ? Math.min(2.5, SHUTTER / frame) : 0, steady ? Math.max(0, dt) : 0);
+    this.post.setMotion(steady ? Math.min(2.5, (this.environment.filmed ? SHUTTER / 2 : SHUTTER) / frame) : 0, steady ? Math.max(0, dt) : 0);
     // Mise au point : sujet du plan du réalisateur, sinon le point visé par la souris. Elle
     // glisse d'un sujet à l'autre, sauf sur une coupe franche où elle est faite d'emblée.
     const free = this.camera.position.distanceTo(this.controls.target);

@@ -23,11 +23,11 @@ export class Workshop {
   constructor() {
     this.group = new THREE.Group();
     this.group.name = 'atelier';
-    this.day = new THREE.Color(0xc4d8f0);
+    this.day = new THREE.Color(0x86aee6);
     this.uniforms = shared({ uDay: { value: new THREE.Color(this.day) } });
     this.steel = mat.enamel(0x2a3230);
-    this.wallMat = nodes.castWall(base.standard({ color: 0x4c4d4e, roughness: 0.8 }), concrete());
-    this.sideMat = nodes.castWall(base.standard({ color: 0x4c4d4e, roughness: 0.8 }), concrete(), true);
+    this.wallMat = nodes.castWall(base.standard({ color: 0x171e29, roughness: 0.8 }), concrete());
+    this.sideMat = nodes.castWall(base.standard({ color: 0x171e29, roughness: 0.8 }), concrete(), true);
     this.floorMat = nodes.trowelFloor(base.standard({ color: 0x3b3a39, roughness: 0.34 }), concrete());
     this.dark = base.standard({ color: 0x2b2c2d, roughness: 0.9 });
     for (const m of [this.wallMat, this.sideMat, this.floorMat, this.dark]) m.noRim = true;

@@ -62,11 +62,13 @@ const PROBE_BLEND = 0.35; // part de la face nouvelle dans la sonde (le reste : 
  * Ni contre-jour sans ombre, ni liseré calculé : tout ce qui éclaire une pièce peut être caché par une autre.
  */
 export const FILM = {
-  key: { from: [-0.62, 0.66, 0.78], power: 5.6, spread: 0.13, color: 0xffe6c8 },
-  day: 2.1, // luminance des verrières
-  env: 0.6,
-  follow: 0.55, // part des poursuites
-  volume: 0.35,
+  key: { from: [-0.86, 0.5, 0.5], power: 7.2, spread: 0.07, color: 0xffd3a1 },
+  day: 0.62, // luminance des verrières : la fin du jour, pas un fond blanc
+  env: 0.34,
+  // Sur le sujet du plan : une face douce, à cour, à l'opposé de la clé ; un contre-jour froid, derrière la machine.
+  face: { power: 0.75, color: 0xffe2c0 },
+  back: { power: 5.5, color: 0xb4d0ff, angle: 0.52, rise: 1.6 },
+  volume: 0.3,
   haze: 0x15181b,
   fog: 0.005,
   glow: 0.3, // part gardée de ce qui luit (nodes.realism)
@@ -792,10 +794,24 @@ export class Environment {
     c.position.copy(this.key.position);
     c.lookAt(target);
     c.updateMatrixWorld();
+    this.crest = crest;
     const box = new THREE.Box3();
     for (const x of [-half - 1.5, half + 1.5]) for (const y of [0, crest + 3]) for (const z of [HALL.back, front + 1.5]) box.expandByPoint(c.worldToLocal(_p.set(x, y, z)));
     Object.assign(c, { left: box.min.x, right: box.max.x, bottom: box.min.y, top: box.max.y, near: -box.max.z - 2, far: -box.min.z + 1 });
     c.updateProjectionMatrix();
+  }
+
+  /**
+   * Le contre-jour : un projecteur pendu contre le mur du fond, plus haut que la machine, qui vise le sujet et la
+   * caméra au-delà. Il découpe les billes, le verre et les arêtes, et ses rayons passent entre les engrenages.
+   */
+  backlight(f, h, dt, jump) {
+    const x = THREE.MathUtils.clamp(h.target.x * 0.75 + this.facade.half * 0.42, -HALL.half + 2, HALL.half - 2);
+    const from = (this._back ??= new THREE.Vector3(x, 0, 0));
+    from.set(jump ? x : from.x + (x - from.x) * (1 - Math.exp(-dt * 1.5)), Math.min(this.grilY - 1.2, this.crest + FILM.back.rise), HALL.back + 0.9);
+    f.light.position.copy(from);
+    f.light.angle = FILM.back.angle;
+    f.light.target.position.set(h.target.x, h.target.y, Math.max(0, h.target.z));
   }
 
   /** Éclairage de l'atelier : même conduite que la salle (allumage, extinction, éclats), en lumières de tournage. */
@@ -808,7 +824,12 @@ export class Environment {
     if (mood) this._tmpColor.setHex(moodFor(this.theme, mood.fromRole).accent).lerp(_c2.setHex(moodFor(this.theme, mood.role).accent), mood.blend);
     this.workshop.setDay(FILM.day * (0.35 + 0.65 * lit.base), this._tmpColor, mood ? FILM.tint : 0);
     this.scene.fog.color.setHex(FILM.haze);
-    for (const f of this.follows) f.light.intensity *= FILM.follow;
+    // (La face suit le sujet ; le contre-jour vient de derrière, à l'opposé de la clé, et traverse la machine.)
+    this.follows[0].light.intensity *= FILM.face.power;
+    this.follows[0].light.color.setHex(FILM.face.color);
+    const back = this.follows[1].light;
+    back.color.setHex(FILM.back.color);
+    back.intensity = FILM.back.power * on;
     // Étalonnage : presque neutre, l'ambiance de la section n'est plus qu'une inflexion.
     const g = this.grade;
     g.shadow.multiplyScalar(0.3);
@@ -924,6 +945,10 @@ export class Environment {
       f.level += (h.level - f.level) * (h.level > f.level ? 0.18 : 0.05);
       f.light.position.copy(this.rig.position).add(h.pivot.position);
       f.light.target.position.copy(h.target);
+      if (this.filmed && f === this.follows[1]) {
+        this.backlight(f, h, dt, jumps.has(h));
+        continue;
+      }
       if (this.facade && h.spot) {
         // Assez large pour tout l'instrument.
         const angle = Math.atan((h.spot.size ?? 3) / f.light.position.distanceTo(h.target));
@@ -1016,6 +1041,15 @@ export class Environment {
       const breath = h.beamMat.uniforms.uIntensity.value / Math.max(this.beamGain, 1e-4);
       beam.intensity = (this.filmed ? (follow ? FILM.volume : 0) : 1) * this.volumeGain * (follow && this.facade ? BALCONY.beam : 1) * (follow ? follow.light.intensity / (this.followGain * atScale('follow', this.wide)) : 0.3 * breath);
       beam.angle = follow ? follow.light.angle : 0.13;
+      if (this.filmed && follow === this.follows[1]) {
+        beam.apex.copy(follow.light.position);
+        beam.axis.subVectors(follow.light.target.position, follow.light.position).normalize();
+        beam.color = follow.light.color;
+        beam.intensity = FILM.volume * this.volumeGain * BALCONY.beam * 4 * (follow.light.intensity / FILM.back.power);
+        beam.length = 34;
+        beam.shadow = follow.light.castShadow ? follow.light.shadow : null;
+        return beam;
+      }
       beam.length = h.throw * 1.3;
       beam.shadow = follow && follow.light.castShadow ? follow.light.shadow : null;
       return beam;

@@ -14,7 +14,7 @@ import { Kit, nut, rod, rbox, cylinder, ring, softCylinder, toX, toZ, turn } fro
 import { MACHINE_WOOD } from './parts.js';
 import { BallPool } from './ballPool.js';
 import { DropView } from './dropView.js';
-import { lerp, lowerBound, upperBound } from '../core/util.js';
+import { clamp, lerp, lowerBound, smoothstep, upperBound } from '../core/util.js';
 
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -53,6 +53,7 @@ export class TowerView {
       if (ins.model.row?.gated) this.buildGates(kit, rail, lane, ins);
     }
     this.buildLift(kit);
+    this.buildSlings(kit);
     this.buildDrum(kit);
     this.buildMint(kit);
     this.buildCommand(kit);
@@ -178,12 +179,19 @@ export class TowerView {
           // Un raccord à chaque bout ; il s'évase en entonnoir là où la bille y entre en quittant ses rails.
           const k = path.pieces.indexOf(p);
           const loose = (q) => q && q.look !== 'glass';
-          this.fitting(kit, p.points, R, loose(path.pieces[k - 1]));
+          this.fitting(kit, p.points, R, p.horn ? path.pieces[k - 1]?.look === 'air' && p.horn : loose(path.pieces[k - 1]) && 0.034);
           this.fitting(kit, [...p.points].reverse(), R, false);
           this.bands(kit, p.points, R);
-        } else if (p.look === 'rails') for (const pts of railPair(p.points, b, 0.0115)) kit.add(rail, sweepGeometry(pts, 0.0115, 8));
+        } else if (p.look === 'rails') for (const pts of railPair(p.points, b + (p.slack ?? 0), 0.0115)) kit.add(rail, sweepGeometry(pts, 0.0115, 8));
       }
-      for (const [x, y, z] of path.pads) {
+      for (const [x, y, z, foot] of path.pads) {
+        if (foot !== undefined) {
+          // Enclume du socle : un disque d'acier trempé, sur un pied boulonné au plateau.
+          kit.add(look.steel, cylinder(0.052, 0.024, 0.004, 24).translate(x, y - 0.012, z));
+          kit.add(look.mast, cylinder(0.02, y - 0.02 - foot, 0.003, 14).translate(x, (y - 0.02 + foot) / 2, z));
+          kit.add(look.mast, cylinder(0.045, 0.012, 0.003, 18).translate(x, foot + 0.007, z));
+          continue;
+        }
         kit.add(look.brace, cylinder(0.055, 0.02, 0.005, 14).translate(x, y - 0.02, z));
         kit.add(look.mast, rod([x, y - 0.02, z], [x, y - 0.06, z], 0.008, 8));
         kit.add(look.mast, rod([x, y - 0.055, z], [x, y - 0.055, z - 0.13], 0.008, 8));
@@ -491,6 +499,15 @@ export class TowerView {
     this.pinMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.slots * 3).fill(1), 3);
     // Peigne : un doigt par hauteur, articulé sur la barre, posé sur la ligne de lecture.
     this.levers = this.instanced(rbox(1, 0.012, 1, 0.003).translate(0, 0.006, 0.5), look.brace, score.comb.length, 'peigne');
+    // Au bout de chacun, une panne de cuivre chauffée, comme celle d'un fer à souder : c'est elle qui fait fondre la note.
+    const tip = turn([[0.0015, -0.007], [0.006, -0.002], [0.009, 0.006], [0.009, 0.026], [0.0015, 0.028]], { segments: 10, smooth: 40 }).scale(1, 1, 1);
+    tip.computeBoundingBox();
+    tip.scale(1 / (tip.boundingBox.max.x - tip.boundingBox.min.x), 1, 1);
+    this.tipGlow = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, score.comb.length)), 1);
+    tip.setAttribute('instanceGlow', this.tipGlow);
+    this.tips = this.instanced(tip, scoreMaterial(), score.comb.length, 'pannes du peigne');
+    this.tips.castShadow = false;
+    for (let i = 0; i < score.comb.length; i++) this.tips.setColorAt(i, EMBER);
     const [y, z] = combAt(d);
     kit.add(look.deep, rbox(2 * d.half + 0.16, 0.045, 0.045, 0.01).translate(0, y + 0.03, z));
   }
@@ -509,12 +526,25 @@ export class TowerView {
       const k = i % slots;
       used[k] = 1;
       // Le début de la barre arrive le premier à la ligne.
-      const a = d.read - this.omega * (p.time + p.len / 2 - t);
+      // La dent la fait fondre : passé la ligne de lecture, il n'en reste qu'un film, qui rougeoie, noircit et s'écaille.
+      const gone = clamp((t - p.time) / p.len, 0, 1);
+      const past = t - p.time - p.len;
+      const film = gone >= 1;
+      const from = film ? 0 : gone;
+      const a = d.read - this.omega * (p.time + (p.len * (1 + from)) / 2 - t);
       this._p.set(p.x, d.y + Math.cos(a) * (d.r - 0.006), d.z + Math.sin(a) * (d.r - 0.006));
-      pinMesh.setMatrixAt(k, this._m.compose(this._p, this._q.setFromAxisAngle(X, a), s.set(p.w, NOTE, p.len * this.omega * d.r + 0.002)));
-      const on = t >= p.on && t < p.off + 0.12;
-      glow.array[k] = on ? 0.75 + 2.2 * Math.exp(-(t - p.on) * 7) : t < p.on ? 0.22 : 0;
-      pinMesh.setColorAt(k, c.copy(this.colors[p.track]).lerp(SPENT, t < p.off ? 0 : 0.75 * Math.min(1, (t - p.off) / 0.3)));
+      // (L'attaque, massive, fait la bille ; la tenue n'est qu'une lame mince.)
+      const high = film ? 0.0072 : p.time - p.on < 0.28 ? NOTE : 0.016;
+      const thin = film ? 0.5 - 0.5 * smoothstep(clamp((past - 0.5) / 1.4, 0, 1)) : 1;
+      if (thin <= 0) pinMesh.setMatrixAt(k, NOWHERE);
+      else pinMesh.setMatrixAt(k, this._m.compose(this._p, this._q.setFromAxisAngle(X, a), s.set(p.w * thin, high, p.len * (1 - from) * this.omega * d.r * thin + 0.001)));
+      // Elle chauffe en approchant de la dent.
+      const near = smoothstep(clamp(1 - (p.time - t) / 0.16, 0, 1));
+      glow.array[k] = film ? 1.6 * Math.exp(-past * 16) : 0.12 + 2.6 * near * near;
+      c.copy(this.colors[p.track]);
+      if (film) c.lerp(SPENT, 1 - 0.6 * Math.exp(-past * 12)).lerp(EMBER, Math.exp(-past * 7) * 0.7);
+      else c.lerp(EMBER, near * near * 0.35);
+      pinMesh.setColorAt(k, c);
     }
     for (let k = 0; k < slots; k++) if (!used[k]) pinMesh.setMatrixAt(k, NOWHERE);
     pinMesh.instanceMatrix.needsUpdate = pinMesh.instanceColor.needsUpdate = glow.needsUpdate = true;
@@ -523,14 +553,19 @@ export class TowerView {
       const j = upperBound(k.notes, t, (v) => v[0]) - 1;
       const since = j >= 0 ? t - k.notes[j][0] : 9;
       const past = j >= 0 ? t - k.notes[j][1] : 9;
-      // Le doigt monte sur la note, y reste tant qu'elle passe, et retombe.
-      const up = past < 0 ? Math.min(1, since / 0.02) : Math.max(0, 1 - past / 0.05);
-      const r = d.r + 0.004 + up * (NOTE + 0.004);
+      // La note bute contre la dent, qui plie un peu, et mord dedans tant qu'il en reste.
+      const press = since < 0.5 ? Math.exp(-since / 0.07) * Math.sin(Math.min(1, since / 0.02) * 1.57) : 0;
+      const r = d.r + 0.008 + 0.006 * press;
+      // Sa pointe, chauffée : rouge sombre au repos, à blanc quand elle fond une note.
+      const melt = past < 0 ? 0.55 + 0.45 * Math.exp(-since * 4) : Math.exp(-past * 3.2);
+      this.tipGlow.array[i] = 0.5 + 6.5 * melt * melt;
+      const at = [d.y + r * Math.cos(d.read), d.z + r * Math.sin(d.read)];
+      this.tips.setMatrixAt(i, this._m.compose(this._p.set(k.x, at[0], at[1] + 0.006), this._q.identity(), s.set(k.w * 1.15, 1, 1)));
       const dy = d.y + r * Math.cos(d.read) - y;
       const dz = d.z + r * Math.sin(d.read) - z;
       this.levers.setMatrixAt(i, this._m.compose(this._p.set(k.x, y, z), this._q.setFromAxisAngle(X, Math.atan2(-dy, dz)), s.set(k.w, 1, Math.hypot(dy, dz))));
     });
-    this.levers.instanceMatrix.needsUpdate = true;
+    this.levers.instanceMatrix.needsUpdate = this.tips.instanceMatrix.needsUpdate = this.tipGlow.needsUpdate = true;
   }
 
   /** La commande : une tringle par instrument, ses renvois, ses olives de couleur et sa touche au bout du cylindre (voir command.js). */
@@ -876,7 +911,9 @@ export class TowerView {
     const off = (d) => Math.hypot(...path.pointAt(d).map((v, k) => v - at[k] - ((next[k] - at[k]) * d) / 0.012));
     if (path.length < 0.09 || off(0.05) > 0.004 || off(0.09) > 0.012) return void kit.add(this.look.brace, this.collar(at, next, R));
     const w = 0.003;
-    const mouth = bell ? [[R + w, 0], [R + 0.008, -0.014], [R + 0.018, -0.026], [R + 0.03, -0.034], [R + 0.034, -0.034], [R + 0.034, -0.03], [R + 0.023, -0.02], [R + 0.013, -0.006]] : [[R + w, -0.003], [R + 0.01, -0.003]];
+    // (`bell` : de combien il s'ouvre.)
+    const flare = (k, out) => { const a = (k / 5) * 1.35; return [R + w + (bell - w) * (1 - Math.cos(a)) / (1 - Math.cos(1.35)) + out * Math.cos(a), -(bell * 1.5) * Math.sin(a) / Math.sin(1.35) + out * Math.sin(a)]; };
+    const mouth = bell ? [...[0, 1, 2, 3, 4, 5].map((k) => flare(k, 0)), ...[5, 4, 3, 2, 1].map((k) => flare(k, 0.004)), [R + 0.011, -0.002]] : [[R + w, -0.003], [R + 0.01, -0.003]];
     const g = turn([...mouth, [R + 0.012, 0.006], [R + 0.018, 0.008], [R + 0.018, 0.02], [R + 0.012, 0.022], [R + 0.008, 0.05], [R + w, 0.052], mouth[0]], { segments: 24, smooth: 25 });
     const q = new THREE.Quaternion().setFromUnitVectors(Y, new THREE.Vector3(...next.map((v, k) => v - at[k])).normalize());
     kit.add(this.look.brace, g.applyQuaternion(q).translate(...at));
@@ -895,6 +932,46 @@ export class TowerView {
       const g = turn([[R + 0.001, -0.007], [R + 0.006, -0.007], [R + 0.008, 0], [R + 0.006, 0.007], [R + 0.001, 0.007]], { segments: 24, smooth: 40 });
       kit.add(this.look.brace, g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(Y, this._d.set(...u))).translate(...path.pointAt(s)));
     }
+  }
+
+  /**
+   * Lanceurs (voir slingTo) : deux volants caoutchoutés tournent sans arrêt en sens contraire ; la bille passe entre
+   * eux et part à la vitesse de leur jante. Flasque d'acier, paliers de laiton, moteur derrière.
+   */
+  buildSlings(kit) {
+    const { look } = this;
+    this.slings = this.tower.lanes.flatMap((l) => (l.slings ?? []).map((g) => ({ ...g, b: l.ballRadius })));
+    const { r } = this.slings[0] ?? { r: 0.055 };
+    const tyre = turn([[r - 0.016, -0.016], [r - 0.004, -0.016], [r, -0.011], [r - 0.0015, 0], [r, 0.011], [r - 0.004, 0.016], [r - 0.016, 0.016], [r - 0.016, -0.016]], { segments: 36, smooth: 40 }).rotateX(Math.PI / 2);
+    const spokes = new Kit();
+    spokes.add(look.brace, toZ(ring(r - 0.015, r - 0.021, 0.022, 0.002, 30)));
+    spokes.add(look.brace, toZ(cylinder(0.011, 0.034, 0.002, 14)));
+    for (let k = 0; k < 5; k++) spokes.add(look.brace, rbox(0.007, r - 0.018, 0.008, 0.002).translate(0, (r - 0.018) / 2, 0).rotateZ((k / 5) * 2 * Math.PI));
+    const hub = mergeGeometries(spokes.lists.get(look.brace));
+    const n = 2 * this.slings.length;
+    this.tyres = this.instanced(tyre, look.rubber, n, 'volants de lancement');
+    this.hubs = this.instanced(hub, look.brace, n, 'moyeux de lancement');
+    for (const g of this.slings) {
+      const angle = Math.atan2(g.axles[0][1] - g.axles[1][1], g.axles[0][0] - g.axles[1][0]) - Math.PI / 2;
+      const tall = 2 * (g.b + r) + 0.05;
+      kit.add(look.steel, rbox(0.05, tall, 0.008, 0.003).rotateZ(angle).translate(g.at[0], g.at[1], g.at[2] - 0.064));
+      kit.add(look.mast, toZ(cylinder(0.026, 0.03, 0.004, 18)).translate(g.at[0], g.at[1], g.at[2] - 0.08)); // le moteur
+      for (const [x, y, z] of g.axles) kit.add(look.steel, toZ(cylinder(0.005, 0.086, 0.001, 10)).translate(x, y, z - 0.024));
+    }
+  }
+
+  updateSlings(t) {
+    this.slings.forEach((g, i) => {
+      const a = (g.v * t) / g.r;
+      g.axles.forEach(([x, y, z], k) => {
+        // (Celui du dessus et celui du dessous roulent sur la bille, dans le sens du jet.)
+        const s = (k ? -1 : 1) * Math.sign(g.u[0]);
+        this._m.compose(this._p.set(x, y, z), this._q.setFromAxisAngle(Z, (s * a) % (2 * Math.PI)), this._one);
+        this.tyres.setMatrixAt(2 * i + k, this._m);
+        this.hubs.setMatrixAt(2 * i + k, this._m);
+      });
+    });
+    this.tyres.instanceMatrix.needsUpdate = this.hubs.instanceMatrix.needsUpdate = true;
   }
 
   /** Bouts des attaches (voir stays.js) : brides autour des voies, platines boulonnées sur les montants, pieds au sol. */
@@ -938,6 +1015,7 @@ export class TowerView {
     this.mintPool.end();
     this.drops.end();
     this.updateLift(t);
+    this.updateSlings(t);
     this.updateDrum(t);
     this.updateCommand(t);
     this.updateSorter(t);
@@ -948,7 +1026,8 @@ export class TowerView {
   }
 }
 const RAW = new THREE.Color(0x9ba0a8); // une bille qui a joué : de l'acier
-const SPENT = new THREE.Color(0x3a2c22); // une note passée : sa couleur est partie avec sa bille
+const SPENT = new THREE.Color(0x1c1512); // une note passée : son métal est parti avec sa bille, il n'en reste que du noir
+const EMBER = new THREE.Color(1, 0.3, 0.07); // métal rouge
 const NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
 
 /** Feuille d'épaisseur e, de part et d'autre de x = 0, qui suit la ligne `pts` [[z, y]…]. */

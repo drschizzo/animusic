@@ -11,13 +11,13 @@ import { findSolos } from './director.js';
 import { listen } from './listen.js';
 import { lowerBound, clamp, lerp, smoothstep } from './util.js';
 
-const LENS = { wide: 34, bay: 30, ride: 34, heart: 32, mint: 38, beat: 30, duo: 36 };
+const LENS = { wide: 34, bay: 30, ride: 34, heart: 32, mint: 38, beat: 30, duo: 36, leap: 46, hops: 34 };
 const tan = (fov) => Math.tan((fov * Math.PI) / 360);
 // Entre les entrées et les solos : un ou deux instruments, puis autre chose.
 const ROUND = ['bay', 'bay', 'circuit', 'bay', 'wide', 'bay', 'circuit'];
-const CIRCUITS = ['heart', 'duo', 'mint', 'ride', 'beat', 'duo', 'heart', 'ride', 'mint'];
+const CIRCUITS = ['heart', 'leap', 'duo', 'mint', 'hops', 'ride', 'leap', 'beat', 'duo', 'heart', 'ride', 'mint', 'hops'];
 const WIDES = ['three', 'wide', 'low'];
-const WANT = { bay: 6, solo: 6.5, debut: 5, ride: 9, heart: 6, mint: 7, beat: 5.5, duo: 8, wide: 6, three: 6, low: 6 }; // (s) durées visées
+const WANT = { bay: 6, solo: 6.5, debut: 5, ride: 9, heart: 6, mint: 7, beat: 5.5, leap: 6.5, hops: 6, duo: 8, wide: 6, three: 6, low: 6 }; // (s) durées visées
 const LEAD = 0.9; // (s) avance du plan sur une première note
 const LATE = 16; // (s) passé ce délai, une entrée n'en est plus une
 const LEAST = 2.2; // (s) plan le plus court
@@ -392,6 +392,39 @@ function frameShot(plan, shot, t, aspect) {
     const position = [Math.sin(a) * dist, Math.max(0.8, target[1] + lerp(0.5, 0.1, u)), target[2] + Math.cos(a) * dist];
     return { position, target, focus: dist - lerp(d.r, 0, u), aperture: 0.2, fov: LENS.mint };
   }
+  if (shot.type === 'leap' || shot.type === 'hops') {
+    // Les grands vols : au sommet, la fontaine de billes d'une aile, vue d'un peu dessous ; au pied, les rebonds, à leur hauteur.
+    const top = shot.type === 'leap';
+    // La voie la plus fournie pendant le plan : au sommet, ses billes arrivent sur nous ; au pied, un travelling le long des enclumes.
+    const lane = (shot.lane ??= busiest(tower, top, shot.start, shot.end));
+    if (lane && top) {
+      // Près de l'entonnoir d'arrivée, face au lanceur : les billes montent au loin et viennent tomber sous l'objectif.
+      const arcs = lane.feed.pieces.filter((p) => p.look === 'air').map((p) => [p.points[0], p.points.at(-1), Math.max(...p.points.map((q) => q[1]))]);
+      const [a, b, high] = arcs.reduce((m, q) => (Math.abs(q[1][0] - q[0][0]) > Math.abs(m[1][0] - m[0][0]) ? q : m));
+      const s = Math.sign(b[0] - a[0]);
+      const L = Math.abs(b[0] - a[0]);
+      return {
+        position: [b[0] + s * lerp(0.9, 0.2, u), b[1] - 0.25, b[2] + lerp(0.42, 0.36, u) * L + 0.8],
+        target: [lerp(b[0], a[0], 0.4), lerp(b[1], high, 0.42), lerp(b[2], a[2], 0.4)],
+        aperture: 0.25,
+        fov: LENS.leap,
+      };
+    }
+    if (lane) {
+      const path = lane.back;
+      const xs = path.pieces.filter((p) => p.look === 'air' && Math.abs(p.points[0][0] - p.points.at(-1)[0]) > 0.4).flatMap((p) => p.points);
+      const [a, b] = [Math.min(...xs.map((p) => p[0])), Math.max(...xs.map((p) => p[0]))];
+      const [low, high] = [Math.min(...xs.map((p) => p[1])), Math.max(...xs.map((p) => p[1]))];
+      const wide = Math.max(1.5, Math.min(2.3, (b - a) / 2 + 0.4));
+      const pan = Math.max(0, (b - a) / 2 + 0.4 - wide) * lane.side;
+      const x = (a + b) / 2 + lerp(pan, -pan, u);
+      const target = [x, 0.78, 0.1];
+      const dist = Math.max(wide / aspect, (high - low) / 2 + 0.6) / tan(LENS[shot.type]);
+      const turn = lane.side * lerp(0.55, 0.25, u);
+      return { position: [target[0] + Math.sin(turn) * dist, 1.05, target[2] + Math.cos(turn) * dist], target, aperture: 0.3, fov: LENS[shot.type] };
+    }
+    return frameShot(plan, { ...shot, type: 'three' }, t, aspect);
+  }
   if (shot.type === 'beat') {
     // L'échappement, d'un peu dessous : le balancier bat, la roue avance d'un cran à chaque temps.
     const { wheel, balance, options } = tower.crown;
@@ -412,6 +445,21 @@ function frameShot(plan, shot, t, aspect) {
   }
   const dist = fit * lerp(1.04, 0.96, u);
   return { position: [shot.side * lerp(1.6, 0.4, u), high * 0.5, dist], target: [0, high * 0.485, 0], aperture: 0.1, fov: LENS.wide };
+}
+
+/** La voie qui jette le plus de billes en l'air sur [a, b) : au sommet à l'aller, au socle au retour. */
+function busiest(tower, top, a, b) {
+  let best = null;
+  for (const l of tower.lanes) {
+    const path = top ? l.feed : l.back;
+    if (l.kit || !path.pieces.some((p) => p.look === 'air' && Math.abs(p.points[0][0] - p.points.at(-1)[0]) > 0.4)) continue;
+    const list = top ? l.feeding : l.returning;
+    // (À l'aller, `time` est l'arrivée ; au retour, le départ : les rebonds sont vers la fin du trajet.)
+    const [from, to] = top ? [a + path.span * 0.4, b + path.span * 0.4] : [a - path.span * 0.75, b - path.span * 0.75];
+    const n = lowerBound(list, to, (q) => q.time) - lowerBound(list, from, (q) => q.time);
+    if (!best || n > best.n) best = { n, l };
+  }
+  return best?.l ?? null;
 }
 
 function towerPose(plan, t, aspect) {

@@ -167,7 +167,9 @@ test('le cylindre frappe une bille par note lue, à l’instant où on l’enten
   assert.ok(mint.births.length > 0 && mint.births.length <= score.attacks.length);
   for (const b of mint.births) assert.ok(heard.has(b.time));
   // Elle ne rentre jamais dans le cylindre, et finit dans la cuve.
-  for (const p of mint.table) assert.ok(Math.hypot(...p) >= drum.r + mint.radius);
+  // (Tant qu'elle se forme, à la pointe de la dent, elle n'a pas encore sa taille.)
+  const held = Math.round(mint.form / mint.dt);
+  mint.table.forEach((p, i) => assert.ok(Math.hypot(...p) >= drum.r + (i < held ? 0 : mint.radius)));
   const [z, y] = mint.table[mint.table.length - 1];
   assert.ok(y + drum.y < tower.vat.top && z + drum.z < tower.vat.z1 && z + drum.z > tower.zl);
 });
@@ -177,7 +179,7 @@ test('les billes frappées avancent sans saut et ne se touchent pas', () => {
   mint.table.slice(1).forEach((p, i) => assert.ok(Math.hypot(p[0] - mint.table[i][0], p[1] - mint.table[i][1]) < 0.06));
   for (let t = 0; t < 12; t += 1 / 30) {
     const at = [];
-    mintBalls(tower, t, (b, p) => at.push([...p]));
+    mintBalls(tower, t, (b, p, v, age) => age > mint.form && at.push([...p]));
     for (let i = 0; i < at.length; i++) for (let j = 0; j < i; j++) assert.ok(Math.hypot(...at[i].map((v, k) => v - at[j][k])) > 2 * mint.radius - 0.002);
   }
 });

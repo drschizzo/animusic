@@ -299,8 +299,7 @@ export class PostFX {
       // direction, pas sa longueur. Un disque qui tourne sur son axe a, au bord, une vitesse
       // tangente à sa silhouette : comptée en longueur, elle l'étalait hors du disque.
       const reach = (at, dir) => min(dot(pixels(speed.sample(at).level(0)), dir).abs().mul(0.5), u.maxBlur);
-      const cone = (d, r) => d.div(max(r, 1e-3)).oneMinus().clamp(0, 1);
-      const cylinder = (d, r) => smoothstep(r.mul(0.95), r.mul(1.05).add(1e-3), d).oneMinus();
+      const within = (d, r) => r.sub(d).add(0.5).clamp(0, 1);
       // Pavé lu avec un léger décalage aléatoire : pas de frontière visible entre pavés.
       const around = pixels(spread.sample(uv().add(vec2(noise, fract(noise.mul(7.13))).sub(0.5).mul(u.tileTexel))).level(0));
       const span = length(around).mul(0.5).toVar();
@@ -310,21 +309,23 @@ export class PostFX {
         const mine = reach(uv(), dir).toVar();
         const z = viewDist(uv()).toVar();
         const extent = z.mul(0.02).add(0.08);
-        const total = float(1).div(max(mine, 1)).toVar();
-        const sum = base.rgb.mul(total).toVar();
+        // Chaque prélèvement est un instant de la pose. Une bille qui file ne couvre un point qu'une part de
+        // ce temps : le reste revient à ce qu'il y a derrière elle. (Pondérée par les seuls prélèvements
+        // retenus, elle gardait son opacité sur toute sa traînée : une capsule pleine.)
+        const total = float(0).toVar();
+        const sum = vec3(0).toVar();
         Loop(BLUR_SAMPLES, ({ i }) => {
           const along = mix(-1, 1, float(i).add(noise).div(BLUR_SAMPLES)).mul(span);
           const at = uv().add(dir.mul(along).div(u.size));
           const d = along.abs();
           const theirs = reach(at, dir);
           const zs = viewDist(at);
-          const inFront = zs.sub(z).div(extent).oneMinus().clamp(0, 1);
-          const behind = z.sub(zs).div(extent).oneMinus().clamp(0, 1);
-          const w = inFront.mul(cone(d, theirs)).add(behind.mul(cone(d, mine))).add(cylinder(d, theirs).mul(cylinder(d, mine)).mul(2));
+          const inFront = z.sub(zs).div(extent).add(0.5).clamp(0, 1);
+          const w = mix(within(d, mine), within(d, theirs), inFront);
           sum.addAssign(lit.sample(at).level(0).rgb.mul(w));
           total.addAssign(w);
         });
-        result.assign(vec4(sum.div(total), base.a));
+        result.assign(vec4(sum.add(base.rgb.mul(float(BLUR_SAMPLES).sub(total))).div(BLUR_SAMPLES), base.a));
       });
       return result;
     })();

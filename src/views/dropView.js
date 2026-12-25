@@ -1,5 +1,5 @@
 // Naissance d'une bille (machine unique, voir mint.js) : à l'instant où l'on entend sa note, une perle de métal fondu
-// gonfle sur le cylindre, sous le doigt ; elle s'étire, son col s'amincit et se rompt, puis elle tombe en
+// gonfle à la pointe de la dent du peigne, nourrie par la note qui y fond ; elle pend, s'étire, son col s'amincit et se rompt, puis elle tombe en
 // oscillant et refroidit jusqu'à sa couleur. Une seule surface de révolution par goutte, recalculée à chaque image :
 // elles ne sont jamais que quelques-unes.
 
@@ -92,9 +92,10 @@ export class DropView {
         tint.array[at + 1] = color.g;
         tint.array[at + 2] = color.b;
         // Du blanc orangé au rouge sombre en refroidissant, teinté par la couleur de la note.
-        glow.array[at] = hot * (0.75 * color.r + 0.25) * GLOW;
-        glow.array[at + 1] = hot * (0.75 * color.g + 0.25 * Math.min(1, 0.25 + hot * 0.45)) * GLOW;
-        glow.array[at + 2] = hot * (0.75 * color.b + 0.25 * Math.min(1, 0.05 + hot * 0.25)) * GLOW;
+        const own = 1 - 0.8 * hot;
+        glow.array[at] = hot * (own * color.r + (1 - own)) * GLOW;
+        glow.array[at + 1] = hot * (own * color.g + (1 - own) * (0.12 + 0.4 * hot * hot)) * GLOW;
+        glow.array[at + 2] = hot * (own * color.b + (1 - own) * (0.01 + 0.16 * hot ** 3)) * GLOW;
       }
     }
     this.count++;
@@ -107,9 +108,8 @@ export class DropView {
     const { form, radius } = m;
     const color = this.colors[b.track];
     const { _s: S, _c: C, _u: u } = this;
-    // Sa racine reste sur la note, qui continue de tourner.
-    const a = m.root + m.omega * age;
-    S.set(p[0], d.y + Math.cos(a) * (d.r - 0.002), d.z + Math.sin(a) * (d.r - 0.002));
+    // Elle pend à la pointe de la dent (qui, elle, ne bouge pas).
+    S.set(p[0], d.y + m.tip[1] - 0.004, d.z + m.tip[0]);
     C.set(p[0], p[1], p[2]);
     const grow = Math.cbrt(smoothstep(clamp(age / (form * 0.72), 0, 1)));
     const rho = radius * grow;
@@ -151,12 +151,12 @@ export class DropView {
       const f = clamp((s + long + tail) / (long + tail), 0, 1);
       return Math.max(ball, wide * f ** 2.2 * Math.min(1, tail / radius + 0.15) * 0.9);
     }, color, () => cool);
-    // Ce qui reste au cylindre se rétracte dans la note.
+    // Ce qui reste à la dent se rétracte.
     const left = 1 - clamp(free / 0.13, 0, 1);
     if (left > 0) {
       const w = radius * 0.7 * left ** 0.5;
       const high = radius * (0.25 + 1.1 * Math.exp(-free / 0.02)) * left;
-      u.subVectors(C, S).set(0, Math.cos(a), Math.sin(a));
+      u.set(0, -1, 0);
       this.body(S, u, 0, high, (s) => w * (1 - s / high) ** (1.2 + 1.5 * Math.exp(-free / 0.03)), color, () => cool);
     }
     return true;
