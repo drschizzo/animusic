@@ -11,13 +11,13 @@ import { findSolos } from './director.js';
 import { listen } from './listen.js';
 import { lowerBound, clamp, lerp, smoothstep } from './util.js';
 
-const LENS = { wide: 34, bay: 30, ride: 34, heart: 32, mint: 38 };
+const LENS = { wide: 34, bay: 30, ride: 34, heart: 32, mint: 38, beat: 30 };
 const tan = (fov) => Math.tan((fov * Math.PI) / 360);
 // Entre les entrées et les solos : un ou deux instruments, puis autre chose.
 const ROUND = ['bay', 'bay', 'circuit', 'bay', 'wide', 'bay', 'circuit'];
-const CIRCUITS = ['heart', 'mint', 'ride', 'heart', 'ride', 'mint'];
+const CIRCUITS = ['heart', 'mint', 'ride', 'beat', 'heart', 'ride', 'mint'];
 const WIDES = ['three', 'wide', 'low'];
-const WANT = { bay: 6, solo: 6.5, debut: 5, ride: 9, heart: 6, mint: 7, wide: 6, three: 6, low: 6 }; // (s) durées visées
+const WANT = { bay: 6, solo: 6.5, debut: 5, ride: 9, heart: 6, mint: 7, beat: 5.5, wide: 6, three: 6, low: 6 }; // (s) durées visées
 const LEAD = 0.9; // (s) avance du plan sur une première note
 const LATE = 16; // (s) passé ce délai, une entrée n'en est plus une
 const LEAST = 2.2; // (s) plan le plus court
@@ -346,8 +346,16 @@ function frameShot(plan, shot, t, aspect) {
     const position = [Math.sin(a) * dist, Math.max(0.8, target[1] + lerp(0.5, 0.1, u)), target[2] + Math.cos(a) * dist];
     return { position, target, focus: dist - lerp(d.r, 0, u), aperture: 0.2, fov: LENS.mint };
   }
+  if (shot.type === 'beat') {
+    // L'échappement, d'un peu dessous : le balancier bat, la roue avance d'un cran à chaque temps.
+    const { wheel, balance, options } = tower.crown;
+    const target = [(wheel[0] - options.r + balance[0] + options.balance) / 2, wheel[1] - lerp(0.05, 0.35, u), wheel[2]];
+    const a = shot.side * lerp(0.42, 0.16, u);
+    const dist = lerp(5.2, 6.4, u) * Math.max(1, 1.6 / aspect);
+    return { position: [target[0] + Math.sin(a) * dist, target[1] - 0.7, target[2] + Math.cos(a) * dist], target, aperture: 0.25, fov: LENS.beat };
+  }
   const half = tower.half + 0.4;
-  const high = tower.crest + 0.6;
+  const high = tower.summit + 0.2;
   const fit = Math.max(half / aspect, high / 2) / tan(LENS.wide) + 2.5;
   if (shot.type === 'three' || shot.type === 'low') {
     const low = shot.type === 'low';

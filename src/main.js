@@ -151,10 +151,9 @@ async function construct() {
     await breathe();
     // Expression (pédale de sustain, pitch bend, modulation) de chaque piste.
     const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
-    const built = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style: $('style').value, plan: $('plan').value || null, presentation: $('presentation').value, passes: { trunkOptions: { memo: trunkMemo, pool: trunkPool } } }));
+    const built = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style: $('style').value, plan: $('plan').value || null, presentation: $('presentation').value, meter: song.meter, passes: { trunkOptions: { memo: trunkMemo, pool: trunkPool } } }));
     performance.mark('charge:ensemble');
     loader.progress(0.15, 'machines');
-    built.meter = song.meter; // temps et mesures du fichier (voir listen.js)
     // Plans du réalisateur, et les robots qui les tournent (montés avec la scène).
     const plan = built.tower ? planTowerShots(built) : planShots(built);
     await breathe();

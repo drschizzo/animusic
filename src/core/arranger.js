@@ -486,6 +486,14 @@ const FACTORIES = {
     };
   },
   bowed: (notes, ctx) => {
+    if (ctx.presentation === 'machine' && ctx.style === 'balls') {
+      // Machine unique : toute en façades ; une vielle à roue, pas un manège d'archets.
+      const model = buildBassStrings(notes, { bowed: true, lenLow: 2.5, lenHigh: 1.2, spacing: 0.27, maxWidth: 4.4, bottom: 0.75, kind: 'plucked', variant: ctx.variant, form: ctx.variant % 2 ? 'harp' : 'lyre', player: 'balls' });
+      model.style = 'bowed';
+      const seat = rowSeat(model, 'plucked').seat;
+      // (Les bras de lyre s'ouvrent plus haut que leurs montants.)
+      return { model, focusY: 1.5, seat: { ...seat, height: seat.height + 0.4 }, ...timing(model, notes, { lead: 0.3, after: 1 }) };
+    }
     const model = buildBowed(notes, { player: playedBy(ctx, 'arms'), controls: ctx.controlsFor(['mod']) });
     const o = model.options;
     return {
@@ -1008,7 +1016,7 @@ export function buildEnsemble(parts, controls, programs, options) {
 }
 
 /** La même construction, par étapes (voir `sliced` dans util.js) : un instrument, une ligne du réseau à la fois. */
-export function* ensembleSteps(parts, controls = [], programs = [], { style = 'arms', plan = null, bench = false, presentation = 'orchestra', passes: passOptions = {} } = {}) {
+export function* ensembleSteps(parts, controls = [], programs = [], { style = 'arms', plan = null, bench = false, presentation = 'orchestra', meter = [], passes: passOptions = {} } = {}) {
   ({ aisle: AISLE, gap: SEAT_GAP, pad: RISER_PAD } = SPACING[style === 'balls' ? 'balls' : 'arms']);
   // Une copie : la fusion des instruments mêlés ne touche pas aux parties de l'appelant (le son).
   const list = Array.isArray(parts)
@@ -1059,6 +1067,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       const main = mainTrack(p.notes);
       const ctx = {
         style,
+        presentation,
         variant: (variants[p.kind] = (variants[p.kind] ?? -1) + 1),
         // Basses et cordes pincées sont un même instrument (cordes frappées) : leurs formes
         // (harpe, éventail, lyre) se succèdent d'un instrument à l'autre, tous types confondus.
@@ -1175,6 +1184,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       ? Math.max(10, ...[...seats, ...stagePlan.halls].map((f) => cornerOf(f) + margin))
       : Math.max(R + 6.2, ...seats.filter(Boolean).map((f) => Math.hypot(...f.center) + Math.max(f.halfW, f.halfD) + margin));
   const ensemble = { instruments, start, end, radius: R, stageRadius: radiusOf(instruments.map((i) => i.footprint)), props: [], ...(stagePlan ?? {}) };
+  ensemble.meter = meter; // grille des temps du fichier (voir listen.js)
   if (facade) {
     ensemble.tower = planTower(ensemble, facade);
     ensemble.stageRadius = Math.max(10, ensemble.tower.half + 1.5);

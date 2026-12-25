@@ -4,6 +4,7 @@ import { buildEnsemble } from '../src/core/arranger.js';
 import { mintBalls } from '../src/models/mint.js';
 import { pullAt } from '../src/models/command.js';
 import { clearOfPath, fitsTower, scoreOf, towerBalls } from '../src/models/tower.js';
+import { stringVibration, wheelPress } from '../src/models/strings.js';
 import { planPov } from '../src/core/pov.js';
 import { clearView, planTowerShots } from '../src/core/towerShots.js';
 
@@ -95,10 +96,17 @@ test('pas de tournée de bille dans la machine unique : la caméra « Bille » l
   assert.equal(planPov(ensemble), null);
 });
 
-test('les archets y entrent aussi, avec leur manège de billes', () => {
+test('les cordes frottées y sont une vielle à roue : une rangée comme les autres, dont la roue tient la note', () => {
   const bowed = build(parts([{ kind: 'bowed', notes: scale(6, 60, 20, 0.6) }]));
-  assert.ok(bowed.tower);
-  assert.equal(bowed.tower.lanes.filter((l) => l.ride).length, 1);
+  const ins = bowed.instruments.find((i) => i.kind === 'bowed');
+  assert.ok(bowed.tower && ins.model.row && Number.isFinite(bowed.start) && Number.isFinite(bowed.end));
+  for (const s of ins.model.strings)
+    for (const h of s.hits) {
+      assert.ok(wheelPress(s, h.time + h.duration * 0.6) > 0.99);
+      assert.ok(stringVibration(ins.model, s, h.time + h.duration * 0.95).amp > 0.5);
+    }
+  // L'orchestre garde son manège d'archets.
+  assert.ok(buildEnsemble([{ kind: 'bowed', notes: scale(0, 60, 20, 0.6) }], [], [], { style: 'balls' }).instruments[0].model.bows);
 });
 
 test('au-delà de ce qu’elle peut porter, le morceau reste en orchestre', () => {
@@ -231,4 +239,19 @@ test('les élévateurs voisins diffèrent, et aucun ne ralentit la bille', () =>
     kinds.slice(1).forEach((k, i) => assert.notEqual(k, kinds[i]));
   }
   assert.ok(new Set(tower.lanes.map((l) => l.chain.kind)).size >= 4);
+});
+
+test('les engrenages avancent d’un cran à chaque temps, et se reposent entre deux', () => {
+  const meter = Array.from({ length: 80 }, (_, i) => ({ time: i * 0.6, bar: i % 4 === 0 }));
+  const { escape, crown, clock, gears, turn, bar } = build(parts(), { meter }).tower;
+  assert.equal(bar, 2.4);
+  for (let i = 2; i < 60; i++) {
+    const t = i * 0.6;
+    assert.ok(Math.abs(escape.count(t + 0.2) - i) < 1e-9 && Math.abs(escape.count(t + 0.59) - i) < 1e-9);
+    assert.ok(Math.abs(escape.swing(t)) < 1e-6); // le balancier passe au point mort sur le temps
+    assert.ok(escape.side(t + 0.2) * escape.side(t + 0.8) < 0);
+    // Une demi-dent par temps.
+    assert.ok(Math.abs(crown.omega * (clock(t + 0.8) - clock(t + 0.2)) - crown.pitch / 2) < 1e-9);
+  }
+  assert.ok(Math.abs(gears[0].omega * turn - 2 * Math.PI) < 1e-9);
 });

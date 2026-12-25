@@ -69,8 +69,8 @@ export const INSTRUMENTS = {
     label: 'Cordes frottées',
     voice: 'pad',
     export: 'cordes_frottees',
-    probe: (m, t) => [...m.bows.flatMap((b) => Object.values(bowPose(m, b, t))), ...m.strings.flatMap((s) => Object.values(bowedString(m, s, t)))],
-    summary: (m) => `${m.strings.length} cordes, ${m.bows.length} archets`,
+    probe: (m, t) => (!m.bows ? stringed.probe(m, t) : [...m.bows.flatMap((b) => Object.values(bowPose(m, b, t))), ...m.strings.flatMap((s) => Object.values(bowedString(m, s, t)))]),
+    summary: (m) => `${m.strings.length} cordes, ${m.bows?.length ?? 'des'} archets`,
   },
   winds: {
     label: 'Vents',

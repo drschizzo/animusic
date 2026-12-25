@@ -423,7 +423,7 @@ export class Stage {
     this.environment.setTheme(theme());
     // Style « billes » : le mur du fond porte le réseau d'air, juste derrière le dernier gradin.
     this.environment.wallGap = ensemble.air ? ensemble.air.options.wallGap : 5;
-    this.environment.airTop = ensemble.air ? ensemble.air.headerY + ensemble.air.options.headerR : ensemble.tower ? ensemble.tower.crest + 0.6 : 0;
+    this.environment.airTop = ensemble.air ? ensemble.air.headerY + ensemble.air.options.headerR : ensemble.tower ? ensemble.tower.summit : 0;
     const tower = ensemble.tower;
     this.environment.facade = tower ? { half: tower.half, height: tower.crest, front: Math.max(...tower.bays.map((b) => b.deck.z1)) } : null;
     this.environment.setRadius(ensemble.radius, ensemble.stageRadius, spreadOf(ensemble));

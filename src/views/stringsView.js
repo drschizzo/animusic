@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
-import { carrierPose, stringVibration, damperLift, DAMPER, harpFrame } from '../models/strings.js';
+import { carrierPose, stringVibration, damperLift, DAMPER, harpFrame, wheelPress, WHEEL } from '../models/strings.js';
 import { mat, fx } from '../render/materials.js';
 import { LUTHIER_WOODS, rod, plinth, roundedBox, lathe, V } from './parts.js';
-import { softCylinder, softBox, softTorus } from './machineKit.js';
+import { Kit, softCylinder, softBox, softTorus } from './machineKit.js';
 import { blade, harpColumn, swell, curve, BLADE_V } from './luthier.js';
 
 /**
@@ -37,7 +37,8 @@ export class StringsView extends InstrumentView {
     // d'acier ; 2 bois sombre, garnitures chromées.
     const finish = (model.variant ?? 0) % 3;
     const plucked = model.style === 'plucked';
-    const frame = model.mounted ? mat.wood((plucked ? [LUTHIER_WOODS.maple, LUTHIER_WOODS.mahogany, LUTHIER_WOODS.honey] : [LUTHIER_WOODS.mahogany, LUTHIER_WOODS.honey, LUTHIER_WOODS.walnut])[finish]) : [plucked ? mat.wood(0x6a3414) : mat.lacquer(0x2a1216, 0.3), mat.lacquer(0x10161f, 0.4), mat.wood(plucked ? 0x43200e : 0x6b2a12)][finish];
+    const bowed = !!o.bowed;
+    const frame = bowed ? mat.wood([0x8f3a14, 0x6f2410, 0xa35a1c][finish]) : model.mounted ? mat.wood((plucked ? [LUTHIER_WOODS.maple, LUTHIER_WOODS.mahogany, LUTHIER_WOODS.honey] : [LUTHIER_WOODS.mahogany, LUTHIER_WOODS.honey, LUTHIER_WOODS.walnut])[finish]) : [plucked ? mat.wood(0x6a3414) : mat.lacquer(0x2a1216, 0.3), mat.lacquer(0x10161f, 0.4), mat.wood(plucked ? 0x43200e : 0x6b2a12)][finish];
     const chrome = mat.chrome();
     const gold = [mat.gold(), mat.brass(), mat.chrome()][finish];
     const stringMat = finish === 1 ? mat.machined : mat.copper;
@@ -80,8 +81,8 @@ export class StringsView extends InstrumentView {
       const r = stringRadius(s);
       // Cordes pincées (boyau, nylon) : comme sur une harpe, les Do en rouge et les Fa en bleu nuit,
       // repères de l'octave ; les autres, et les cordes filées de la basse, en métal.
-      const gut = (model.mixed ? s.family === 'plucked' : plucked) && row;
-      const mark = gut ? { 0: 0xb3241c, 5: 0x1d2c66 }[s.midi % 12] : undefined;
+      const gut = ((model.mixed ? s.family === 'plucked' : plucked) || bowed) && row;
+      const mark = gut && !bowed ? { 0: 0xb3241c, 5: 0x1d2c66 }[s.midi % 12] : undefined;
       const coreMat = mark !== undefined ? mat.plastic(mark, 0.38) : gut ? mat.ivory() : stringMat();
       coreMat.emissive = new THREE.Color(0x000000);
       if (s.type === 'bell') return this.addBell(g, s, gold);
@@ -120,7 +121,8 @@ export class StringsView extends InstrumentView {
     });
     if (row) {
       this.buildSoundboxes(g, strings.filter(upright), { frame, gold, spacing: model.spacing });
-      this.buildDampers(g, strings.filter(upright), model, { dark, spacing: model.spacing });
+      if (bowed) this.buildWheels(g, strings.filter(upright), model, { dark, spacing: model.spacing });
+      else this.buildDampers(g, strings.filter(upright), model, { dark, spacing: model.spacing });
     }
 
     this._c = new THREE.Color();
@@ -216,6 +218,7 @@ export class StringsView extends InstrumentView {
         if (h < 0.3) continue;
         const r = Math.min(0.085, h * 0.22);
         const y = base + h * 0.5;
+        if (o.bowed) continue; // (cachées par les cornets)
         const hole = new THREE.Mesh(new THREE.CircleGeometry(r, 24), holeMat);
         hole.position.set(x, y, 0.039);
         const ring = new THREE.Mesh(softTorus(r, 0.011, 6, 28), gold);
@@ -271,6 +274,65 @@ export class StringsView extends InstrumentView {
       g.add(pivot);
       this.dampers.push({ s, pivot });
     }
+  }
+
+  /** Roues-archets (vielle à roue, voir WHEEL) : un arbre derrière les cordes ; à lui pendent un levier par corde et sa roue couchée. */
+  buildWheels(g, strings, model, { dark, spacing }) {
+    this.wheels = [];
+    if (!strings.length) return;
+    const y = model.strikeY + WHEEL.above + WHEEL.arm;
+    const R = Math.min(WHEEL.r, spacing * 0.42);
+    const xs = strings.map((s) => s.x);
+    const [xa, xb] = [Math.min(...xs) - spacing * 0.5, Math.max(...xs) + spacing * 0.5];
+    // Levier d'aplomb, la roue touche juste le dos de sa corde.
+    const zOf = (s) => -stringRadius(s) - R - 0.001;
+    const z = zOf(strings[0]);
+    g.add(rod(V(xa, y, z), V(xb, y, z), 0.016, mat.steel(), 12));
+    for (const x of [xa, xb]) g.add(rod(V(x, 0.12, z), V(x, y, z), 0.018, dark, 10));
+    const n = strings.length;
+    const inst = (geo, material) => {
+      const mesh = new THREE.InstancedMesh(geo, material, n);
+      mesh.castShadow = true;
+      mesh.frustumCulled = false;
+      g.add(mesh);
+      return mesh;
+    };
+    const h = 0.07;
+    // La jante : du crin clair, et dix entailles sombres qui défilent quand elle tourne.
+    this.rims = inst(softCylinder(R, R, h, 28), mat.ivory());
+    this.discs = inst(this.notches(R, h), mat.wood(0x4a2410));
+    this.arms = inst(softBox(0.018, WHEEL.arm - h / 2, 0.018).translate(0, -(WHEEL.arm - h / 2) / 2, 0), dark);
+    this.ivory = new THREE.Color(0xffffff);
+    for (let i = 0; i < n; i++) this.rims.setColorAt(i, this.ivory);
+    this.wheels = strings.map((s) => ({ s, x: s.x, y, z, dz: zOf(s) - z, phase: s.x * 7 }));
+    this._m = new THREE.Matrix4();
+    this._r = new THREE.Matrix4();
+  }
+
+  /** Dix barrettes sur la jante d'une roue, et ses deux joues. */
+  notches(R, h) {
+    const kit = new Kit();
+    const m = mat.gunmetal();
+    for (let k = 0; k < 10; k++) kit.add(m, new THREE.BoxGeometry(0.004, h * 0.86, R * 0.2).translate(R - 0.001, 0, 0).rotateY((k * Math.PI) / 5));
+    for (const q of [-1, 1]) kit.add(m, new THREE.CylinderGeometry(R * 0.86, R * 0.86, 0.008, 20).translate(0, q * (h / 2 + 0.003), 0));
+    return kit.build(new THREE.Group(), 'roue')[0].geometry;
+  }
+
+  updateWheels(t) {
+    this.wheels.forEach(({ s, x, y, z, dz, phase }, i) => {
+      const press = wheelPress(s, t);
+      // Au repos, le levier penche en arrière ; il revient d'aplomb et la roue touche la corde.
+      const lean = WHEEL.away * (1 - press) - Math.asin(dz / WHEEL.arm);
+      const pivot = this._m.makeRotationX(lean).setPosition(x, y, z);
+      this.arms.setMatrixAt(i, pivot);
+      this._r.makeRotationY((phase + WHEEL.spin * t) % (2 * Math.PI)).setPosition(0, -WHEEL.arm, 0).premultiply(pivot);
+      this.discs.setMatrixAt(i, this._r);
+      this.rims.setMatrixAt(i, this._r);
+      const { track } = stringVibration(this.model, s, t);
+      this.rims.setColorAt(i, track < 0 ? this.ivory : this._c.copy(this.trackColors[track]).multiplyScalar(1.6).lerp(this.ivory, 1 - 0.8 * press));
+    });
+    for (const m of [this.discs, this.rims, this.arms]) m.instanceMatrix.needsUpdate = true;
+    this.rims.instanceColor.needsUpdate = true;
   }
 
   /**
@@ -440,6 +502,7 @@ export class StringsView extends InstrumentView {
       this.led.emissiveIntensity = 0.25 + 3 * glow;
     }
     this.rowView?.update(t);
+    if (this.wheels?.length) this.updateWheels(t);
     // Étouffoirs : levés (bascule vers l'arrière, le feutre quitte la corde) pendant la note.
     for (const d of this.dampers ?? []) d.pivot.rotation.x = -0.8 * damperLift(d.s, t);
     m.carriers.forEach((c, i) => {

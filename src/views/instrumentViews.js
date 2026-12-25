@@ -27,4 +27,6 @@ const tiered = (Row, Tower) =>
 const Winds = tiered(WindsView, WindTowerView);
 const Strings = tiered(StringsView, StringTowerView);
 
-export const VIEWS = { balls: BallsView, drums: DrumKitView, bass: Strings, plucked: Strings, pads: PipesView, bells: BellsView, laser: LaserView, bowed: BowedView, winds: Winds, keys: KeysView, glass: GlassView, choir: ChoirView, tesla: TeslaView, steelpan: SteelpanView, kalimba: KalimbaView, marimba: MarimbaView, foley: FoleyView };
+export const VIEWS = { balls: BallsView, drums: DrumKitView, bass: Strings, plucked: Strings, pads: PipesView, bells: BellsView, laser: LaserView, bowed: function (model, ...rest) {
+  return new (model.bows ? BowedView : StringsView)(model, ...rest); // (vielle à roue de la machine unique)
+}, winds: Winds, keys: KeysView, glass: GlassView, choir: ChoirView, tesla: TeslaView, steelpan: SteelpanView, kalimba: KalimbaView, marimba: MarimbaView, foley: FoleyView };

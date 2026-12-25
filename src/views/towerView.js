@@ -49,6 +49,7 @@ export class TowerView {
     this.buildMint(kit);
     this.buildCommand(kit);
     this.buildGears(kit);
+    this.buildCrown(kit);
     kit.build(this.group, 'machine');
     this.mountFlaps();
 
@@ -586,18 +587,118 @@ export class TowerView {
       return { list, mesh };
     });
     // Courroies : deux brins et les poulies qu'elles serrent.
-    for (const { a, b, r, z } of belts) {
+    for (const { a, b, r, r2 = r, z } of belts) {
+      const r1 = r;
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const L = Math.hypot(dx, dy);
       const n = [-dy / L, dx / L];
-      for (const s of [-1, 1]) kit.add(look.rubber, rod([a.x + s * n[0] * r, a.y + s * n[1] * r, z], [b.x + s * n[0] * r, b.y + s * n[1] * r, z], 0.012, 8));
-      for (const q of [a, b]) {
+      for (const s of [-1, 1]) kit.add(look.rubber, rod([a.x + s * n[0] * r, a.y + s * n[1] * r, z], [b.x + s * n[0] * r2, b.y + s * n[1] * r2, z], 0.012, 8));
+      for (const [q, r] of [[a, r1], [b, r2]]) {
         kit.add(look.steel, toZ(ring(r, r * 0.6, 0.04, 0.005, 32)).translate(q.x, q.y, z));
         kit.add(look.steel, rod([q.x, q.y, z], [q.x, q.y, q.z], 0.03, 12));
         for (let k = 0; k < 2; k++) kit.add(look.steel, rbox(2 * r * 0.9, 0.03, 0.02, 0.004).rotateZ((k * Math.PI) / 2).translate(q.x, q.y, z));
       }
     }
+  }
+
+  /** Le cœur (voir escapement.js) : roue d'échappement, ancre, balancier et son spiral, entre deux ponts. */
+  buildCrown(kit) {
+    const { look } = this;
+    const { crown: c } = this.tower;
+    const { options: o, wheel, anchor, balance, pallets, floor } = c;
+    const z = wheel[2];
+    const brass = look.brace;
+    // Socle, deux ponts de bois et les paliers des trois axes.
+    kit.add(look.deep, rbox(2 * c.half, 0.09, 0.62, 0.015).translate(0, floor + 0.045, z));
+    for (const q of [wheel, anchor, balance]) {
+      const back = q === balance ? 0.24 : 0.2;
+      kit.add(look.wood, rbox(0.12, q[1] - floor + 0.06, 0.05, 0.01).translate(q[0], (q[1] + floor + 0.06) / 2, z - back));
+      kit.add(look.steel, rod([q[0], q[1], z - back], [q[0], q[1], z + (q === anchor ? 0.05 : 0.17)], q === anchor ? 0.022 : 0.028, 14));
+    }
+    const piece = (at, build) => {
+      const g = new THREE.Group();
+      g.position.set(...at);
+      const k = new Kit();
+      build(k);
+      k.build(g, 'échappement');
+      this.group.add(g);
+      return g;
+    };
+    const flat = (shape, depth) => new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 24 }).translate(0, 0, -depth / 2).toNonIndexed();
+    this.escapeWheel = piece(wheel, (k) => {
+      const s = new THREE.Shape();
+      for (let i = 0; i < o.teeth; i++) {
+        // Des dents penchées, fines à la pointe.
+        const a = i * c.pitch;
+        [[-0.42, o.r - 0.16], [-0.06, o.r], [0.06, o.r], [0.12, o.r - 0.13], [0.3, o.r - 0.17]].forEach(([f, r], j) => s[i || j ? 'lineTo' : 'moveTo'](Math.cos(a + f * c.pitch) * r, Math.sin(a + f * c.pitch) * r));
+      }
+      for (let i = 0; i < 5; i++) {
+        const h = new THREE.Path();
+        const [a, b] = [(i + 0.1) * 0.4 * Math.PI, (i + 0.9) * 0.4 * Math.PI];
+        h.absarc(0, 0, o.r - 0.24, a, b, false);
+        h.absarc(0, 0, 0.13, b - 0.12, a + 0.12, true);
+        h.closePath();
+        s.holes.push(h);
+      }
+      k.add(brass, flat(s, 0.045));
+      k.add(look.steel, toZ(cylinder(0.07, 0.1, 0.008, 24)));
+    });
+    this.anchor = piece(anchor, (k) => {
+      // Deux bras, leurs palettes de rubis, et la fourchette qui pousse la cheville du balancier.
+      for (const [x, y] of pallets) {
+        const L = Math.hypot(x, y);
+        k.add(look.steel, rbox(L, 0.05, 0.035, 0.006).translate(L / 2, 0, 0).rotateZ(Math.atan2(y, x + 0.1)));
+        k.add(mat.lacquer(0xc2183a, 0.2), rbox(0.14, 0.035, 0.05, 0.006).translate(x + 0.04, y, 0));
+      }
+      const reach = balance[0] - anchor[0] - 0.13;
+      k.add(look.steel, rbox(reach - 0.05, 0.045, 0.035, 0.006).translate((reach - 0.05) / 2, 0, 0));
+      for (const s of [-1, 1]) k.add(look.steel, rbox(0.09, 0.022, 0.035, 0.004).translate(reach, s * 0.032, 0));
+      k.add(look.steel, rbox(0.022, 0.085, 0.035, 0.004).translate(reach - 0.05, 0, 0));
+      k.add(brass, toZ(cylinder(0.05, 0.06, 0.008, 20)));
+    });
+    this.balance = piece([balance[0], balance[1], z + 0.1], (k) => {
+      k.add(brass, toZ(ring(o.balance, o.balance - 0.075, 0.07, 0.01, 72)));
+      for (let i = 0; i < 3; i++) k.add(brass, rbox(o.balance - 0.05, 0.05, 0.04, 0.008).translate((o.balance - 0.05) / 2, 0, 0).rotateZ((i * 2 * Math.PI) / 3 + 0.5));
+      for (let i = 0; i < 18; i++) k.add(look.steel, toX(cylinder(0.022, 0.05, 0.005, 10)).translate(o.balance + 0.018, 0, 0).rotateZ((i * Math.PI) / 9));
+      k.add(look.steel, toZ(cylinder(0.075, 0.05, 0.006, 24)));
+      // La cheville entre dans la fourchette au point mort : elle est tournée vers l'ancre.
+      k.add(look.trim, rod([-0.13, 0, -0.03], [-0.13, 0, -0.12], 0.013, 10));
+      k.add(look.steel, rbox(0.15, 0.03, 0.025, 0.005).translate(-0.07, 0, -0.035));
+    });
+    // Spiral : des maillons, de la virole au piton.
+    this.coil = this.instanced(new THREE.BoxGeometry(1, 0.006, 0.03), brass, 150, 'spiral');
+    const end = [balance[0] + 0.46, balance[1], z + 0.17];
+    kit.add(look.steel, rod([end[0], end[1], end[2] - 0.02], [end[0], end[1], end[2] + 0.05], 0.012, 8));
+    kit.add(look.wood, rbox(0.06, balance[1] - floor + 0.03, 0.04, 0.008).translate(end[0], (balance[1] + floor + 0.03) / 2, z + 0.24));
+  }
+
+  updateCrown(t) {
+    const { crown: c, escape, clock } = this.tower;
+    const { options: o, balance, wheel } = c;
+    const side = escape.side(t);
+    // Au repos, une palette est au milieu d'un creux.
+    this.escapeWheel.rotation.z = (-c.omega * clock(t) + ((o.span + 1) / 2) * c.pitch) % (2 * Math.PI);
+    this.anchor.rotation.z = o.tilt * side;
+    const swing = escape.swing(t);
+    this.balance.rotation.z = swing;
+    const n = this.coil.count;
+    const turns = 5.5;
+    const point = (u) => {
+      const a = 2 * Math.PI * turns * u + swing * (1 - u) + Math.PI;
+      const r = 0.1 + 0.36 * u;
+      return [balance[0] + Math.cos(a) * r, balance[1] + Math.sin(a) * r];
+    };
+    const s = (this._s ??= new THREE.Vector3());
+    let p = point(0);
+    for (let i = 0; i < n; i++) {
+      const q = point((i + 1) / n);
+      const [dx, dy] = [q[0] - p[0], q[1] - p[1]];
+      this._p.set((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, wheel[2] + 0.17);
+      this.coil.setMatrixAt(i, this._m.compose(this._p, this._q.setFromAxisAngle(Z, Math.atan2(dy, dx)), s.set(Math.hypot(dx, dy) + 0.004, 1, 1)));
+      p = q;
+    }
+    this.coil.instanceMatrix.needsUpdate = true;
   }
 
   collar(at, next, R) {
@@ -622,8 +723,10 @@ export class TowerView {
     this.updateDrum(t);
     this.updateCommand(t);
     this.updateFlaps(t);
+    const clock = this.tower.clock(t);
+    this.updateCrown(t);
     for (const { list, mesh } of this.gears) {
-      list.forEach((g, i) => mesh.setMatrixAt(i, this._m.compose(this._p.set(g.x, g.y, g.z), this._q.setFromAxisAngle(Z, (g.phase + g.omega * t) % (2 * Math.PI)), this._one)));
+      list.forEach((g, i) => mesh.setMatrixAt(i, this._m.compose(this._p.set(g.x, g.y, g.z), this._q.setFromAxisAngle(Z, (g.phase + g.omega * clock) % (2 * Math.PI)), this._one)));
       mesh.instanceMatrix.needsUpdate = true;
     }
   }

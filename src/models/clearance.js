@@ -41,24 +41,24 @@ export function clearanceOf(tower) {
           for (const q of grid.get(`${c[0] + i},${c[1] + j},${c[2] + k}`) ?? []) if ((!lane || q.lane !== lane) && Math.hypot(p[0] - q.p[0], p[1] - q.p[1], p[2] - q.p[2]) < r + q.r + 0.008) return true;
     return false;
   };
-  const clear = (points, r, { bay = null, lane = null } = {}) =>
+  const clear = (points, radius, { bay = null, lane = null } = {}) =>
     sampled(points).every((p) => {
-      if (near(p, r, lane)) return false;
-      for (const s of solids) if (s.every(([a, b], k) => p[k] > a - r - 0.004 && p[k] < b + r + 0.004)) return false;
+      if (near(p, radius, lane)) return false;
+      for (const s of solids) if (s.every(([a, b], k) => p[k] > a - radius - 0.004 && p[k] < b + radius + 0.004)) return false;
       for (const g of wheels) {
         const d = Math.hypot(p[0] - g.x, p[1] - g.y);
-        if (p[2] > g.z0 - r && p[2] < g.z1 + r && d < g.R + r) return false;
-        if (p[2] > g.z0 - r && p[2] < g.z + 0.13 + r && d < 0.08 + r) return false; // (son arbre)
+        if (p[2] > g.z0 - radius && p[2] < g.z1 + radius && d < g.R + radius) return false;
+        if (p[2] > g.z0 - radius && p[2] < g.z + 0.13 + radius && d < 0.08 + radius) return false; // (son arbre)
       }
-      for (const { a, b, r: R, z } of tower.belts) {
-        if (Math.abs(p[2] - z) > 0.035 + r) continue;
+      for (const { a, b, r, r2 = r, z } of tower.belts) {
+        if (Math.abs(p[2] - z) > 0.035 + radius) continue;
         const u = [b.x - a.x, b.y - a.y];
         const f = Math.max(0, Math.min(1, ((p[0] - a.x) * u[0] + (p[1] - a.y) * u[1]) / (u[0] ** 2 + u[1] ** 2)));
-        if (Math.hypot(p[0] - a.x - f * u[0], p[1] - a.y - f * u[1]) < R + 0.03 + r) return false;
+        if (Math.hypot(p[0] - a.x - f * u[0], p[1] - a.y - f * u[1]) < Math.max(r, r2) + 0.03 + radius) return false;
       }
       for (const q of tower.bays) {
-        if (q === bay || !q.boxes || p[0] < q.x0 - r || p[0] > q.x1 + r) continue;
-        if (q.boxes.some(([z0, z1, top]) => p[1] > q.y - 0.14 - r && p[1] < top + r && p[2] > z0 - r && p[2] < z1 + r)) return false;
+        if (q === bay || !q.boxes || p[0] < q.x0 - radius || p[0] > q.x1 + radius) continue;
+        if (q.boxes.some(([z0, z1, top]) => p[1] > q.y - 0.14 - radius && p[1] < top + radius && p[2] > z0 - radius && p[2] < z1 + radius)) return false;
       }
       return true;
     });

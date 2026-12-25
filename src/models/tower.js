@@ -22,6 +22,7 @@ import { timedPath } from './trunks.js';
 import { wellsOf } from './tour.js';
 import { frameOf } from './passes.js';
 import { MINT, mintOf } from './mint.js';
+import { crownOf, escapementOf } from './escapement.js';
 import { clearanceOf } from './clearance.js';
 import { commandOf } from './command.js';
 import { segment } from './figures.js';
@@ -84,6 +85,7 @@ const BODY = {
   keys: [-0.95, 1.58, 0.8],
   bass: [-0.56, 0.72, -0.2],
   plucked: [-0.56, 0.75, -0.06],
+  bowed: [-0.56, 0.75, -0.06],
   pads: [-0.42, 1.46, 0],
   winds: [-1.41, 1.23, 0.95],
   choir: [-1.61, 0.56, 0.2],
@@ -532,8 +534,9 @@ function kitLaneOf(ins, bay, { zl, zb, vat, ensemble }, base) {
 
 /**
  * Le moteur : une grande roue derrière le cœur ; de chaque côté, un train d'engrenages monte et descend dans
- * chaque puits ; des volants occupent les creux de la façade. Tout tourne à vitesse constante : la grande
- * roue fait un tour en un nombre entier de mesures. gears : { x, y, z, r, teeth, omega, phase, kind }.
+ * chaque puits ; des volants occupent les creux de la façade. Tout avance d'un cran à chaque temps (voir
+ * escapement.js) : la grande roue fait un tour en un nombre entier de mesures. L'angle d'une roue à l'instant t est
+ * phase + omega × tower.clock(t). gears : { x, y, z, r, teeth, omega, phase, kind }.
  */
 function drivetrain(tower, { meter = [] }) {
   const o = tower.options;
@@ -627,7 +630,13 @@ function drivetrain(tower, { meter = [] }) {
     });
   });
   for (const g of gears) delete g.column;
-  Object.assign(tower, { gears, belts, turn });
+  // La roue d'échappement mène la grande roue : une demi-dent par battement.
+  const escape = escapementOf(meter, bar);
+  const crown = crownOf(tower.crest + 0.5, o.wall + 0.12);
+  const omega = Math.PI / crown.options.teeth / escape.beat;
+  const r = 0.16;
+  belts.push({ a: main, b: { x: crown.wheel[0], y: crown.wheel[1], z: crown.wheel[2] }, r: Math.min(0.9, (r * omega) / main.omega), r2: r, z: z - 0.24 });
+  Object.assign(tower, { gears, belts, turn, escape, crown: { ...crown, omega }, summit: crown.top, clock: (t) => escape.count(t) * escape.beat });
 }
 const nearestGear = (gears, w) => gears.filter((g) => g.kind === 'gear' && Math.sign(g.x) === Math.sign(w.x)).reduce((a, b) => (Math.hypot(b.x - w.x, b.y - w.y) < Math.hypot(a.x - w.x, a.y - w.y) ? b : a));
 
