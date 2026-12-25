@@ -118,8 +118,9 @@ test('chaque bille monte à son cran, et n’en partage aucun', () => {
     const tau = tower.options.pitch / (tower.options.lift * l.pace);
     for (let i = 0; i < l.feeding.length; i++) {
       const k = (l.feeding[i].time - l.feed.span) / tau;
+      if (l.feeding[i].duo) continue; // (venue du voisin, voir duo.js)
       assert.ok(Math.abs(k - Math.round(k)) < 1e-6);
-      if (i) assert.ok(l.feeding[i].time - l.feeding[i - 1].time > tau - 1e-6);
+      if (i && !l.feeding[i - 1].duo) assert.ok(l.feeding[i].time - l.feeding[i - 1].time > tau - 1e-6);
     }
   }
 });
@@ -266,5 +267,28 @@ test('le trieur : chaque bille frappée retombe dans l’entonnoir de son instru
     assert.ok(Math.abs(b.x + b.route.vx * T - lane.chain.x) < 1e-9);
     assert.ok(Math.abs(sorter.y + b.route.vy * T - 4.905 * T * T - sorter.floor) < 1e-9);
     assert.ok(Math.hypot(b.route.vx, b.route.vy) < sorter.speed); // un rebond n'ajoute pas de vitesse
+  }
+});
+
+test('une bille qui joue deux instruments arrive chez le second à temps pour sa note, et n’est jamais en double', () => {
+  const kinds = ['marimba', 'plucked', 'bells', 'winds', 'bass', 'glass', 'plucked', 'winds', 'marimba', 'bells'];
+  const e = build(parts(kinds.map((kind, i) => ({ kind, notes: scale(6 + i, 50 + 2 * i, 60, 0.3 + 0.02 * i, 1 + i * 0.03) }))));
+  const { duos } = e.tower;
+  assert.ok(duos.length > 0);
+  for (const { from, to, path } of duos) {
+    const shared = to.feeding.filter((b) => b.duo);
+    assert.ok(shared.length >= 4);
+    for (const b of shared) {
+      const one = b.duo.from;
+      assert.equal(one.duo.to, b);
+      assert.ok(from.returning.includes(one) && one.strike < b.strike);
+      assert.ok(Math.abs(one.time + path.span - b.time) < 1e-9); // aucun arrêt en route
+      assert.ok(b.time + b.run.length / to.run <= b.fired + 1e-6);
+      // Au même instant, elle n'est comptée que dans une voie.
+      const t = b.time - path.span / 2;
+      const seen = [];
+      for (const l of [from, to]) towerBalls(e.tower, l, t, (q) => (q === one || q === b) && seen.push(q));
+      assert.deepEqual(seen, [b]);
+    }
   }
 });

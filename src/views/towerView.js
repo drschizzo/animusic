@@ -50,6 +50,7 @@ export class TowerView {
     this.buildMint(kit);
     this.buildCommand(kit);
     this.buildSorter(kit);
+    this.buildDuos(kit);
     this.buildGears(kit);
     this.buildCrown(kit);
     kit.build(this.group, 'machine');
@@ -158,7 +159,8 @@ export class TowerView {
     for (const path of [lane.feed, lane.back]) {
       for (const p of path.pieces) {
         if (p.look === 'glass') {
-          kit.add(look.glass, sweepGeometry(p.points, R, 12));
+          const joins = this.tower.duos.filter((d) => d.from === lane || d.to === lane);
+          kit.add(look.glass, joins.length ? opened(sweepGeometry(p.points, R, 12), joins.map((d) => d.path), R) : sweepGeometry(p.points, R, 12));
           for (const [q, r] of [[p.points[0], p.points[1]], [p.points[p.points.length - 1], p.points[p.points.length - 2]]]) kit.add(look.brace, this.collar(q, r, R));
         } else if (p.look === 'rails') for (const pts of railPair(p.points, b, 0.0115)) kit.add(rail, sweepGeometry(pts, 0.0115, 8));
       }
@@ -543,6 +545,38 @@ export class TowerView {
     this.beads.instanceMatrix.needsUpdate = this.pull.needsUpdate = true;
   }
 
+  /** Passages d'un instrument à son voisin (voir duo.js) : un tube, et l'aiguille qui l'ouvre à la bille qui doit y plonger. */
+  buildDuos(kit) {
+    const { look } = this;
+    const { duos } = this.tower;
+    for (const { path, from, to } of duos) {
+      const R = from.tube;
+      const pts = [];
+      for (let s = 0.08; s <= path.length - 0.08; s += 0.025) pts.push(path.pointAt(s));
+      kit.add(look.glass, opened(sweepGeometry(pts, R, 12), [from.back, to.feed], R));
+    }
+    this.points = this.instanced(rbox(0.022, 0.16, 0.012, 0.004).translate(0, 0.08, 0), scoreMaterial(), duos.length, 'aiguilles');
+    this.points.geometry.setAttribute('instanceGlow', (this.pointed = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, duos.length)), 1)));
+    this.duoTimes = duos.map(({ from, to, path }, i) => {
+      const ins = this.ensemble.instruments[to.instrument];
+      this.points.setColorAt(i, this.colors[ins.mainTrack ?? ins.tracks[0]]);
+      const [x, y, z] = path.pointAt(0.1);
+      kit.add(look.steel, toZ(cylinder(0.02, 0.03, 0.004, 14)).translate(x, y + from.tube + 0.03, z));
+      return { at: [x, y + from.tube + 0.03, z + 0.02], side: from.side, times: to.feeding.filter((b) => b.duo).map((b) => b.time - path.span) };
+    });
+  }
+
+  updateDuos(t) {
+    this.duoTimes.forEach(({ at, side, times }, i) => {
+      // Elle bascule juste avant la bille, et revient derrière elle.
+      const k = lowerBound(times, t - 0.12, (v) => v);
+      const u = k < times.length ? Math.max(0, 1 - Math.max(0, Math.abs(t - times[k]) - 0.06) / 0.06) : 0;
+      this.pointed.array[i] = 0.12 + 2 * u;
+      this.points.setMatrixAt(i, this._m.compose(this._p.set(...at), this._q.setFromAxisAngle(Z, side * (0.6 - 1.5 * u)), this._one));
+    });
+    if (this.duoTimes.length) this.points.instanceMatrix.needsUpdate = this.pointed.needsUpdate = true;
+  }
+
   /** Le trieur (voir sorter.js) : une palette par hauteur, sur sa barre ; au pied, un entonnoir de couleur par élévateur. */
   buildSorter(kit) {
     const { look } = this;
@@ -587,7 +621,7 @@ export class TowerView {
     });
     s.funnels.forEach((f, i) => {
       const k = lowerBound(f.lands, t + 1e-6, (v) => v) - 1;
-      this.landed.array[i] = 0.3 + (k >= 0 ? 1.8 * Math.exp(-(t - f.lands[k]) * 9) : 0);
+      this.landed.array[i] = 0.12 + (k >= 0 ? 1.8 * Math.exp(-(t - f.lands[k]) * 9) : 0);
     });
     this.plates.instanceMatrix.needsUpdate = this.landed.needsUpdate = true;
   }
@@ -774,6 +808,7 @@ export class TowerView {
     this.updateDrum(t);
     this.updateCommand(t);
     this.updateSorter(t);
+    this.updateDuos(t);
     this.updateFlaps(t);
     const clock = this.tower.clock(t);
     this.updateCrown(t);
@@ -916,4 +951,47 @@ function starGeometry({ r, notches }) {
   const g = new THREE.ExtrudeGeometry(shape, { depth: 0.022, bevelEnabled: false, curveSegments: 8 }).translate(0, 0, -0.011);
   // Du plan (x, y) au plan (z, y).
   return g.toNonIndexed().rotateY(Math.PI / 2);
+}
+
+/** Un tube percé là où d'autres le traversent (jonctions en Y) : ses facettes qui tombent dans leur passage s'en vont. */
+function opened(geometry, paths, R) {
+  const g = geometry.index ? geometry.toNonIndexed() : geometry;
+  g.computeBoundingBox();
+  const { min, max } = g.boundingBox;
+  const near = [];
+  for (const path of paths)
+    for (let s = 0; s <= path.length; s += 0.012) {
+      const p = path.pointAt(s);
+      if (p[0] > min.x - R && p[0] < max.x + R && p[1] > min.y - R && p[1] < max.y + R && p[2] > min.z - R && p[2] < max.z + R) near.push(p);
+    }
+  const names = Object.keys(g.attributes);
+  const sizes = names.map((n) => g.attributes[n].itemSize);
+  const out = names.map(() => []);
+  const vertex = (i) => names.map((n, k) => Array.from(g.attributes[n].array.slice(i * sizes[k], (i + 1) * sizes[k])));
+  const P = names.indexOf('position');
+  const half = (a, b) => a.map((v, k) => v.map((c, j) => (c + b[k][j]) / 2));
+  const reach = R - 0.003;
+  const from = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
+  // (Les longues facettes des tronçons droits se coupent en deux tant qu'elles bordent le passage.)
+  const cut = (a, b, c, close) => {
+    const [pa, pb, pc] = [a[P], b[P], c[P]];
+    const mid = [0, 1, 2].map((k) => (pa[k] + pb[k] + pc[k]) / 3);
+    const [ab, bc, ca] = [from(pa, pb), from(pb, pc), from(pc, pa)];
+    const long = Math.max(ab, bc, ca);
+    const far = reach + Math.sqrt(long);
+    close = close.filter((p) => from(p, mid) < far * far);
+    if (close.length) {
+      if (long > 0.025 ** 2) {
+        if (long === ab) return cut(a, half(a, b), c, close), cut(half(a, b), b, c, close);
+        if (long === bc) return cut(a, b, half(b, c), close), cut(a, half(b, c), c, close);
+        return cut(a, b, half(c, a), close), cut(half(c, a), b, c, close);
+      }
+      if (close.some((p) => [pa, pb, pc, mid].some((q) => from(p, q) < reach * reach))) return;
+    }
+    for (const v of [a, b, c]) v.forEach((x, k) => out[k].push(...x));
+  };
+  for (let i = 0; i < g.attributes.position.count; i += 3) cut(vertex(i), vertex(i + 1), vertex(i + 2), near);
+  const made = new THREE.BufferGeometry();
+  names.forEach((n, k) => made.setAttribute(n, new THREE.Float32BufferAttribute(out[k], sizes[k])));
+  return made;
 }

@@ -11,13 +11,13 @@ import { findSolos } from './director.js';
 import { listen } from './listen.js';
 import { lowerBound, clamp, lerp, smoothstep } from './util.js';
 
-const LENS = { wide: 34, bay: 30, ride: 34, heart: 32, mint: 38, beat: 30 };
+const LENS = { wide: 34, bay: 30, ride: 34, heart: 32, mint: 38, beat: 30, duo: 36 };
 const tan = (fov) => Math.tan((fov * Math.PI) / 360);
 // Entre les entrées et les solos : un ou deux instruments, puis autre chose.
 const ROUND = ['bay', 'bay', 'circuit', 'bay', 'wide', 'bay', 'circuit'];
-const CIRCUITS = ['heart', 'mint', 'ride', 'beat', 'heart', 'ride', 'mint'];
+const CIRCUITS = ['heart', 'duo', 'mint', 'ride', 'beat', 'duo', 'heart', 'ride', 'mint'];
 const WIDES = ['three', 'wide', 'low'];
-const WANT = { bay: 6, solo: 6.5, debut: 5, ride: 9, heart: 6, mint: 7, beat: 5.5, wide: 6, three: 6, low: 6 }; // (s) durées visées
+const WANT = { bay: 6, solo: 6.5, debut: 5, ride: 9, heart: 6, mint: 7, beat: 5.5, duo: 8, wide: 6, three: 6, low: 6 }; // (s) durées visées
 const LEAD = 0.9; // (s) avance du plan sur une première note
 const LATE = 16; // (s) passé ce délai, une entrée n'en est plus une
 const LEAST = 2.2; // (s) plan le plus court
@@ -130,7 +130,7 @@ export function planTowerShots(ensemble) {
       if (kind !== 'bay') {
         next = close(WANT[kind]);
         // (Trop court pour raconter un circuit : mieux vaut un instrument.)
-        shot = next - t < 4.5 ? null : kind === 'ride' ? rideShot(tower, t, next, rode, ear) : { type: kind };
+        shot = next - t < 4.5 ? null : kind === 'ride' || kind === 'duo' ? ((kind === 'duo' || !shots.some((s) => s.type === 'duo')) && duoShot(tower, t, next, rode, ear)) || rideShot(tower, t, next, rode, ear) : { type: kind };
       }
       if (!shot) {
         next = close(WANT.bay);
@@ -274,6 +274,7 @@ function rideShot(tower, a, b, rode, ear) {
     if (lane.kit || lane.ride) continue;
     const top = lane.feed.clock[lane.feed.pieces[0].points.length + lane.feed.pieces[1].points.length - 2];
     for (const q of lane.feeding.slice(lowerBound(lane.feeding, a, (v) => v.time))) {
+      if (q.duo) continue;
       if (q.strike > b - 1) break;
       const crest = q.time - lane.feed.span + top;
       if (crest > a + 1.5 || crest < a - lane.feed.span * 0.6) continue;
@@ -284,6 +285,33 @@ function rideShot(tower, a, b, rode, ear) {
   if (!best) return null;
   rode.set(best.lane, b);
   return { type: 'ride', lane: best.lane, ball: best.ball, subject: best.lane.instrument };
+}
+
+/** Une bille qui joue deux instruments (voir duo.js) : le plan s'ouvre avant qu'elle quitte le premier
+ *  et se ferme après sa note chez le second. (De l'une à l'autre note, il faut 5 à 9 s : trop pour un plan.) */
+function duoShot(tower, a, b, rode, ear) {
+  let best = null;
+  for (const { from, to } of tower.duos ?? [])
+    for (const q of to.feeding) {
+      if (!q.duo) continue;
+      const leaves = q.time - q.duo.path.span;
+      if (leaves < a + 0.3 || q.strike > b - 0.45) continue;
+      const heard = (l, s) => Math.min(1, ear(l.instrument, s - 0.02, s + 0.02));
+      const score = 3 * heard(to, q.strike) + Math.min(40, a - (rode.get(to) ?? -60)) * 0.05 - Math.abs((leaves + q.strike) / 2 - (a + b) / 2) * 0.4;
+      if (!best || score > best.score) best = { score, from, to, ball: q };
+    }
+  if (!best) return null;
+  rode.set(best.to, b);
+  return { type: 'duo', from: best.from, lane: best.to, ball: best.ball, subject: best.to.instrument, subjects: [best.from.instrument, best.to.instrument] };
+}
+
+/** La bille d'un duo : dans le collecteur du premier instrument, le tube, puis la goulotte du second. */
+function duoAt({ from, lane, ball }, t, out) {
+  const { path, from: one } = ball.duo;
+  if (t < ball.time - path.span) one.run.pointAt(clamp(one.run.length - from.run * (one.time - t), 0, one.run.length), out);
+  else if (t < ball.time) path.at(clamp(path.span - (ball.time - t), 0, path.span), out, v);
+  else ball.run.pointAt(queueAt(ball, t, lane.run, lane.ballRadius), out);
+  return out;
 }
 
 const p = [0, 0, 0];
@@ -324,6 +352,22 @@ function frameShot(plan, shot, t, aspect) {
     for (let k = 0; k < 3; k++) target[k] = lerp(target[k], frame.target[k], open);
     const dist = lerp(5.6, Math.max(5.6, frame.dist), open);
     return { position: [target[0] + shot.side * 1.1, target[1] + 0.7, Math.max(target[2], 0) + dist], target, aperture: 0.7, fov: LENS.ride };
+  }
+  if (shot.type === 'duo') {
+    const target = [0, 0, 0];
+    const q = [0, 0, 0];
+    let sum = 0;
+    for (let i = 0; i < 25; i++) {
+      const x = (i / 24) * 2 - 1;
+      const w = (1 - x * x) ** 2;
+      duoAt(shot, t + x * 1.2, q);
+      for (let k = 0; k < 3; k++) target[k] += q[k] * w;
+      sum += w;
+    }
+    for (let k = 0; k < 3; k++) target[k] /= sum;
+    const dist = 5.4;
+    // (Vue du côté libre : vers le bord de la machine.)
+    return { position: [target[0] + shot.from.side * lerp(1.6, 0.8, u), target[1] + 0.5, Math.max(target[2], 0) + dist], target, aperture: 0.5, fov: LENS.duo };
   }
   if (shot.type === 'heart') {
     // Le cœur, presque de face : les notes descendent le long du cylindre et s'allument sur la ligne de lecture.

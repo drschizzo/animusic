@@ -22,6 +22,7 @@ import { timedPath } from './trunks.js';
 import { wellsOf } from './tour.js';
 import { frameOf } from './passes.js';
 import { MINT, mintOf } from './mint.js';
+import { duosOf } from './duo.js';
 import { sorterOf } from './sorter.js';
 import { crownOf, escapementOf } from './escapement.js';
 import { clearanceOf } from './clearance.js';
@@ -401,6 +402,7 @@ export function planTower(ensemble, plan) {
   tower.sorter = sorterOf(tower, inst);
   const clear = clearanceOf(tower);
   if (tower.sorter) hangPlates(tower, clear);
+  tower.duos = duosOf(tower, { clear, track, lineUp, blocked: (l) => blockers(l, l.run) });
   tower.command = commandOf(tower, inst, clear);
   return tower;
 }
@@ -1177,10 +1179,10 @@ function lineUp(feeding) {
   }
 }
 
-/** Une bille arrêtée à l'entrée d'un col court gêne celles qui roulent vers une autre trappe : la gêneuse ne part pas. */
-function dropBlocked(l, run) {
+/** Billes arrêtées à l'entrée d'un col court, et qui en gênent d'autres roulant vers une autre trappe. */
+function blockers(l, run) {
   const r = l.ballRadius;
-  const gone = new Map();
+  const out = new Set();
   const [p, q] = [[0, 0, 0], [0, 0, 0]];
   const near = (a, b, t) => {
     a.run.pointAt(queueAt(a, t, run, r), p);
@@ -1189,15 +1191,21 @@ function dropBlocked(l, run) {
   };
   l.feeding.forEach((b, i) => {
     const from = b.time + Math.max(0, b.run.length - 2.2 * r * (1 + b.ahead.length)) / run;
-    if (gone.get(b.station)?.has(b.strike)) return;
     for (let t = from; t < b.fired; t += 0.004)
       for (let k = i + 1; k < l.feeding.length && l.feeding[k].time < t; k++) {
         const c = l.feeding[k];
-        if (t >= c.fired || gone.get(c.station)?.has(c.strike) || !near(b, c, t)) continue;
-        gone.set(b.station, (gone.get(b.station) ?? new Set()).add(b.strike));
+        if (t >= c.fired || out.has(c) || !near(b, c, t)) continue;
+        out.add(b);
         return;
       }
   });
+  return out;
+}
+
+/** Une gêneuse ne part pas : sa note se joue sans bille. */
+function dropBlocked(l, run) {
+  const gone = new Map();
+  for (const b of blockers(l, run)) gone.set(b.station, (gone.get(b.station) ?? new Set()).add(b.strike));
   forget(l.row, gone);
   return gone.size;
 }
@@ -1226,13 +1234,17 @@ export function towerBalls(tower, lane, t, emit) {
   for (let i = lowerBound(feeding, t - lane.late, (b) => b.time), n = upperBound(feeding, t + feed.span, (b) => b.time); i < n; i++) {
     const b = feeding[i];
     if (t <= b.time) {
-      feed.at(feed.span - (b.time - t), p, vel);
+      // (Venue de l'instrument voisin, voir duo.js, ou de l'élévateur.)
+      const path = b.duo ? b.duo.path : feed;
+      if (t < b.time - path.span) continue;
+      path.at(path.span - (b.time - t), p, vel);
       emit(b, p, vel);
     } else if (b.run && t < b.fired) inRun(b, queueAt(b, t, v, lane.ballRadius), true);
   }
   for (let i = lowerBound(returning, t - back.span, (b) => b.time), n = upperBound(returning, t + lane.early, (b) => b.time); i < n; i++) {
     const b = returning[i];
     if (t >= b.time) {
+      if (b.duo) continue; // elle joue encore, chez le voisin
       back.at(t - b.time, p, vel);
       emit(b, p, vel, true);
     } else if (b.run && t >= b.time - b.run.length / v) inRun(b, b.run.length - v * (b.time - t), false, true);

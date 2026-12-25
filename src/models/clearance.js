@@ -16,7 +16,7 @@ export function sampled(points, step = STEP) {
 
 /**
  * @returns clear(points, r, { bay, lane }) : vrai si un tube de rayon r passe partout le long de `points` ;
- *   `bay`, `lane` : l'instrument et la voie qu'on a le droit d'approcher. `clear.add(points, r)` y ajoute une pièce.
+ *   `bay`, `lane` : l'instrument et la voie (ou plusieurs) qu'on a le droit d'approcher. `clear.add(points, r)` y ajoute une pièce.
  */
 export function clearanceOf(tower) {
   const cell = 0.25;
@@ -38,12 +38,14 @@ export function clearanceOf(tower) {
     for (let i = -1; i <= 1; i++)
       for (let j = -1; j <= 1; j++)
         for (let k = -1; k <= 1; k++)
-          for (const q of grid.get(`${c[0] + i},${c[1] + j},${c[2] + k}`) ?? []) if ((!lane || q.lane !== lane) && Math.hypot(p[0] - q.p[0], p[1] - q.p[1], p[2] - q.p[2]) < r + q.r + 0.008) return true;
+          for (const q of grid.get(`${c[0] + i},${c[1] + j},${c[2] + k}`) ?? []) if (!(q.lane && lane.includes(q.lane)) && Math.hypot(p[0] - q.p[0], p[1] - q.p[1], p[2] - q.p[2]) < r + q.r + 0.008) return true;
     return false;
   };
-  const clear = (points, radius, { bay = null, lane = null } = {}) =>
-    sampled(points).every((p) => {
-      if (near(p, radius, lane)) return false;
+  const clear = (points, radius, { bay = null, lane = null } = {}) => {
+    const mine = [bay].flat();
+    const roads = [lane].flat();
+    return sampled(points).every((p) => {
+      if (near(p, radius, roads)) return false;
       for (const s of solids) if (s.every(([a, b], k) => p[k] > a - radius - 0.004 && p[k] < b + radius + 0.004)) return false;
       for (const g of wheels) {
         const d = Math.hypot(p[0] - g.x, p[1] - g.y);
@@ -57,11 +59,12 @@ export function clearanceOf(tower) {
         if (Math.hypot(p[0] - a.x - f * u[0], p[1] - a.y - f * u[1]) < Math.max(r, r2) + 0.03 + radius) return false;
       }
       for (const q of tower.bays) {
-        if (q === bay || !q.boxes || p[0] < q.x0 - radius || p[0] > q.x1 + radius) continue;
+        if (mine.includes(q) || !q.boxes || p[0] < q.x0 - radius || p[0] > q.x1 + radius) continue;
         if (q.boxes.some(([z0, z1, top]) => p[1] > q.y - 0.14 - radius && p[1] < top + radius && p[2] > z0 - radius && p[2] < z1 + radius)) return false;
       }
       return true;
     });
+  };
   clear.add = (points, r) => put(points, r);
   return clear;
 }
