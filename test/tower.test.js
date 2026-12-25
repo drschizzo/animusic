@@ -4,6 +4,7 @@ import { buildEnsemble } from '../src/core/arranger.js';
 import { mintBalls } from '../src/models/mint.js';
 import { pullAt } from '../src/models/command.js';
 import { clearOfPath, fitsTower, scoreOf, towerBalls } from '../src/models/tower.js';
+import { spin } from '../src/models/geartrain.js';
 import { slideAt } from '../src/models/drawers.js';
 import { stringVibration, wheelPress } from '../src/models/strings.js';
 import { planPov } from '../src/core/pov.js';
@@ -130,8 +131,10 @@ test('deux roues qui engrènent ont la même vitesse à la denture, en sens cont
   const list = tower.gears.filter((g) => g.kind !== 'flywheel');
   let pairs = 0;
   list.forEach((a, i) => list.slice(i + 1).forEach((b) => {
-    if (Math.abs(Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r) > 1e-6) return;
+    const far = Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r;
+    if (far > 1e-6) return void assert.ok(a.train === b.train || far > 0.1); // deux trains ne se touchent pas
     pairs++;
+    assert.equal(a.train, b.train);
     assert.ok(Math.abs(a.omega * a.r + b.omega * b.r) < 1e-9);
   }));
   assert.ok(pairs >= 4);
@@ -243,7 +246,7 @@ test('les élévateurs voisins diffèrent, et aucun ne ralentit la bille', () =>
   assert.ok(new Set(tower.lanes.map((l) => l.chain.kind)).size >= 4);
 });
 
-test('les engrenages avancent d’un cran à chaque temps, et se reposent entre deux', () => {
+test('l’échappement avance d’un cran à chaque temps, et se repose entre deux', () => {
   const meter = Array.from({ length: 80 }, (_, i) => ({ time: i * 0.6, bar: i % 4 === 0 }));
   const { escape, crown, clock, gears, turn, bar } = build(parts(), { meter }).tower;
   assert.equal(bar, 2.4);
@@ -325,4 +328,17 @@ test('au refrain, les étages sortent à temps, et les billes ne quittent jamais
       });
     }
   }
+});
+
+test('un train d’engrenages suit son instrument : départ doux, silence, arrêt', () => {
+  const { turn, level } = spin([1, 1.25, 1.5, 1.75, 2, 2.25, 2.5]);
+  assert.equal(level(0.9), 0);
+  assert.ok(level(2.5) > 0.7 && level(9) < 0.02);
+  let before = 0;
+  for (let t = 0.5; t < 10; t += 1 / 60) {
+    const v = (turn(t + 1 / 60) - turn(t)) * 60;
+    assert.ok(v >= -1e-9 && Math.abs(v - before) < 0.03, `à-coup à ${t}`); // jamais de saut de vitesse
+    before = v;
+  }
+  for (const c of tower.trains) assert.ok(tower.lanes.some((l) => l.instrument === c.instrument));
 });

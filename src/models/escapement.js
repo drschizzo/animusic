@@ -1,6 +1,6 @@
 // Le cœur de la machine unique (voir tower.js) : un balancier à spiral, son ancre et sa roue d'échappement, sur le
 // linteau. Le balancier passe par son point mort à chaque temps de la mesure ; l'ancre bascule, la roue avance d'une
-// demi-dent, et avec elle, par une courroie, tous les engrenages. Entre deux temps, rien ne tourne. Module pur.
+// demi-dent. Il est seul à battre le temps : les autres roues suivent leur instrument (voir geartrain.js). Module pur.
 
 import { lowerBound } from '../core/util.js';
 

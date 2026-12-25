@@ -23,6 +23,7 @@ import { wellsOf } from './tour.js';
 import { frameOf } from './passes.js';
 import { MINT, mintOf } from './mint.js';
 import { drawersOf, followBack, followFeed, slideAt } from './drawers.js';
+import { layTrain, spin } from './geartrain.js';
 import { duosOf } from './duo.js';
 import { sorterOf } from './sorter.js';
 import { crownOf, escapementOf } from './escapement.js';
@@ -561,7 +562,7 @@ function kitLaneOf(ins, bay, { zl, zb, vat, ensemble }, base) {
  * escapement.js) : la grande roue fait un tour en un nombre entier de mesures. L'angle d'une roue à l'instant t est
  * phase + omega × tower.clock(t). gears : { x, y, z, r, teeth, omega, phase, kind }.
  */
-function drivetrain(tower, { meter = [] }) {
+function drivetrain(tower, { meter = [], instruments }) {
   const o = tower.options;
   const bars = meter.filter((m) => m.bar).map((m) => m.time);
   const bar = bars.length > 2 ? (bars[bars.length - 1] - bars[0]) / (bars.length - 1) : 2;
@@ -584,56 +585,21 @@ function drivetrain(tower, { meter = [] }) {
     gears.push(b);
     return b;
   };
-  const cx = Math.min(...tower.columns.filter((c) => c.ring >= 0).map((c) => (c.shaft0 + c.shaft1) / 2));
-  const small = gear(0, 0, 0.62).r;
-  const large = gear(0, 0, 0.86).r;
-  const main = gear(0, 0, cx - large, { omega: (2 * Math.PI) / turn, kind: 'main' });
+  // La grande roue du cœur tourne avec le cylindre, sans à-coup ; derrière chaque instrument, son propre train
+  // (voir geartrain.js), qui ne tourne que quand il joue.
+  const inner = Math.min(...tower.columns.filter((c) => c.ring >= 0).map((c) => (c.shaft0 + c.shaft1) / 2));
+  const main = gear(0, 0, inner - gear(0, 0, 0.86).r, { omega: (2 * Math.PI) / turn, kind: 'main', train: -1 });
   main.y = Math.max(main.r + 0.5, Math.min(tower.drum.y + 1.1, tower.crest - main.r * 0.62));
   gears.push(main);
+  const trains = [];
   tower.columns.filter((c) => c.ring >= 0).forEach((c) => {
-    const x = c.side * ((c.shaft0 + c.shaft1) / 2);
-    let first;
-    if (c.ring === 0) first = mesh(main, gear(x, main.y, large, { x: c.side * (main.r + large) }));
-    else {
-      // Une courroie relie le train d'une colonne à celui de la précédente.
-      const from = tower.columns.find((q) => q.side === c.side && q.ring === c.ring - 1).first;
-      first = gear(x, from.y, large, { omega: from.omega });
-      gears.push(first);
-      belts.push({ a: from, b: first, r: 0.3, z: z - 0.14 });
-    }
-    c.first = first;
-    first.column = c;
-    const high = Math.max(...c.bays.map((b) => b.y + b.height));
-    for (const dir of [1, -1]) {
-      let last = first;
-      for (let k = 0; ; k++) {
-        const r = k % 2 ? large : small;
-        const dx = (k % 4 < 2 ? 1 : -1) * 0.16;
-        const y = last.y + dir * Math.sqrt((last.r + r) ** 2 - (first.x + dx - last.x) ** 2);
-        if (y - r < 0.5 || y + r > high + 0.6) break;
-        last = mesh(last, gear(first.x + dx, y, r, { column: c }));
-      }
-    }
-    // … et de là, d'autres roues s'étendent derrière les instruments, chacune menée par sa voisine.
-    const reach = (x) => Math.max(0, ...c.bays.filter((b) => Math.max(Math.abs(b.x0), Math.abs(b.x1)) >= x).map((b) => b.y + b.height));
-    const free = (g, but) => gears.every((q) => q === but || q.kind === 'flywheel' || Math.hypot(q.x - g.x, q.y - g.y) > q.r + g.r + 0.16);
-    const sizes = [1.25, 0.95, 0.7, 0.5];
-    const mine = gears.filter((g) => g.column === c);
-    for (let i = 0; i < mine.length; i++) {
-      const from = mine[i];
-      search: for (let q = 0; q < sizes.length; q++) {
-        const r = sizes[(q + i) % sizes.length];
-        for (const a of [0, 0.45, -0.45, 0.9, -0.9]) {
-          const g = gear(0, 0, r, { column: c });
-          const d = from.r + g.r;
-          Object.assign(g, { x: from.x + c.side * d * Math.cos(a), y: from.y + d * Math.sin(a) });
-          const x = Math.abs(g.x);
-          if (x + g.r > c.far || g.y - g.r < 0.7 || g.y + g.r * 0.7 > reach(x) || !free(g, from)) continue;
-          mine.push(mesh(from, g));
-          break search;
-        }
-      }
-    }
+    c.bays.forEach((b, i) => {
+      const above = c.bays[i + 1];
+      const y1 = above ? above.y + 0.15 : b.y + b.height + 0.5;
+      const zone = { side: c.side, x0: c.inner - 0.3, x1: Math.max(c.inner + 2.2, Math.min(c.far, Math.max(Math.abs(b.x0), Math.abs(b.x1)))), y0: Math.max(0.6, b.y - 0.1), y1, train: trains.length };
+      layTrain(zone, { gear, mesh, gears });
+      trains.push({ instrument: b.instrument, ...spin(instruments[b.instrument].onsets) });
+    });
     // Volants dans les creux : au-dessus d'un instrument plus large que celui qui le surmonte.
     let edge = c.far;
     c.bays.forEach((b, i) => {
@@ -643,23 +609,25 @@ function drivetrain(tower, { meter = [] }) {
         const above = c.bays[i - 1];
         const floor = above.y + above.height + 0.25;
         const r = Math.min(room / 2 - 0.08, 1.5);
-        const w = { ...gear(c.side * (edge - r - 0.04), floor + r, r), kind: 'flywheel', z: o.wall + 0.16, omega: first.omega * 0.8 };
+        const w = { ...gear(c.side * (edge - r - 0.04), floor + r, r), kind: 'flywheel', z: o.wall + 0.16 };
         w.r = r;
+        // (Mené par la roue la plus proche, au bout d'une courroie : même sens, même train.)
+        const by = nearestGear(gears, w);
+        Object.assign(w, { omega: by.omega, train: by.train });
         gears.push(w);
-        belts.push({ a: { ...w, side: 1 }, b: nearestGear(gears, w), r: 0.16, z: o.wall - 0.24 });
+        belts.push({ a: { ...w, side: 1 }, b: by, r: 0.16, z: o.wall - 0.24 });
         edge = Math.max(out, edge - 2 * r - 0.3);
       }
       edge = Math.min(edge, Math.max(out, i ? 0 : edge));
     });
   });
-  for (const g of gears) delete g.column;
-  // La roue d'échappement mène la grande roue : une demi-dent par battement.
+  // Au sommet, l'échappement bat les temps, seul (voir escapement.js) : une demi-dent par battement.
   const escape = escapementOf(meter, bar);
   const crown = crownOf(tower.crest + 0.5, o.wall + 0.12);
   const omega = Math.PI / crown.options.teeth / escape.beat;
-  const r = 0.16;
-  belts.push({ a: main, b: { x: crown.wheel[0], y: crown.wheel[1], z: crown.wheel[2] }, r: Math.min(0.9, (r * omega) / main.omega), r2: r, z: z - 0.24 });
-  Object.assign(tower, { gears, belts, turn, escape, crown: { ...crown, omega }, summit: crown.top, clock: (t) => escape.count(t) * escape.beat });
+  /** Angle d'une roue à l'instant t. */
+  const angle = (g, t) => g.phase + g.omega * (g.train < 0 ? t : trains[g.train].turn(t));
+  Object.assign(tower, { gears, belts, trains, angle, turn, escape, crown: { ...crown, omega }, summit: crown.top, clock: (t) => escape.count(t) * escape.beat });
 }
 const nearestGear = (gears, w) => gears.filter((g) => g.kind === 'gear' && Math.sign(g.x) === Math.sign(w.x)).reduce((a, b) => (Math.hypot(b.x - w.x, b.y - w.y) < Math.hypot(a.x - w.x, a.y - w.y) ? b : a));
 

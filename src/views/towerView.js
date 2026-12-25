@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mat, mechanismMaterial, scoreMaterial } from '../render/materials.js';
 import { towerBalls, towerCrowd, combAt, NOTE, STAR } from '../models/tower.js';
 import { mintBalls, mintCrowd } from '../models/mint.js';
@@ -722,6 +723,18 @@ export class TowerView {
       list.forEach((g, i) => mesh.setColorAt(i, new THREE.Color(g.patina)));
       return { list, mesh };
     });
+    // Un filet gravé dans la jante, à la couleur de l'instrument : trois arcs, qui montrent qu'elle tourne.
+    this.inlaid = gears.filter((g) => g.train >= 0);
+    const arcs = [0, 1, 2].map((k) => new THREE.RingGeometry(0.991, 1.002, 24, 1, (k * 2 * Math.PI) / 3, 1.45).toNonIndexed());
+    const thread = mergeGeometries(arcs);
+    this.inlay = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, this.inlaid.length)), 1);
+    thread.setAttribute('instanceGlow', this.inlay);
+    this.threads = this.instanced(thread, scoreMaterial(), this.inlaid.length, 'filets');
+    this.threads.castShadow = false;
+    this.inlaid.forEach((g, i) => {
+      const ins = this.ensemble.instruments[this.tower.trains[g.train].instrument];
+      this.threads.setColorAt(i, new THREE.Color().copy(this.colors[ins.mainTrack ?? ins.tracks[0]]).multiplyScalar(0.55));
+    });
     // Courroies : deux brins et les poulies qu'elles serrent.
     for (const { a, b, r, r2 = r, z } of belts) {
       const r1 = r;
@@ -736,6 +749,31 @@ export class TowerView {
         for (let k = 0; k < 2; k++) kit.add(look.steel, rbox(2 * r * 0.9, 0.03, 0.02, 0.004).rotateZ((k * Math.PI) / 2).translate(q.x, q.y, z));
       }
     }
+  }
+
+  /**
+   * Chaque train suit son instrument (voir geartrain.js). Quand il joue, la fonte s'assombrit derrière lui, pour qu'il
+   * s'en détache, et seul le filet des jantes s'allume : on voit tourner les roues sans qu'une surface claire le gêne.
+   */
+  updateGears(t) {
+    const { trains, angle } = this.tower;
+    const level = (this._levels ??= new Float32Array(trains.length));
+    trains.forEach((q, i) => (level[i] = q.level(t)));
+    const tint = (this._tint ??= new THREE.Color());
+    for (const { list, mesh } of this.gears) {
+      list.forEach((g, i) => {
+        mesh.setMatrixAt(i, this._m.compose(this._p.set(g.x, g.y, g.z), this._q.setFromAxisAngle(Z, angle(g, t) % (2 * Math.PI)), this._one));
+        mesh.setColorAt(i, tint.set(g.patina).multiplyScalar(g.train < 0 ? 1 : 1 - 0.6 * level[g.train]));
+      });
+      mesh.instanceMatrix.needsUpdate = mesh.instanceColor.needsUpdate = true;
+    }
+    const s = (this._s ??= new THREE.Vector3());
+    this.inlaid.forEach((g, i) => {
+      const r = g.r - (g.kind === 'flywheel' ? 0.09 : 0.115);
+      this.inlay.array[i] = 0.42 * level[g.train];
+      this.threads.setMatrixAt(i, this._m.compose(this._p.set(g.x, g.y, g.z + INLAY), this._q.setFromAxisAngle(Z, angle(g, t) % (2 * Math.PI)), s.set(r, r, 1)));
+    });
+    this.threads.instanceMatrix.needsUpdate = this.inlay.needsUpdate = true;
   }
 
   /** Le cœur (voir escapement.js) : roue d'échappement, ancre, balancier et son spiral, entre deux ponts. */
@@ -861,12 +899,8 @@ export class TowerView {
     this.updateSorter(t);
     this.updateDuos(t);
     this.updateFlaps(t);
-    const clock = this.tower.clock(t);
     this.updateCrown(t);
-    for (const { list, mesh } of this.gears) {
-      list.forEach((g, i) => mesh.setMatrixAt(i, this._m.compose(this._p.set(g.x, g.y, g.z), this._q.setFromAxisAngle(Z, (g.phase + g.omega * clock) % (2 * Math.PI)), this._one)));
-      mesh.instanceMatrix.needsUpdate = true;
-    }
+    this.updateGears(t);
   }
 }
 const RAW = new THREE.Color(0x9ba0a8); // une bille qui a joué : de l'acier
@@ -892,6 +926,7 @@ const collarRing = (R) => {
 };
 
 // Le mécanisme reste en retrait : des patines sourdes, proches en valeur, différentes en teinte.
+const INLAY = 0.0475; // face avant d'une roue, un cheveu devant
 const PATINAS = [0x474b53, 0x573f2b, 0x3a5062, 0x625234, 0x47625a, 0x57332c]; // fonte, noyer, acier bleui, bronze, vert-de-gris, sang-de-bœuf
 const DESIGNS = ['spokes', 'holes', 'curved', 'plate', 'cross'];
 
