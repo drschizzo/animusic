@@ -310,7 +310,12 @@ const leadOf = (model, fallback) => (model.row ? Math.max(fallback, model.row.be
 
 /** Hauteur réelle des pièces du haut : consoles d'une harpe et leurs fleurons, corniche des tuyaux. */
 const topOf = (model, kind) => {
-  if (model.strings && model.options.bottom !== undefined) return model.form === 'fan' ? Math.max(...model.strings.map((s) => (s.ends?.[1][1] ?? 0) + 0.27)) : Math.max(...harpFrame(model).posts.map((p) => p.top)) + 0.35;
+  if (model.strings && model.options.bottom !== undefined) {
+    if (model.form === 'fan') return Math.max(...model.strings.map((s) => (s.ends?.[1][1] ?? 0) + 0.27));
+    // (Entre deux montants, la console peut monter plus haut qu'eux ; 0,1 : sa demi-épaisseur et ses filets.)
+    const { necks, posts } = harpFrame(model);
+    return Math.max(...posts.map((p) => p.top + 0.35), ...necks.flat().map(([, y]) => y + 0.1));
+  }
   if (kind === 'pads') return Math.max(...pipeCrest(model, model.pipes.map((p) => p.height + PIPE_BASE)).map(([, y]) => y)) + 0.05;
   return 0;
 };
