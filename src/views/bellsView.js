@@ -14,7 +14,7 @@ export class BellsView extends InstrumentView {
 
     const chrome = mat.chrome();
     const dark = mat.gunmetal();
-    const post = model.mounted ? mat.wood(LUTHIER_WOODS.mahogany) : dark; // dans la machine unique, un portique d'acajou
+    const post = mat.wood(LUTHIER_WOODS.mahogany); // un portique d'acajou
     const felt = mat.felt(0x4a2c26);
     const half = model.width / 2;
     const top = o.top;

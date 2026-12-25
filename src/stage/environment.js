@@ -76,6 +76,26 @@ export const FILM = {
   tint: 0.22, // nuance que la section donne au jour
 };
 
+/**
+ * L'orchestre : même tournage, dans une salle de concert. Une grande source chaude à jardin, haute (`key`), un
+ * contre-jour froid pendu au fond du gril (`back`), une découpe sur ce qui joue (`face`) ; la conque reste dans l'ombre,
+ * léchée par sa rampe (`wash`), et la couleur de la section n'y est plus qu'une nuance.
+ */
+export const SALLE = {
+  key: { from: [-0.7, 0.66, 0.5], power: 5.6, spread: 0.06, color: 0xffd9ae },
+  env: 0.44,
+  face: { power: 0.42, color: 0xffe6c8 },
+  back: { power: 3.4, angle: 0.4, cool: 0.55 },
+  volume: 0.32,
+  wash: 1.5,
+  shell: 0.3, // les lattes, foncées : la salle recule, l'orchestre s'en détache
+  fog: 0.009,
+  glow: 0.13,
+  far: 0.1, // le lointain, derrière la conque : presque noir
+  dust: 0.16,
+  edge: 0.12,
+};
+
 /** Boîtes à lumière du « studio » : elles n'existent que dans les reflets. */
 function studioPanels(t = theme()) {
   const group = new THREE.Group();
@@ -209,6 +229,7 @@ class StageFloor {
       envMapIntensity: 0.6,
     });
     material.roughnessMap.repeat.set(14, 14);
+    material.wornFloor = true;
     return material;
   }
 
@@ -295,7 +316,8 @@ class StageShell {
    * Essence des lattes (couleur linéaire, voir le thème ; noyer par défaut), chaque latte
    * d'une nuance un peu différente (tirage fixe : même décor à chaque fois).
    */
-  paint([r, g, b] = [0.14, 0.082, 0.046]) {
+  paint(wood = [0.14, 0.082, 0.046]) {
+    const [r, g, b] = wood.map((v) => v * SALLE.shell);
     const slats = this.slats;
     this.uniforms.uSlat.value.setRGB(r, g, b);
     const tint = new THREE.Color();
@@ -370,6 +392,8 @@ class Rigging {
       o.frustumCulled = false;
       o.castShadow = true;
     }
+    // Les perches, au-dessus de tout, zébraient la conque de leurs ombres.
+    this.pipes.castShadow = false;
     // Les maillons, à plus de dix mètres : leur ombre ne se voit pas, ils sont seize cents.
     this.links.castShadow = false;
   }
@@ -767,16 +791,36 @@ export class Environment {
     const g = this.rigging;
     for (const o of [this.floor.mesh, this.shell.group, this.backdrop, this.edge, this.curb, this.rig, this.panels, g.pipes, g.cables, g.hoists, g.links, g.bags]) o.visible = !film;
     // Les projecteurs sans ombre éclairaient à travers les pièces : la salle seule s'en sert.
-    for (const l of [this.fill, this.sky, ...this.rims, ...this.washes]) l.visible = !film;
-    this.workshop.group.visible = this.softbox.visible = film;
-    nodes.realism.uGlow.value = film ? FILM.glow : 1;
-    nodes.realism.uGlass.value = film ? 1 : 0;
-    nodes.realism.uDust.value = film ? FILM.dust : 0.12;
-    for (const f of this.follows) f.light.map = f.light.castShadow && !film ? this.gobo : null;
+    for (const l of [this.fill, this.sky, ...this.rims, ...this.washes]) l.visible = false;
+    this.workshop.group.visible = film;
+    this.softbox.visible = true;
+    // (Dans la salle, elle se mire aussi dans le parquet : moins vive, sinon il blanchit face à elle.)
+    this.softbox.material.color.setHex((film ? FILM : SALLE).key.color).multiplyScalar(film ? 13 : 2.5);
+    const look = film ? FILM : SALLE;
+    nodes.realism.uGlow.value = look.glow;
+    nodes.realism.uGlass.value = 1;
+    nodes.realism.uDust.value = look.dust;
+    for (const f of this.follows) f.light.map = f.light.castShadow && !film && f !== this.follows[1] ? this.gobo : null;
     this.probe.filled.clear();
-    this.keyArea.uSpread.value = film ? FILM.key.spread : 0.05;
-    this.scene.fog.density = film ? FILM.fog : 0.016;
+    this.keyArea.uSpread.value = look.key.spread;
+    this.scene.fog.density = look.fog;
     if (!film) {
+      const R = this.stageRadius;
+      const target = this.key.target.position.set(0, 1.5, this.rig.position.z);
+      const from = _s.set(...SALLE.key.from).normalize();
+      this.key.position.copy(target).addScaledVector(from, R * 2 + 14);
+      this.softbox.position.copy(target).addScaledVector(from, R + 6);
+      this.softbox.lookAt(target);
+      // Cadre d'ombre au plus juste : le plateau, jusqu'en haut de ce qui y est posé, et le pied de la conque.
+      const c = this.key.shadow.camera;
+      c.position.copy(this.key.position);
+      c.lookAt(target);
+      c.updateMatrixWorld();
+      const box = new THREE.Box3();
+      const high = Math.min(this.grilY - 1, 11);
+      for (let i = 0; i < 16; i++) for (const y of [0, high]) box.expandByPoint(c.worldToLocal(_p.set(Math.sin(i * 0.3927) * R, y, Math.cos(i * 0.3927) * R)));
+      Object.assign(c, { left: box.min.x, right: box.max.x, bottom: box.min.y, top: box.max.y, near: Math.max(0.5, -box.max.z - 6), far: -box.min.z + 6 });
+      c.updateProjectionMatrix();
       if (!this.probeFaces) this.scene.environment = this.studio;
       return;
     }
@@ -812,6 +856,42 @@ export class Environment {
     f.light.position.copy(from);
     f.light.angle = FILM.back.angle;
     f.light.target.position.set(h.target.x, h.target.y, Math.max(0, h.target.z));
+  }
+
+  /** Le contre-jour de la salle : pendu au fond du gril, un peu à cour, il vise ce que la caméra regarde. */
+  hallBacklight(f, h, dt, jump) {
+    const goal = _s.set(h.target.x * 0.5 + this.stageRadius * 0.3, this.grilY - 1.4, -this.wallRadius * 0.8);
+    const from = (this._hallBack ??= goal.clone());
+    from.lerp(goal, jump ? 1 : 1 - Math.exp(-dt * 1.2));
+    f.light.position.copy(from);
+    f.light.angle = SALLE.back.angle;
+    f.light.target.position.set(h.target.x, 1.6, h.target.z);
+  }
+
+  /** Éclairage de la salle, en lumières de tournage : tout ce qui éclaire une pièce peut être caché par une autre. */
+  concert(lit, mood) {
+    const on = 0.12 + 0.88 * lit.base;
+    this.key.color.setHex(SALLE.key.color);
+    this.key.intensity = SALLE.key.power * on * (1 - 0.12 * this.wide);
+    this.scene.environmentIntensity = SALLE.env * (this.theme.light?.env ?? 1) * (0.25 + 0.75 * lit.base);
+    nodes.rimLight.uColor.value.setRGB(0, 0, 0);
+    this.follows[0].light.intensity *= SALLE.face.power;
+    this.follows[0].light.color.lerp(_c2.setHex(SALLE.face.color), 0.6);
+    const back = this.follows[1].light;
+    back.color.setHex(0xb8d0ff).lerp(_c2.setHex(this.theme.rimCool), 1 - SALLE.back.cool);
+    if (mood) back.color.lerp(this._tmpColor.setHex(moodFor(this.theme, mood.role).accent), 0.12);
+    back.intensity = SALLE.back.power * on;
+    this.shell.uniforms.uWash.value *= SALLE.wash;
+    this.edgeMat.emissiveIntensity *= SALLE.edge;
+    if (!mood) return;
+    // (Repris de la section à chaque image, voir update : ces réductions ne se cumulent pas.)
+    const u = this.backdrop.material.uniforms;
+    for (const c of [u.uA, u.uB, u.uHaze]) c.value.multiplyScalar(SALLE.far);
+    this.scene.fog.color.multiplyScalar(0.5);
+    const g = this.grade;
+    g.shadow.multiplyScalar(0.45);
+    g.high.lerp(_p.set(1, 1, 1), 0.45);
+    g.sat = 0.86 + 0.1 * g.sat;
   }
 
   /** Éclairage de l'atelier : même conduite que la salle (allumage, extinction, éclats), en lumières de tournage. */
@@ -949,6 +1029,10 @@ export class Environment {
         this.backlight(f, h, dt, jumps.has(h));
         continue;
       }
+      if (f === this.follows[1]) {
+        this.hallBacklight(f, this.heads[FOLLOW_HEADS[0]], dt, false);
+        continue;
+      }
       if (this.facade && h.spot) {
         // Assez large pour tout l'instrument.
         const angle = Math.atan((h.spot.size ?? 3) / f.light.position.distanceTo(h.target));
@@ -999,6 +1083,7 @@ export class Environment {
     // Les liserés des estrades sont les veilleuses de la machine : ils restent faiblement allumés dans le noir.
     this.edgeMat.emissiveIntensity = (0.4 + 0.8 * energy + 2 * pulse) * (0.25 + 0.75 * lit.house);
     if (this.filmed) this.film(lit, mood);
+    else this.concert(lit, mood);
   }
 
   /**
@@ -1041,11 +1126,12 @@ export class Environment {
       const breath = h.beamMat.uniforms.uIntensity.value / Math.max(this.beamGain, 1e-4);
       beam.intensity = (this.filmed ? (follow ? FILM.volume : 0) : 1) * this.volumeGain * (follow && this.facade ? BALCONY.beam : 1) * (follow ? follow.light.intensity / (this.followGain * atScale('follow', this.wide)) : 0.3 * breath);
       beam.angle = follow ? follow.light.angle : 0.13;
-      if (this.filmed && follow === this.follows[1]) {
+      if (follow === this.follows[1]) {
+        const look = this.filmed ? FILM : SALLE;
         beam.apex.copy(follow.light.position);
         beam.axis.subVectors(follow.light.target.position, follow.light.position).normalize();
         beam.color = follow.light.color;
-        beam.intensity = FILM.volume * this.volumeGain * BALCONY.beam * 4 * (follow.light.intensity / FILM.back.power);
+        beam.intensity = look.volume * this.volumeGain * BALCONY.beam * 4 * (follow.light.intensity / look.back.power);
         beam.length = 34;
         beam.shadow = follow.light.castShadow ? follow.light.shadow : null;
         return beam;
@@ -1160,7 +1246,7 @@ export class Environment {
     for (const light of [this.key, ...this.follows.map((f) => f.light)]) {
       light.castShadow = level !== 'low';
       // Le gobo est projeté par la matrice d'ombre : sans carte d'ombres, pas de gobo.
-      if (light !== this.key) light.map = light.castShadow && !this.filmed ? this.gobo : null;
+      if (light !== this.key) light.map = light.castShadow && !this.filmed && light !== this.follows[1].light ? this.gobo : null;
       // WebGPURenderer redimensionne lui-même la carte à la taille demandée.
       light.shadow.mapSize.setScalar((level === 'high' ? 2048 : 1024) * (light === this.key && level === 'high' ? 2 : 1));
     }

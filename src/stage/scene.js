@@ -26,6 +26,7 @@ import { freezeStatic, batchStage, dropUnusedUV } from './freeze.js';
 import { ClippingGroup } from 'three/webgpu';
 import { gpuRenderer, NodePostFX } from '../render/gpu.js';
 import { elastic } from '../views/squash.js';
+import { creatures } from '../views/creatureSkin.js';
 import { withAsyncPipelines, checkInternals } from '../render/threeInternals.js';
 
 /** Résolution interne par niveau : rapport maximal et nombre de pixels maximal. */
@@ -40,7 +41,7 @@ const PIXEL_BUDGET = {
 const LAMP_POOL = 4;
 
 /** Temps de pose du flou de mouvement : 1/48 s, l'obturateur à 180° d'une caméra à 24 images/s. */
-const SHUTTER = 1 / 48; // (moitié moins pour la machine unique : les billes y volent vite, et il faut les voir)
+const SHUTTER = 1 / 48; // (la moitié sert : les billes volent vite, et il faut les voir)
 /** Focale de référence (champ vertical, degrés) : celle des cadrages du réalisateur et de la vue libre. */
 const BASE_FOV = 40;
 
@@ -58,7 +59,7 @@ function solidBox(root) {
 }
 
 /** Matières des tranchées vitrées (trenchView.js), partagées par tout le morceau. */
-const ditchMats = () => ({ liner: mat.gunmetal(), light: mat.glow(0xffb866, 1.6), brass: mat.brass(), glass: mat.glass() });
+const ditchMats = () => ({ liner: mat.gunmetal(), light: mat.glow(0xffb866, 1.6), brass: mat.brass(), glass: mat.floorGlass() });
 
 /** Pieds des tubes de verre qui percent le plateau de l'instrument k (scène) : { at, ball, open } ; `open` : une rigole passe dessous. */
 const deckMouths = (ensemble, k) => {
@@ -431,11 +432,11 @@ export class Stage {
     this.environment.wallGap = ensemble.air ? ensemble.air.options.wallGap : 5;
     this.environment.airTop = ensemble.air ? ensemble.air.headerY + ensemble.air.options.headerR : ensemble.tower ? ensemble.tower.summit : 0;
     const tower = ensemble.tower;
-    // Machine unique : filmée comme un objet réel. Des pigments au lieu de lumières, des billes rigides.
-    elastic.on = !tower;
+    // Filmé comme un objet réel : des pigments au lieu de lumières, des billes rigides (les billotes, elles, restent souples).
+    elastic.on = !tower && creatures.on;
     this.post.setLook?.(Boolean(tower));
-    const paints = tower ? trackColors.map((c) => c.clone()) : trackColors;
-    if (tower) themed(() => paints.forEach((p, i) => pigment(p, trackColors[i])));
+    const paints = trackColors.map((c) => c.clone());
+    themed(() => paints.forEach((p, i) => pigment(p, trackColors[i])));
     this.environment.facade = tower ? { half: tower.half, height: tower.crest, front: Math.max(...tower.bays.map((b) => b.deck.z1)) } : null;
     this.environment.setRadius(ensemble.radius, ensemble.stageRadius, spreadOf(ensemble));
     this.kick = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
@@ -608,7 +609,7 @@ export class Stage {
   /** Place la caméra (pose calculée par le réalisateur) ; `fov` = champ vertical de l'objectif. */
   setCamera({ position, target, focus, aperture = 0.5, fov = BASE_FOV, featured = null }) {
     this.camera.position.set(...position);
-    if (this.environment.filmed) {
+    {
       // Tenue par un opérateur : la caméra respire, d'une fraction de degré, sans jamais trembler.
       const t = this.time ?? 0;
       const sway = (a, b, c) => Math.sin(t * a + c) * 0.6 + Math.sin(t * b + 2.3 * c) * 0.4;
@@ -689,7 +690,7 @@ export class Stage {
         const first = on[0] ?? Infinity;
         const waking = t > first - 1.2 && t < first + 0.4 ? Math.sin((Math.PI * (t - first + 1.2)) / 1.6) : 0;
         halo.visible = d > 0;
-        halo.material.uniforms.uIntensity.value = 2.5 * Math.max(rising, waking) + (d >= 1 ? (t < first - 1.2 ? 0.02 : 0.05 + 0.35 * activity) : 0);
+        halo.material.uniforms.uIntensity.value = 0.5 * Math.max(rising, waking) + (d >= 1 ? 0.05 * activity : 0);
       }
     });
     this.passView?.update(t);
@@ -778,7 +779,7 @@ export class Stage {
     const frame = wall - last.wall;
     const dt = this.time - last.time;
     const steady = frame > 1e-3 && frame < 0.25 && Math.abs(dt) < 0.25 && this.camera.position.distanceTo(last.eye) / frame < 60;
-    this.post.setMotion(steady ? Math.min(2.5, (this.environment.filmed ? SHUTTER / 2 : SHUTTER) / frame) : 0, steady ? Math.max(0, dt) : 0);
+    this.post.setMotion(steady ? Math.min(2.5, SHUTTER / 2 / frame) : 0, steady ? Math.max(0, dt) : 0);
     // Mise au point : sujet du plan du réalisateur, sinon le point visé par la souris. Elle
     // glisse d'un sujet à l'autre, sauf sur une coupe franche où elle est faite d'emblée.
     const free = this.camera.position.distanceTo(this.controls.target);

@@ -6,6 +6,8 @@ import { LUTHIER_WOODS, rod, plinth, roundedBox, lathe, V } from './parts.js';
 import { Kit, softCylinder, softBox, softTorus } from './machineKit.js';
 import { blade, harpColumn, swell, curve, BLADE_V } from './luthier.js';
 
+const VEIL = new THREE.Color(0xfff0dc); // une corde qui vibre garde sa teinte claire
+
 /**
  * Fleuron tourné (tête des montants) : collet, bulbe, gorge et bouton, posé sur y = 0.
  * Une boule seule fait « pièce de quincaillerie » ; un profil tourné donne du caractère.
@@ -38,7 +40,7 @@ export class StringsView extends InstrumentView {
     const finish = (model.variant ?? 0) % 3;
     const plucked = model.style === 'plucked';
     const bowed = !!o.bowed;
-    const frame = bowed ? mat.wood([0x8f3a14, 0x6f2410, 0xa35a1c][finish]) : model.mounted ? mat.wood((plucked ? [LUTHIER_WOODS.maple, LUTHIER_WOODS.mahogany, LUTHIER_WOODS.honey] : [LUTHIER_WOODS.mahogany, LUTHIER_WOODS.honey, LUTHIER_WOODS.walnut])[finish]) : [plucked ? mat.wood(0x6a3414) : mat.lacquer(0x2a1216, 0.3), mat.lacquer(0x10161f, 0.4), mat.wood(plucked ? 0x43200e : 0x6b2a12)][finish];
+    const frame = bowed ? mat.wood([0x8f3a14, 0x6f2410, 0xa35a1c][finish]) : mat.wood((plucked ? [LUTHIER_WOODS.maple, LUTHIER_WOODS.mahogany, LUTHIER_WOODS.honey] : [LUTHIER_WOODS.mahogany, LUTHIER_WOODS.honey, LUTHIER_WOODS.walnut])[finish]);
     const chrome = mat.chrome();
     const gold = [mat.gold(), mat.brass(), mat.chrome()][finish];
     const stringMat = finish === 1 ? mat.machined : mat.copper;
@@ -483,12 +485,12 @@ export class StringsView extends InstrumentView {
         glow = Math.max(glow, amp);
         continue;
       }
-      // Vibration visible : l'enveloppe « flou de mouvement » oscille légèrement en largeur.
-      const width = amp > 0.002 ? amp * (0.07 + 0.015 * Math.sin(since * 90)) : 0.001;
+      // Vibration visible : le voile d'une corde trop rapide pour l'œil, à peine teinté ; il oscille un peu en largeur.
+      const width = amp > 0.002 ? amp * (0.04 + 0.008 * Math.sin(since * 90)) : 0.001;
       v.blur.scale.x = v.blur.scale.z = width;
       v.blur.visible = amp > 0.002;
       if (color) {
-        v.blurMat.color.copy(color).multiplyScalar(Math.min(0.9, amp * 0.9));
+        v.blurMat.color.copy(color).lerp(VEIL, 0.45).multiplyScalar(Math.min(0.24, amp * 0.24));
         v.coreMat.emissive.copy(color);
         if (amp > glow) this._lit = color;
       }

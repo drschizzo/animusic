@@ -115,6 +115,7 @@ export class BallRowView {
       foot.position.set(x, 0.025, z);
       group.add(foot);
     }
+    if (!row.gated && row.posts.length) this.buildCradles(group, { brass, dark });
     if (row.strut) group.add(rod(V(...row.strut[0]), V(...row.strut[1]), 0.03, dark, 10));
 
     // Buses et cornets : mêmes pièces pour toutes les cibles.
@@ -331,6 +332,41 @@ export class BallRowView {
     this.troughGeo = { bottom, r };
   }
 
+  /**
+   * Chandelles sous les collecteurs : à mi-chemin de deux cornets, tous les 80 cm environ, un pied, une tige et
+   * une fourche de laiton où repose le verre. Sans elles, trois mètres de tube tiennent par les deux bouts.
+   */
+  buildCradles(group, { brass, dark }) {
+    const row = this.row;
+    const R = row.options.pipeRadius;
+    const xs = row.stations.map((st) => st.drain.points.at(-1)[0]).sort((a, b) => a - b);
+    const [a, b] = row.loop;
+    for (const [p, q] of [[a, b], ...(row.pipes ?? [])]) {
+      const [y, z] = [p[1], p[2]];
+      const [lo, hi] = [Math.min(p[0], q[0]) + 0.3, Math.max(p[0], q[0]) - 0.3];
+      if (y - R < 0.09 || hi - lo < 0.3) continue;
+      const gaps = xs.slice(1).map((x, i) => ({ x: (x + xs[i]) / 2, w: x - xs[i] })).filter((g) => g.x > lo && g.x < hi && g.w > 0.05);
+      const n = Math.max(1, Math.round((hi - lo) / 0.8));
+      const used = new Set();
+      for (let i = 0; i < n; i++) {
+        const want = lo + ((hi - lo) * (i + 0.5)) / n;
+        const g = gaps.reduce((m, c) => (!m || Math.abs(c.x - want) < Math.abs(m.x - want) ? c : m), null);
+        if (!g || used.has(g.x)) continue;
+        used.add(g.x);
+        const top = y - R - 0.002;
+        group.add(rod(V(g.x, 0, z), V(g.x, top - 0.012, z), 0.011, dark, 10));
+        group.add(lathe([[0.001, 0], [0.05, 0], [0.05, 0.006], [0.02, 0.014], [0.014, 0.03], [0.011, 0.03]], 20, dark).translateX(g.x).translateZ(z));
+        // Berceau : une demi-bague sous le tube.
+        const cradle = new THREE.Mesh(new THREE.TorusGeometry(R + 0.007, 0.006, 8, 20, Math.PI), brass);
+        cradle.rotation.set(0, Math.PI / 2, 0);
+        cradle.rotation.x = Math.PI;
+        cradle.position.set(g.x, y, z);
+        cradle.castShadow = true;
+        group.add(cradle);
+      }
+    }
+  }
+
   /** Cornet d'une cible : il reçoit la bille après la frappe et la verse au collecteur. */
   addHorn(target, i, group, { hornProfile, brass, bore, discGeo, m, q, one }) {
     // Cible jouée de loin : le cornet choisi pour les lobs (voir steeperStation, passes.js).
@@ -361,7 +397,7 @@ export class BallRowView {
     this.catchRings.setMatrixAt(i, m.compose(this.catchRest[i].p, this.catchRest[i].q, one));
     group.add(horn);
     if (!this.row.gated) group.add(bottom);
-    else {
+    {
       // Té du collecteur : un épaulement au pied du cornet, une bride autour du verre.
       const R = this.row.options.pipeRadius;
       const rt = this.row.tubeRadius;

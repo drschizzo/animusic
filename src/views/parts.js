@@ -99,9 +99,17 @@ export function plinth(width, depth, height, { bottom = 0, color = 0x49d8ff, mou
     plate.castShadow = false;
     group.add(plate);
   }
+  // Filet : une fente de 7 mm dans une moulure de laiton ; elle rougeoie quand l'instrument joue.
   const led = mat.glow(color, 0.3);
-  const strip = new THREE.Mesh(new THREE.BoxGeometry(width + 0.012, 0.022, depth + 0.012), led);
-  strip.position.y = bottom + height - Math.min(0.08, height * 0.3);
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(width + 0.013, 0.007, depth + 0.013), led);
+  const y = bottom + height - Math.min(0.08, height * 0.3);
+  for (const s of [-1, 1]) {
+    const bead = new THREE.Mesh(new THREE.BoxGeometry(width + 0.02, 0.008, depth + 0.02), mat.brass());
+    bead.position.y = y + s * 0.0075;
+    bead.castShadow = true;
+    group.add(bead);
+  }
+  strip.position.y = y;
   // Socle : bois plus sombre que l'estrade, l'instrument s'y détache.
   group.add(strip, deckTop(width - 0.06, depth - 0.06, bottom + height + 0.027, 0.035, 0x3c2519));
   return { group, led };

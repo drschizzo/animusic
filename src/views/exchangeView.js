@@ -297,11 +297,11 @@ export class ExchangeView {
       }
       for (const [run, side] of [[x.before, 'a'], [x.after, 'b']]) if (run) passageBalls(run, t, (ball, p, v) => {
         const to = pool();
-        to.add(p, v, this._c.copy(this.trackColors[ball[side]]), 1, null, to.skin && Object.assign(flyerMood(x, ball, ball.fire - 9), { free: -1, freeUntil: -1 }), t);
+        to.add(p, v, this._c.copy(this.trackColors[ball[side]]), 1, null, to.skin && Object.assign(flyerMood(x, ball, ball.fire - 9), { free: -1, freeUntil: -1 }), t, ball);
       });
       exchangeBalls(x, t, (ball, p, v, paint) => {
         const to = pool();
-        to.add(p, v, this._c.copy(this.trackColors[ball.a]).lerp(this.trackColors[ball.b], paint), 1, null, to.skin && flyerMood(x, ball, t), t);
+        to.add(p, v, this._c.copy(this.trackColors[ball.a]).lerp(this.trackColors[ball.b], paint), 1, null, to.skin && flyerMood(x, ball, t), t, ball);
       });
     });
     if (this.flashes) this.flashes.instanceMatrix.needsUpdate = true;

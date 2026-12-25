@@ -252,12 +252,14 @@ export function installLampModel(minRoughness, specular, minCoatRoughness = minR
           finish.call(this, b);
         };
       }
+      // Plancher (`wornFloor`, propriété propre lui aussi) : de face, un projecteur bas y laisse une lueur, pas une nappe blanche.
+      const [least, share] = this.wornFloor ? [Math.max(minRoughness, 0.55), specular * 0.3] : [minRoughness, specular];
       const direct = model.direct;
       model.direct = function (input, stack) {
         const { reflectedLight } = input;
         const rough = roughness.toVar();
         const before = reflectedLight.directSpecular.toVar();
-        roughness.assign(max(rough, minRoughness));
+        roughness.assign(max(rough, least));
         let coatRough = null;
         let coatBefore = null;
         if (this.clearcoat === true) {
@@ -266,7 +268,7 @@ export function installLampModel(minRoughness, specular, minCoatRoughness = minR
           clearcoatRoughness.assign(max(coatRough, minCoatRoughness));
         }
         direct.call(this, input, stack);
-        reflectedLight.directSpecular.assign(mix(before, reflectedLight.directSpecular, specular));
+        reflectedLight.directSpecular.assign(mix(before, reflectedLight.directSpecular, share));
         roughness.assign(rough);
         if (this.clearcoat === true) {
           this.clearcoatSpecularDirect.assign(mix(coatBefore, this.clearcoatSpecularDirect, specular));

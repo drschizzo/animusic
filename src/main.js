@@ -605,7 +605,7 @@ $('style').addEventListener('change', (e) => {
 });
 
 // Orchestre d'instruments séparés, ou tous sur le même bâti (voir models/tower.js ; style « billes » seulement).
-$('presentation').value = load('presentation') === 'machine' ? 'machine' : 'orchestra';
+$('presentation').value = load('presentation') === 'orchestra' ? 'orchestra' : 'machine';
 $('presentation').addEventListener('change', (e) => {
   save('presentation', e.target.value);
   if (ensemble) rebuild();

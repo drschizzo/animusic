@@ -48,13 +48,13 @@ export class KeysView extends InstrumentView {
 
     const kw = model.keyWidth;
     const half = model.width / 2;
-    // Facture de l'instance (voir KEY_VARIANTS) : 0 laque noire sur piètement en X chromé,
-    // 1 noyer et laiton façon clavecin, touches inversées, quatre pieds tournés,
-    // 2 laque crème à joues pleines, comme un piano électrique de scène.
+    // Facture de l'instance (voir KEY_VARIANTS) : 0 laque crème sur piètement en X chromé,
+    // 1 bois de miel et laiton façon clavecin, touches inversées, quatre pieds tournés,
+    // 2 laque rouge à joues pleines, comme un piano électrique de scène.
     const finish = (model.variant ?? 0) % 3;
     const chrome = finish === 1 ? mat.brass() : mat.steel();
     const dark = finish === 1 ? mat.castIron() : mat.gunmetal();
-    const body = model.mounted ? [mat.lacquer(0xd9d0bf, 0.05), mat.wood(LUTHIER_WOODS.honey), mat.lacquer(0x8a2420, 0.05)][finish] : finish === 1 ? mat.wood(0x5a2a14) : finish === 2 ? mat.lacquer(0xd9d0bf, 0.05) : mat.lacquer(0x0a0a0d, 0.2);
+    const body = [mat.lacquer(0xd9d0bf, 0.05), mat.wood(LUTHIER_WOODS.honey), mat.lacquer(0x8a2420, 0.05)][finish];
 
     // Meuble : sommier sous les touches, joues, bandeau arrière qui porte les lames.
     const bed = roundedBox(model.width, 0.14, WHITE_LEN + 0.5, 0.055, body);

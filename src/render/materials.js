@@ -651,7 +651,7 @@ export const mat = {
     detail(P({ color: tone(color), roughness: 0.42, metalness, clearcoat: 1, clearcoatRoughness: 0.06 }), { scale: 2.5, bump: 0.03, rough: 0.12, wear: WEAR.lacquer }),
   /** Parquet verni des estrades et des socles (voir nodes.deckBoards). */
   deck: (color = 0x6a4630) => {
-    const m = P({ color: new THREE.Color(woodTone(color)).multiplyScalar(theme().deck ?? 1), roughness: 0.4, metalness: 0, clearcoat: 0.75, clearcoatRoughness: 0.14 });
+    const m = P({ color: new THREE.Color(woodTone(color)).multiplyScalar(theme().deck ?? 1), roughness: 0.6, metalness: 0, clearcoat: 0.22, clearcoatRoughness: 0.36 }); // vernis satiné : un projecteur s'y étale, il n'y brûle pas
     m.userData.freezable = true;
     return nodes.deckBoards(m, timber());
   },
@@ -703,6 +703,8 @@ export const mat = {
       clearcoatRoughness: 0.03,
       envMapIntensity: theme().glass?.env ?? 2.2,
     })),
+  /** Dalle de verre au ras du plancher, satinée par les semelles : la lumière s'y étale, on voit encore dessous. */
+  floorGlass: () => P({ color: metal('glass', 0xbfd0ff), roughness: 0.5, metalness: 0, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide, specularIntensity: 0.35, envMapIntensity: 0.8 }),
   /**
    * Verre de bols emboîtés (harmonica de verre) : vingt parois se superposent à l'image, presque
    * toujours vues en biais ; le verre ordinaire, opaque en biais, en ferait un bloc laiteux.

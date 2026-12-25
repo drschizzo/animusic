@@ -1543,7 +1543,7 @@ export class TrunksView {
             this.rockers.add(line, p);
             // Bille en route : elle suit la voix de sa piste, sourde tant que l'instrument se tait.
             const color = paint <= 0 ? RAW : voicedColor(this._c, this.trackColors[ball.track], voiceOf(ball.track));
-            pool.add(p, v, paint > 0 && paint < 1 ? this._c2.copy(RAW).lerp(color, paint) : color, scale, null, pool.skin && beltMood(line, ball, p, paint, belt, woken), t);
+            pool.add(p, v, paint > 0 && paint < 1 ? this._c2.copy(RAW).lerp(color, paint) : color, scale, null, pool.skin && beltMood(line, ball, p, paint, belt, woken), t, ball);
           });
       }
       if (line.stock) stackBalls(tr, line, t, (p) => pool.add(p, ZERO, RAW, tr.options.rawScale, null, STOCKED, t));
