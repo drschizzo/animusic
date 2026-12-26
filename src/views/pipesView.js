@@ -2,30 +2,30 @@ import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { pipeState, pipeCrest, PIPE_BASE } from '../models/pipes.js';
 import { cupLift } from '../models/ballistics.js';
-import { mat, fx } from '../render/materials.js';
-import { plinth, lamp, lathe, rod, roundedBox, V, finial as turnedFinial } from './parts.js';
+import { mat } from '../render/materials.js';
+import { plinth, lamp, rod, roundedBox, V } from './parts.js';
 import { upperBound } from '../core/util.js';
-import { softCylinder, softBox, softTorus, CHUNK } from './machineKit.js';
+import { Kit, turn, ring, nut, toZ, rod as bar, softCylinder, softBox } from './machineKit.js';
+import { blade, harpColumn, swell } from './luthier.js';
+import { flameGeometry, glowColumn, glowInstances } from './glows.js';
 
 /**
- * Rendu des tuyaux d'orgue lumineux (voir pipes.js) : un petit orgue mécanique. Les tuyaux
- * sont plantés sur un sommier (coffre à vent) ; chacun a son pied conique, sa bouche à lèvres
- * dorées, son corps de verre où monte la lumière, sa coulisse d'accord ; une planche de
- * maintien les tient à mi-hauteur. Sur la face du sommier, une soupape par tuyau s'ouvre
- * pour la note. Avec les billes, la bille posée dans sa coupelle enfonce le poussoir, qui
- * tire, par une vergette et une équerre, la soupape de son tuyau : on suit le geste de la
- * bille jusqu'au son.
+ * Rendu des nappes (voir pipes.js) : un orgue à flammes (les « pyrophones » du XIXe siècle
+ * chantaient ainsi). Sur un coffre à gaz, un brûleur de laiton par hauteur, coiffé d'une cheminée
+ * de verre soufflé ; une veilleuse y dort. La bille posée dans sa coupelle tire une vergette, qui
+ * tourne la clé du robinet : le gaz passe, la flamme bondit dans son verre et brûle tant que dure
+ * la note, dans la couleur de la piste.
  */
 export class PipesView extends InstrumentView {
   constructor(model, trackColors, parent) {
     super(model, trackColors, parent);
     const g = this.group;
 
-    const chrome = mat.chrome();
     const gold = mat.gold();
     const brass = mat.brass();
     const glass = mat.glass();
     const dark = mat.gunmetal();
+    const iron = mat.castIron();
     const wood = mat.wood(0x5a2a14);
     const baseH = (this.baseH = PIPE_BASE);
 
@@ -53,130 +53,114 @@ export class PipesView extends InstrumentView {
     table.position.set(0, chestTop + 0.01, 0);
     g.add(table);
 
-    const r = model.spacing * 0.33;
-    const footH = 0.26;
-    const mouthH = r * 1.1;
-    const footGeo = new THREE.LatheGeometry(
-      [
-        [r * 0.28, 0],
-        [r * 0.36, 0.02],
-        [r * 0.95, footH - 0.01],
-        [r, footH],
-      ].map(([x, y]) => new THREE.Vector2(x, y)),
-      28,
-    );
-    const capGeo = softTorus(r, 0.016, 10, 32);
-    const sleeveGeo = softCylinder(r * 1.06, r * 1.06, 0.07, 28, 1, true);
-    const lipGeo = new THREE.BoxGeometry(r * 1.25, mouthH, 0.008);
-    const slotGeo = new THREE.BoxGeometry(r * 1.05, 0.016, 0.006);
-    const earGeo = new THREE.BoxGeometry(0.008, mouthH * 0.9, 0.03);
-    const column = new THREE.CylinderGeometry(1, 1, 1, 24); // géométrie unité mise à l'échelle : un congé y serait déformé
-    column.translate(0, 0.5, 0); // base à y = 0
-    // Soupape : volet de laiton charnière en haut, contre la face avant du sommier.
-    const palletW = Math.min(0.1, model.spacing * 0.7);
-    const palletGeo = softBox(palletW, 0.09, 0.012);
-    palletGeo.translate(0, -0.045, 0.006);
-    const holeGeo = new THREE.PlaneGeometry(palletW * 0.85, 0.075);
-    const bore = new THREE.MeshBasicMaterial({ color: 0x000000 });
-    const palletY = baseH + chestH - 0.05;
-
-    const rackY = chestTop + footH + 0.55;
+    // Brûleurs et cheminées de verre. Tout ce qui ne bouge pas est fondu par matière.
+    const r = model.spacing * 0.36;
+    const kit = new Kit();
+    const footH = 0.2;
+    const tapY = baseH + chestH * 0.52;
+    this.tapY = tapY;
     this.pipeViews = model.pipes.map((p) => {
-      // Même hauteur totale qu'avant : le pied et la bouche prennent sur le corps.
       const y0 = chestTop + 0.02;
-      const bodyH = Math.max(0.5, p.height + baseH - y0 - footH);
-      const foot = new THREE.Mesh(footGeo, chrome);
-      foot.position.set(p.x, y0, 0);
-      foot.castShadow = true;
-      const mouthY = y0 + footH;
-      const tube = new THREE.Mesh(softCylinder(r, r, bodyH, 32, 1, true), glass);
-      tube.position.set(p.x, mouthY + bodyH / 2, 0);
-      tube.renderOrder = 2;
-      // Bouche : écusson doré (lèvre supérieure), fente sombre, oreilles de part et d'autre.
-      const lip = new THREE.Mesh(lipGeo, gold);
-      lip.position.set(p.x, mouthY + mouthH / 2, r + 0.004);
-      const slot = new THREE.Mesh(slotGeo, bore);
-      slot.position.set(p.x, mouthY + 0.012, r + 0.009);
-      const ears = [-1, 1].map((s) => {
-        const ear = new THREE.Mesh(earGeo, brass);
-        ear.position.set(p.x + s * (r * 0.66), mouthY + mouthH / 2, r + 0.008);
-        return ear;
-      });
-      const top = mouthY + bodyH;
-      const cap = new THREE.Mesh(capGeo, gold);
-      cap.rotation.x = Math.PI / 2;
-      cap.position.set(p.x, top, 0);
-      cap.castShadow = true;
-      // Coulisse d'accord, près du haut.
-      const sleeve = new THREE.Mesh(sleeveGeo, chrome);
-      sleeve.position.set(p.x, top - 0.12 - 0.25 * (1 - p.u), 0);
-      // Collier de la planche de maintien.
-      const collar = new THREE.Mesh(softTorus(r + 0.008, 0.01, 6, 24), brass);
-      collar.rotation.x = Math.PI / 2;
-      collar.position.set(p.x, Math.min(rackY, top - 0.2), 0);
-      const lightMat = new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false });
-      const light = fx(new THREE.Mesh(column, lightMat)); // colonne de lumière, pas une pièce
-      light.position.set(p.x, mouthY + mouthH, 0);
-      light.scale.set(r * 0.66, 0.001, r * 0.66);
-      // Soupape et son trou, sur la face avant du sommier.
-      const hole = new THREE.Mesh(holeGeo, bore);
-      hole.position.set(p.x, palletY - 0.045, chestD / 2 + 0.001);
-      const pallet = new THREE.Mesh(palletGeo, brass);
-      pallet.position.set(p.x, palletY, chestD / 2 + 0.002);
-      g.add(foot, tube, lip, slot, ...ears, cap, sleeve, collar, light, hole, pallet);
-      return { p, light, lightMat, pallet, bodyH, top };
+      const y1 = y0 + footH; // galerie : le verre s'y pose
+      const H = Math.max(0.5, p.height + baseH - y1);
+      const put = (geo, y = 0, z = 0) => geo.translate(p.x, y, z);
+      // Brûleur tourné : semelle, nœud, coupe, et sa galerie ajourée qui serre le verre.
+      kit.add(brass, put(turn([[0, 0], [r * 0.82, 0], [r * 0.86, 0.008], [r * 0.8, 0.018], [r * 0.42, 0.034], [r * 0.3, 0.055], [r * 0.34, 0.07], [r * 0.52, 0.082], [r * 0.52, 0.094], [r * 0.32, 0.106], [r * 0.34, 0.125], [r * 0.74, 0.16], [r * 0.82, 0.172], [r * 0.82, 0.182], [0, 0.182]], { segments: 30 }), y0));
+      kit.add(gold, put(ring(r * 0.86, r * 0.72, 0.012, 0.003, 30), y1 - 0.012));
+      for (let k = 0; k < 8; k++) {
+        const q = (k / 8) * Math.PI * 2;
+        kit.add(gold, put(softBox(0.007, 0.05, 0.004, 0.0015).translate(0, 0.02, r * 0.79).rotateY(q), y1));
+      }
+      // Bec : une couronne de fer noir, percée, au milieu de la coupe.
+      kit.add(iron, put(turn([[0, 0], [r * 0.3, 0], [r * 0.26, 0.03], [r * 0.32, 0.04], [r * 0.32, 0.05], [r * 0.16, 0.054], [r * 0.12, 0.046], [0, 0.046]], { segments: 22 }), y1 - 0.018));
+      // Cheminée soufflée : un ventre autour de la flamme, un col, une lèvre qui s'ouvre.
+      const h = Math.min(1, H / 0.9);
+      const profile = [[0.66, 0], [0.66, 0.05], [0.8, 0.1], [0.97, 0.18], [1, 0.25], [0.95, 0.33], [0.8, 0.43], [0.69, 0.52], [0.65, 0.6]].map(([k, y]) => [k * r, y * h]);
+      const lip = [[0.65, H - 0.2 * h], [0.68, H - 0.11 * h], [0.78, H - 0.05 * h], [0.92, H - 0.012], [0.95, H]].map(([k, y]) => [k * r, y]);
+      kit.add(glass, put(new THREE.LatheGeometry([...profile, ...lip].map(([x, y]) => new THREE.Vector2(x, y)), 36), y1));
+      const top = y1 + H;
+      kit.add(gold, put(new THREE.TorusGeometry(r * 0.95, 0.006, 8, 40).rotateX(Math.PI / 2), top));
+      // Colliers : au col, sous la lèvre, et à la planche de maintien.
+      const neck = top - 0.2 * h;
+      kit.add(brass, put(ring(r * 0.65 + 0.014, r * 0.65 + 0.002, 0.022, 0.003, 32), neck));
+      // Robinet : boisseau dans la face du coffre, bride à deux vis ; la clé papillon tourne d'un quart de tour.
+      const zf = chestD / 2;
+      kit.add(brass, toZ(turn([[0, 0], [0.034, 0], [0.034, 0.005], [0.02, 0.009], [0.017, 0.022], [0, 0.022]], { segments: 22 })).translate(p.x, tapY, zf));
+      for (const s of [-1, 1]) kit.add(iron, toZ(nut(0.0045)).translate(p.x + s * 0.0265, tapY, zf + 0.004));
+      return { p, y1, H, top, neck, r, seed: p.index * 2.399 };
     });
 
-    // Planche de maintien : deux lisses (devant et derrière les tuyaux), sur deux montants à
-    // pommeaux dorés aux bouts de la rangée.
+    // Clés des robinets : toutes d'un seul dessin.
+    const wing = new Kit();
+    wing.add(gold, toZ(softCylinder(0.0075, 0.0075, 0.016, 12)));
+    wing.add(gold, softBox(0.062, 0.014, 0.007, 0.003));
+    const [key] = wing.build(new THREE.Group(), 'clé');
+    this.keyZ = chestD / 2 + 0.029;
+    this.keys = new THREE.InstancedMesh(key.geometry, gold, model.pipes.length);
+    this.keys.userData.unfold = true;
+    this.keys.frustumCulled = false;
+    this.keys.castShadow = this.keys.receiveShadow = true;
+    g.add(this.keys);
+
+    // Planche de maintien, à mi-hauteur : une lisse moulurée derrière les verres, une bride par verre.
     const xs = model.pipes.map((p) => p.x);
     const [xa, xb] = [Math.min(...xs) - 0.2, Math.max(...xs) + 0.2];
-    for (const z of [r + 0.035, -(r + 0.035)]) g.add(rod(V(xa, rackY, z), V(xb, rackY, z), 0.016, wood, 10));
-    for (const x of [xa, xb]) {
-      g.add(rod(V(x, chestTop, 0), V(x, rackY + 0.25, 0), 0.04, wood, 14));
-      g.add(rod(V(x, rackY, r + 0.035), V(x, rackY, -(r + 0.035)), 0.014, wood, 8));
-      const finial = turnedFinial(0.07, gold);
-      finial.position.set(x, rackY + 0.3, 0);
-      g.add(finial);
+    const cz = -r - 0.05;
+    const rackY = chestTop + 0.22 + 0.62;
+    kit.add(wood, softBox(xb - xa, 0.05, 0.03, 0.008).translate((xa + xb) / 2, rackY, cz));
+    for (const v of this.pipeViews) {
+      const y = Math.min(rackY, v.neck - 0.02);
+      const rn = r * 0.66;
+      if (y < v.y1 + 0.56 * Math.min(1, v.H / 0.9)) continue;
+      kit.add(brass, ring(rn + 0.013, rn + 0.002, 0.018, 0.003, 32).translate(v.p.x, y, 0));
+      kit.add(brass, softBox(0.018, 0.012, -cz - rn - 0.004, 0.003).translate(v.p.x, y, (cz - rn - 0.004) / 2 - 0.002));
     }
-    // Couronnement : une corniche dorée suit le haut des tuyaux et déborde un peu à chaque bout.
-    const cz = -r - 0.06;
-    const crest = pipeCrest(model, this.pipeViews.map((v) => v.top)).map(([x, y]) => V(x, y, cz));
-    g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(crest), 3 * crest.length, 0.018 * CHUNK, 12), gold));
-    for (const p of [crest[0], crest[crest.length - 1]]) {
-      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.036, 16, 12), gold);
-      knob.position.copy(p);
-      g.add(knob);
+    // Couronnement : deux colonnes cannelées et une lame moulurée, enroulée aux deux bouts, qui suit les verres.
+    const crest = pipeCrest(model, this.pipeViews.map((v) => v.top), { above: 0.04, over: 0.1 });
+    const crown = new THREE.Group();
+    crown.position.z = cz;
+    crown.add(...blade(swell(crest), { wood, gold, from: { R: 0.07, turn: -1 }, to: { R: 0.055, turn: 1 } }));
+    const yAt = (x) => {
+      const i = Math.max(1, crest.findIndex((q) => q[0] >= x));
+      const [p, q] = [crest[i - 1], crest[i]];
+      return p[1] + ((q[1] - p[1]) * (x - p[0])) / (q[0] - p[0] || 1);
+    };
+    for (const x of [xa + 0.06, xb - 0.06]) crown.add(...harpColumn(x, chestTop + 0.02, yAt(x), { wood, gold, r: 0.026, ringY: rackY }));
+    g.add(crown);
+    for (const v of this.pipeViews) {
+      kit.add(gold, bar([v.p.x, v.top + 0.09, cz], [v.p.x, v.neck, cz], 0.0045, 8));
+      kit.add(gold, bar([v.p.x, v.neck, cz], [v.p.x, v.neck, -r * 0.65 - 0.006], 0.0045, 8));
     }
-    for (const v of this.pipeViews) g.add(rod(V(v.p.x, v.top + 0.12, cz), V(v.p.x, v.top - 0.04, -r + 0.004), 0.006, gold, 6));
+    for (const m of kit.build(g, 'orgue à flammes')) {
+      if (m.material === glass) m.renderOrder = 2; // les verres, d'un seul maillage
+      else m.userData.mergeable = true;
+    }
 
-    // Avec les billes : de chaque coupelle à sa soupape, une vergette (tirée vers le bas par le
-    // poussoir de la coupelle) et une équerre sur le sommier.
+    // Les flammes, et la clarté qu'elles mettent dans tout le verre.
+    const n = model.pipes.length;
+    this.shine = glowInstances(g, glowColumn(1.1), n);
+    this.flames = glowInstances(g, flameGeometry(), n);
+    this._m = new THREE.Matrix4();
+
+    // Avec les billes : de chaque coupelle à la clé de son robinet, une vergette que le poids de
+    // la bille tire vers le bas.
     const row = model.row;
     if (row) {
       this.attachRow();
       const b = row.ballRadius;
       this.trackers = row.stations.map((st, i) => {
         const v = this.pipeViews[i];
+        const tapY = this.tapY;
         const [x, cy, cz] = st.hit;
         const grip = cy - b - 0.24; // bas de la tige du poussoir (voir buildCups)
         const tracker = new THREE.Group();
         const z1 = chestD / 2 + 0.06;
-        tracker.add(rod(V(x, grip, cz), V(x, grip, z1), 0.006, dark, 6));
-        tracker.add(rod(V(x, grip, z1), V(x, palletY + 0.02, z1), 0.006, dark, 6));
-        const knob = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), brass);
-        knob.position.set(x, grip, cz);
-        tracker.add(knob);
+        const xk = x + 0.026; // au bout de l'aile de la clé
+        const parts = [bar([x, grip, cz], [x, grip, z1], 0.0045, 8), bar([x, grip, z1], [xk, tapY, z1], 0.0045, 8), bar([xk, tapY, z1], [xk, tapY, chestD / 2 + 0.034], 0.004, 8)];
+        const link = new Kit();
+        for (const part of [...parts, new THREE.SphereGeometry(0.012, 10, 8).translate(x, grip, cz)]) link.add(dark, part);
+        for (const q of link.build(tracker, 'vergette')) q.castShadow = false; // 4 mm : son ombre ne se voit pas, elle coûterait un appel par lumière
         g.add(tracker);
-        // Équerre : charnière sur le sommier, au-dessus de la soupape.
-        const pivot = new THREE.Mesh(softCylinder(0.01, 0.01, palletW * 0.6, 8), chrome);
-        pivot.rotation.z = Math.PI / 2;
-        pivot.position.set(x, palletY + 0.02, chestD / 2 + 0.03);
-        // Chape de la charnière, vissée sur le sommier.
-        const lug = roundedBox(palletW * 0.4, 0.02, 0.05, 0.004, dark);
-        lug.position.set(x, palletY + 0.02, chestD / 2 + 0.013);
-        g.add(lug);
-        g.add(pivot, rod(V(x, palletY + 0.02, chestD / 2 + 0.03), V(x, palletY + 0.02, z1), 0.005, brass, 6));
         return { st, tracker, v };
       });
     } else {
@@ -188,6 +172,7 @@ export class PipesView extends InstrumentView {
     this.lamp.position.set(0, baseH + 1.3, 0.5);
     g.add(this.lamp);
     this._c = new THREE.Color();
+    this._f = new THREE.Color();
   }
 
   update(t) {
@@ -203,13 +188,27 @@ export class PipesView extends InstrumentView {
     for (const v of this.pipeViews) {
       const { level, valve, track } = pipeState(m, v.p, t);
       const color = track >= 0 ? this.trackColors[track] : null;
-      if (level <= 0.003) v.lightMat.color.setRGB(0, 0, 0);
-      else if (color) {
-        // Cœur presque blanc à pleine puissance, couleur de la piste autour (halo).
-        v.lightMat.color.copy(color).lerp(WHITE, 0.1 * level).multiplyScalar(0.4 + 1.1 * level);
-      }
-      v.light.scale.y = Math.max(0.001, level * (v.bodyH - 0.2));
-      v.pallet.rotation.x = valve * 0.7; // la soupape s'ouvre vers l'avant
+      const i = v.p.index;
+      // La clé suit la vergette : le gaz s'ouvre.
+      this.keys.setMatrixAt(i, this._m.makeRotationZ(-valve * 1.2).setPosition(v.p.x, this.tapY, this.keyZ));
+      // Flamme : une veilleuse au repos ; la note la fait bondir, elle ondule et penche un peu.
+      const w = t * 9 + v.seed;
+      const flick = 1 + 0.07 * Math.sin(w * 1.9) + 0.05 * Math.sin(w * 3.7 + 1);
+      const high = (0.035 + level * Math.min(0.62 * v.H, 0.34 + 0.16 * v.H)) * flick;
+      const wide = v.r * (0.14 + 0.46 * Math.sqrt(level)) * (1 + 0.04 * Math.sin(w * 2.6));
+      this._m.makeScale(wide, high, wide);
+      this._m.elements[4] = 0.03 * high * Math.sin(w); // la pointe penche, le pied reste sur le bec
+      this._m.elements[6] = 0.025 * high * Math.sin(w * 1.3 + 2);
+      this._m.setPosition(v.p.x, v.y1 + 0.03, 0);
+      this.flames.setMatrixAt(i, this._m);
+      if (level > 0.003 && color) this._f.copy(color).lerp(WHITE, 0.18).multiplyScalar(0.7 + 1.5 * level);
+      else this._f.setRGB(0.16, 0.24, 0.5);
+      this.flames.setColorAt(i, this._f);
+      this._m.makeScale(v.r * 0.6, Math.max(0.001, v.H * (0.35 + 0.6 * level)), v.r * 0.6).setPosition(v.p.x, v.y1 + 0.03, 0);
+      this.shine.setMatrixAt(i, this._m);
+      if (level > 0.003 && color) this._f.copy(color).multiplyScalar(1.1 * level * flick);
+      else this._f.setRGB(0, 0, 0);
+      this.shine.setColorAt(i, this._f);
       total += level;
       if (level > best) {
         best = level;
@@ -217,6 +216,8 @@ export class PipesView extends InstrumentView {
         this._lit = color;
       }
     }
+    this.keys.instanceMatrix.needsUpdate = true;
+    for (const m of [this.flames, this.shine]) m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = true;
     const energy = Math.min(1, total / 2.5);
     if (best > 0) this.lamp.color.copy(this._c);
     // Le voyant garde la couleur de la dernière piste jouée : sa couleur par référence (elle suit le thème).

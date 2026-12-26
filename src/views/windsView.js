@@ -4,7 +4,8 @@ import { windState, pistonLift, WIND_DECK, PISTON } from '../models/winds.js';
 import { mat, fx } from '../render/materials.js';
 import { plinth, rod, lathe, V, lamp } from './parts.js';
 import { nodes } from '../render/gpu.js';
-import { Kit, softCylinder, softTorus, rbox, ring, nut, toX, toZ } from './machineKit.js';
+import { Kit, between, turn, softCylinder, softTorus, rbox, ring, nut, toX, toZ, rod as bar } from './machineKit.js';
+import { glowInstances } from './glows.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -16,6 +17,17 @@ function plumeMaterial() {
   const uniforms = { uColor: { value: new THREE.Color() }, uLevel: { value: 0 }, uTime: { value: 0 } };
   const options = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false };
   return nodes.plume(uniforms, options);
+}
+
+/** Lumière sur la paroi d'un pavillon (rayon et longueur 1) : vive à la gorge, éteinte au bord. */
+function throatGlow() {
+  const pts = Array.from({ length: 19 }, (_, i) => new THREE.Vector2(0.16 + 0.82 * (i / 18) ** 3, 0.02 + 0.97 * (i / 18)));
+  const g = new THREE.LatheGeometry([new THREE.Vector2(1e-4, 0.02), ...pts], 40);
+  const y = g.attributes.position;
+  const c = new Float32Array(y.count * 3);
+  for (let i = 0; i < y.count; i++) c.fill(0.95 * (1 - y.getY(i)) ** 1.5 + 0.03, i * 3, i * 3 + 3);
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  return g;
 }
 
 /** Rendu des vents (voir winds.js) : cors et anches à pavillon, ou flûte de Pan. */
@@ -121,6 +133,10 @@ export class WindsView extends InstrumentView {
       g.add(piston, sleeve, saddle, glassTube, collar, air);
       Object.assign(v, { piston, pistonMat, rest: axis[1], air, airMat, airH: colH - 0.02 });
     };
+    const kit = new Kit();
+    // Garnitures d'un autre métal que le corps : maillechort sur le laiton, or sur le reste.
+    const trim = finish === 0 && style === 'brass' ? mat.chrome() : mat.gold();
+    if (style !== 'flute') this.shine = glowInstances(g, throatGlow(), model.pipes.length);
     this.pipeViews = model.pipes.map((p) => {
       const L = p.length;
       const v = { p };
@@ -133,6 +149,9 @@ export class WindsView extends InstrumentView {
         const lip = new THREE.Mesh(softTorus(r * 0.91, r * 0.09, 10, 28), body);
         lip.rotation.x = Math.PI / 2;
         lip.position.set(p.x, deck + L, 0);
+        // Pied tourné et bagues : le tuyau est une pièce montée, pas un bout de tube.
+        kit.add(trim, turn([[0, 0], [r * 1.5, 0], [r * 1.56, 0.008], [r * 1.46, 0.018], [r * 1.12, 0.03], [r * 1.12, 0.05], [r * 1.24, 0.058], [r * 1.12, 0.068], [r * 0.98, 0.07]], { segments: 28 }).translate(p.x, deck, 0));
+        for (const y of [L - 0.05, L - 0.062, L * 0.5 + 0.02, L * 0.5]) kit.add(trim, ring(r * 1.07, r * 0.99, 0.0075, 0.002, 28).translate(p.x, deck + y, 0));
         g.add(tube, lip);
         const top = deck + L;
         // Buse sur un bras articulé, qui s'abaisse vers le bord du tuyau.
@@ -176,17 +195,69 @@ export class WindsView extends InstrumentView {
       const tube = new THREE.Mesh(softCylinder(r0, r0, tubeLen, 16), own?.body ?? body);
       tube.position.y = tubeLen / 2;
       tube.castShadow = true;
+      const flareAt = (u) => r0 + (rb - r0) * u ** 3;
       const flare = [];
-      for (let k = 0; k <= 12; k++) {
-        const u = k / 12;
-        flare.push([r0 + (rb - r0) * u ** 3, tubeLen + (L - tubeLen) * u]);
-      }
-      const bell = lathe(flare, 36, own?.bell ?? bellMat);
-      const rim = new THREE.Mesh(softTorus(rb, 0.012, 8, 36), own?.bell ?? bellMat);
+      for (let k = 0; k <= 22; k++) flare.push([flareAt(k / 22), tubeLen + (L - tubeLen) * (k / 22)]);
+      const bellMetal = own?.bell ?? bellMat;
+      const bell = lathe(flare, 44, bellMetal);
+      const rim = new THREE.Mesh(softTorus(rb, 0.0095, 10, 48), trim);
       rim.rotation.x = Math.PI / 2;
       rim.position.y = L;
+      const parts = new Kit();
+      // Guirlande : une bande d'un autre métal double le bord du pavillon, liserée d'un jonc.
+      const band = [];
+      for (let k = 0; k <= 5; k++) {
+        const u = 0.86 + 0.028 * k;
+        band.push([flareAt(u) + 0.0022, tubeLen + (L - tubeLen) * u - 0.0015]);
+      }
+      parts.add(trim, turn(band, { segments: 44, smooth: 60 }));
+      parts.add(trim, new THREE.TorusGeometry(band[0][0], 0.0026, 6, 40).rotateX(Math.PI / 2).translate(0, band[0][1], 0));
       const mouth = new THREE.Mesh(softCylinder(r0 * 1.4, r0 * 0.8, 0.07, 14), chrome);
       mouth.position.y = -0.02;
+      // Viroles aux raccords.
+      const ferrule = (y, w = 0.026) => {
+        parts.add(trim, ring(r0 + 0.0055, r0 - 0.001, w, 0.002, 26).translate(0, y, 0));
+        for (const s of [-1, 1]) parts.add(trim, ring(r0 + 0.009, r0 - 0.001, 0.005, 0.0015, 26).translate(0, y + s * w * 0.5, 0));
+      };
+      ferrule(tubeLen - 0.006);
+      ferrule(0.03);
+      if ((p.style ?? style) === 'reed') {
+        // Clétage : une tringle sur ses boules, et des plateaux ronds, chacun au bout de son bras.
+        const [cx, cz] = [Math.SQRT1_2, -Math.SQRT1_2];
+        const at = (d, y, side = 0) => [cx * d - cz * side, y, cz * d + cx * side];
+        const from = tubeLen * 0.52;
+        const to = tubeLen * 0.94;
+        const off = r0 + 0.011;
+        parts.add(chrome, bar(at(off, from, 0.012), at(off, to, 0.012), 0.0024, 8));
+        for (const y of [from, (from + to) / 2, to]) parts.add(chrome, new THREE.SphereGeometry(0.0052, 12, 8).translate(...at(off - 0.004, y, 0.012)));
+        const cups = Math.max(3, Math.round((to - from) / 0.055));
+        for (let k = 0; k < cups; k++) {
+          const y = from + ((to - from) * (k + 0.5)) / cups;
+          const big = Math.min(0.0125, r0 * 0.62);
+          parts.add(chrome, between(turn([[0, -0.004], [big, -0.004], [big, 0.001], [big * 0.8, 0.0035], [0, 0.002]], { segments: 20 }), at(r0 + 0.001, y, -0.004), at(r0 + 0.009, y, -0.004)));
+          parts.add(chrome, bar(at(off, y, 0.012), at(off - 0.002, y, 0), 0.002, 6));
+        }
+        ferrule(tubeLen * 0.44, 0.016);
+      } else {
+        // Coulisse d'accord : un U sous le tube (son plan ne gêne pas les voisins), ses viroles, son entretoise.
+        const rs = Math.max(0.0085, r0 * 0.44);
+        const [y0, y1] = [tubeLen * 0.2, tubeLen * 0.78];
+        const drop = r0 + 0.028 + rs * 2;
+        const bend = Math.min(0.026, (y1 - y0) / 3);
+        const path = new THREE.CurvePath();
+        const P = (y, z) => new THREE.Vector3(0, y, z);
+        path.add(new THREE.LineCurve3(P(y0, r0 * 0.5), P(y0, drop - bend)));
+        path.add(new THREE.QuadraticBezierCurve3(P(y0, drop - bend), P(y0, drop), P(y0 + bend, drop)));
+        path.add(new THREE.LineCurve3(P(y0 + bend, drop), P(y1 - bend, drop)));
+        path.add(new THREE.QuadraticBezierCurve3(P(y1 - bend, drop), P(y1, drop), P(y1, drop - bend)));
+        path.add(new THREE.LineCurve3(P(y1, drop - bend), P(y1, r0 * 0.5)));
+        parts.add(own?.body ?? body, new THREE.TubeGeometry(path, 60, rs, 14));
+        for (const y of [y0 + bend + 0.02, y1 - bend - 0.02]) parts.add(trim, ring(rs + 0.004, rs - 0.001, 0.02, 0.002, 20).translate(0, y, drop));
+        for (const y of [y0, y1]) parts.add(trim, toZ(ring(rs + 0.005, rs - 0.001, 0.008, 0.002, 20)).translate(0, y, r0 + 0.004));
+        parts.add(trim, bar([0, (y0 + y1) / 2, r0 - 0.002], [0, (y0 + y1) / 2, drop - rs + 0.002], 0.003, 10));
+        parts.add(trim, new THREE.SphereGeometry(0.0065, 12, 9).translate(0, (y0 + y1) / 2, (r0 + drop - rs) / 2));
+      }
+      for (const m of parts.build(horn, 'garnitures')) m.userData.mergeable = true;
       if (p.key) keyColumn(v, p.key, r0, own?.bell ?? bellMat);
       else {
         // Sans billes : piston sur le dessus du tube (côté −z local, le cor est couché vers le
@@ -199,28 +270,44 @@ export class WindsView extends InstrumentView {
         horn.add(piston);
         Object.assign(v, { piston, pistonMat, rest: piston.position.z });
       }
-      // Disque lumineux au fond du pavillon et souffle qui en sort.
-      const coreMat = mat.light(0x000000);
-      const core = fx(new THREE.Mesh(new THREE.CircleGeometry(rb * 0.75, 28), coreMat));
-      core.rotation.x = -Math.PI / 2;
-      core.position.y = L - 0.03;
+      // La note éclaire l'intérieur du pavillon depuis la gorge ; un souffle en sort.
+      horn.updateMatrix();
+      this.shine.setMatrixAt(p.index, horn.matrix.clone().multiply(new THREE.Matrix4().makeScale(rb * 0.985, L - tubeLen, rb * 0.985).setPosition(0, tubeLen, 0)));
       const plumeMat = plumeMaterial();
       const plume = fx(new THREE.Mesh(plumeGeo, plumeMat));
       plume.position.y = L;
       plume.scale.set(rb * 0.78, 0.45 + 0.25 * (1 - p.u), rb * 0.78); // sous la ligne des cuvettes
-      horn.add(tube, bell, rim, mouth, core, plume);
+      horn.add(tube, bell, rim, mouth, plume);
       g.add(horn);
       // Alimentation : de la nourrice à l'embouchure.
       const mouthWorld = new THREE.Vector3(0, -0.05, 0).applyQuaternion(horn.quaternion).add(horn.position);
       g.add(rod(V(p.x, manifoldY, -0.38), mouthWorld, 0.012, dark, 8));
-      Object.assign(v, { bell, core, coreMat, plume, plumeMat });
+      Object.assign(v, { horn: true, plume, plumeMat });
       return v;
     });
+
+    if (style === 'flute') {
+      // Ligature : deux éclisses de bois derrière les tuyaux, liées à chacun par une bride.
+      const xs = model.pipes.map((p) => p.x);
+      const low = Math.min(...model.pipes.map((p) => p.length));
+      const z = -Math.min(0.06, model.spacing * 0.3) - 0.014;
+      const wood = mat.wood(0x4a2414);
+      for (const y of [deck + low * 0.3, deck + low * 0.72]) {
+        kit.add(wood, rbox(xs.at(-1) - xs[0] + 0.16, 0.03, 0.016, 0.004).translate((xs[0] + xs.at(-1)) / 2, y, z));
+        for (const p of model.pipes) {
+          const r = Math.min(0.06 - 0.018 * p.u, model.spacing * 0.3);
+          kit.add(trim, ring(r * 1.06, r * 0.99, 0.012, 0.002, 26).translate(p.x, y, 0));
+          kit.add(trim, bar([p.x, y, -r], [p.x, y, z], 0.004, 8));
+        }
+      }
+    }
+    for (const m of kit.build(g, 'garnitures')) m.userData.mergeable = true;
 
     this.lamp = lamp(0xffffff, 0, 8, 1.6);
     this.lamp.position.set(0, 1.4, 0.9);
     g.add(this.lamp);
     this._c = new THREE.Color();
+    this._f = new THREE.Color();
   }
 
   /**
@@ -279,13 +366,13 @@ export class WindsView extends InstrumentView {
       const breath = level * (1 + 0.25 * vibrato * Math.sin(t * 36));
       if (color) {
         v.plumeMat.uniforms.uColor.value.copy(color);
-        (v.coreMat ?? v.glowMat).color.copy(color).multiplyScalar(2.5 * breath);
-      } else (v.coreMat ?? v.glowMat).color.setRGB(0, 0, 0);
-      v.plumeMat.uniforms.uLevel.value = breath;
+        v.glowMat?.color.copy(color).multiplyScalar(1.4 * breath);
+      } else v.glowMat?.color.setRGB(0, 0, 0);
+      if (v.horn) this.shine.setColorAt(v.p.index, color ? this._f.copy(color).multiplyScalar(2.2 * breath) : this._f.setRGB(0, 0, 0));
+      v.plumeMat.uniforms.uLevel.value = 0.25 * breath;
       v.plumeMat.uniforms.uTime.value = t;
       // Effets additifs éteints : rien à ajouter à l'image, pas d'appel de rendu.
       v.plume.visible = breath > 0.003;
-      if (v.core) v.core.visible = breath > 0.003;
       if (v.nozzle) {
         // La buse s'abaisse sur le bord du tuyau avant la note.
         v.nozzle.rotation.x = v.tilt * (1 - valve) + 0.35 * valve;
@@ -302,11 +389,6 @@ export class WindsView extends InstrumentView {
         if (color) v.pistonMat.emissive.copy(color);
         v.pistonMat.emissiveIntensity = 2.5 * valve;
       }
-      if (v.bell) {
-        // Le pavillon vibre pendant la note.
-        const s = 1 + 0.035 * level * Math.sin(t * 90 + v.p.index);
-        v.bell.scale.set(s, 1, s);
-      }
       energy += level;
       if (level > best && color) {
         best = level;
@@ -314,6 +396,7 @@ export class WindsView extends InstrumentView {
         this._lit = color;
       }
     }
+    if (this.shine) this.shine.instanceColor.needsUpdate = true;
     energy = Math.min(1, energy / 2);
     this.lamp.color.copy(this._c);
     this.lamp.intensity = 8 * energy;

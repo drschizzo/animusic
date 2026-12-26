@@ -4,7 +4,8 @@ import { keyDepth, keyHammerAngle, tineVibration, sustainPedal } from '../models
 import { mat, instanceGlow } from '../render/materials.js';
 import { themedColor } from '../core/theme.js';
 import { LUTHIER_WOODS, rod, roundedBox, lathe, Piston, V } from './parts.js';
-import { Kit, softCylinder, rbox, ring, cylinder, nut, toX, between, pillowBlock, rod as tube } from './machineKit.js';
+import { blade, curve, harpColumn, swell } from './luthier.js';
+import { Kit, turn, softCylinder, rbox, ring, cylinder, nut, toX, between, pillowBlock, rod as tube } from './machineKit.js';
 
 const KEY_TOP = 0.92; // hauteur du dessus des touches blanches
 const WHITE_LEN = 0.62;
@@ -54,17 +55,37 @@ export class KeysView extends InstrumentView {
     const finish = (model.variant ?? 0) % 3;
     const chrome = finish === 1 ? mat.brass() : mat.steel();
     const dark = finish === 1 ? mat.castIron() : mat.gunmetal();
-    const body = [mat.lacquer(0xd9d0bf, 0.05), mat.wood(LUTHIER_WOODS.honey), mat.lacquer(0x8a2420, 0.05)][finish];
+    const body = [mat.wood(0x6a3c1e), mat.wood(LUTHIER_WOODS.honey), mat.lacquer(0x8a2420, 0.05)][finish];
 
     // Meuble : sommier sous les touches, joues, bandeau arrière qui porte les lames.
     const bed = roundedBox(model.width, 0.14, WHITE_LEN + 0.5, 0.055, body);
     bed.position.set(0, KEY_TOP - 0.13, -0.2);
     g.add(bed);
+    const trims = new Kit();
+    const gilt = finish === 2 ? mat.chrome() : mat.gold();
     for (const x of [-half + 0.09, half - 0.09]) {
-      const cheek = roundedBox(0.16, 0.2, WHITE_LEN + 0.12, 0.07, body);
-      cheek.position.set(x, KEY_TOP - 0.02, 0.05);
-      g.add(cheek);
+      // Joue chantournée : un accoudoir bas devant, une crosse enroulée derrière ; filet et rosace de laiton.
+      const side = new THREE.Shape();
+      side.moveTo(-0.37, -0.1);
+      side.lineTo(0.36, -0.1);
+      side.bezierCurveTo(0.385, -0.06, 0.385, 0.02, 0.35, 0.034);
+      side.bezierCurveTo(0.27, 0.058, 0.16, 0.026, 0.02, 0.036);
+      side.bezierCurveTo(-0.12, 0.046, -0.14, 0.1, -0.26, 0.1);
+      side.bezierCurveTo(-0.36, 0.1, -0.39, 0.03, -0.37, -0.1);
+      const depth = 0.12;
+      const geo = new THREE.ExtrudeGeometry(side, { depth, bevelEnabled: true, bevelThickness: 0.014, bevelSize: 0.012, bevelSegments: 4, curveSegments: 16 });
+      geo.userData.carved = true;
+      const at = [x, KEY_TOP - 0.012, 0.05];
+      trims.add(body, geo.translate(0, 0, -depth / 2).rotateY(-Math.PI / 2).translate(...at));
+      const s = Math.sign(x);
+      const line = side.getSpacedPoints(90).map((p) => new THREE.Vector3(at[0] + s * (depth / 2 + 0.0145), at[1] + p.y * 0.8 - 0.004, at[2] + p.x * 0.93));
+      trims.add(gilt, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(line, true), 130, 0.0025, 6, true));
+      trims.add(gilt, toX(turn([[0, -0.006], [0.034, -0.006], [0.036, 0], [0.028, 0.006], [0.021, 0.003], [0.013, 0.01], [0, 0.012]], { segments: 28 })).scale(s, 1, 1).translate(at[0] + s * (depth / 2 + 0.014), at[1] + 0.028, at[2] - 0.255));
     }
+    // Devant du sommier : une moulure, deux filets de laiton ; feutre rouge au fond des touches.
+    const zf = -0.2 + (WHITE_LEN + 0.5) / 2;
+    for (const y of [KEY_TOP - 0.09, KEY_TOP - 0.166]) trims.add(gilt, tube([-half + 0.18, y, zf], [half - 0.18, y, zf], 0.0028, 8));
+    trims.add(mat.felt(0x8a1a20), rbox(model.width - 0.34, 0.012, 0.03, 0.004).translate(0, KEY_TOP + 0.012, -WHITE_LEN / 2 + 0.036));
     const combY = KEY_TOP + 0.1;
     const combZ = -0.42;
     const comb = roundedBox(model.width, 0.1, 0.12, 0.04, dark);
@@ -126,6 +147,8 @@ export class KeysView extends InstrumentView {
     }
 
     if (model.form === 'upright') this.buildUpright(g, model, { body, dark, chrome });
+    else this.buildCrest(g, model, { body, gilt, y: KEY_TOP - 0.06, base: combY });
+    for (const m of trims.build(g, 'garnitures')) m.userData.mergeable = true;
 
     const whiteGeo = roundedBox(kw * 0.93, 0.05, WHITE_LEN, 0.012).geometry;
     whiteGeo.translate(0, -0.025, WHITE_LEN / 2);
@@ -145,14 +168,22 @@ export class KeysView extends InstrumentView {
     this.ebonyNaturals = finish === 1;
     this.whiteKeys = instanced(whiteGeo, naturals, whites.length, { cast: true, receive: true });
     this.blackKeys = instanced(blackGeo, sharps, blacks.length, { cast: true, receive: true });
-    const tineMat = mat.steel();
+    const tineMat = mat.machined();
     tineMat.emissive = new THREE.Color(0x000000);
-    const tineGeo = new THREE.BoxGeometry(tineW, 1, 0.012);
-    tineGeo.translate(0, 0.5, 0); // hauteur 1, mise à la longueur de chaque lame par l'instance
+    // Lame trempée : pied large serré dans le peigne, corps qui s'effile, arêtes abattues ; hauteur 1, mise à la
+    // longueur de chaque lame par l'instance.
+    const tineGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 16).rotateY(Math.PI / 8).translate(0, 0.5, 0);
+    const tp = tineGeo.attributes.position;
+    for (let i = 0; i < tp.count; i++) {
+      const u = tp.getY(i);
+      const w = (tineW / 2) * (0.52 + 0.5 * Math.max(0, 1 - u / 0.16) ** 2 + 0.16 * (1 - u));
+      tp.setXYZ(i, Math.max(-1, Math.min(1, tp.getX(i) * 1.12)) * w, u, tp.getZ(i) * 0.0065);
+    }
+    tineGeo.computeVertexNormals();
     this.tines = instanced(tineGeo, tineMat, played.length, { cast: true });
-    const tipMat = mat.steel();
+    const tipMat = mat.gold();
     tipMat.emissive = new THREE.Color(0x000000);
-    this.tips = instanced(new THREE.SphereGeometry(tineW * 0.62, 12, 8), tipMat, played.length);
+    this.tips = instanced(new THREE.SphereGeometry(tineW * 0.52, 18, 12), tipMat, played.length);
     const headR = Math.min(0.026, tineW * 0.9);
     const armLen = hammerZ - combZ - 0.006 - headR;
     // Bras couché le long de -z, feutre au bout : posés dans la géométrie, l'instance ne
@@ -265,6 +296,27 @@ export class KeysView extends InstrumentView {
   }
 
   /**
+   * Cadre des lames : derrière elles, une harpe basse. Deux colonnes cannelées sur le sommier et une
+   * console moulurée qui descend des graves aux aigus, enroulée aux deux bouts.
+   */
+  buildCrest(g, model, { body, gilt, y, base }) {
+    const half = model.width / 2;
+    const keys = model.played;
+    const reach = (x) => Math.max(...keys.filter((k) => Math.abs(k.x - x) < Math.max(0.3, half * 0.35)).map((k) => k.tine), Math.min(...keys.map((k) => k.tine)));
+    const [xa, xb] = [-half + 0.14, half - 0.14];
+    const pts = Array.from({ length: 5 }, (_, i) => {
+      const x = xa + ((xb - xa) * i) / 4;
+      return [x, base + reach(x) + 0.13 + 0.03 * Math.sin((Math.PI * i) / 4)];
+    });
+    const path = curve(pts, 50);
+    const crest = new THREE.Group();
+    crest.position.z = -0.68;
+    crest.add(...blade(swell(path, [0.15, 0]), { wood: body, gold: gilt, from: { R: 0.065, turn: -1 }, to: { R: 0.055, turn: 1 } }));
+    for (const [x, q] of [[xa + 0.03, path[1]], [xb - 0.03, path.at(-2)]]) crest.add(...harpColumn(x, y, q[1], { wood: body, gold: gilt, r: 0.03 }));
+    g.add(crest);
+  }
+
+  /**
    * Piano droit : une caisse haute derrière les lames (deux joues jusqu'au sol, un fond, un
    * couvercle qui déborde), et contre le fond un cadre doré où les lames se détachent, comme
    * les cordes d'un piano. Derrière la course des étouffoirs ; la rampe des buses, devant,
@@ -315,8 +367,8 @@ export class KeysView extends InstrumentView {
       // Touche d'ébène : lueur blanchie, sinon la bille de la même couleur s'y perd.
       if (v.k.black !== this.ebonyNaturals) glowAt(v.keys, v.key, _w.copy(color).lerp(WHITE, 0.4), depth * 0.42);
       else glowAt(v.keys, v.key, color, depth * 0.5);
-      glowAt(this.tines, v.slot, color, amp * 2.6);
-      glowAt(this.tips, v.slot, color, amp * 2.6);
+      glowAt(this.tines, v.slot, color, amp * 0.55);
+      glowAt(this.tips, v.slot, color, amp * 2.2);
       // Lame : dressée à sa longueur, elle bat autour de son pied ; sa tête la suit.
       _r.makeRotationX(amp > 0.002 ? amp * 0.05 * Math.sin(since * 75) : 0).setPosition(v.tineAt);
       this.tines.setMatrixAt(v.slot, _m.multiplyMatrices(_r, _s.makeScale(1, v.k.tine, 1)));

@@ -1,17 +1,51 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { voiceState, lipAngle } from '../models/choir.js';
-import { mat, fx } from '../render/materials.js';
+import { mat } from '../render/materials.js';
 import { plinth, lamp, rod, roundedBox, V } from './parts.js';
-import { softBox, softCylinder, softTorus } from './machineKit.js';
+import { Kit, cylinder, ring, rod as bar, softBox, softCylinder, toZ, turn } from './machineKit.js';
+import { glowDisc, glowInstances } from './glows.js';
+
+const PETALS = 6;
+
+/** Pétale d'une bouche de rayon 1, charnière à l'origine, pointe vers −y, bombé de `dome` vers +z : [dehors, dedans]. */
+function petalGeometry(dome) {
+  const [R, S] = [14, 14];
+  const half = Math.PI / PETALS - 0.012;
+  const face = (back) => {
+    const pos = [];
+    const idx = [];
+    for (let j = 0; j <= R; j++)
+      for (let i = 0; i <= S; i++) {
+        const rho = 0.985 - 0.965 * (j / R);
+        const w = 2 * (i / S) - 1;
+        const a = w * half;
+        // Bombé du bouton, nervure au milieu, bords ourlés ; l'envers est 1,5 % plus bas, bords joints.
+        const rib = 0.03 * Math.exp(-((w / 0.13) ** 2)) * rho;
+        const z = dome * (1 - rho * rho) + rib + 0.02 * rho * w ** 6 - (back ? 0.02 * (1 - w ** 6) + 0.004 : 0);
+        pos.push(rho * Math.sin(a), rho * Math.cos(a) - 1, z);
+        if (j < R && i < S) {
+          const k = j * (S + 1) + i;
+          back ? idx.push(k, k + 1, k + S + 1, k + 1, k + S + 2, k + S + 1) : idx.push(k, k + S + 1, k + 1, k + 1, k + S + 1, k + S + 2);
+        }
+      }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  };
+  return [face(false), face(true)];
+}
 
 /**
  * Rendu du chœur de pavillons (voir choir.js) : un sommier de bois cerclé de laiton, d'où
  * montent les gorges des voix sur deux rangs. Chaque gorge naît d'une boîte d'anche tournée,
- * monte, se coude vers le public et s'évase en pavillon ; deux lèvres dorées, articulées en
- * haut et en bas du bord, ferment la bouche. Quand la voix chante, sa soupape s'ouvre au dos
- * du sommier (tirée par la vergette de la coupelle, avec les billes), les lèvres s'écartent
- * et le fond du pavillon s'allume dans la couleur de la piste.
+ * monte, se coude vers le public et s'évase en corolle à six côtes ; six pétales, dorés
+ * dehors, émaillés dedans, articulés sur l'ourlet, ferment la bouche en un bouton. Quand la voix chante, sa soupape s'ouvre au dos
+ * du sommier (tirée par la vergette de la coupelle, avec les billes), la fleur s'ouvre
+ * et le fond de la corolle s'allume dans la couleur de la piste.
  */
 export class ChoirView extends InstrumentView {
   constructor(model, trackColors, parent) {
@@ -61,74 +95,77 @@ export class ChoirView extends InstrumentView {
     const palletY = top - 0.05;
 
     const t = o.throat;
-    const capsule = new THREE.LatheGeometry(
-      [[0.001, 0], [0.05, 0], [0.058, 0.012], [0.058, 0.05], [0.048, 0.07], [t * 1.15, 0.085], [t * 1.15, 0.1]].map(([r, y]) => new THREE.Vector2(r, y)),
-      28,
-    );
     // Gorge, coude et pavillon forment un seul conduit : même rayon aux raccords, ni congé ni
     // jonc épaissi (softTorus, softCylinder) qui y feraient un ressaut ou une gorge.
     const bendGeo = new THREE.TorusGeometry(o.bend, t, 32, 24, Math.PI / 2).rotateY(Math.PI / 2);
-    const knuckleGeo = softCylinder(0.009, 0.009, 0.05, 10).rotateZ(Math.PI / 2);
+    const kit = new Kit();
+    // Face du sommier : un panneau en relief par voix du premier rang, bordé d'un jonc doré.
+    const panelH = top - baseH - 0.11;
+    for (const v of model.voices.filter((q) => !q.rank)) {
+      const w = Math.min(0.42, model.spacing * 2 - 0.09);
+      kit.add(wood, softBox(w - 0.03, panelH - 0.03, 0.016, 0.006).translate(v.x, (top + baseH) / 2, zFront));
+      const [px, py] = [w / 2, panelH / 2];
+      for (const [p, q] of [[[-px, -py], [px, -py]], [[px, -py], [px, py]], [[px, py], [-px, py]], [[-px, py], [-px, -py]]])
+        kit.add(gold, bar([v.x + p[0], (top + baseH) / 2 + p[1], zFront + 0.002], [v.x + q[0], (top + baseH) / 2 + q[1], zFront + 0.002], 0.0035, 8));
+    }
     this.voiceViews = model.voices.map((v) => {
       const y0 = top + 0.02;
-      // Boîte d'anche sur la table du sommier, puis la gorge jusqu'au coude.
-      const box = new THREE.Mesh(capsule, brass);
-      box.position.set(v.x, y0, v.z);
-      box.castShadow = true;
-      const throat = new THREE.Mesh(new THREE.CylinderGeometry(t, t, v.h - (y0 + 0.09), 32, 1, true), metal);
-      throat.position.set(v.x, (v.h + y0 + 0.09) / 2, v.z);
-      throat.castShadow = true;
-      const bend = new THREE.Mesh(bendGeo, metal);
-      bend.position.set(v.x, v.h, v.z + o.bend);
-      // Pavillon : de la gorge à la bouche, évasé (même profil que voiceClearance).
-      const flare = [];
-      for (let k = 0; k <= 14; k++) {
-        const u = k / 14;
-        flare.push(new THREE.Vector2(t + (v.rb - t) * u * u, o.pavLen * u));
+      const put = (geo, y, z) => geo.translate(v.x, y, z);
+      // Boîte d'anche sur la table du sommier, puis la gorge jusqu'au coude, baguée à ses raccords.
+      kit.add(brass, put(turn([[0, 0], [0.056, 0], [0.06, 0.006], [0.056, 0.014], [0.036, 0.024], [0.034, 0.03], [0.05, 0.046], [0.054, 0.06], [0.046, 0.076], [t * 1.3, 0.088], [t * 1.3, 0.1], [0, 0.1]], { segments: 30 }), y0, v.z));
+      kit.add(metal, put(new THREE.CylinderGeometry(t, t, v.h - (y0 + 0.09), 32, 1, true), (v.h + y0 + 0.09) / 2, v.z));
+      kit.add(metal, put(bendGeo.clone(), v.h, v.z + o.bend));
+      for (const y of [v.h - 0.004, y0 + 0.62 * (v.h - y0)]) {
+        kit.add(gold, put(ring(t + 0.009, t - 0.001, 0.022, 0.003, 28), y, v.z));
+        for (const s of [-1, 1]) kit.add(gold, put(ring(t + 0.005, t - 0.001, 0.006, 0.002, 28), y + s * 0.02, v.z));
       }
-      const pavGeo = new THREE.LatheGeometry(flare, 40).rotateX(Math.PI / 2);
-      const pav = new THREE.Mesh(pavGeo, metal);
       const [my, mz] = v.mouth;
-      pav.position.set(v.x, my, v.z + o.bend);
-      pav.castShadow = true;
-      const rim = new THREE.Mesh(softTorus(v.rb, 0.012, 8, 40), metal);
-      rim.position.set(v.x, my, mz);
-      // Fond lumineux du pavillon (éteint au repos).
-      const coreMat = mat.light(0x000000);
-      // Au tiers de la profondeur du pavillon, un peu plus petit que lui à cet endroit.
-      const coreU = 0.65;
-      const core = fx(new THREE.Mesh(new THREE.CircleGeometry(0.9 * (t + (v.rb - t) * coreU * coreU), 28), coreMat));
-      core.position.set(v.x, my, v.z + o.bend + o.pavLen * coreU);
-      core.visible = false;
-      // Lèvres : demi-disques dorés, la supérieure articulée en haut du bord, l'inférieure en bas.
-      const zl = mz + o.lipGap + 0.002;
-      const lip = (upper) => {
-        const geo = new THREE.CylinderGeometry(v.rb, v.rb, 0.008, 32, 1, false, upper ? Math.PI / 2 : -Math.PI / 2, Math.PI).rotateX(Math.PI / 2);
-        const hinge = new THREE.Group();
-        const s = upper ? 1 : -1;
-        hinge.position.set(v.x, my + s * (v.rb + 0.002), zl);
-        const plate = new THREE.Mesh(geo, gold);
-        plate.position.y = -s * v.rb; // le bord droit de la lèvre passe au centre de la bouche
-        plate.castShadow = true;
-        hinge.add(plate);
-        const knuckle = new THREE.Mesh(knuckleGeo, brass);
-        hinge.add(knuckle);
-        // Patte fixe qui tient la charnière au bord du pavillon.
-        const lug = new THREE.Mesh(softBox(0.02, 0.012, o.lipGap + 0.01), brass);
-        lug.position.set(v.x, my + s * (v.rb + 0.002), mz + (o.lipGap + 0.002) / 2);
-        g.add(hinge, lug);
-        return hinge;
-      };
-      const upper = lip(true);
-      const lower = lip(false);
+      const zb = v.z + o.bend;
+      kit.add(gold, put(toZ(ring(t + 0.009, t - 0.001, 0.02, 0.003, 28)), my, zb + 0.006));
+      // Corolle : le pavillon s'évase en six côtes, rondes au cœur, fondues dans l'ourlet du bord.
+      kit.add(metal, put(this.corolla(v.rb), my, zb));
+      kit.add(gold, put(new THREE.TorusGeometry(v.rb, 0.0115, 12, 60), my, mz));
+      // Pistil : trois étamines et un bulbe, au fond de la gorge.
+      const len = o.pavLen * 0.72;
+      kit.add(gold, put(toZ(cylinder(0.0045, len, 0.001, 10)).translate(0, 0, len / 2), my, zb));
+      kit.add(gold, put(new THREE.SphereGeometry(0.095 * v.rb, 18, 12), my, zb + len));
+      for (let k = 0; k < 3; k++) {
+        const a = Math.PI / 2 + (k * Math.PI * 2) / 3;
+        const d = 0.24 * v.rb;
+        kit.add(gold, bar([v.x, my, zb + len * 0.45], [v.x + d * Math.cos(a), my + d * Math.sin(a), zb + len * 0.98], 0.0022, 8));
+        kit.add(brass, put(new THREE.SphereGeometry(0.045 * v.rb, 12, 9).scale(1, 1, 1.5), my + d * Math.sin(a), zb + len).translate(d * Math.cos(a), 0, 0));
+      }
       // Soupape et son trou au dos du sommier.
       const hole = new THREE.Mesh(holeGeo, bore);
       hole.position.set(v.x, palletY - 0.045, o.chestBack - 0.001);
       const pallet = new THREE.Mesh(palletGeo, brass);
       pallet.position.set(v.x, palletY, o.chestBack - 0.002);
-      g.add(box, throat, bend, pav, rim, core, hole, pallet);
-      return { v, upper, lower, pallet, core, coreMat };
+      g.add(hole, pallet);
+      return { v, pallet, len };
     });
+    for (const m of kit.build(g, 'corolles')) m.userData.mergeable = true;
+
+    // Pétales : six par voix, articulés sur l'ourlet ; fermés, ils se rejoignent en un bouton bombé.
+    const n = model.voices.length;
+    const count = n * PETALS;
+    // Ouvert, un pétale se creuse vers son voisin de rang : son bombé dépend de la place qu'il a.
+    const dome = Math.min(0.46, ...model.voices.map((v) => Math.max(0.12, (2 * model.spacing - 2 * v.rb) / (1.7 * v.rb))));
+    // De même, la fleur ne s'épanouit au-delà du cylindre de sa bouche que si ses voisines sont loin.
+    this.bloom = 1 + 0.32 * Math.min(1, Math.max(0, Math.min(...model.voices.map((v) => (2 * model.spacing - 2 * v.rb) / v.rb)) - 0.75) / 0.25);
+    const [outer, inner] = petalGeometry(dome);
+    this.petals = [new THREE.InstancedMesh(outer, gold, count), new THREE.InstancedMesh(inner, mat.enamel([0xb5303e, 0xd07a2c, 0x3a78c2][model.finish]), count)];
+    for (const mesh of this.petals) {
+      mesh.name = 'pétales';
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      mesh.userData.unfold = true;
+      g.add(mesh);
+    }
+    // La voix : une clarté au fond de la corolle, qui déborde un peu sur ses pétales.
+    this.shine = glowInstances(g, glowDisc((r) => 0.9 * Math.exp(-((r / 0.3) ** 2)) + 0.16 * (1 - r) ** 1.4, (r) => 0.35 * r * r, 10, 36), n);
+    this._m = new THREE.Matrix4();
+    this._r = new THREE.Matrix4();
+    this._f = new THREE.Color();
 
     // Avec les billes : la vergette de chaque coupelle monte jusqu'à l'équerre de sa soupape.
     if (model.row) {
@@ -155,6 +192,31 @@ export class ChoirView extends InstrumentView {
     this._dark = dark;
   }
 
+  /** Pavillon à six côtes : rayon de la gorge au coude, `rb` à la bouche (même enveloppe que voiceClearance, à 5 % près). */
+  corolla(rb) {
+    const { throat, pavLen } = this.model.options;
+    const [R, S] = [28, 96];
+    const pos = [];
+    const idx = [];
+    for (let j = 0; j <= R; j++)
+      for (let i = 0; i <= S; i++) {
+        const u = j / R;
+        const a = (i / S) * Math.PI * 2;
+        const r = (throat + (rb - throat) * u * u) * (1 + 0.3 * u * u * (1 - u) * Math.cos(PETALS * a + Math.PI));
+        pos.push(r * Math.sin(a), r * Math.cos(a), pavLen * u);
+        if (j < R && i < S) {
+          const k = j * (S + 1) + i;
+          idx.push(k, k + 1, k + S + 1, k + 1, k + S + 2, k + S + 1);
+        }
+      }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  }
+
   update(t) {
     const m = this.model;
     this.rowView?.update(t);
@@ -162,19 +224,29 @@ export class ChoirView extends InstrumentView {
     let best = 0;
     for (const w of this.voiceViews) {
       const { level, valve, track } = voiceState(m, w.v, t);
-      const a = lipAngle(m, w.v, t);
-      w.upper.rotation.x = -a;
-      w.lower.rotation.x = a;
+      const a = lipAngle(m, w.v, t) * this.bloom;
+      const { v } = w;
+      const [my, mz] = v.mouth;
+      for (let k = 0; k < PETALS; k++) {
+        // Un pétale : il bascule sur l'ourlet, à sa place autour de la bouche.
+        this._m.makeRotationZ((k * Math.PI * 2) / PETALS).setPosition(v.x, my, mz + m.options.lipGap + 0.004);
+        this._m.multiply(this._r.makeTranslation(0, v.rb, 0)).multiply(this._r.makeRotationX(-a)).multiply(this._r.makeScale(v.rb, v.rb, v.rb));
+        for (const mesh of this.petals) mesh.setMatrixAt(v.index * PETALS + k, this._m);
+      }
       w.pallet.rotation.x = valve * 0.7;
       const color = track >= 0 ? this.trackColors[track] : null;
-      w.core.visible = level > 0.003 && !!color;
-      if (w.core.visible) w.coreMat.color.copy(color).multiplyScalar(0.25 + 1.2 * level);
+      const lit = level > 0.003 && color;
+      const wide = v.rb * (0.55 + 0.35 * level);
+      this.shine.setMatrixAt(v.index, this._m.makeScale(wide, wide, wide).setPosition(v.x, my, v.z + m.options.bend + w.len * 0.86));
+      this.shine.setColorAt(v.index, lit ? this._f.copy(color).multiplyScalar(0.3 + 1.6 * level) : this._f.setRGB(0, 0, 0));
       energy += level;
       if (level > best && color) {
         best = level;
         this._lit = color;
       }
     }
+    for (const mesh of this.petals) mesh.instanceMatrix.needsUpdate = true;
+    this.shine.instanceMatrix.needsUpdate = this.shine.instanceColor.needsUpdate = true;
     energy = Math.min(1, energy / 2.5);
     if (this._lit) {
       this.lamp.color.copy(this._lit);

@@ -1,16 +1,18 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { zoneState, malletAngle, dishZ } from '../models/steelpan.js';
-import { mat, fx } from '../render/materials.js';
-import { plinth, lamp, rod, V } from './parts.js';
-import { softCylinder } from './machineKit.js';
+import { mat } from '../render/materials.js';
+import { LUTHIER_WOODS, plinth, lamp, rod, V } from './parts.js';
+import { blade, BLADE_V, curve, harpColumn } from './luthier.js';
+import { Kit, turn, softBox, softCylinder, rod as bar } from './machineKit.js';
+import { glowDisc, glowInstances } from './glows.js';
 
 const SKIRTS = [0xb02a2a, 0x1f4f8f, 0xd09a1a, 0x24704a]; // jupes émaillées, d'un pan à l'autre
 
 /**
  * Rendu des steelpans (voir steelpan.js) : un portique d'où pendent les pans, chacun par deux
- * tiges. Un pan : jupe émaillée, bord roulé, table d'acier creusée en cuvette, et ses zones de
- * note, bosses ovales polies cerclées d'une rainure, dont le sommet affleure la face frappée.
+ * tiges. Un pan : deux coques d'acier serrées par une ceinture roulée, l'arrière émaillée,
+ * l'avant martelée de ses notes, méplats ovales dont le sommet affleure la face frappée.
  * Une zone frappée s'allume (un seul maillage instancié pour toutes). Sans billes, une
  * mailloche par zone, articulée sur une barre sous les pans.
  */
@@ -19,12 +21,10 @@ export class SteelpanView extends InstrumentView {
     super(model, trackColors, parent);
     const g = this.group;
     const o = model.options;
-    // Table d'acier, bosses de note polies : on lit les notes d'un coup d'œil.
-    const steel = mat.steel();
-    const polished = mat.chrome();
+    const shell = mat.machined();
+    const brass = mat.brass();
     const chrome = mat.chrome();
     const dark = mat.gunmetal();
-    const groove = mat.bore();
     const baseH = 0.35;
     const base = plinth(model.width, 1.0, baseH, { color: 0xffd36b, mounted: model.mounted });
     this.led = base.led;
@@ -38,90 +38,54 @@ export class SteelpanView extends InstrumentView {
     const xa = model.pans[0].x - model.pans[0].r - 0.12;
     const last = model.pans[model.pans.length - 1];
     const xb = last.x + last.r + 0.12;
-    g.add(rod(V(xa, topY, zBar), V(xb, topY, zBar), 0.022, dark, 14));
-    for (const x of [xa, xb]) {
-      g.add(rod(V(x, floor, zBar), V(x, topY + 0.03, zBar), 0.03, dark, 14));
-      const foot = new THREE.Mesh(softCylinder(0.09, 0.11, 0.035, 20), dark);
-      foot.position.set(x, floor + 0.0175, zBar);
-      g.add(foot);
-    }
+    // Portique de bois : deux colonnes cannelées, une lame moulurée enroulée aux bouts.
+    const gate = new THREE.Group();
+    gate.position.z = zBar;
+    const wood = mat.wood(LUTHIER_WOODS.walnut);
+    const gold = mat.gold();
+    const mid = (xa + xb) / 2;
+    const beam = curve([[xa - 0.04, topY], [mid, topY + 0.05], [xb + 0.04, topY]], 24);
+    gate.add(...blade(beam.map(([x, y]) => [x, y, 0.8]), { wood, gold, from: { R: 0.05, turn: -1 }, to: { R: 0.05, turn: 1 } }));
+    for (const x of [xa, xb]) gate.add(...harpColumn(x, floor, topY + 0.008, { wood, gold, r: 0.032 }));
+    g.add(gate);
+    const under = (x) => beam.reduce((p, q) => (Math.abs(q[0] - x) < Math.abs(p[0] - x) ? q : p))[1] - 0.8 * BLADE_V;
 
+    const kit = new Kit();
     for (const pan of model.pans) {
-      const skirt = mat.enamel(SKIRTS[pan.index % SKIRTS.length]);
-      skirt.side = THREE.DoubleSide;
-      const depth = 0.12 + 0.1 * (pan.r / rMax);
-      const jupe = new THREE.Mesh(new THREE.CylinderGeometry(pan.r, pan.r, depth, 48, 1, true).rotateX(Math.PI / 2), skirt);
-      jupe.position.set(pan.x, pan.y, -0.008 - depth / 2);
-      jupe.castShadow = true;
-      // Table en cuvette, du bord (z = 0) au creux du centre.
-      // Du bord vers le centre : la face éclairée regarde le public.
-      const prof = [];
-      for (let k = 16; k >= 0; k--) {
-        const rho = (pan.r * k) / 16;
-        prof.push(new THREE.Vector2(Math.max(1e-4, rho), dishZ(model, pan, rho) - 0.004));
-      }
-      const table = new THREE.Mesh(new THREE.LatheGeometry(prof, 48).rotateX(Math.PI / 2), steel);
-      // Dos de la table, 3 mm derrière, tourné vers l'arrière : la tôle a une épaisseur, et
-      // vu de derrière le pan montre le dos bombé de sa cuvette, peint comme la jupe (en acier
-      // nu, il ne reflétait que l'intérieur sombre de la jupe et se lisait comme un trou).
-      const backProf = prof.map((p) => new THREE.Vector2(p.x, p.y - 0.003)).reverse();
-      const tableBack = new THREE.Mesh(new THREE.LatheGeometry(backProf, 48).rotateX(Math.PI / 2), skirt);
-      tableBack.position.set(pan.x, pan.y, 0);
-      tableBack.castShadow = tableBack.receiveShadow = true;
-      table.position.set(pan.x, pan.y, 0);
-      table.castShadow = table.receiveShadow = true;
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(pan.r, 0.012, 10, 56), chrome);
-      rim.position.set(pan.x, pan.y, -0.006);
-      g.add(jupe, table, tableBack, rim);
-      // Suspension : deux tiges du portique au bord haut du pan.
+      const enamel = mat.enamel(SKIRTS[pan.index % SKIRTS.length]);
+      const put = (geo) => geo.translate(pan.x, pan.y, 0);
+      const zRim = dishZ(model, pan, pan.r);
+      kit.add(shell, put(this.shellOf(pan)));
+      // Coque arrière émaillée, son évent au centre, et la ceinture roulée qui serre les deux coques.
+      const deep = 0.1 + 0.07 * (pan.r / rMax);
+      const back = Array.from({ length: 15 }, (_, k) => {
+        const a = (k / 14) * (Math.PI / 2 - 0.28) + 0.28;
+        return [pan.r * Math.sin(a), -deep * Math.cos(a) ** 0.8];
+      });
+      kit.add(enamel, put(turn([[0.001, back[0][1] + 0.03], [back[0][0] * 0.72, back[0][1] + 0.012], ...back], { segments: 64, smooth: 60 }).rotateX(Math.PI / 2).translate(0, 0, zRim)));
+      kit.add(chrome, put(new THREE.TorusGeometry(back[0][0], 0.006, 8, 40).translate(0, 0, zRim + back[0][1])));
+      kit.add(chrome, put(new THREE.TorusGeometry(pan.r + 0.002, 0.011, 12, 72).translate(0, 0, zRim)));
+      for (const s of [-1, 1]) kit.add(chrome, put(new THREE.TorusGeometry(pan.r - 0.004, 0.0045, 8, 64).translate(0, 0, zRim + s * 0.0135)));
+      // Suspension : une patte rivée à la ceinture, un anneau, une tige jusqu'au crochet du portique.
       for (const s of [-1, 1]) {
         const a = s * 0.7;
-        const p = V(pan.x + pan.r * Math.sin(a), pan.y + pan.r * Math.cos(a), -0.05);
-        g.add(rod(p, V(pan.x + s * pan.r * 0.9, topY - 0.02, zBar), 0.006, dark, 8));
-        const eye = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.004, 6, 16), chrome);
-        eye.position.copy(p);
-        eye.rotation.y = Math.PI / 2;
-        g.add(eye);
+        const [x, y] = [pan.r * Math.sin(a), pan.r * Math.cos(a)];
+        const out = (k) => [pan.x + x * (1 + k / pan.r), pan.y + y * (1 + k / pan.r)];
+        const [ex, ey] = out(0.034);
+        kit.add(dark, put(softBox(0.034, 0.04, 0.006, 0.002).translate(0, pan.r + 0.012, zRim).rotateZ(-a)));
+        kit.add(chrome, new THREE.TorusGeometry(0.014, 0.0035, 8, 20).rotateY(Math.PI / 2).translate(ex, ey + 0.006, zRim));
+        const hx = pan.x + s * pan.r * 0.9;
+        kit.add(chrome, bar([ex, ey + 0.018, zRim], [hx, under(hx) - 0.03, zBar], 0.0035, 10));
+        kit.add(brass, new THREE.TorusGeometry(0.014, 0.0045, 8, 24).rotateY(Math.PI / 2).translate(hx, under(hx) - 0.016, zBar));
+        kit.add(brass, softCylinder(0.007, 0.007, 0.05, 12).translate((ex + hx) / 2, (ey + under(hx)) / 2 - 0.006, (zRim + zBar) / 2)); // tendeur
       }
     }
+    for (const m of kit.build(g, 'pans')) m.userData.mergeable = true;
 
-    // Zones : bosse ovale de la table jusqu'à la face (z = 0), rainure autour.
-    const bossGeo = new THREE.CylinderGeometry(1, 1, 1, 40).rotateX(Math.PI / 2);
-    const grooveGeo = new THREE.TorusGeometry(1, 0.05, 6, 40);
-    for (const z of model.zones) {
-      const pan = model.pans[z.pan];
-      // Bosse : du plan frappé (z = 0) jusque dans l'épaisseur de la tôle, son fond épousant la
-      // cuvette (plat, il ressortait derrière le pan là où la cuvette remonte).
-      const geo = bossGeo.clone();
-      const pos = geo.attributes.position;
-      for (let v = 0; v < pos.count; v++) {
-        const X = z.x + pos.getX(v) * z.rx;
-        const Y = z.y + pos.getY(v) * z.ry;
-        const Z = pos.getZ(v) > 0 ? 0 : dishZ(model, pan, Math.hypot(X - pan.x, Y - pan.y)) - 0.0055;
-        pos.setXYZ(v, X, Y, Z);
-      }
-      geo.computeVertexNormals();
-      const boss = new THREE.Mesh(geo, polished);
-      boss.castShadow = boss.receiveShadow = true;
-      // Rainure : elle aussi posée sur la cuvette, devant le dos de la tôle.
-      const rg = grooveGeo.clone();
-      const rp = rg.attributes.position;
-      for (let v = 0; v < rp.count; v++) {
-        const X = z.x + rp.getX(v) * (z.rx + 0.006);
-        const Y = z.y + rp.getY(v) * (z.ry + 0.006);
-        rp.setXYZ(v, X, Y, dishZ(model, pan, Math.hypot(X - pan.x, Y - pan.y)) - 0.002 + rp.getZ(v) * 0.05);
-      }
-      rg.computeVertexNormals();
-      const ring = new THREE.Mesh(rg, groove);
-      g.add(boss, ring);
-    }
-    const glowGeo = new THREE.CircleGeometry(1, 32);
-    const glow = (this.glow = fx(new THREE.InstancedMesh(glowGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), model.zones.length)));
-    glow.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(model.zones.length * 3), 3);
-    glow.frustumCulled = false;
+    // Une note frappée s'allume par son contour, et un peu en son cœur : le métal reste lisible.
+    const glow = (this.glow = glowInstances(g, glowDisc((r) => 0.16 * (1 - r) + Math.exp(-(((r - 0.9) / 0.075) ** 2)) + 0.5 * Math.exp(-((r / 0.24) ** 2)), (r) => 0.0016 - 0.006 * r * r, 16, 48), model.zones.length));
     const m4 = new THREE.Matrix4();
-    model.zones.forEach((z, i) => glow.setMatrixAt(i, m4.compose(V(z.x, z.y, 0.002), new THREE.Quaternion(), V(z.rx * 0.9, z.ry * 0.9, 1))));
-    g.add(glow);
+    model.zones.forEach((z, i) => glow.setMatrixAt(i, m4.compose(V(z.x, z.y, 0), new THREE.Quaternion(), V(z.rx * 1.04, z.ry * 1.04, 1))));
 
     // Sans billes : mailloches sur une barre commune sous les pans.
     this.mallets = [];
@@ -153,6 +117,46 @@ export class SteelpanView extends InstrumentView {
     this.lamp.position.set(0, o.panY + 0.3, 1.4);
     g.add(this.lamp);
     this._c = new THREE.Color();
+  }
+
+  /** Coque avant d'un pan : une calotte d'acier et ses notes, méplats ovales martelés, creusés d'un ombilic, cernés d'une gorge. */
+  shellOf(pan) {
+    const m = this.model;
+    const zones = pan.zones;
+    const smooth = (k) => k * k * (3 - 2 * k);
+    const at = (x, y) => {
+      let z = dishZ(m, pan, Math.hypot(x, y));
+      for (const q of zones) {
+        const e = Math.hypot((x + pan.x - q.x) / q.rx, (y + pan.y - q.y) / q.ry);
+        if (e >= 1.5) continue;
+        const top = -0.005 * Math.min(1, e) ** 2 - 0.004 * Math.exp(-((e / 0.26) ** 2));
+        const k = smooth(Math.min(1, Math.max(0, (e - 0.92) / 0.58)));
+        z = Math.max(z, top + (z - top) * k) - 0.0035 * Math.exp(-(((e - 1.02) / 0.07) ** 2));
+      }
+      return z;
+    };
+    const [R, S] = [64, 144];
+    const pos = [];
+    const uv = [];
+    const idx = [];
+    for (let j = 0; j <= R; j++)
+      for (let i = 0; i <= S; i++) {
+        const rho = pan.r * (j / R);
+        const a = (i / S) * Math.PI * 2;
+        const [x, y] = [rho * Math.cos(a), rho * Math.sin(a)];
+        pos.push(x, y, at(x, y));
+        uv.push(x, y);
+        if (j < R && i < S) {
+          const k = j * (S + 1) + i;
+          idx.push(k, k + S + 1, k + 1, k + 1, k + S + 1, k + S + 2);
+        }
+      }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
   }
 
   update(t) {

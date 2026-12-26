@@ -643,7 +643,7 @@ export const mat = {
   /** Bronze de cymbale, tourné : sillons concentriques autour de l'axe de la pièce. */
   cymbal: () => lathed(S({ color: metal('cymbal', 0xc8a258), roughness: 0.24, metalness: 1, emissive: 0x000000, side: THREE.DoubleSide })),
   /** Cuivre martelé : mille petits coups de marteau, relief large et marqué. */
-  hammered: (color = 0xc9764e) => detail(S({ color: metal('copper', color), roughness: 0.34, metalness: 1 }), { scale: 2.2, bump: 0.55, rough: 0.1, wear: WEAR.copper }),
+  hammered: (color = 0xc9764e) => detail(S({ color: metal('copper', color), roughness: 0.34, metalness: 1 }), { scale: 2.8, bump: 0.2, rough: 0.1, wear: WEAR.copper }),
   copper: () => detail(S({ color: metal('copper', 0xd9825a), roughness: 0.3, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.55, tint: [0.55, 0.44, 0.4], wear: WEAR.copper }),
   gold: () => detail(S({ color: metal('gold', 0xffcf6a), roughness: 0.16, metalness: 1 }), { scale: 3, bump: 0, rough: 0.07, tarnish: 0.3, tint: [0.78, 0.7, 0.55] }),
   /** Laque sous vernis (fûts de batterie, carrosserie) : vernis tendu, poli marbré dessous. */

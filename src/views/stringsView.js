@@ -3,7 +3,7 @@ import { InstrumentView } from './instrumentView.js';
 import { carrierPose, stringVibration, damperLift, DAMPER, harpFrame } from '../models/strings.js';
 import { mat, fx } from '../render/materials.js';
 import { LUTHIER_WOODS, rod, plinth, roundedBox, lathe, V } from './parts.js';
-import { Kit, softCylinder, softBox, softTorus } from './machineKit.js';
+import { CHUNK, Kit, rod as bar, softCylinder, softBox, softTorus, toZ, turn } from './machineKit.js';
 import { blade, harpColumn, swell, curve, BLADE_V } from './luthier.js';
 
 const VEIL = new THREE.Color(0xfff0dc); // une corde qui vibre garde sa teinte claire
@@ -25,7 +25,7 @@ function fanBridge(strings) {
 }
 
 /** Rayon d'une corde : fine, plus forte dans le grave. */
-const stringRadius = (s) => 0.017 - 0.008 * s.u;
+const stringRadius = (s) => 0.0115 - 0.0055 * s.u;
 
 /** Rendu de la basse à cordes pincées (voir strings.js). */
 export class StringsView extends InstrumentView {
@@ -72,7 +72,9 @@ export class StringsView extends InstrumentView {
       Array.from({ length: 17 }, (_, i) => new THREE.Vector2(Math.sin((Math.PI * i) / 16), i / 16 - 0.5)),
       16,
     );
-    const pegGeo = new THREE.SphereGeometry(0.035, 12, 8);
+    // Chevilles, guipures de soie aux deux bouts : ce qui se répète est fondu par matière.
+    const fittings = new Kit();
+    const silk = mat.felt(plucked ? 0x2c4a6e : 0x7a1f24);
     const eyeletGeo = softTorus(0.03, 0.008, 6, 14);
     const pinGeo = softCylinder(0.008, 0.008, 0.13, 8);
     const keyGeo = softBox(0.05, 0.022, 0.02);
@@ -101,6 +103,12 @@ export class StringsView extends InstrumentView {
       blur.scale.set(0.001, len, 0.001);
       core.castShadow = true;
       g.add(core, blur);
+      const along = b.clone().sub(a).normalize();
+      for (const [p, s1] of [[a, 1], [b, -1]]) {
+        const from = p.clone().addScaledVector(along, s1 * 0.045);
+        const to = p.clone().addScaledVector(along, s1 * (0.045 + Math.min(0.09, len * 0.08)));
+        fittings.add(silk, bar(from.toArray(), to.toArray(), (r + 0.0016) / CHUNK, 10));
+      }
       if (upright(s)) {
         // Pied : un œillet sur la table d'harmonie ; tête : une cheville d'accord qui traverse la console.
         const eyelet = new THREE.Mesh(eyeletGeo, gold);
@@ -114,12 +122,14 @@ export class StringsView extends InstrumentView {
         g.add(eyelet, pin, key);
       } else
         for (const p of [a, b]) {
-          const peg = new THREE.Mesh(pegGeo, gold);
-          peg.position.copy(p);
-          g.add(peg);
+          // Cheville tournée qui traverse la lame ; la corde s'y enroule de trois tours, devant.
+          const at = (geo) => geo.translate(p.x, p.y, 0);
+          fittings.add(gold, at(toZ(turn([[0, -0.05], [0.011, -0.05], [0.0125, -0.046], [0.0125, 0.034], [0.019, 0.037], [0.021, 0.041], [0.019, 0.046], [0.0095, 0.049], [0.0095, 0.066], [0.0155, 0.069], [0.0165, 0.074], [0.012, 0.081], [0, 0.083]], { segments: 22 }))));
+          for (let k = 0; k < 3; k++) fittings.add(dark, at(new THREE.TorusGeometry(0.0115, 0.0022, 6, 20).translate(0, 0, 0.0525 + k * 0.0045)));
         }
       return { s, coreMat, blur, blurMat };
     });
+    for (const m of fittings.build(g, 'chevilles')) m.userData.mergeable = true;
     if (row) {
       this.buildSoundboxes(g, strings.filter(upright), { frame, gold, spacing: model.spacing });
       this.buildDampers(g, strings.filter(upright), model, { dark, spacing: model.spacing });
@@ -428,11 +438,11 @@ export class StringsView extends InstrumentView {
       v.blur.scale.x = v.blur.scale.z = width;
       v.blur.visible = amp > 0.002;
       if (color) {
-        v.blurMat.color.copy(color).lerp(VEIL, 0.45).multiplyScalar(Math.min(0.24, amp * 0.24));
+        v.blurMat.color.copy(color).lerp(VEIL, 0.45).multiplyScalar(Math.min(0.32, amp * 0.32));
         v.coreMat.emissive.copy(color);
         if (amp > glow) this._lit = color;
       }
-      v.coreMat.emissiveIntensity = amp * 3;
+      v.coreMat.emissiveIntensity = amp * 1.5;
       glow = Math.max(glow, amp);
     }
     // Le voyant garde la couleur de la dernière piste jouée : sa couleur par référence (elle suit le thème).

@@ -21,7 +21,12 @@ test('steelpans : grave à gauche, zones à des abscisses distinctes, chacune da
     for (let i = 1; i < n; i++) assert.ok(m.zones[i].x - m.zones[i - 1].x >= m.options.minSpacing - 1e-9 && m.zones[i].midi > m.zones[i - 1].midi);
     for (const p of m.pans) for (const z of p.zones) assert.ok(Math.hypot(z.x - p.x, z.y - p.y) + Math.max(z.rx, z.ry) < p.r - 0.015, `${n} : zone hors du pan`);
     for (let i = 1; i < m.pans.length; i++) assert.ok(m.pans[i].x - m.pans[i - 1].x > m.pans[i].r + m.pans[i - 1].r + 0.04);
-    for (const p of m.pans) assert.ok(dishZ(m, p, 0) < 0 && dishZ(m, p, p.r) === -0);
+    for (const p of m.pans) {
+      // Coque bombée vers les billes : le centre est le plus en avant, le bord recule d'un seul mouvement.
+      const depths = Array.from({ length: 11 }, (_, k) => dishZ(m, p, (p.r * k) / 10));
+      assert.ok(depths[0] < 0, `${n} : la coque dépasse le plan des zones`);
+      for (let k = 1; k < 11; k++) assert.ok(depths[k] < depths[k - 1], `${n} : la coque n'est pas bombée`);
+    }
   }
 });
 

@@ -265,7 +265,14 @@ export class GlassView extends InstrumentView {
       const color = track >= 0 ? this.trackColors[track] : null;
       if (level > 0.003 && color) this._c.copy(color).lerp(WHITE, 0.1 * level).multiplyScalar(0.2 + 1.3 * level);
       else this._c.setRGB(0, 0, 0);
-      for (let v = start; v < start + count; v++) this._c.toArray(colors, v * 3);
+      // Vive à la lèvre que la bille fait chanter, éteinte vers le creux du bol.
+      for (let v = 0; v < count; v++) {
+        const f = 0.62 * (1 - (v % 7) / 6) ** 1.6;
+        const q = (start + v) * 3;
+        colors[q] = this._c.r * f;
+        colors[q + 1] = this._c.g * f;
+        colors[q + 2] = this._c.b * f;
+      }
       total += level;
       if (level > best) {
         best = level;

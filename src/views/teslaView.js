@@ -3,7 +3,7 @@ import { InstrumentView } from './instrumentView.js';
 import { coilState, arcPath } from '../models/tesla.js';
 import { mat, fx } from '../render/materials.js';
 import { plinth, lamp, rod, roundedBox, V } from './parts.js';
-import { Kit, toX, cylinder, ring, softBox, softCylinder } from './machineKit.js';
+import { turn, Kit, toX, cylinder, ring, softBox, softCylinder } from './machineKit.js';
 
 const SEG = 14; // segments d'un arc
 const LAYERS = [
@@ -56,7 +56,13 @@ export class TeslaView extends InstrumentView {
       k.add(porcelain, cylinder(c.coil * 0.9, 0.08, 0.01, 24).translate(c.x, top + 0.04, 0));
       for (let j = 0; j < 3; j++) k.add(porcelain, ring(c.coil * 1.15, c.coil * 0.85, 0.012, 0.004, 24).translate(c.x, top + 0.015 + j * 0.025, 0));
       // Secondaire : fil de cuivre verni entre deux flasques sombres.
-      k.add(copper, cylinder(c.coil, c.h, 0.003, 32).translate(c.x, y0 + c.h / 2, 0));
+      // Secondaire : un mandrin d'ébonite, bobiné de fil de cuivre (ses spires accrochent la lumière).
+      k.add(dark, cylinder(c.coil * 0.97, c.h, 0.003, 28).translate(c.x, y0 + c.h / 2, 0));
+      const turns = Math.min(110, Math.round((c.h - 0.07) / 0.0085));
+      const pitch = (c.h - 0.07) / turns;
+      const wire = [];
+      for (let j = 0; j <= turns * 2; j++) wire.push([c.coil * (j % 2 ? 1.012 : 0.965), 0.035 + (j * pitch) / 2]);
+      k.add(copper, turn(wire, { segments: 26, smooth: 5 }).translate(c.x, y0, 0));
       for (const y of [y0, y0 + c.h]) k.add(dark, cylinder(c.coil * 1.18, 0.018, 0.005, 32).translate(c.x, y, 0));
       // Primaire : trois tours de tube de cuivre autour du pied du secondaire.
       const rp = Math.min(c.coil + 0.045, model.spacing / 2 - 0.03);

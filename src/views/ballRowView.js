@@ -127,9 +127,13 @@ export class BallRowView {
     const hornProfile = (length) => [
       [r, -length],
       [r, -0.13],
-      [r + (row.hornRadius - r) * 0.35, -0.06],
-      [row.hornRadius, 0],
-      [row.hornRadius + 0.008, 0.01],
+      // Pavillon repoussé au tour : galbe continu, bord roulé sur un jonc.
+      ...Array.from({ length: 9 }, (_, k) => [r + (row.hornRadius - r) * ((k + 1) / 9) ** 2.1, -0.13 + (0.128 * (k + 1)) / 9]),
+      [row.hornRadius + 0.004, 0.004],
+      [row.hornRadius + 0.009, 0.004],
+      [row.hornRadius + 0.011, -0.001],
+      [row.hornRadius + 0.009, -0.006],
+      [row.hornRadius + 0.004, -0.006],
     ];
     const discGeo = new THREE.CircleGeometry(r * 0.97, 14);
     const collarGeo = softTorus(r + 0.004, 0.007, 6, 20);
@@ -137,14 +141,14 @@ export class BallRowView {
     // Anneaux lumineux, instanciés : couleur de la piste, vive au tir et à la capture.
     const ringMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     const rings = (radius, tube) => {
-      const mesh = fx(new THREE.InstancedMesh(softTorus(radius, tube, 4, 16), ringMat, count));
+      const mesh = fx(new THREE.InstancedMesh(softTorus(radius, tube, 6, 44), ringMat, count));
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
       mesh.frustumCulled = false;
       group.add(mesh);
       return mesh;
     };
     this.nozzleRings = rings(r + 0.005, 0.009);
-    this.catchRings = rings(row.hornRadius + 0.004, 0.007);
+    this.catchRings = rings(row.hornRadius - 0.004, 0.0028); // un filet, juste sous le bord roulé
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const one = new THREE.Vector3(1, 1, 1);
@@ -387,7 +391,7 @@ export class BallRowView {
       this.catchRings.setMatrixAt(i, m.compose(this.catchRest[i].p, this.catchRest[i].q, one));
       return;
     }
-    const horn = lathe(hornProfile(st.drain.length - this.row.options.pipeRadius + 0.004), 28, brass);
+    const horn = lathe(hornProfile(st.drain.length - this.row.options.pipeRadius + 0.004), 40, brass);
     horn.position.copy(caught);
     horn.quaternion.setFromUnitVectors(UP, into.clone().negate());
     const bottom = new THREE.Mesh(discGeo, bore);

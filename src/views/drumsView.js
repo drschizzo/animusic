@@ -4,11 +4,11 @@ import { creatures } from './creatureSkin.js';
 import { BallPool, VELOCITY_STEP } from './ballPool.js';
 import { mat, twoSided } from '../render/materials.js';
 import { nodes, shared as uniforms } from '../render/gpu.js';
-import { lathe, ringOf, rod, roundedBox, V } from './parts.js';
+import { lathe, LUTHIER_WOODS, ringOf, rod, roundedBox, V } from './parts.js';
 import { upperBound, springSum } from '../core/util.js';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { drumClipMic, clipMicMaterials } from './electronics.js';
-import { softCylinder, softBox, softTorus } from './machineKit.js';
+import { Kit, softCylinder, softBox, softTorus, turn } from './machineKit.js';
 import { buildRide, ridePaint, railPair } from './circuitView.js';
 import { sweepGeometry } from './trunksView.js';
 import { laneBall, laneBalls } from '../models/kitLane.js';
@@ -16,6 +16,26 @@ import { laneBall, laneBalls } from '../models/kitLane.js';
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** Boulon d'ancrage des colonnes. */
+/**
+ * Coquille de tirant (x vers le dehors, y le long du fût) : un corps tourné, et par bout `reaches`
+ * (m, signé) un tirant fileté qui finit par une griffe et un carré de serrage sur le cercle.
+ */
+function lugGeometry(reaches) {
+  const body = [[0, -0.034], [0.005, -0.033], [0.0105, -0.024], [0.0085, -0.01], [0.012, 0], [0.0085, 0.01], [0.0105, 0.024], [0.005, 0.033], [0, 0.034]];
+  const parts = [turn(body, { segments: 14 })];
+  for (const h of reaches) {
+    const s = Math.sign(h);
+    parts.push(softCylinder(0.0034, 0.0034, Math.abs(h) + 0.012, 8).translate(0.009, h / 2 + s * 0.006, 0));
+    parts.push(softBox(0.022, 0.012, 0.02, 0.003).translate(0.0015, h + s * 0.016, 0));
+    parts.push(softCylinder(0.0052, 0.0052, 0.012, 6).translate(0.009, h + s * 0.027, 0));
+  }
+  return mergeGeometries(parts.map((q) => {
+    const c = q.index ? q.toNonIndexed() : q.clone();
+    if (!c.attributes.uv) c.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(c.attributes.position.count * 2), 2)); // (freeze.js fusionne à attributs égaux)
+    return c;
+  }));
+}
+
 const anchorGeo = softCylinder(0.014, 0.014, 0.01, 6);
 
 /** Tête de vis des flasques d'articulation. */
@@ -255,12 +275,13 @@ export class DrumKitView {
     parent.add(this.group);
 
     const m = (this.mats = {
-      // Cuivre martelé pour les fûts, laiton pour la caisse claire, érable pour les
-      // cercles de la grosse caisse : les matières du reste de l'orchestre, pas la laque
+      // Cuivre martelé pour les fûts, laiton pour la caisse claire, acajou et bois
+      // miel pour la grosse caisse : les matières du reste de l'orchestre, pas la laque
       // rouge d'un kit de rock.
       copper: mat.hammered(),
       brass: mat.brass(),
-      maple: mat.paleWood(),
+      maple: mat.wood(LUTHIER_WOODS.honey),
+      stave: mat.wood(LUTHIER_WOODS.mahogany),
       chrome: mat.chrome(),
       robot: mat.shell(),
       // Pavillons et cuvettes : vus des deux faces (voir twoSided dans materials.js).
@@ -272,7 +293,6 @@ export class DrumKitView {
       stick: mat.paleWood(),
       collar: mat.steel(),
     });
-    const lugGeo = new THREE.CapsuleGeometry(0.012, 0.05, 4, 8);
 
     if (kit.jets) this.buildChest(kit.jets);
     for (const lane of kit.lanes ?? []) this.buildLane(lane, kit);
@@ -312,7 +332,14 @@ export class DrumKitView {
           head.rotation.x = -Math.PI / 2;
           hoop.rotation.x = Math.PI / 2;
           // Tirants courts sous le cercle, là où la cuve est encore droite.
-          const lugs = ringOf(6, R + 0.014, lugGeo, m.chrome, -0.045);
+          const lugs = ringOf(6, R + 0.014, lugGeometry([0.045]), m.chrome, -0.045);
+          // Joncs de laiton : sous le cercle, au ventre de la cuve, et le collet du pied.
+          const trims = new Kit();
+          const onBowl = (r0, y0, t) => trims.add(m.brass, new THREE.TorusGeometry(r0, t, 8, 64).rotateX(Math.PI / 2).translate(0, y0, 0));
+          onBowl(R * 0.962, -d * 0.3, 0.0045);
+          onBowl(R * 0.842, -d * 0.6, 0.0035);
+          trims.add(m.brass, turn([[0.03, -d - 0.004], [0.06, -d - 0.002], [0.068, -d + 0.006], [0.05, -d + 0.012], [0.03, -d + 0.012]], { segments: 32 }));
+          for (const q of trims.build(drum, 'garnitures')) q.userData.mergeable = true;
           drum.add(bowl, head, hoop, lugs);
           drum.position.set(x, y, z);
           stand(this.group, x, z, y - d, m.chrome, m.joint);
@@ -324,7 +351,11 @@ export class DrumKitView {
           head.rotation.x = -Math.PI / 2;
           hoop.rotation.x = hoop2.rotation.x = Math.PI / 2;
           hoop2.position.y = -p.depth;
-          const lugs = ringOf(8, R + 0.014, lugGeo, m.chrome, -p.depth / 2);
+          const lugs = ringOf(8, R + 0.014, lugGeometry([p.depth / 2, -p.depth / 2]), m.chrome, -p.depth / 2);
+          // Fût repoussé : un jonc saillant au milieu, un filet gravé de part et d'autre.
+          const trims = new Kit();
+          for (const [dy, t] of [[0, 0.005], [-0.022, 0.0022], [0.022, 0.0022]]) trims.add(dy ? m.chrome : m.brass, new THREE.TorusGeometry(R + 0.001, t, 8, 64).rotateX(Math.PI / 2).translate(0, -p.depth / 2 + dy, 0));
+          for (const q of trims.build(drum, 'garnitures')) q.userData.mergeable = true;
           // Fond du fût : sombre, pour ne pas voir à travers.
           const bottom = new THREE.Mesh(new THREE.CircleGeometry(R * 0.985, 40), m.rubber);
           bottom.rotation.x = Math.PI / 2;
@@ -340,10 +371,15 @@ export class DrumKitView {
           drum.position.set(x, y, z);
           stand(this.group, x, z, y - p.depth, m.chrome, m.joint);
         } else {
-          const shell = new THREE.Mesh(softCylinder(R, R, p.depth, 56, 1, true), m.copper);
+          const shell = new THREE.Mesh(softCylinder(R, R, p.depth, 56, 1, true), m.stave);
           shell.castShadow = shell.receiveShadow = true;
-          const lugs = ringOf(10, R + 0.014, lugGeo, m.chrome);
-          // Cercles en érable, plus épais que ceux des autres fûts.
+          const lugs = ringOf(10, R + 0.014, lugGeometry([p.depth / 2, -p.depth / 2]), m.chrome);
+          // Fût de douves d'acajou, cerclé de laiton de chaque côté des coquilles ; plaque sur le dessus.
+          const trims = new Kit();
+          for (const s of [-1, 1])
+            for (const [z0, t] of [[0.27, 0.0055], [0.235, 0.0025]]) trims.add(m.brass, new THREE.TorusGeometry(R + 0.001, t, 8, 72).translate(0, 0, s * z0 * p.depth));
+          for (const q of trims.build(drum, 'garnitures')) q.userData.mergeable = true;
+          // Cercles de bois, plus épais que ceux des autres fûts.
           const woodHoop = softTorus(R + 0.006, 0.022, 10, 56);
           hoop.geometry = hoop2.geometry = woodHoop;
           hoop.material = hoop2.material = m.maple;

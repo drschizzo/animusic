@@ -18,6 +18,7 @@ export class LaserView extends InstrumentView {
 
     const chrome = mat.chrome();
     const dark = mat.gunmetal();
+    const brass = mat.brass();
     const half = model.width / 2;
     const focus = (this.focusAt = new THREE.Vector3(...model.focus));
     const depth = model.ranks ? 1.2 + 2 * o.curve * half * half : 1.4 + o.curve * half * half;
@@ -40,6 +41,21 @@ export class LaserView extends InstrumentView {
       knuckle.position.set(x, focus.y + 0.2, zm);
       knuckle.castShadow = true;
       g.add(foot, knuckle);
+      // Mât télescopique : bagues de serrage en laiton, vis à oreilles, et le collet du pied.
+      for (const u of [0.34, 0.67]) {
+        const y = 0.06 + u * (focus.y + 0.14);
+        const clamp = lathe([[0.07, -0.045], [0.084, -0.045], [0.09, -0.038], [0.09, 0.038], [0.084, 0.045], [0.07, 0.045]], 30, brass);
+        clamp.position.set(x, y, zm);
+        const screw = rod(V(x, y, zm + 0.08), V(x, y, zm + 0.13), 0.009, chrome, 10);
+        const wing = new THREE.Mesh(softBox(0.05, 0.016, 0.01), brass);
+        wing.position.set(x, y, zm + 0.128);
+        g.add(clamp, screw, wing);
+      }
+      const collar = lathe([[0.071, 0.05], [0.13, 0.055], [0.12, 0.075], [0.085, 0.1], [0.082, 0.13], [0.071, 0.135]], 30, brass);
+      collar.position.set(x, 0, zm);
+      const cap = lathe([[0.03, 0.085], [0.05, 0.085], [0.052, 0.1], [0.024, 0.115], [0.03, 0.135], [0.016, 0.158], [0, 0.162]], 26, brass);
+      cap.position.copy(knuckle.position);
+      g.add(collar, cap);
     }
     // Cardan : l'anneau fixe porte, sur deux tourillons d'axe x, un anneau de chrome qui bascule ;
     // celui-ci porte, sur son axe y, l'anneau d'or ; et l'anneau d'or, sur le même axe, le cristal
@@ -77,9 +93,11 @@ export class LaserView extends InstrumentView {
     g.add(ring, this.gimbal);
 
     this.crystalMat = new THREE.MeshPhysicalMaterial({
-      color: 0xdfe6ff,
-      roughness: 0.05,
-      metalness: 0.1,
+      // Cristal argenté : chaque facette est un miroir, plus ou moins sombre selon sa taille.
+      color: 0xb9c8f2,
+      vertexColors: true,
+      roughness: 0.07,
+      metalness: 0.88,
       clearcoat: 1,
       clearcoatRoughness: 0.02,
       envMapIntensity: 2.5,
@@ -87,8 +105,32 @@ export class LaserView extends InstrumentView {
       emissiveIntensity: 0.05,
       flatShading: true,
     });
-    this.crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.27, 0), this.crystalMat);
-    this.crystal.scale.y = 1.55; // ses pointes, à 42 cm du centre, finissent dans les griffes
+    // Pierre taillée : table, couronne, ceinture et pavillon à neuf pans, tête-bêche ; ses pointes, à 42 cm du
+    // centre, finissent dans les griffes. Un pan sur deux est décalé : ses facettes sont des losanges.
+    const cut = [[0, -0.42], [0.075, -0.33], [0.17, -0.2], [0.245, -0.05], [0.25, 0.03], [0.2, 0.17], [0.13, 0.28], [0.06, 0.36], [0, 0.42]];
+    const facets = [];
+    const N = 9;
+    const pt = (j, k) => {
+      const a = ((k + (j % 2) / 2) / N) * Math.PI * 2;
+      return [cut[j][0] * Math.cos(a), cut[j][1], cut[j][0] * Math.sin(a)];
+    };
+    for (let j = 0; j < cut.length - 1; j++)
+      for (let k = 0; k < N; k++) {
+        const odd = j % 2;
+        const [a, b, c, d] = [pt(j, k), pt(j, k + 1), pt(j + 1, odd ? k + 1 : k), pt(j + 1, odd ? k + 2 : k + 1)];
+        if (odd) facets.push(...a, ...c, ...b, ...b, ...c, ...d);
+        else facets.push(...a, ...c, ...b, ...b, ...c, ...d);
+      }
+    const gem = new THREE.BufferGeometry();
+    gem.setAttribute('position', new THREE.Float32BufferAttribute(facets, 3));
+    const shades = [];
+    for (let f = 0; f < facets.length / 9; f++) {
+      const v = 0.28 + 0.72 * ((f * 0.618) % 1);
+      for (let k = 0; k < 3; k++) shades.push(v * 0.92, v * 0.96, v);
+    }
+    gem.setAttribute('color', new THREE.Float32BufferAttribute(shades, 3));
+    gem.computeVertexNormals();
+    this.crystal = new THREE.Mesh(gem, this.crystalMat);
     this.crystal.castShadow = true;
     this.gimbal.add(this.crystal);
 
@@ -114,15 +156,11 @@ export class LaserView extends InstrumentView {
       const u = (material.userData.uniforms = shared({ uBend: { value: 0 }, uWave: { value: 0 }, uTime: { value: 0 } }));
       return nodes.bendable(material, u);
     };
-    const turret = [
-      [0.1, 0],
-      [0.1, 0.06],
-      [0.07, 0.1],
-      [0.07, 0.3],
-      [0.085, 0.32],
-      [0.085, 0.4],
-      [0.05, 0.4],
-    ];
+    // Canon : culasse, ailettes de refroidissement, fût, bague de mise au point moletée, pare-soleil.
+    const turret = [[0.04, 0], [0.09, 0.004], [0.1, 0.016], [0.1, 0.05], [0.07, 0.07]];
+    for (let k = 0; k < 6; k++) turret.push([0.066, 0.078 + k * 0.021], [0.094, 0.08 + k * 0.021], [0.094, 0.088 + k * 0.021], [0.066, 0.09 + k * 0.021]);
+    turret.push([0.062, 0.21], [0.062, 0.25], [0.07, 0.3], [0.07, 0.315], [0.088, 0.33], [0.092, 0.4], [0.084, 0.402], [0.06, 0.345]);
+    const barrel = [[0.071, 0.252], [0.083, 0.256], [0.083, 0.288], [0.071, 0.292]];
     this.emitterViews = model.emitters.map((e) => {
       const p = new THREE.Vector3(...e.position);
       const dir = focus.clone().sub(p);
@@ -135,6 +173,11 @@ export class LaserView extends InstrumentView {
       head.quaternion.setFromUnitVectors(UP, dir);
       const body = lathe(turret, 20, dark);
       body.scale.setScalar(s);
+      const focusRing = lathe(barrel, 28, brass);
+      const lens = lathe([[0, 0.352], [0.03, 0.349], [0.06, 0.34]], 28, chrome);
+      const breech = lathe([[0.101, 0.02], [0.1055, 0.023], [0.1055, 0.043], [0.101, 0.046]], 28, brass);
+      for (const q of [focusRing, lens, breech]) q.scale.setScalar(s);
+      head.add(focusRing, lens, breech);
       const irisMat = mat.glow(0xffffff, 0);
       const iris = new THREE.Mesh(softTorus(0.07 * s, 0.014 * s, 8, 24), irisMat);
       iris.rotation.x = Math.PI / 2;
@@ -155,7 +198,7 @@ export class LaserView extends InstrumentView {
         b.visible = false;
         g.add(b);
       }
-      core.scale.set(0.012, len, 0.012);
+      core.scale.set(0.009, len, 0.009);
       sheath.scale.set(0.045, len, 0.045);
       return { e, irisMat, core, sheath, coreMat, sheathMat, len, p, s };
     });
@@ -199,7 +242,7 @@ export class LaserView extends InstrumentView {
         // Léger scintillement : le rayon « vit » pendant la note.
         const flicker = 0.9 + 0.1 * Math.sin(t * 47 + v.e.index * 1.7);
         v.coreMat.color.copy(color).lerp(WHITE, 0.6).multiplyScalar(5 * level * flicker);
-        v.sheathMat.color.copy(color).multiplyScalar(0.9 * level * flicker);
+        v.sheathMat.color.copy(color).multiplyScalar(0.4 * level * flicker);
         const w = 0.6 + 0.4 * level;
         v.sheath.scale.set(0.045 * w, v.len, 0.045 * w);
         // Courbure (en mètres, au milieu du rayon) ramenée à l'échelle locale de chaque gaine.
@@ -227,12 +270,12 @@ export class LaserView extends InstrumentView {
     this.gold.rotation.y = t * 0.5;
     // Le voyant garde la couleur de la dernière piste jouée : sa couleur par référence (elle suit le thème).
     if (this._lit) this.crystalMat.emissive.copy(this._lit);
-    this.crystalMat.emissiveIntensity = 0.05 + 3.5 * energy;
-    this.haloMat.color.copy(this._c).multiplyScalar(0.35 * energy);
+    this.crystalMat.emissiveIntensity = 0.03 + 0.32 * energy;
+    this.haloMat.color.copy(this._c).multiplyScalar(0.07 * energy);
     this.halo.visible = this.sky.visible = energy > 0.004;
-    this.skyMat.color.copy(this._c).multiplyScalar(0.3 * energy);
+    this.skyMat.color.copy(this._c).multiplyScalar(0.04 * energy);
     this.lamp.color.copy(best > 0 ? this._c : WHITE);
-    this.lamp.intensity = 10 * energy;
+    this.lamp.intensity = 5 * energy;
     this.led.emissiveIntensity = 0.25 + 3 * energy;
   }
 }

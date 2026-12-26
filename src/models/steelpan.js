@@ -1,15 +1,15 @@
 // Steelpans pour les percussions accordées (programmes General MIDI 113 à 118 : agogo, steel
 // drums, woodblock, taiko, tom mélodique, tom de synthèse) : module pur.
 //
-// Une ligne de pans de steelband, suspendus face au public à un portique. Chaque pan porte
-// quelques zones de note (des bosses ovales martelées dans l'acier), du grave à gauche à
+// Une ligne de pans de steelband, suspendus face au public à un portique. Chaque pan est
+// une lentille de deux coques d'acier, comme un handpan ; il porte quelques zones de note (des méplats ovales martelés), du grave à gauche à
 // l'aigu à droite, en zigzag, toutes à des abscisses distinctes : une buse par zone. La bille
 // frappe sa zone, qui s'allume, et rebondit vers son cornet. Sans billes, une mailloche par
 // zone, articulée sous elle, se lève et la frappe.
 //
 // Coordonnées locales : x le long de la rangée (grave à gauche), y vers le haut, z vers le
-// public. Les sommets des zones sont tous dans le plan z = 0 (la face frappée) ; la table du
-// pan se creuse derrière elles.
+// public. Les sommets des zones sont tous dans le plan z = 0 (la face frappée) ; la coque
+// du pan se bombe derrière elles.
 
 import { recipeFor } from './circuits.js';
 import { lerp, byPitch, strikeLift, lastHitPulse } from '../core/util.js';
@@ -22,7 +22,7 @@ export const PAN_DEFAULTS = {
   maxWidth: 5.4,
   panY: 2.0, // hauteur du centre des pans (assez haut pour que la rampe des buses, sous eux, laisse passer le tapis qui la sert)
   zigzag: 0.09, // décalage en hauteur d'une zone à la suivante
-  dish: 0.045, // creux de la table au centre
+  dish: 0.1, // recul du bord de la coque derrière ses notes
   pulseDecay: 6,
   strikeTime: 0.22,
   restLift: 0.3,
@@ -95,10 +95,10 @@ export function buildSteelpans(notes, options = {}) {
   return model;
 }
 
-/** Profondeur de la table du pan (z ≤ 0) à la distance `rho` de son centre. */
+/** Coque du pan (z ≤ 0) à la distance `rho` de son centre : presque plate sous les notes, elle fuit vers le bord. */
 export function dishZ(model, pan, rho) {
   const f = Math.min(1, rho / pan.r);
-  return -model.options.dish * (1 - f * f);
+  return -0.012 - model.options.dish * (0.25 * f * f + 0.75 * f ** 6);
 }
 
 /** Éclat d'une zone (pulse 0..1, piste) : il s'allume à la frappe et s'éteint en sonnant. */

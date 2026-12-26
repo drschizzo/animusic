@@ -3,7 +3,7 @@ import { InstrumentView } from './instrumentView.js';
 import { boxState, devicePose } from '../models/foley.js';
 import { mat, fx } from '../render/materials.js';
 import { plinth, lamp, rod, roundedBox, V } from './parts.js';
-import { softBox, softCylinder } from './machineKit.js';
+import { Kit, softBox, softCylinder, turn } from './machineKit.js';
 
 /**
  * Rendu du cabinet de bruitage (voir foley.js) : un meuble de théâtre en bois, une rangée de
@@ -58,11 +58,53 @@ export class FoleyView extends InstrumentView {
     plank(width, o.floorY - w - floor, o.depth + w, mid, (o.floorY - w + floor) / 2, zc - w / 2); // socle
     plank(width, w, o.depth + w, mid, o.floorY - w / 2, zc - w / 2); // plancher
     plank(width, w, o.depth + w, mid, yTop + w / 2, zc - w / 2); // plafond
-    plank(width + 0.04, 0.035, o.depth + w + 0.05, mid, yTop + w + 0.0175, zc - w / 2 + 0.01, M.wood); // corniche
+    const kit = new Kit();
+    // Corniche moulurée : doucine, listel et dessus plein, d'une seule pièce.
+    const eave = new THREE.Shape([[zb - w, 0], [zf + 0.006, 0], [zf + 0.01, 0.006], [zf + 0.02, 0.009], [zf + 0.026, 0.017], [zf + 0.04, 0.022], [zf + 0.042, 0.033], [zf + 0.038, 0.037], [zb - w, 0.037]].map(([z, y]) => new THREE.Vector2(-z, y)));
+    const eaveGeo = new THREE.ExtrudeGeometry(eave, { depth: width + 0.05, bevelEnabled: false });
+    eaveGeo.userData.carved = true;
+    kit.add(M.wood, eaveGeo.rotateY(Math.PI / 2).translate(mid - (width + 0.05) / 2, yTop + w, 0));
     plank(width, o.height + 2 * w, w, mid, o.floorY + o.height / 2, zb - w / 2); // dos
     for (let k = 0; k <= model.boxes.length; k++) plank(w, o.height, o.depth, x0 + k * model.spacing, o.floorY + o.height / 2, zc); // cloisons
     // Filet de laiton sur le bord avant du plafond et du plancher.
     for (const y of [o.floorY - w / 2, yTop + w / 2]) g.add(rod(V(x0 - w / 2, y, zf + 0.004), V(x1 + w / 2, y, zf + 0.004), 0.006, M.brass, 8));
+
+    // Façade de petit théâtre : une arcade par casier, découpée dans une seule planche, un filet de laiton sur
+    // chaque cintre et une clé ; entre deux loges, une colonnette tournée ; au fond, un ciel de nuit.
+    const low = o.floorY;
+    const spring = yTop - 0.15;
+    const halfBay = model.spacing / 2 - 0.036;
+    const arcade = new THREE.Shape([[x0 - w / 2, low], [x1 + w / 2, low], [x1 + w / 2, yTop], [x0 - w / 2, yTop]].map(([x, y]) => new THREE.Vector2(x, y)));
+    const sky = mat.felt(0x0b1322);
+    model.boxes.forEach((b, i) => {
+      const arch = [];
+      for (let k = 0; k <= 28; k++) {
+        const a = (Math.PI * k) / 28;
+        arch.push(new THREE.Vector2(b.x + halfBay * Math.cos(a), spring + (yTop - 0.022 - spring) * Math.sin(a)));
+      }
+      arcade.holes.push(new THREE.Path([new THREE.Vector2(b.x + halfBay, low + 0.012), ...arch, new THREE.Vector2(b.x - halfBay, low + 0.012)]));
+      kit.add(M.brass, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(arch.map((p) => new THREE.Vector3(p.x, p.y, zf + 0.0205))), 40, 0.0032, 6));
+      kit.add(sky, new THREE.BoxGeometry(model.inner - 0.002, o.height - 0.002, 0.003).translate(b.x, low + o.height / 2, zb + 0.0015));
+      for (let k = 0; k < 9; k++) {
+        const u = (((i * 9 + k) * 0.618) % 1) - 0.5;
+        const v = 0.42 + 0.5 * (((i * 5 + k) * 0.7549) % 1);
+        kit.add(M.brass, new THREE.OctahedronGeometry(0.004 + 0.003 * (k % 3), 0).scale(1, 1, 0.3).translate(b.x + u * (model.inner - 0.05), low + v * o.height, zb + 0.004));
+      }
+    });
+    const front = new THREE.ExtrudeGeometry(arcade, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.003, bevelOffset: -0.003, bevelSegments: 2, curveSegments: 6 });
+    front.userData.carved = true;
+    kit.add(M.wood, front.translate(0, 0, zf + 0.004));
+    const h = spring - low;
+    const shaft = [[0, 0], [0.019, 0], [0.019, 0.012], [0.014, 0.018], [0.017, 0.026], [0.011, 0.036], [0.0085, 0.07], [0.012, h * 0.34], [0.0125, h * 0.42], [0.008, h * 0.52], [0.0105, h * 0.7], [0.008, h - 0.05], [0.0115, h - 0.045], [0.0085, h - 0.038]];
+    const capital = [[0.0085, h - 0.038], [0.01, h - 0.026], [0.017, h - 0.01], [0.019, h - 0.008], [0.019, h], [0, h]];
+    for (let k = 0; k <= model.boxes.length; k++) {
+      const x = x0 + k * model.spacing;
+      kit.add(mat.wood(0xa8703a), turn(shaft, { segments: 20 }).translate(x, low, zf + 0.036));
+      kit.add(M.brass, turn(capital, { segments: 20 }).translate(x, low, zf + 0.036));
+      // Console sous la colonnette, prise dans la façade.
+      kit.add(M.brass, softBox(0.042, 0.014, 0.046, 0.003).translate(x, low - 0.007, zf + 0.034));
+    }
+    for (const m of kit.build(g, 'façade')) m.userData.mergeable = true;
 
     // Ampoules (une par casier), soupapes au dos.
     const n = model.boxes.length;

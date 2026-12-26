@@ -3,7 +3,9 @@ import { InstrumentView } from './instrumentView.js';
 import { hammerAngle, bellState } from '../models/bells.js';
 import { mat, glassy } from '../render/materials.js';
 import { LUTHIER_WOODS, rod, plinth, lathe, V } from './parts.js';
-import { softCylinder, softTorus, CHUNK } from './machineKit.js';
+import { Kit, softCylinder, softTorus } from './machineKit.js';
+import { blade, BLADE_V, harpColumn } from './luthier.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /** Rendu du carillon de cloches tubulaires (voir bells.js). */
 export class BellsView extends InstrumentView {
@@ -16,6 +18,7 @@ export class BellsView extends InstrumentView {
     const dark = mat.gunmetal();
     const post = mat.wood(LUTHIER_WOODS.mahogany); // un portique d'acajou
     const felt = mat.felt(0x4a2c26);
+    const gold = mat.gold();
     const half = model.width / 2;
     const top = o.top;
 
@@ -29,20 +32,13 @@ export class BellsView extends InstrumentView {
     g.add(base.group);
     this.attachRow();
     for (const x of [-half, half]) {
-      g.add(rod(V(x, 0, 0), V(x, top + 0.25, 0), 0.07, post));
+      g.add(...harpColumn(x, 0, top + 0.24 + BLADE_V, { wood: post, gold, r: 0.062, ringY: top * 0.52 }));
       g.add(rod(V(x, 0, -0.42), V(x, top - 0.1, -0.42), 0.045, post));
       g.add(rod(V(x, top + 0.25, 0), V(x, top - 0.1, -0.42), 0.035, post));
-      // Fleuron tourné en tête de montant (collet, bulbe, bouton).
-      const cap = lathe([[0.001, 0], [0.075, 0], [0.09, 0.02], [0.065, 0.04], [0.1, 0.09], [0.11, 0.14], [0.085, 0.19], [0.04, 0.22], [0.05, 0.245], [0.001, 0.27]], 24, chrome);
-      cap.position.set(x, top + 0.2, 0);
-      const foot = new THREE.Mesh(softCylinder(0.16, 0.2, 0.06, 24), post);
-      foot.position.set(x, 0.03, 0);
-      g.add(cap, foot);
     }
     g.add(rod(V(-half, top, 0), V(half, top, 0), 0.05, mat.steel(), 20));
     // Couronnement : une seconde traverse au-dessus, reliée à la première par des balustres, et
-    // un fronton doré cintré d'un montant à l'autre.
-    const gold = mat.gold();
+    // un fronton cintré, lame moulurée qui s'enroule au-dessus des colonnes.
     g.add(rod(V(-half, top + 0.2, 0), V(half, top + 0.2, 0), 0.03, post, 16));
     const nb = Math.max(2, Math.round((2 * half) / 0.45));
     for (let i = 0; i <= nb; i++) {
@@ -51,8 +47,8 @@ export class BellsView extends InstrumentView {
       spindle.position.set(x, top, 0);
       g.add(spindle);
     }
-    const arch = new THREE.CatmullRomCurve3([V(-half, top + 0.27), V(-half * 0.5, top + 0.42), V(0, top + 0.47), V(half * 0.5, top + 0.42), V(half, top + 0.27)]);
-    g.add(new THREE.Mesh(new THREE.TubeGeometry(arch, 48, 0.022 * CHUNK, 12), gold));
+    const arch = new THREE.CatmullRomCurve3([V(-half, top + 0.27), V(-half * 0.5, top + 0.38), V(0, top + 0.43), V(half * 0.5, top + 0.38), V(half, top + 0.27)]);
+    g.add(...blade(arch.getSpacedPoints(60).map((p) => [p.x, p.y, 0.9]), { wood: post, gold, from: { R: 0.09, turn: -1 }, to: { R: 0.09, turn: 1 } }));
     for (let i = 1; i < nb; i++) {
       const x = -half + (2 * half * i) / nb;
       const y = arch.getPoint(0.5 + x / (2 * half)).y;
@@ -91,7 +87,19 @@ export class BellsView extends InstrumentView {
       // Bague de frappe : là où la bille (ou le marteau) touche le tube.
       const band = new THREE.Mesh(softCylinder(r + 0.003, r + 0.003, 0.03, 28, 1, true), chrome);
       band.position.y = -o.cord - 0.175; // juste sous le point de frappe (y = −cord − 0.1)
-      pivot.add(cord, tube, rimTop, rimBottom, crown, eye, hook, band);
+      // Bagues gravées : trois filets sous la frappe, trois au-dessus de la bouche, un renflement au bord.
+      const rings = [0.21, 0.222, 0.234, b.length - 0.075, b.length - 0.063, b.length - 0.051].map((y) => new THREE.TorusGeometry(r + 0.001, 0.0028, 6, 32).rotateX(Math.PI / 2).translate(0, -o.cord - y, 0));
+      const engraved = new THREE.Mesh(mergeGeometries(rings), chrome);
+      const mouth = lathe([[r + 0.001, 0.045], [r + 0.004, 0.035], [r + 0.012, 0.008], [r + 0.014, 0]], 32, chrome);
+      mouth.position.y = -o.cord - b.length;
+      pivot.add(cord, tube, hook);
+      // Tout le chrome d'une cloche se balance d'un bloc : un seul maillage.
+      const trim = new Kit();
+      for (const q of [rimTop, rimBottom, crown, eye, band, engraved, mouth]) {
+        q.updateMatrix();
+        trim.add(chrome, q.geometry.clone().applyMatrix4(q.matrix));
+      }
+      trim.build(pivot, 'bagues');
       g.add(pivot);
       if (row) return { b, pivot, tubeMat };
 
@@ -123,7 +131,7 @@ export class BellsView extends InstrumentView {
       // Le marteau frappe par l'arrière, la bille par l'avant : la cloche part à l'opposé.
       v.pivot.rotation.x = v.hammer ? -angle : angle;
       if (track >= 0) v.tubeMat.emissive.copy(this.trackColors[track]);
-      v.tubeMat.emissiveIntensity = pulse * 1.6;
+      v.tubeMat.emissiveIntensity = pulse * 0.55;
       glow = Math.max(glow, pulse);
     }
     this.led.emissiveIntensity = 0.25 + 3 * glow;
