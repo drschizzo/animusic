@@ -608,8 +608,8 @@ $('balls').addEventListener('change', (e) => {
   if (ensemble) rebuild();
 });
 
-const quality = new Quality({ stage, player, refresh, isBuilding: () => building });
-await quality.init();
+const quality = new Quality({ stage, refresh });
+quality.init();
 
 // ---- Boucle de rendu ----
 
@@ -705,8 +705,8 @@ window.addEventListener('keydown', (e) => {
 
 /**
  * Premier lancement : banque de sons (téléchargée ou lue dans le cache), pendant ce temps
- * rodage du décor (ses matières et la chaîne d'effets, que tout morceau réutilisera) et
- * mesure de la qualité. Puis l'accueil : démo ou fichier, au choix.
+ * rodage du décor (ses matières et la chaîne d'effets, que tout morceau réutilisera).
+ * Puis l'accueil : démo ou fichier, au choix.
  */
 function boot() {
   return enqueue(async () => {
@@ -723,12 +723,8 @@ function boot() {
           .then((ok) => ok || toast('sound', 'Les sons réalistes n’ont pas pu être chargés : synthèse utilisée.', 6000))
       : null;
     await stage.warmUp((f, step) => {
-      decor = 0.7 * f;
+      decor = f;
       show(step);
-    });
-    await quality.measure((f) => {
-      decor = 0.7 + 0.3 * f;
-      show('quality');
     });
     show('sounds');
     await soundsReady;

@@ -24,7 +24,7 @@ function look(m, glow = true) {
   const recipe = m.userData.recipe;
   if (!recipe) return m.uuid;
   const hex = (c) => (c ? c.getHex() : '-');
-  const base = [recipe, m.type, hex(m.color), m.roughness, m.metalness, m.opacity, m.transparent, m.side, m.shadowSide, m.map?.uuid, m.roughnessMap?.uuid, m.visible];
+  const base = [recipe, m.type, hex(m.color), m.roughness, m.metalness, m.opacity, m.transparent, m.side, m.shadowSide, m.map?.uuid, m.roughnessMap?.uuid, m.visible, !!m.facetted];
   return (glow ? [...base, hex(m.emissive), m.emissiveIntensity] : base).join('|');
 }
 
@@ -184,6 +184,7 @@ export function freezeStatic(lift, view, root, probe, times = []) {
     const glows = key.startsWith('lueur|') ? [...new Set(list.map(({ o }) => o.material))] : null;
     const first = list[0].o;
     const material = glows ? slotGlow(first.material, glows) : first.material;
+    if (first.material.facetted) material.facetted = true;
     // Première case du maillage dans la texture de lueurs (commune à tous).
     const base = material.glowBase ?? 0;
     const geos = list.map(({ o, m }) => {
@@ -289,6 +290,7 @@ export function batchStage(content, entries) {
     const first = list[0];
     const glows = key.startsWith('lueur|') ? [...new Set(list.map((o) => o.material))] : null;
     const material = glows ? slotGlow(first.material, glows) : first.material.clone();
+    if (first.material.facetted) material.facetted = true; // (clone() ne copie pas les réglages propres au projet)
     const tinted = key.startsWith('teinte|');
     if (tinted) {
       material.color.setRGB(1, 1, 1);

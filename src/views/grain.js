@@ -27,7 +27,9 @@ export function grained(geometry, shared = false) {
   // (Au-delà de 25 cm, c'est un panneau de lames collées : voir nodes.timber.)
   // (Sauf une pièce taillée dans la masse : la table d'un violoncelle.)
   const panel = !geometry.userData.carved && Math.max(size[a], size[b]) > 0.25;
-  const [u0, v0] = [draw(id), draw(id + 0.5) + (panel ? 64 : 0)];
+  // (Le ton de la pièce voyage avec le fil : 64 planches plus loin par cran, la texture est la même ; voir nodes.timber.)
+  const tone = geometry.userData.wood ?? Math.floor(draw(id + 0.25) * 8);
+  const [u0, v0] = [draw(id) + 64 * tone + 16, draw(id + 0.5) + (panel ? 64 : 0)];
   const uv = new Float32Array(p.count * 2);
   const n = g.attributes.normal;
   const at = (i, c) => p.array[i * 3 + c];
@@ -42,7 +44,7 @@ export function grained(geometry, shared = false) {
     const end = face[along] > face[a] && face[along] > face[b];
     const wide = face[a] >= face[b] ? b : a; // l'axe en travers que montre cette face
     for (let q = i; q < i + step; q++) {
-      uv[q * 2] = u0 + (end ? at(q, b) * 0.12 : at(q, along)) / (LENGTH * Math.max(k, 0.6));
+      uv[q * 2] = u0 + (end ? at(q, b) * 0.12 : at(q, along) - g.boundingBox.min.getComponent(along)) / (LENGTH * Math.max(k, 0.6));
       uv[q * 2 + 1] = v0 + (wide === a ? 0 : 0.37) + at(q, end ? a : wide) / (WIDTH * k);
     }
   }

@@ -1,7 +1,8 @@
 import { wheelHoles } from './style.js';
+import { buildCarcass, STOUT } from './carcass.js';
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { mat, mechanismMaterial, scoreMaterial } from '../render/materials.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mat, mechanismMaterial, scoreMaterial, wheelMaterial } from '../render/materials.js';
 import { beamOf } from '../models/stays.js';
 import { towerBalls, towerCrowd, combAt, NOTE, STAR, starWay } from '../models/tower.js';
 import { mintBalls, mintCrowd } from '../models/mint.js';
@@ -11,10 +12,13 @@ import { frameOf } from '../models/passes.js';
 import { polyline } from '../models/ballistics.js';
 import { sweepGeometry } from './trunksView.js';
 import { railPair, ridePaint } from './circuitView.js';
-import { Kit, nut, rod, rbox, cylinder, ring, softCylinder, toX, toZ, turn } from './machineKit.js';
+import { between, hewn, Kit, nut, rod, rbox, cylinder, ring, softCylinder, toX, toZ, turn } from './machineKit.js';
 import { MACHINE_WOOD } from './parts.js';
 import { BallPool } from './ballPool.js';
+import { RAW } from './strikes.js';
 import { DropView } from './dropView.js';
+import { overgrow } from './overgrowth.js';
+import { theme } from '../core/theme.js';
 import { clamp, lerp, lowerBound, smoothstep, upperBound } from '../core/util.js';
 
 const X = new THREE.Vector3(1, 0, 0);
@@ -26,7 +30,7 @@ const Z = new THREE.Vector3(0, 0, 1);
  * engrenages, voies, goulottes et leurs trappes. Tout ce qui bouge est une fonction de t.
  */
 export class TowerView {
-  constructor(ensemble, trackColors, parent) {
+  constructor(ensemble, trackColors, parent, lifts = []) {
     const tower = (this.tower = ensemble.tower);
     this.ensemble = ensemble;
     this.colors = trackColors;
@@ -37,10 +41,18 @@ export class TowerView {
     // Le châssis est ciré, pas verni : il n'accroche pas la lumière à la place des instruments.
     const waxed = (color) => Object.assign(mat.wood(color), { clearcoat: 0.08, roughness: 0.75, envMapIntensity: 0.6 });
     const wood = waxed(MACHINE_WOOD);
-    const look = (this.look = { wood, pale: waxed(0x6a5542), deep: waxed(0x43352a), trim: mat.wood(0xc48a4e), steel: mat.steel(), mast: mat.gunmetal(), brace: mat.brass(), glass: mat.glass(), rubber: mat.rubber() });
+    // Les grands montants, au fond, ne voient presque aucune lampe : du bois sombre y devenait un trait noir. Plus clairs et
+    // plus satinés, ils gardent des faces en plan large. De près, ils reprennent leur teinte sombre (`setWide`) : clairs,
+    // ils disputeraient l'image à l'instrument.
+    const post = waxed(MACHINE_WOOD);
+    const near = post.color.clone();
+    const world = theme().world;
+    this.posts = { material: post, near, far: world === 'atelier' ? new THREE.Color(0xa5805a) : near.clone().multiplyScalar({ papier: 1, neon: 1.8 }[world] ?? 1.7) };
+    const look = (this.look = { wood, post, pale: waxed(0x6a5542), deep: waxed(0x43352a), trim: mat.wood(0xc48a4e), steel: mat.steel(), mast: mat.gunmetal(), brace: mat.brass(), glass: mat.glass(), rubber: mat.rubber(), belt: waxed(0x8a5c36) });
     const kit = new Kit();
     for (const b of tower.frame.bars) kit.add(look[b.look], rod(b.a, b.b, b.r, b.r > 0.03 ? 14 : 8));
     for (const b of tower.frame.boards) this.buildBoard(kit, b);
+    if (STOUT) buildCarcass(kit, tower, look);
     this.buildClamps(kit);
     this.buildDecks(kit);
     this.buildVat(kit);
@@ -63,6 +75,7 @@ export class TowerView {
     this.buildGears(kit);
     this.buildCrown(kit);
     kit.build(this.group, 'machine');
+    for (const d of tower.frame.decks) overgrow(this.group, d, [this.group, ...lifts.slice(d.instrument, d.instrument + 1)]);
     this.mountFlaps();
 
     // Une réserve de billes par rayon.
@@ -87,6 +100,35 @@ export class TowerView {
     return mesh;
   }
 
+  /**
+   * Longue pièce de charpente, faite de plusieurs bois mis bout à bout (`pitch` : longueur moyenne d'un bois) : personne
+   * n'a scié un tel madrier d'un seul tenant. Chaque joint a son éclisse sur la face avant et ses quatre boulons ; les bois n'ont ni tout à fait la même longueur ni la même section.
+   */
+  spliced(kit, material, size, c, pitch) {
+    const { look } = this;
+    const up = size[1] > size[0];
+    const long = up ? size[1] : size[0];
+    const n = Math.max(1, Math.round(long / pitch));
+    const odd = (k) => {
+      const v = Math.sin((c[0] * 3.1 + c[1] * 7.7 + c[2] * 1.9 + k) * 127.1) * 43758.5453;
+      return v - Math.floor(v) - 0.5;
+    };
+    const cuts = [-long / 2, ...Array.from({ length: n - 1 }, (_, k) => -long / 2 + (long * (k + 1 + 0.4 * odd(k))) / n), long / 2];
+    const [wide, deep] = [up ? size[0] : size[1], size[2]];
+    const place = (g, s, a, z) => g.translate(...(up ? [c[0] + a, c[1] + s, c[2] + z] : [c[0] + s, c[1] + a, c[2] + z]));
+    for (let k = 0; k < n; k++) {
+      const [a, b] = [cuts[k] + (k ? 0.0012 : 0), cuts[k + 1] - (k < n - 1 ? 0.0012 : 0)];
+      const less = n > 1 ? 0.0035 * (odd(k + 20) + 0.5) : 0; // (en retrait, jamais en saillie)
+      kit.add(material, place(up ? hewn(wide - less, b - a, deep - less, 0.008) : hewn(b - a, wide - less, deep - less, 0.008), (a + b) / 2, 0, -less / 2));
+      if (!k) continue;
+      const [s, half] = [cuts[k], Math.min(0.085, 0.045 + wide * 0.45)];
+      const plate = (w, h, d) => rbox(...(up ? [h, w, d] : [w, h, d]), 0.0012);
+      // (Du laiton ; acier là où le laiton est un tube allumé.)
+      kit.add(theme().world === 'neon' ? look.steel : look.brace, place(plate(2 * half, wide * 0.56, 0.004), s, 0, deep / 2 + 0.0012));
+      for (const q of [-0.72, -0.3, 0.3, 0.72]) kit.add(look.steel, place(toZ(cylinder(Math.min(0.0085, wide * 0.13), 0.006, 0.0015, 6)), s + q * half, (Math.abs(q) > 0.5 ? 1 : -1) * wide * 0.13, deep / 2 + 0.0055));
+    }
+  }
+
   buildBoard(kit, { c, size, gusset, rib, lintel, front }) {
     const { look } = this;
     const [w, h, d] = size;
@@ -99,7 +141,9 @@ export class TowerView {
       kit.add(look.pale, new THREE.ExtrudeGeometry(s, { depth: w, bevelEnabled: false, curveSegments: 10 }).translate(0, 0, -w / 2).rotateY(-Math.PI / 2).translate(...c));
       return;
     }
-    kit.add(lintel || front ? look.deep : look.wood, rbox(w, h, d, 0.012).translate(...c));
+    if (rib && h > 2.4) this.spliced(kit, look.post, size, c, 2.1);
+    else if (w > 2.4 && (lintel || front)) this.spliced(kit, look.deep, size, c, 2.3);
+    else kit.add(lintel || front ? look.deep : look.wood, hewn(w, h, d, 0.012).translate(...c));
     // Semelle d'acier boulonnée au sol, au pied de chaque montant.
     if (h > 1 && c[1] - h / 2 < 0.02 && w < 0.3 && d < 0.3) {
       kit.add(look.mast, rbox(w + 0.07, 0.012, d + 0.07, 0.003).translate(c[0], 0.006, c[2]));
@@ -113,24 +157,68 @@ export class TowerView {
   /** Plancher de la batterie : l'établi au pied de la machine, percé là où passe un tuyau. */
   buildDecks(kit) {
     const { look } = this;
-    const wood = mat.deck();
+    const wood = mat.deck(undefined, true);
+    let serial = 0;
     for (const d of this.tower.frame.decks) {
       const w = d.x1 - d.x0;
       const holes = this.kitHoles(d);
-      const n = Math.max(1, Math.round((d.z1 - d.z0) / 0.16));
-      const pitch = (d.z1 - d.z0) / n;
-      for (let i = 0; i < n; i++) {
-        const z = d.z0 + pitch * (i + 0.5);
+      // Des planches de largeurs à peine inégales, mises bout à bout à des endroits qui ne s'alignent pas d'une rangée à l'autre.
+      const odd = (k) => {
+        const v = Math.sin((k + 1.7) * 127.1) * 43758.5453;
+        return v - Math.floor(v);
+      };
+      const widths = Array.from({ length: Math.max(1, Math.round((d.z1 - d.z0) / 0.16)) }, (_, i) => 0.92 + 0.16 * odd(i));
+      const unit = (d.z1 - d.z0) / widths.reduce((a, b) => a + b, 0);
+      let near = d.z0;
+      d.seams = []; // les joints, où l'eau reste (overgrowth.js)
+      widths.forEach((share, i) => {
+        const pitch = share * unit;
+        const z = near + pitch / 2;
+        near += pitch;
+        if (near < d.z1 - 0.02) d.seams.push({ x0: d.x0, x1: d.x1, z0: near, z1: near });
+        const joints = [];
+        for (let x = d.x0 + 0.8 + 1.6 * ((i * 0.382 + 0.1 * odd(i + 40)) % 1), k = 0; x < d.x1 - 0.7; x += 1.8 + 0.6 * odd(7 * i + k++ + 80)) joints.push([x - 0.0015, x + 0.0015]);
+        for (const [x] of joints) d.seams.push({ x0: x, x1: x, z0: z - pitch / 2, z1: z + pitch / 2 });
+        // Une planche va d'un joint au suivant ; percée, ses morceaux gardent son numéro, donc sa teinte et son fil.
+        const first = serial;
+        serial += joints.length + 1;
+        const sunk = 0.0014 * odd(i + 60); // deux planches voisines n'affleurent jamais tout à fait
+        // Deux vis noircies à chaque bout.
+        for (const x of [d.x0, ...joints.map(([a]) => a + 0.0015), d.x1])
+          for (const e of [-0.045, 0.045]) {
+            if (x + e < d.x0 || x + e > d.x1 || holes.some((h) => Math.hypot(h[0] - x - e, h[1] - z) < (h[2] ?? 0.08) + 0.09)) continue;
+            for (const q of [-0.3, 0.3]) kit.add(look.mast, cylinder(0.0055, 0.002, 0.0004, 8).translate(x + e, d.y - sunk - 0.0006, z + q * pitch));
+          }
+        const lay = (geometry, x) => {
+          geometry.translate(0, -sunk, 0);
+          geometry.userData.board = [first + joints.filter(([a]) => a < x).length, z];
+          kit.add(wood, geometry);
+        };
+        const cut = holes.filter((h) => Math.abs(h[1] - z) < pitch / 2 + (h[2] ?? 0.075)).map((h) => [h[0] - (h[2] ?? 0.08), h[0] + (h[2] ?? 0.08)]);
+        // Autour d'un trou, la planche est chantournée en rond, au ras de la bague. (Coupée d'équerre, elle laissait voir un
+        // carré noir sous un anneau rond, qui semblait flotter.)
+        const wide = pitch - 0.006 - 0.004 * odd(i + 20);
+        for (const h of holes) {
+          const half = h[2] ?? 0.08;
+          if (Math.abs(h[1] - z) >= pitch / 2 + (h[2] ?? 0.075)) continue;
+          for (const side of [-1, 1]) lay(scalloped(half, half - 0.004, wide, z - h[1], side).translate(h[0], d.y - 0.026, h[1]), h[0] + side * half);
+        }
         let from = d.x0;
-        const cut = holes.filter((h) => Math.abs(h[1] - z) < pitch / 2 + (h[2] ?? 0.075)).sort((a, b) => a[0] - b[0]);
-        for (const [a, b] of [...cut.map((h) => [h[0] - (h[2] ?? 0.08), h[0] + (h[2] ?? 0.08)]), [d.x1, d.x1]]) {
-          if (a - from > 0.02) kit.add(wood, rbox(a - from, 0.026, pitch - 0.008, 0.004).translate((from + a) / 2, d.y - 0.013, z));
+        for (const [a, b] of [...cut, ...joints, [d.x1, d.x1]].sort((p, q) => p[0] - q[0])) {
+          if (a - from > 0.02) lay(rbox(a - from, 0.026, wide, 0.004).translate((from + a) / 2, d.y - 0.013, z), (from + a) / 2);
           from = Math.max(from, b);
         }
-      }
+      });
       for (const [x, z, bare] of holes) if (!bare) kit.add(look.brace, ring(0.1, 0.069, 0.012, 0.003, 28).translate(x, d.y, z));
-      for (const z of [d.z0 + 0.03, d.z1 - 0.03]) kit.add(look.wood, rbox(w, 0.08, 0.06, 0.008).translate((d.x0 + d.x1) / 2, d.y - 0.066, z));
-      for (const x of [d.x0 + 0.03, d.x1 - 0.03]) kit.add(look.wood, rbox(0.06, 0.08, d.z1 - d.z0, 0.008).translate(x, d.y - 0.066, (d.z0 + d.z1) / 2));
+      kit.add(look.wood, hewn(w, 0.08, 0.06, 0.008).translate((d.x0 + d.x1) / 2, d.y - 0.066, d.z0 + 0.03));
+      // Ceinture haute devant et sur les côtés : de loin, le plateau a l'épaisseur d'un établi, pas celle d'une feuille.
+      const belt = 0.17;
+      kit.add(look.wood, hewn(w, belt, 0.06, 0.008).translate((d.x0 + d.x1) / 2, d.y - 0.026 - belt / 2, d.z1 - 0.03));
+      for (const x of [d.x0 + 0.03, d.x1 - 0.03]) kit.add(look.wood, hewn(0.06, belt, d.z1 - d.z0 - 0.06, 0.008).translate(x, d.y - 0.026 - belt / 2, (d.z0 + d.z1 - 0.06) / 2));
+      // Entretoise entre les pieds de devant, et deux aisseliers sous la ceinture.
+      const [xa, xb, zf] = [d.x0 + 0.1, d.x1 - 0.1, d.z1 - 0.1];
+      kit.add(look.wood, hewn(xb - xa - 0.1, 0.075, 0.05, 0.008).translate((xa + xb) / 2, 0.16, zf));
+      for (const [x, s] of [[xa, 1], [xb, -1]]) kit.add(look.wood, between(hewn(0.05, 0.3, 0.045, 0.006), [x + s * 0.05, d.y - 0.42, zf], [x + s * 0.26, d.y - 0.2, zf]));
     }
   }
 
@@ -158,8 +246,8 @@ export class TowerView {
     const w = 2 * v.half;
     const zm = (v.z0 + v.z1) / 2;
     const t = 0.05;
-    for (const z of [v.z0 + t / 2, v.z1 - t / 2]) kit.add(look.deep, rbox(w, v.top, t, 0.01).translate(0, v.top / 2, z));
-    for (const x of [-v.half + t / 2, v.half - t / 2]) kit.add(look.deep, rbox(t, v.top, v.z1 - v.z0, 0.01).translate(x, v.top / 2, zm));
+    for (const z of [v.z0 + t / 2, v.z1 - t / 2]) kit.add(look.deep, hewn(w, v.top, t, 0.01).translate(0, v.top / 2, z));
+    for (const x of [-v.half + t / 2, v.half - t / 2]) kit.add(look.deep, hewn(t, v.top, v.z1 - v.z0, 0.01).translate(x, v.top / 2, zm));
     for (const z of [v.z0 - 0.004, v.z1 + 0.004]) kit.add(look.brace, rbox(w + 0.03, 0.03, 0.03, 0.006).translate(0, v.top - 0.04, z));
     for (const l of this.tower.lanes) {
       const p = l.back.points[l.back.points.length - 1];
@@ -183,7 +271,11 @@ export class TowerView {
           this.fitting(kit, p.points, R, p.horn ? path.pieces[k - 1]?.look === 'air' && p.horn : loose(path.pieces[k - 1]) && 0.034);
           this.fitting(kit, [...p.points].reverse(), R, false);
           this.bands(kit, p.points, R);
-        } else if (p.look === 'rails') for (const pts of railPair(p.points, b + (p.slack ?? 0), 0.0115)) kit.add(rail, sweepGeometry(pts, 0.0115, 8));
+        } else if (p.look === 'rails') {
+          const pair = railPair(p.points, b + (p.slack ?? 0), 0.0115);
+          for (const pts of pair) kit.add(rail, sweepGeometry(pts, 0.0115, 8));
+          this.ties(kit, p.points, pair, b + (p.slack ?? 0));
+        }
       }
       for (const [x, y, z, foot] of path.pads) {
         if (foot !== undefined) {
@@ -203,6 +295,26 @@ export class TowerView {
       const [p, q] = lane.back.points;
       const d = Math.sign(q[0] - p[0]);
       kit.add(look.brace, ring(R + 0.014, R + 0.001, 0.12, 0.005, 24).rotateZ(-Math.PI / 2).translate(p[0] - 0.02 * d, p[1], p[2]));
+    }
+  }
+
+  /** Traverses : un étrier de laiton brasé sous les deux rails, tous les demi-mètres ; il passe au large de la bille. */
+  ties(kit, points, [A, B], ball) {
+    let walked = 0;
+    let next = 0.2;
+    const total = points.reduce((q, p, i) => (i ? q + Math.hypot(...p.map((v, k) => v - points[i - 1][k])) : 0), 0);
+    for (let i = 1; i < points.length; i++) {
+      const long = Math.hypot(...points[i].map((v, k) => v - points[i - 1][k]));
+      for (; next <= walked + long && next < total - 0.15; next += 0.5) {
+        const t = (next - walked) / long;
+        const mix = (L) => L[i - 1].map((v, k) => v + (L[i][k] - v) * t);
+        const [p, a, c] = [mix(points), mix(A), mix(B)];
+        const mid = a.map((v, k) => (v + c[k]) / 2);
+        const drop = Math.hypot(...mid.map((v, k) => v - p[k])) || 1;
+        const low = (q, share) => q.map((v, k) => v + (mid[k] - v) * share + ((mid[k] - p[k]) / drop) * (ball + 0.022 - drop));
+        kit.add(this.look.brace, sweepGeometry([a, low(a, 0.25), low(c, 0.25), c], 0.0062, 6));
+      }
+      walked += long;
     }
   }
 
@@ -231,7 +343,7 @@ export class TowerView {
       for (const x of xs) this.jaws.push({ at: toWorld([x, y, z]), half: half - 0.002, y: p[1], z: Math.abs(p[2]), open: b + 0.0135 - Math.abs(p[2]), times: drops.filter((q) => Math.abs(q.x - x) < half + b).map((q) => q.time).sort((p, q) => p - q) });
       const [, ya, za] = toWorld([In, y, z]);
       const [bx, by, bz] = toWorld([(beam.x0 + beam.x1) / 2, beam.y, beam.z]);
-      kit.add(look.pale, rbox(beam.x1 - beam.x0, beam.high, beam.deep, 0.008).translate(bx, by, bz));
+      this.spliced(kit, look.pale, [beam.x1 - beam.x0, beam.high, beam.deep], [bx, by, bz], 1.25);
       kit.add(look.brace, toX(cylinder(0.03, 0.02, 0.004, 18)).translate(toWorld([Out, 0, 0])[0] + Math.sign(Out - In) * 0.05, ya, za));
       if (k) {
         const E = row.ports.feed;
@@ -316,7 +428,7 @@ export class TowerView {
       const L = n * l.pitch;
       const low = top - (L / 2 - Math.PI * R);
       if (kind === 'cups') {
-        for (const z of [zl - 0.004, zl - 2 * R + 0.004]) kit.add(look.rubber, rbox(0.05, top - low, 0.006, 0.002).translate(x, (top + low) / 2, z));
+        for (const z of [zl - 0.004, zl - 2 * R + 0.004]) kit.add(look.belt, rbox(0.05, top - low, 0.006, 0.002).translate(x, (top + low) / 2, z));
         kit.add(look.pale, rbox(0.03, top - low - 0.3, 2 * R - 0.07, 0.006).translate(x, (top + low) / 2, zl - R));
       } else {
         // Un câble au milieu des disques, et le tube de verre où ils poussent les billes.
@@ -331,8 +443,8 @@ export class TowerView {
       const post = zl - 2 * R - 0.1;
       // (Des étoiles, la dernière porte sa bille par derrière : la jambe s'arrête au poteau, deux joues la prolongent.)
       const end = kind === 'stars' ? post : zl - 2 * R + 0.01;
-      kit.add(look.wood, rbox(0.04, 0.05, end - o.wall + 0.01, 0.006).translate(x, top - 0.28, (end + o.wall - 0.01) / 2));
-      kit.add(look.wood, rbox(0.05, 0.34, 0.03, 0.006).translate(x, top - 0.14, post));
+      kit.add(look.wood, hewn(0.04, 0.05, end - o.wall + 0.01, 0.006).translate(x, top - 0.28, (end + o.wall - 0.01) / 2));
+      kit.add(look.wood, hewn(0.05, 0.34, 0.03, 0.006).translate(x, top - 0.14, post));
       if (kind === 'stars') {
         kit.add(look.pale, rbox(0.134, 0.05, 0.012, 0.003).translate(x, top - 0.28, post + 0.02));
         for (const s of [-1, 1]) kit.add(look.pale, sheet(0.01, 0.05, zl + STAR.back - post - 0.02).translate(x + s * 0.062, top - 0.28, (zl + STAR.back + post + 0.02) / 2));
@@ -348,8 +460,8 @@ export class TowerView {
     const disc = merged((k) => k.add(look.brace, new THREE.CylinderGeometry(0.044, 0.044, 0.012, 14).translate(0, -0.007, 0)));
     const crowd = (kind) => this.chains.reduce((q, c) => q + (c.kind === kind ? c.n : 0), 0);
     this.loops = {
-      cups: this.instanced(cup, mechanismMaterial(0x6a5236), crowd('cups'), 'godets'),
-      discs: this.instanced(disc, mechanismMaterial(0x9a4a32), crowd('discs'), 'chapelets'),
+      cups: this.instanced(cup, mechanismMaterial(0xb08a4e), crowd('cups'), 'godets'),
+      discs: this.instanced(disc, mechanismMaterial(0xb8603e), crowd('discs'), 'chapelets'),
     };
     const wheel = merged((k) => {
       k.add(look.steel, toX(ring(R - 0.004, R * 0.62, 0.06, 0.006, 24)));
@@ -384,14 +496,14 @@ export class TowerView {
       const c = l.ballRadius + 0.008 + r;
       const n = Math.round((2 * (high - low) + 2 * Math.PI * r) / 0.07);
       for (const s of [-1, 1]) {
-        for (const q of [-1, 1]) kit.add(look.rubber, sheet(0.004, high - low, 0.045).translate(x + s * (c + q * r), (low + high) / 2, zb));
+        for (const q of [-1, 1]) kit.add(look.belt, sheet(0.004, high - low, 0.045).translate(x + s * (c + q * r), (low + high) / 2, zb));
         for (const y of [low, high]) kit.add(look.steel, cylinder(r - 0.001, 0.05, 0.003, 14).rotateX(Math.PI / 2).translate(x + s * c, y, zb));
         kit.add(look.pale, sheet(0.016, high - low - 0.06, 0.02).translate(x + s * c, (low + high) / 2, zb));
       }
       for (let y = high - 0.1; y > vat.top; y -= 1.4) kit.add(look.mast, sheet(2 * c + 0.03, 0.02, 0.012).translate(x, y, zb - 0.05));
       return { x, c, r, low, high, n, L: 2 * (high - low) + 2 * Math.PI * r, v: o.lift * l.pace };
     });
-    this.cleats = this.instanced(sheet(0.006, 0.02, 0.05), mechanismMaterial(0x4f6b74), this.belts2.reduce((q, c) => q + 2 * c.n, 0), 'taquets');
+    this.cleats = this.instanced(sheet(0.006, 0.02, 0.05), mechanismMaterial(0x7d9aa2), this.belts2.reduce((q, c) => q + 2 * c.n, 0), 'taquets');
 
     // Étoiles : chacune prend la bille au bas de sa course et la rend en haut à la suivante, qui tourne à l'envers.
     this.starAt = of('stars').flatMap((l) => Array.from({ length: l.chain.stars }, (_, k) => {
@@ -399,7 +511,7 @@ export class TowerView {
       return { x, y: top - 0.09 - 2 * STAR.r * (n - k - 0.5), z: zl + STAR.back, way: starWay(n, k), omega: (o.lift * l.pace * Math.PI) / (2 * STAR.r) };
     }));
     for (const l of of('stars')) for (const s of [-1, 1]) kit.add(look.pale, sheet(0.01, l.chain.top - vat.top + 0.05, 0.05).translate(l.chain.x + s * 0.057, (l.chain.top + vat.top) / 2 - 0.12, zl + STAR.back));
-    this.stars = this.instanced(starGeometry(STAR), mechanismMaterial(0x5a4c68), this.starAt.length, 'étoiles');
+    this.stars = this.instanced(starGeometry(STAR), mechanismMaterial(0x8d7a9c), this.starAt.length, 'étoiles');
   }
 
   updateLift(t) {
@@ -517,7 +629,7 @@ export class TowerView {
     this.tips.castShadow = false;
     for (let i = 0; i < score.comb.length; i++) this.tips.setColorAt(i, EMBER);
     const [y, z] = combAt(d);
-    kit.add(look.deep, rbox(2 * d.half + 0.16, 0.045, 0.045, 0.01).translate(0, y + 0.03, z));
+    kit.add(look.deep, hewn(2 * d.half + 0.16, 0.045, 0.045, 0.01).translate(0, y + 0.03, z));
   }
 
   updateDrum(t) {
@@ -587,15 +699,16 @@ export class TowerView {
       // La touche pivote sur le bras du peigne.
       kit.add(look.steel, toX(cylinder(0.007, 0.07, 0.002, 10)).translate(c.key[0] - c.side * 0.025, c.key[1] - 0.024, c.key[2]));
     }
-    const bead = new THREE.CylinderGeometry(0.5, 0.5, 1, 7).rotateX(Math.PI / 2);
+    // (Tournées, percées au bout et émaillées : en cylindre plat qui luit, elles passaient pour des tirets d'interface.)
+    const bead = new THREE.LatheGeometry([[0.2, -0.44], [0.24, -0.5], [0.34, -0.47], [0.45, -0.34], [0.5, -0.1], [0.5, 0.1], [0.45, 0.34], [0.34, 0.47], [0.24, 0.5], [0.2, 0.44]].map(([x, y]) => new THREE.Vector2(x, y)), 14).rotateX(Math.PI / 2);
     this.pull = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, n)), 1);
     bead.setAttribute('instanceGlow', this.pull);
-    this.beads = this.instanced(bead, scoreMaterial(), n, 'olives');
+    this.beads = this.instanced(bead, Object.assign(scoreMaterial(), { roughness: 0.24 }), n, 'olives');
     this.beads.castShadow = false;
     let i = 0;
     for (const c of command) {
       const ins = this.ensemble.instruments[c.instrument];
-      const color = this.colors[ins.mainTrack ?? ins.tracks[0]];
+      const color = new THREE.Color().copy(this.colors[ins.mainTrack ?? ins.tracks[0]]).multiplyScalar(0.6);
       for (let k = 0; k < c.beads.length + 2; k++) this.beads.setColorAt(i++, color);
     }
   }
@@ -604,7 +717,7 @@ export class TowerView {
     const s = (this._s ??= new THREE.Vector3());
     let i = 0;
     const put = (glow) => {
-      this.pull.array[i] = 0.12 + 2.6 * glow;
+      this.pull.array[i] = 0.015 + 2.6 * glow;
       this.beads.setMatrixAt(i++, this._m.compose(this._p, this._q, s));
     };
     for (const c of this.tower.command) {
@@ -674,7 +787,8 @@ export class TowerView {
     kit.add(look.steel, rod([-wide, y, z], [wide, y, z], 0.011, 10));
     for (const line of s.arms) kit.add(look.steel, sweepGeometry(line, 0.011, 8));
     this.plates = this.instanced(new THREE.BoxGeometry(s.width, 0.007, 0.1).translate(0, -0.0035, 0.0), look.brace, s.plates.length, 'palettes');
-    // Entonnoirs : quatre pans ; celui de devant porte la couleur.
+    // Entonnoirs : quatre pans de tôle ; celui de devant porte un bandeau d'émail à la couleur de l'instrument, riveté sous la
+    // lèvre. (Peint tout entier, il faisait un cube de jouet au pied des chaînes.)
     const [w, d, h] = [0.092, 0.095, 0.2];
     const low = s.floor - h;
     for (const f of s.funnels) {
@@ -682,7 +796,14 @@ export class TowerView {
       kit.add(look.mast, rbox(2 * w - 0.03, h, 0.006, 0.002).rotateX(-0.2).translate(f.x, low + h / 2, s.z - d + 0.012));
       kit.add(look.mast, rod([f.x, low, s.z], [f.x, vat.top - 0.12, s.z], 0.03, 10));
     }
-    const plate = rbox(2 * w - 0.02, h, 0.008, 0.003).rotateX(0.2);
+    const front = (g) => g.rotateX(0.2);
+    for (const f of s.funnels) {
+      const at = [f.x, low + h / 2, s.z + d - 0.012];
+      kit.add(look.mast, front(rbox(2 * w - 0.02, h, 0.008, 0.003)).translate(...at));
+      kit.add(look.steel, front(rod([-w + 0.01, h / 2, 0], [w - 0.01, h / 2, 0], 0.006, 8)).translate(...at));
+      for (const q of [-1, 1]) kit.add(look.brace, front(toZ(cylinder(0.0045, 0.006, 0.0015, 10)).translate(q * (w - 0.026), h / 2 - 0.034, 0.0085)).translate(...at));
+    }
+    const plate = front(rbox(2 * w - 0.032, 0.036, 0.003, 0.0012).translate(0, h / 2 - 0.034, 0.005));
     this.landed = new THREE.InstancedBufferAttribute(new Float32Array(s.funnels.length), 1);
     plate.setAttribute('instanceGlow', this.landed);
     this.funnels = this.instanced(plate, scoreMaterial(), s.funnels.length, 'entonnoirs');
@@ -740,6 +861,7 @@ export class TowerView {
     const { look } = this;
     const { gears, belts, options: o } = this.tower;
     // Les roues de même taille : un seul maillage instancié.
+    const patinas = theme().gears ?? PATINAS;
     const sets = new Map();
     const sizes = [...new Set(gears.map((g) => g.teeth))].sort((a, b) => a - b);
     gears.forEach((g, i) => {
@@ -747,13 +869,15 @@ export class TowerView {
       const design = g.kind === 'gear' ? DESIGNS[(sizes.indexOf(g.teeth) * 2 + (i % 2)) % DESIGNS.length] : g.kind === 'main' ? 'spokes' : 'curved';
       const key = `${g.kind} ${g.r.toFixed(3)} ${design}`;
       if (!sets.has(key)) sets.set(key, []);
-      sets.get(key).push({ ...g, design, patina: PATINAS[i % PATINAS.length] });
+      sets.get(key).push({ ...g, design, patina: patinas[i % patinas.length] });
       const wheel = g.kind === 'flywheel'; // (les voies passent juste devant)
-      const front = wheel ? 0.06 : 0.12;
+      const bridge = this.tower.bridges.find((q) => q.gear === g);
+      const front = wheel ? 0.06 : bridge ? bridge.at[2] - g.z + 0.02 : 0.12;
       kit.add(look.steel, rod([g.x, g.y, g.z - 0.2], [g.x, g.y, g.z + front], 0.035, 16));
       kit.add(look.mast, toZ(cylinder(0.07, 0.03, 0.008, 24)).translate(g.x, g.y, g.z + (wheel ? 0.055 : 0.075)));
     });
-    const paint = mechanismMaterial();
+    for (const q of this.tower.bridges) this.buildBridge(kit, q);
+    const paint = wheelMaterial();
     this.gears = [...sets.values()].map((list) => {
       const mesh = this.instanced(wheelGeometry(list[0], o.module), paint, list.length, 'roues');
       list.forEach((g, i) => mesh.setColorAt(i, new THREE.Color(g.patina)));
@@ -761,15 +885,16 @@ export class TowerView {
     });
     // Un filet gravé dans la jante, à la couleur de l'instrument : trois arcs, qui montrent qu'elle tourne.
     this.inlaid = gears.filter((g) => g.train >= 0);
-    const arcs = [0, 1, 2].map((k) => new THREE.RingGeometry(0.991, 1.002, 24, 1, (k * 2 * Math.PI) / 3, 1.45).toNonIndexed());
-    const thread = mergeGeometries(arcs);
+    // (Émail coulé dans une gorge : un jonc bas entre deux bords noircis, effilé aux bouts. En bande plate de largeur égale,
+    // il se lisait comme un trait dessiné sur l'image.)
+    const thread = enamelThread();
     this.inlay = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, this.inlaid.length)), 1);
     thread.setAttribute('instanceGlow', this.inlay);
-    this.threads = this.instanced(thread, scoreMaterial(), this.inlaid.length, 'filets');
+    this.threads = this.instanced(thread, Object.assign(scoreMaterial(), { vertexColors: true, roughness: 0.3 }), this.inlaid.length, 'filets');
     this.threads.castShadow = false;
     this.inlaid.forEach((g, i) => {
       const ins = this.ensemble.instruments[this.tower.trains[g.train].instrument];
-      this.threads.setColorAt(i, new THREE.Color().copy(this.colors[ins.mainTrack ?? ins.tracks[0]]).multiplyScalar(0.55));
+      this.threads.setColorAt(i, new THREE.Color().copy(this.colors[ins.mainTrack ?? ins.tracks[0]]).multiplyScalar(0.26));
     });
     // Courroies : deux brins et les poulies qu'elles serrent.
     for (const { a, b, r, r2 = r, z } of belts) {
@@ -785,6 +910,32 @@ export class TowerView {
         for (let k = 0; k < 2; k++) kit.add(look.steel, rbox(2 * r * 0.9, 0.03, 0.02, 0.004).rotateZ((k * Math.PI) / 2).translate(q.x, q.y, z));
       }
     }
+  }
+
+  /**
+   * Pont d'une roue (voir stays.js, `bridgesOf`) : deux bras de fer plat, une platine à deux boulons au dos de chaque
+   * montant, et au milieu le palier, sa bague de bronze et son godet à huile.
+   */
+  buildBridge(kit, { at, arms, shared }) {
+    const { look } = this;
+    const [x, y, z] = at;
+    const bolt = (px, py, pz) => kit.add(look.steel, toZ(cylinder(0.011, 0.012, 0.002, 6)).translate(px, py, pz));
+    for (const [ex, ey] of arms) {
+      const long = Math.hypot(ex - x, ey - y);
+      if (long > 0.12) {
+        const turn = Math.atan2(ey - y, ex - x);
+        kit.add(look.steel, rbox(long, 0.046, 0.016, 0.003).rotateZ(turn).translate((x + ex) / 2, (y + ey) / 2, z));
+        // (Une nervure au dos : un fer plat de deux mètres plierait.)
+        kit.add(look.steel, rbox(long - 0.16, 0.009, 0.02, 0.002).rotateZ(turn).translate((x + ex) / 2, (y + ey) / 2, z - 0.014));
+      }
+      if (shared) continue; // (le palier voisin le tient)
+      kit.add(look.mast, rbox(0.084, 0.15, 0.014, 0.004).translate(ex, ey, z + 0.013));
+      for (const s of [-1, 1]) bolt(ex, ey + s * 0.055, z);
+    }
+    kit.add(look.mast, toZ(cylinder(0.074, 0.044, 0.006, 32)).translate(x, y, z));
+    kit.add(look.brace, toZ(ring(0.052, 0.036, 0.056, 0.003, 28)).translate(x, y, z));
+    for (let k = 0; k < 4; k++) bolt(x + 0.063 * Math.cos((k + 0.5) * 1.5708), y + 0.063 * Math.sin((k + 0.5) * 1.5708), z + 0.024);
+    kit.add(look.brace, cylinder(0.013, 0.04, 0.003, 14).translate(x, y + 0.092, z));
   }
 
   /**
@@ -806,7 +957,7 @@ export class TowerView {
     const s = (this._s ??= new THREE.Vector3());
     this.inlaid.forEach((g, i) => {
       const r = g.r - (g.kind === 'flywheel' ? 0.09 : 0.115);
-      this.inlay.array[i] = 0.42 * level[g.train];
+      this.inlay.array[i] = 0.2 * level[g.train];
       this.threads.setMatrixAt(i, this._m.compose(this._p.set(g.x, g.y, g.z + INLAY), this._q.setFromAxisAngle(Z, angle(g, t) % (2 * Math.PI)), s.set(r, r, 1)));
     });
     this.threads.instanceMatrix.needsUpdate = this.inlay.needsUpdate = true;
@@ -820,10 +971,10 @@ export class TowerView {
     const z = wheel[2];
     const brass = look.brace;
     // Socle, deux ponts de bois et les paliers des trois axes.
-    kit.add(look.deep, rbox(2 * c.half, 0.09, 0.62, 0.015).translate(0, floor + 0.045, z));
+    kit.add(look.deep, hewn(2 * c.half, 0.09, 0.62, 0.015).translate(0, floor + 0.045, z));
     for (const q of [wheel, anchor, balance]) {
       const back = q === balance ? 0.24 : 0.2;
-      kit.add(look.wood, rbox(0.12, q[1] - floor + 0.06, 0.05, 0.01).translate(q[0], (q[1] + floor + 0.06) / 2, z - back));
+      kit.add(look.wood, hewn(0.12, q[1] - floor + 0.06, 0.05, 0.01).translate(q[0], (q[1] + floor + 0.06) / 2, z - back));
       kit.add(look.steel, rod([q[0], q[1], z - back], [q[0], q[1], z + (q === anchor ? 0.05 : 0.17)], q === anchor ? 0.022 : 0.028, 14));
     }
     const piece = (at, build) => {
@@ -880,7 +1031,7 @@ export class TowerView {
     this.coil = this.instanced(new THREE.BoxGeometry(1, 0.006, 0.03), brass, 320, 'spiral');
     const end = [balance[0] + 0.46, balance[1], z + 0.17];
     kit.add(look.steel, rod([end[0], end[1], end[2] - 0.02], [end[0], end[1], end[2] + 0.05], 0.012, 8));
-    kit.add(look.wood, rbox(0.06, balance[1] - floor + 0.03, 0.04, 0.008).translate(end[0], (balance[1] + floor + 0.03) / 2, z + 0.24));
+    kit.add(look.wood, hewn(0.06, balance[1] - floor + 0.03, 0.04, 0.008).translate(end[0], (balance[1] + floor + 0.03) / 2, z + 0.24));
   }
 
   updateCrown(t) {
@@ -1009,6 +1160,14 @@ export class TowerView {
     return g.translate(...at);
   }
 
+  /** Part de plan large, 0 à 1 (postfxNodes.js, `spotGain`). */
+  setWide(share) {
+    const { material, near, far } = this.posts;
+    material.color.lerpColors(near, far, share);
+    material.envMapIntensity = 0.6 + 1.6 * share;
+    material.roughness = 0.75 - 0.23 * share;
+  }
+
   update(t) {
     for (const { lanes, pool } of this.pools) {
       pool.begin();
@@ -1033,7 +1192,6 @@ export class TowerView {
     this.updateGears(t);
   }
 }
-const RAW = new THREE.Color(0x9ba0a8); // une bille qui a joué : de l'acier
 const SPENT = new THREE.Color(0x1c1512); // une note passée : son métal est parti avec sa bille, il n'en reste que du noir
 const EMBER = new THREE.Color(1, 0.3, 0.07); // métal rouge
 const NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -1050,6 +1208,19 @@ function slab(pts, e, half) {
   return new THREE.ExtrudeGeometry(s, { depth: 2 * half, bevelEnabled: false }).translate(0, 0, -half).rotateY(-Math.PI / 2);
 }
 
+/** Bout de planche contre un trou rond de rayon r centré à l'origine : de x = side·half jusqu'au bord du trou ; large de `wide`, centré en z. */
+function scalloped(half, r, wide, z, side) {
+  const N = 14;
+  const s = new THREE.Shape();
+  s.moveTo(side * half, -(z - wide / 2));
+  s.lineTo(side * half, -(z + wide / 2));
+  for (let i = N; i >= 0; i--) {
+    const at = z - wide / 2 + (wide * i) / N;
+    s.lineTo(side * Math.max(0.0008, Math.sqrt(Math.max(0, r * r - at * at))), -at);
+  }
+  return new THREE.ExtrudeGeometry(s, { depth: 0.0255, bevelEnabled: false }).rotateX(-Math.PI / 2);
+}
+
 /** Bague au bout d'un tube de verre : il y en a des centaines, un anneau de section carrée suffit. */
 const collarRing = (R) => {
   const [a, b, h] = [R + 0.012, R + 0.001, 0.011];
@@ -1060,6 +1231,38 @@ const collarRing = (R) => {
 const INLAY = 0.0475; // face avant d'une roue, un cheveu devant
 const PATINAS = [0x474b53, 0x573f2b, 0x3a5062, 0x625234, 0x47625a, 0x57332c]; // fonte, noyer, acier bleui, bronze, vert-de-gris, sang-de-bœuf
 const DESIGNS = ['spokes', 'holes', 'curved', 'plate', 'cross'];
+
+/** Profil d'une dent, [part du pas, part de la hauteur] : creusé en congé au pied, bombé en développante jusqu'à la tête. */
+const TOOTH = [[-0.35, 0], [-0.278, 0.16], [-0.236, 0.5], [-0.184, 0.8], [-0.115, 1], [0.115, 1], [0.184, 0.8], [0.236, 0.5], [0.278, 0.16], [0.35, 0]];
+
+/** Trois arcs d'émail de rayon 1, à plat sur z = 0 : section bombée, bords noirs de graisse, bouts en pointe. */
+function enamelThread() {
+  const across = [[-1.7, 0, 0.05], [-1, 0, 0.1], [-0.55, 0.0011, 1], [0.55, 0.0011, 1], [1, 0, 0.1], [1.7, 0, 0.05]];
+  const n = 40;
+  const pos = [];
+  const col = [];
+  for (let arc = 0; arc < 3; arc++) {
+    const at = (i, j) => {
+      const u = i / n;
+      const w = 0.0048 * Math.min(1, Math.sqrt(9 * Math.min(u, 1 - u) + 0.004));
+      const a = (arc * 2 * Math.PI) / 3 + 1.45 * u;
+      const q = 0.9975 + across[j][0] * w;
+      return [q * Math.cos(a), q * Math.sin(a), across[j][1]];
+    };
+    for (let i = 0; i < n; i++)
+      for (let j = 0; j < across.length - 1; j++)
+        for (const [di, dj] of [[0, 0], [0, 1], [1, 1], [0, 0], [1, 1], [1, 0]]) {
+          pos.push(...at(i + di, j + dj));
+          const c = across[j + dj][2];
+          col.push(c, c, c);
+        }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
 
 /** Roue d'axe z, centrée : denture (sauf volants), jante, rayons ajourés, moyeu. */
 function wheelGeometry({ r, teeth, kind, design = 'spokes' }, module) {
@@ -1073,9 +1276,9 @@ function wheelGeometry({ r, teeth, kind, design = 'spokes' }, module) {
     // (Le milieu d'une dent est à l'angle 0 : l'engrènement compte là-dessus, voir drivetrain.)
     for (let k = 0; k < teeth; k++) {
       const a = k * p;
-      for (const [f, q] of [[-0.34, root], [-0.13, tip], [0.13, tip], [0.34, root]]) {
+      for (const [f, q] of TOOTH.map(([e, h]) => [e, root + (tip - root) * h])) {
         const v = at(a + f * p, q);
-        k || q !== root || f > 0 ? s.lineTo(...v) : s.moveTo(...v);
+        k || f !== TOOTH[0][0] ? s.lineTo(...v) : s.moveTo(...v);
       }
     }
     s.closePath();
@@ -1125,19 +1328,45 @@ function wheelGeometry({ r, teeth, kind, design = 'spokes' }, module) {
       h.closePath();
       s.holes.push(h);
     }
-  // Coulée comme une vraie roue : jante épaisse, voile aminci, moyeu saillant et ses boulons.
-  const extrude = (shape, depth, bevel) =>
-    new THREE.ExtrudeGeometry(shape, { depth: depth - 2 * bevel, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 2, curveSegments: kind === 'flywheel' ? 28 : 9 }).translate(0, 0, bevel - depth / 2);
+  // Coulée comme une vraie roue : denture taillée, jante en deux marches, voile mince aux arêtes rondes, moyeu
+  // étagé et ses boulons. (Rien ne dépasse l'épaisseur d'origine : les voies passent au ras des roues.)
+  const extrude = (shape, depth, bevel, steps = 3) =>
+    new THREE.ExtrudeGeometry(shape, { depth: depth - 2 * bevel, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: steps, curveSegments: kind === 'flywheel' ? 28 : 16 }).translate(0, 0, bevel - depth / 2);
   const depth = 0.091;
   const disc = (radius, n) => Array.from({ length: n }, (_, k) => new THREE.Vector2(...at((k / n) * 2 * Math.PI, radius)));
   const web = new THREE.Shape(disc(rim + 0.03, 72));
   web.holes = s.holes;
   const ringShape = new THREE.Shape(s.getPoints(kind === 'flywheel' ? 36 : 9));
   ringShape.holes = [new THREE.Path(disc(rim, 72).reverse())];
-  const parts = [extrude(ringShape, depth, 0.008), extrude(web, 0.05, 0.006), extrude(new THREE.Shape(disc(hub * 0.92, 40)), depth, 0.01)];
+  const annulus = (r0, r1, d, bevel) => {
+    const a = new THREE.Shape(disc(r1, 72));
+    a.holes = [new THREE.Path(disc(r0, 72).reverse())];
+    return extrude(a, d, bevel);
+  };
+  const foot = (kind === 'flywheel' ? r : r - 0.86 * module) - 0.018; // au pied des dents
+  const parts = [
+    extrude(ringShape, 0.066, 0.012, 2),
+    annulus(rim + 0.012, foot, depth, 0.016),
+    annulus(rim - 0.022, rim + 0.03, 0.056, 0.012),
+    extrude(web, 0.034, 0.012),
+    extrude(new THREE.Shape(disc(hub * 0.98, 40)), 0.062, 0.012),
+    extrude(new THREE.Shape(disc(hub * 0.62, 32)), depth, 0.012),
+  ];
   const bolts = r > 0.5 ? 6 : 4;
-  for (let k = 0; k < bolts; k++) parts.push(new THREE.CylinderGeometry(0.011, 0.011, depth + 0.012, 6).rotateX(Math.PI / 2).translate(...at(((k + 0.5) / bolts) * 2 * Math.PI, hub * 0.76), 0));
-  return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
+  for (let k = 0; k < bolts; k++) parts.push(new THREE.CylinderGeometry(0.013, 0.013, 0.084, 6).rotateX(Math.PI / 2).translate(...at(((k + 0.5) / bolts) * 2 * Math.PI, hub * 0.8), 0));
+  // Une roue dentée est épaisse : elle s'allonge vers l'arrière, où il n'y a que son arbre. (La face avant ne bouge pas.)
+  if (kind !== 'flywheel') parts.push(annulus(rim + 0.008, Math.max(foot - 0.004, rim + 0.03), 0.06, 0.007).translate(0, 0, -0.065), extrude(ringShape, 0.05, 0.01, 1).translate(0, 0, -0.056));
+  // (Normales adoucies sous 26° : la lumière glisse sur la jante et dans les trous, les arêtes vives le restent.)
+  const wheel = mergeGeometries(parts.map((g) => toCreasedNormals(g.index ? g.toNonIndexed() : g, 0.45)));
+  const p = wheel.attributes.position;
+  const at_ = new Float32Array(2 * p.count);
+  for (let i = 0; i < p.count; i++) {
+    const q = Math.hypot(p.getX(i), p.getY(i));
+    at_[2 * i] = kind === 'flywheel' ? -1 : q - foot;
+    at_[2 * i + 1] = q - hub;
+  }
+  wheel.setAttribute('wheel', new THREE.BufferAttribute(at_, 2));
+  return wheel;
 }
 
 /** Un quart de tour de vis (axe Y) : `starts` filets, de rayon r0 à r1, qui montent de `lead` par tour ; devant (+Z) à la hauteur 0. */

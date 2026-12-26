@@ -755,17 +755,24 @@ export class TrunksView {
     const glass = feed ? seen : seen.reverse();
     // Une ligne qui passe par une tranchée (trench.js) : deux tubes, un de chaque côté du plancher.
     const tubes = [[]];
-    for (const p of glass) {
-      if (p[1] > 0.004) tubes[tubes.length - 1].push(p);
+    // (Une colonne n'a de point qu'en haut et sous le plancher : le tube est mené jusqu'à lui, sinon la vis montait nue.)
+    const FLOOR = 0.004;
+    glass.forEach((p, i) => {
+      const q = glass[i - 1];
+      if (q && q[1] > FLOOR !== p[1] > FLOOR && Math.abs(q[1] - p[1]) > 0.1) {
+        const f = (q[1] - 0.001) / (q[1] - p[1]);
+        tubes[tubes.length - 1].push([q[0] + (p[0] - q[0]) * f, 0.001, q[2] + (p[2] - q[2]) * f]);
+      }
+      if (p[1] > FLOOR) tubes[tubes.length - 1].push(p);
       else if (tubes[tubes.length - 1].length) tubes.push([]);
-    }
+    });
     const pieces = tubes.filter((q) => q.length > 1);
     if (ch.ditch) for (const q of pieces) {
       // Jusqu'au ras du plancher.
       for (const [i, end] of [[0, q[0]], [q.length, q[q.length - 1]]]) if (end[1] < 0.06) q.splice(i, 0, [end[0], 0.001, end[2]]);
     }
     // Une bille venue d'ailleurs entre par le pied de la colonne, ou en sort.
-    if (line.tapped) glassGeos.push(sweepGeometry([[k.C[0], 0.001, k.C[1]], [k.C[0], y0 - R + 0.012, k.C[1]]], R, 16));
+    if (line.tapped && !pieces.some((q) => q.some((p) => p[1] < 0.06 && Math.hypot(p[0] - k.C[0], p[2] - k.C[1]) < 0.03))) glassGeos.push(sweepGeometry([[k.C[0], 0.001, k.C[1]], [k.C[0], y0 - R + 0.012, k.C[1]]], R, 16));
     for (const q of pieces) glassGeos.push(sweepGeometry(q, R, 16));
     // Bagues de laiton aux deux bouts de chaque tube.
     for (const [a, b] of pieces.flatMap((q) => [[q[0], q[1]], [q[q.length - 1], q[q.length - 2]]])) {

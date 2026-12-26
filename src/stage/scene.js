@@ -1,3 +1,4 @@
+import { spill } from '../render/spill.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VIEWS } from '../views/instrumentViews.js';
@@ -59,7 +60,16 @@ function solidBox(root) {
 }
 
 /** Matières des tranchées vitrées (trenchView.js), partagées par tout le morceau. */
-const ditchMats = () => ({ liner: mat.gunmetal(), light: mat.glow(0xffb866, 1.6), brass: mat.brass(), glass: mat.floorGlass() });
+const ditchMats = () => {
+  const { form, haze } = theme();
+  const glass = mat.floorGlass();
+  // (Dans un autre monde que l'atelier, la vitre prend le ton du lieu et sa lampe veille : un liséré, pas une bande de néon.)
+  if (form) {
+    glass.color.setHex(haze).lerp(new THREE.Color(0xffffff), 0.1);
+    Object.assign(glass, { opacity: 0.1, roughness: 0.32, envMapIntensity: 0.25, specularIntensity: 0.2 });
+  }
+  return { liner: mat.gunmetal(), light: mat.glow(0xffb866, form ? 0.35 : 1.6), brass: form ? mat.gunmetal() : mat.brass(), glass };
+};
 
 /** Pieds des tubes de verre qui percent le plateau de l'instrument k (scène) : { at, ball, open } ; `open` : une rigole passe dessous. */
 const deckMouths = (ensemble, k) => {
@@ -431,12 +441,13 @@ export class Stage {
     elastic.on = !tower && creatures.on;
     const { look, voice } = theme();
     this.post.setLook?.(Boolean(tower), look);
+    this.post.setFrame?.(tower, look);
     this.stop = look?.exposure ?? 1; // diaphragme du monde
     nodes.voiceGlow.value = voice?.glow ?? 0.22;
     const paints = trackColors.map((c) => c.clone());
     // (Un monde dont les billes sont des lampes garde les couleurs de lumière.)
     if (!voice?.lights) paints.forEach((p, i) => pigment(p, trackColors[i]));
-    this.environment.facade = tower ? { half: tower.half, height: tower.crest, front: Math.max(...tower.bays.map((b) => b.deck.z1)) } : null;
+    this.environment.facade = tower ? { half: tower.half, height: tower.crest, front: Math.max(...tower.bays.map((b) => b.deck.z1)), feet: tower.frame.boards.filter((b) => b.c[1] - b.size[1] / 2 < 0.05).map(({ c, size }) => [c[0] - size[0] / 2, c[0] + size[0] / 2, c[2] - size[2] / 2, c[2] + size[2] / 2]) } : null;
     this.environment.setRadius(ensemble.radius, ensemble.stageRadius, spreadOf(ensemble));
     this.kick = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
     this.kickPiece = this.kick?.pieces.find((p) => p.name === 'kick');
@@ -657,6 +668,7 @@ export class Stage {
     this.featured = null;
     const instruments = this.ensemble?.instruments ?? [];
     if (this.voices) updateVoices(this.voices, t);
+    spill.begin(this.camera);
     (this.views ?? []).forEach((v, k) => {
       const d = deployAt(this.song, k, t);
       const lift = this.lifts[k];
@@ -689,8 +701,10 @@ export class Stage {
     this.passView?.update(t);
     this.airView?.update(t);
     this.trunkView?.update(t);
+    this.towerView?.setWide(this.post?.uniforms?.spotGain?.value ?? 0);
     this.towerView?.update(t);
     this.crewView?.update(t, onAir);
+    spill.end();
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();
     this.assignLamps();
     if (this.song) this.mood = sectionAt(this.song, t);
@@ -716,6 +730,7 @@ export class Stage {
   /** Confie les lumières réservées aux lampes d'instruments les plus vives (sans allocation : appelé à chaque image). */
   assignLamps() {
     const pool = this.lampPool;
+    const share = 1 + ((this.post?.lampShare ?? 1) - 1) * (this.post?.uniforms?.spotGain?.value ?? 0); // plan large
     const best = (this._bestLamps ??= new Array(pool.length));
     best.fill(null);
     for (const lamp of this.lamps ?? []) {
@@ -732,7 +747,7 @@ export class Stage {
     }
     pool.forEach((light, i) => {
       const lamp = best[i];
-      light.intensity = lamp ? lamp.intensity : 0;
+      light.intensity = lamp ? lamp.intensity * share : 0;
       if (!lamp) return;
       lamp.updateWorldMatrix(true, false);
       light.position.setFromMatrixPosition(lamp.matrixWorld);
@@ -807,6 +822,7 @@ export class Stage {
     this.environment.update(wall, this.pulse, this.mood, this.spots, this.lights);
     this.environment.followCamera(this.camera);
     this.post.setGrade?.(this.environment.grade);
+    this.post.setAir?.(this.environment.air, this.environment.daylight);
     // Matrices du monde : une fois par image ici (les passes ne les refont pas, voir le
     // constructeur), puis recopiées pour les pièces du plateau fusionnées (freeze.js).
     this.scene.updateMatrixWorld();

@@ -16,8 +16,9 @@ const tan = (fov) => Math.tan((fov * Math.PI) / 360);
 // Entre les entrées et les solos : un ou deux instruments, puis autre chose.
 const ROUND = ['bay', 'bay', 'circuit', 'bay', 'wide', 'bay', 'circuit'];
 const CIRCUITS = ['heart', 'leap', 'duo', 'mint', 'hops', 'ride', 'leap', 'beat', 'duo', 'heart', 'ride', 'mint', 'hops'];
-const WIDES = ['three', 'wide', 'low'];
-const WANT = { bay: 6, solo: 6.5, debut: 5, ride: 9, heart: 6, mint: 7, beat: 5.5, leap: 6.5, hops: 6, duo: 8, wide: 6, three: 6, low: 6 }; // (s) durées visées
+const WIDES = ['oblique', 'wide', 'three', 'low'];
+const PUSH = 0.75; // part du chemin parcourue vers la zone frappée pendant un portrait
+const WANT = { bay: 6, solo: 6.5, debut: 5, ride: 9, heart: 6, mint: 7, beat: 5.5, leap: 6.5, hops: 6, duo: 8, wide: 6, oblique: 6.5, three: 6, low: 6 }; // (s) durées visées
 const LEAD = 0.9; // (s) avance du plan sur une première note
 const LATE = 16; // (s) passé ce délai, une entrée n'en est plus une
 const LEAST = 2.2; // (s) plan le plus court
@@ -72,12 +73,18 @@ export function planTowerShots(ensemble) {
     if (s.type === 'bay') {
       // Serré sur ce qui joue, si rien ne le cache ; sinon l'instrument entier.
       if (s.close) s.close = playedZone(ensemble, s.bays[0], t, next);
-      let view = clearView(tower, s.bays, side, s.close);
+      const slopes = s.bays.every((b) => TOPS.has(instruments[b.instrument]?.kind)) ? ABOVE : SLOPES;
+      let view = clearView(tower, s.bays, side, s.close, slopes);
       if (s.close && view.hidden > 0.2) {
         s.close = null;
-        view = clearView(tower, s.bays, side);
+        view = clearView(tower, s.bays, side, null, slopes);
       }
       Object.assign(s, view);
+      // L'instrument entier d'abord ; puis on s'approche de l'endroit où les billes le frappent, si rien ne le cache.
+      if (!s.close && s.bays.length === 1) {
+        const near = playedZone(ensemble, s.bays[0], t, next);
+        if (near && hiddenPart(tower, s.bays[0], bayEye(bayFrame(s.bays, 16 / 9, near), s.side, s.slope, 1), near) <= 0.1) s.near = near;
+      }
     }
     for (const k of s.subjects ?? (s.subject >= 0 ? [s.subject] : [])) {
       shown.set(k, next);
@@ -160,7 +167,7 @@ function earOf(ensemble) {
 /** Où tombent les billes sur l'instrument pendant le plan : le milieu de ce qui joue. */
 function playedZone({ instruments }, bay, a, b) {
   const ins = instruments[bay.instrument];
-  const shots = (ins.model.row?.shots ?? []).filter((q) => q.time >= a && q.time < b && q.station?.hit);
+  const shots = (ins.model.row?.shots ?? ins.model.shots ?? []).filter((q) => q.time >= a && q.time < b && q.station?.hit);
   if (!shots.length) return null;
   const f = frameOf(ins);
   const at = shots.map((q) => f.toWorld(q.station.hit));
@@ -189,6 +196,9 @@ const fits = (bays) => bayFrame(bays, 16 / 9).dist < 1.75 * Math.min(...bays.map
 
 // Hauteurs de caméra possibles pour un étage (pente de la visée) : un peu au-dessus, à niveau, d'en dessous.
 const SLOPES = [0.13, 0, -0.13, -0.26];
+// Un clavier, des lames : la bille tombe sur le dessus, il faut le voir.
+const ABOVE = [0.42, 0.3, 0.2, 0.13, 0, -0.13];
+const TOPS = new Set(['keys', 'marimba']);
 
 /** Cadre d'un étage (ou de plusieurs voisins) : la visée et le recul qui le font tenir dans l'image ; `close` : de plus près. */
 function bayFrame(bays, aspect, close = null) {
@@ -221,10 +231,10 @@ function bayEye({ target, dist }, side, slope, u) {
 }
 
 /** Le côté et la hauteur d'où les voisins, qui avancent parfois au-dessus d'un étage, le cachent le moins. */
-export function clearView(tower, bays, side, close = null) {
+export function clearView(tower, bays, side, close = null, slopes = SLOPES) {
   const frame = bayFrame(bays, 16 / 9, close);
   let best = null;
-  for (const [i, slope] of SLOPES.entries())
+  for (const [i, slope] of slopes.entries())
     for (const way of [side, -side]) {
       const eyes = [0, 1].map((u) => bayEye(frame, way, slope, u));
       const hidden = bays.reduce((sum, bay) => sum + eyes.reduce((q, eye) => q + hiddenPart(tower, bay, eye, close), 0) / 2, 0) / bays.length;
@@ -329,6 +339,12 @@ function frameShot(plan, shot, t, aspect) {
   const u = smoothstep(clamp((t - shot.start) / (shot.end - shot.start), 0, 1));
   if (shot.type === 'bay') {
     const frame = bayFrame(shot.bays, aspect, zoneAt(shot.close, t));
+    if (shot.near) {
+      const near = bayFrame(shot.bays, aspect, zoneAt(shot.near, t));
+      const k = PUSH * smoothstep(clamp((t - shot.start) / Math.min(4, shot.end - shot.start), 0, 1));
+      frame.dist = lerp(frame.dist, near.dist, k);
+      for (let i = 0; i < 3; i++) frame.target[i] = lerp(frame.target[i], near.target[i], k);
+    }
     return { position: bayEye(frame, shot.side, shot.slope, u), target: frame.target, aperture: 0.6, fov: LENS.bay };
   }
   if (shot.type === 'ride') {
@@ -435,16 +451,28 @@ function frameShot(plan, shot, t, aspect) {
   }
   const half = tower.half + 0.4;
   const high = tower.summit + 0.2;
-  const fit = Math.max(half / aspect, high / 2) / tan(LENS.wide) + 2.5;
+  const fit = Math.max(half / aspect, high / 2) / tan(LENS.wide) + 5;
+  if (shot.type === 'oblique') {
+    // De biais, à hauteur d'homme et tout près : la machine déborde du cadre. C'est le plan d'un cadreur sur place, pas celui
+    // d'un catalogue. Diaphragme fermé : à cette distance un flou marqué ferait de la machine une maquette de table.
+    const a = shot.side * lerp(0.56, 0.44, u);
+    const dist = fit * lerp(0.68, 0.64, u);
+    return { position: [Math.sin(a) * dist, 1.9, Math.cos(a) * dist], target: [shot.side, high * 0.413, 0], focus: dist, aperture: 0.14, fov: LENS.wide };
+  }
   if (shot.type === 'three' || shot.type === 'low') {
     const low = shot.type === 'low';
     const a = shot.side * lerp(low ? 0.5 : 0.62, low ? 0.34 : 0.42, u);
     const dist = fit * (low ? 0.62 : 0.8);
     const target = [shot.side * half * (low ? 0.15 : 0.1), high * (low ? 0.52 : 0.46), 0];
-    return { position: [Math.sin(a) * dist, low ? 1.5 : high * 0.62, Math.cos(a) * dist], target, aperture: 0.25, fov: LENS.wide };
+    return { position: [Math.sin(a) * dist, low ? 1.5 : high * 0.62, Math.cos(a) * dist], target, aperture: 0.14, fov: LENS.wide };
   }
-  const dist = fit * lerp(1.04, 0.96, u);
-  return { position: [shot.side * lerp(1.6, 0.4, u), high * 0.5, dist], target: [0, high * 0.485, 0], aperture: 0.1, fov: LENS.wide };
+  // D'ensemble : de trois quarts, en glissant vers la face, et la machine entière. Vue pile de face, elle s'aplatit :
+  // de biais, les étages se décalent, l'ombre file derrière elle. Le recul est celui qui loge le coin le plus proche.
+  const a = shot.side * lerp(0.4, 0.2, u);
+  const across = (half * Math.cos(a)) / (tan(LENS.wide) * aspect) + half * Math.sin(Math.abs(a));
+  const dist = Math.max(across, high / 2 / tan(LENS.wide)) + 2.4;
+  // (À hauteur d'homme et reculé : le sol entre la machine et la caméra donne l'échelle.)
+  return { position: [Math.sin(a) * dist, high * 0.36, Math.cos(a) * dist], target: [0, high * 0.45, 0], aperture: 0.14, fov: LENS.wide };
 }
 
 /** La voie qui jette le plus de billes en l'air sur [a, b) : au sommet à l'aller, au socle au retour. */

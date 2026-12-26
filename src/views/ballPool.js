@@ -1,8 +1,10 @@
+import { spill } from '../render/spill.js';
 import * as THREE from 'three';
 import { mat, fx, ballMaterial } from '../render/materials.js';
 import { stationBall } from '../models/ballistics.js';
 import { lowerBound, upperBound } from '../core/util.js';
 import { ballMatrix, elastic, flightEase, rolling, stationImpacts } from './squash.js';
+import { strikeColor } from './strikes.js';
 import { CreatureSkin, creatures } from './creatureSkin.js';
 
 const TRAIL_STEP = 0.012; // écart (s) entre deux fantômes d'une bille
@@ -19,9 +21,10 @@ export class BallPool {
   /**
    * @param options comet : traînée un peu plus longue que celle des billes ordinaires (billes de
    *   passe, vues de loin), mais discrète : la bille doit se lire, pas sa queue lumineuse ; creature : les billes sont des billotes
-   *   (creatureSkin.js) ; limbs : avec houppe, bras et pieds
+   *   (creatureSkin.js) ; plays : ces billes jouent, leur note passe à l'instrument (strikes.js) ; limbs : avec houppe, bras et pieds
    */
-  constructor(parent, radius, count, { comet = false, creature = creatures.on, limbs = true } = {}) {
+  constructor(parent, radius, count, { comet = false, creature = creatures.on, limbs = true, plays = false } = {}) {
+    this.plays = plays && !creature;
     this.trailStep = comet ? 0.016 : TRAIL_STEP;
     this.trailGain = comet ? 0.45 : 0.22;
     this.trailSize = comet ? 1.05 : 1;
@@ -74,7 +77,8 @@ export class BallPool {
       if (stationBall(st, dt - VELOCITY_STEP, this._q, hold, shot.hops)) for (let c = 0; c < 3; c++) this._v[c] = (this._p[c] - this._q[c]) / VELOCITY_STEP;
       else this._v[0] = this._v[1] = this._v[2] = 0;
       const deform = this.stationDeform(st, dt, hold, shot.hops);
-      this.add(this._p, this._v, color, 1, deform, this.skin && this.stationMood(shot, st, dt, hold, deform, this._p), t, shot);
+      const paint = this.plays ? strikeColor((this._s ??= new THREE.Color()), color, shot, dt) : color;
+      this.add(this._p, this._v, paint, 1, deform, this.skin && this.stationMood(shot, st, dt, hold, deform, this._p), t, shot);
       // Pas de fantôme dans les tuyaux : il brillerait à travers le métal.
       if (dt >= hold + st.flightOut || (dt >= 0 && dt < hold)) continue;
       for (let j = 1; j <= TRAIL; j++) {
@@ -156,6 +160,10 @@ export class BallPool {
     if (this.skin) this.skin.set(this.n, p, v, color, t, mood);
     else this.balls.setColorAt(this.n, color);
     this.velocity.setXYZ(this.n, v[0], v[1], v[2]);
+    // Une bille qui n'a pas encore joué est pleine de gaz : elle éclaire autour d'elle (néon, voir spill.js).
+    const top = Math.max(color.r, color.g, color.b);
+    const gas = top > 0 ? (top - Math.min(color.r, color.g, color.b)) / top : 0;
+    if (gas > 0.3) spill.add(this.balls, p[0], p[1], p[2], color, 0.55 * Math.min(4, Math.max(1, top)));
     this.n++;
   }
 

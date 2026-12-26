@@ -557,6 +557,7 @@ async function check(name, song) {
     }
     // Les tringles de commande (models/command.js), contre les instruments.
     for (const c of ens.tower.command) walk(c.points, 0.012, every, `tringle de ${ens.instruments[c.instrument].kind}#${c.instrument}`, null, 0.02);
+    for (const q of ens.tower.bridges) for (const e of q.arms) walk(cropped([q.at, e], 0.03), 0.026, every, `pont d'une roue`, null, 0.01);
     for (const b of frame.bars) walk(cropped([b.a, b.b], b.r * 1.3), b.r * 1.3, every, `bâti (${b.look})`, null, 0.02);
     // Planches : des files de billes d'essai dans leur épaisseur.
     for (const b of frame.boards) {

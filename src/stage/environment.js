@@ -12,7 +12,7 @@ import { DEFAULT_THEME, moodFor, moodGain, theme, withTheme } from '../core/them
 // face et par niveau) : la sonde de reflets le refait toutes les six images.
 import { SlicedPMREMGenerator as PMREM } from '../render/vendor/three-advanced-techniques/rendering/environment-lighting/SlicedPMREMGenerator.js';
 import { softCylinder, softTorus, CHUNK } from '../views/machineKit.js';
-import { HALL, Workshop } from './workshop.js';
+import { BAYS, HALL, Workshop } from './workshop.js';
 import { PLACES } from './places/index.js';
 import { caustics, leaves } from '../render/bakery.js';
 
@@ -63,6 +63,9 @@ const FULL_POWER = { base: 1, rims: 1, beams: 1, house: 1, flash: 0, tension: 0,
 const PROBE_LAYER = 1; // objets visibles seulement par la sonde de reflets
 const PROBE_BLEND = 0.35; // part de la face nouvelle dans la sonde (le reste : l'ancienne)
 
+/** La poussière de la halle, entre les étages : ce qui est derrière pâlit un peu, et la machine a une profondeur. */
+const HALL_AIR = { loss: [0.021, 0.022, 0.025], glow: [0.05, 0.056, 0.064], clear: 0.84, clumps: 0.25 };
+
 /**
  * Machine unique : elle est filmée dans un atelier (workshop.js), éclairée comme un tournage. Une grande boîte à
  * lumière devant, à jardin, en hauteur (`key` : direction, puissance, demi-ouverture apparente) ; le jour des
@@ -70,13 +73,13 @@ const PROBE_BLEND = 0.35; // part de la face nouvelle dans la sonde (le reste : 
  * Ni contre-jour sans ombre, ni liseré calculé : tout ce qui éclaire une pièce peut être caché par une autre.
  */
 export const FILM = {
-  key: { from: [-0.86, 0.5, 0.5], power: 7.2, spread: 0.07, color: 0xffd3a1 },
-  day: 0.62, // luminance des verrières : la fin du jour, pas un fond blanc
-  env: 0.34,
+  key: { from: [-0.86, 0.5, 0.5], power: 7.2, spread: 0.013, color: 0xffd3a1 },
+  day: 1.15, // luminance des verrières : elles éblouissent un peu, sans blanchir le fond
+  env: 0.48,
   // Sur le sujet du plan : une face douce, à cour, à l'opposé de la clé ; un contre-jour froid, derrière la machine.
   face: { power: 0.75, color: 0xffe2c0 },
   back: { power: 5.5, color: 0xb4d0ff, angle: 0.52, rise: 1.6 },
-  volume: 0.3,
+  volume: 0.12,
   haze: 0x15181b,
   fog: 0.005,
   glow: 0.3, // part gardée de ce qui luit (nodes.realism)
@@ -506,6 +509,8 @@ function makeBackdrop() {
 }
 
 
+const PANES = { atelier: 0xeef8ff, abysses: 0x5aa0b0, papier: 0xf4f0e6, neon: 0x8a5aa8, temple: 0xd8e6c0 };
+
 export class Environment {
   constructor(renderer, scene) {
     this.scene = scene;
@@ -705,7 +710,9 @@ export class Environment {
     if (this.place) this.root.add(this.place.group);
     this.floor.mesh.material = this.place?.floor ?? this.floor.material;
     const { pattern, size = 4, share = 0 } = t.film?.cookie ?? {};
-    if (pattern) nodes.cookie.map.value = pattern === 'leaves' ? leaves() : caustics();
+    // (Cuite ici pour toutes les ambiances : la brume s'en sert aussi, et cuite pendant une image elle sort noire, pour de bon.)
+    const canopy = leaves();
+    if (pattern) nodes.cookie.map.value = pattern === 'leaves' ? canopy : caustics();
     nodes.cookie.uSize.value = size;
     nodes.cookie.uShare.value = pattern ? share : 0;
     this.scene.background.setHex(t.haze);
@@ -724,7 +731,7 @@ export class Environment {
     });
     const old = this.studio;
     this.studio = studioEnvironment(this.renderer);
-    if (this.scene.environment === old) this.scene.environment = this.studio;
+    if (this.scene.environment === old) this.useStudio();
     old.dispose();
   }
 
@@ -816,13 +823,19 @@ export class Environment {
     // Les projecteurs sans ombre éclairaient à travers les pièces : la salle seule s'en sert.
     for (const l of [this.fill, this.sky, ...this.rims, ...this.washes]) l.visible = false;
     this.workshop.group.visible = film && !elsewhere;
-    this.place?.layout({ film, half: this.facade?.half ?? this.stageRadius, crest: this.facade?.height ?? 9, ceiling: this.grilY, wallR: this.wallRadius, stageR: this.stageRadius, sun: _s.set(...(film ? this.shot : this.salle).key.from).normalize().clone() });
+    nodes.cookie.uBays.value.set(-HALL.half, HALL.back, (HALL.front - HALL.back) / BAYS, film && !elsewhere ? 0.6 : 0);
+    this.place?.layout({ film, half: this.facade?.half ?? this.stageRadius, feet: this.facade?.feet ?? [], crest: this.facade?.height ?? 9, ceiling: this.grilY, wallR: this.wallRadius, stageR: this.stageRadius, sun: _s.set(...(film ? this.shot : this.salle).key.from).normalize().clone() });
     this.softbox.visible = true;
     // (Dans la salle, elle se mire aussi dans le parquet : moins vive, sinon il blanchit face à elle.)
     this.softbox.material.color.setHex((film ? this.shot : this.salle).key.color).multiplyScalar(film ? 13 : 2.5);
     const look = film ? this.shot : this.salle;
     nodes.realism.uGlow.value = look.glow;
+    nodes.realism.struck = Math.max(1, (film ? 0.85 : 0.5) / look.glow);
+    nodes.realism.flash = (film ? look.flash : 1.8) ?? 1;
     nodes.realism.uGlass.value = 1;
+    // Le jour qui se couche sur les verres : verrière, trouée de feuillage, surface de l'eau, tubes de la rue.
+    nodes.realism.uPane.value.setHex(PANES[this.theme.world] ?? 0xffffff).multiplyScalar(film ? 1 : 0.5);
+    nodes.realism.uFoot.value.set(this.facade?.half ?? 1, -1.6, this.facade?.front ?? 1, film ? 0.78 : 0);
     nodes.realism.uDust.value = look.dust;
     for (const f of this.follows) f.light.map = f.light.castShadow && !film && !this.place && f !== this.follows[1] ? this.gobo : null;
     this.probe.filled.clear();
@@ -845,7 +858,7 @@ export class Environment {
       for (let i = 0; i < 16; i++) for (const y of [0, high]) box.expandByPoint(c.worldToLocal(_p.set(Math.sin(i * 0.3927) * R, y, Math.cos(i * 0.3927) * R)));
       Object.assign(c, { left: box.min.x, right: box.max.x, bottom: box.min.y, top: box.max.y, near: Math.max(0.5, -box.max.z - 6), far: -box.min.z + 6 });
       c.updateProjectionMatrix();
-      if (!this.probeFaces) this.scene.environment = this.studio;
+      if (!this.probeFaces) this.useStudio();
       return;
     }
     const { half, height: crest, front } = this.facade;
@@ -864,7 +877,7 @@ export class Environment {
     c.updateMatrixWorld();
     this.crest = crest;
     const box = new THREE.Box3();
-    for (const x of [-half - 1.5, half + 1.5]) for (const y of [0, crest + 3]) for (const z of [HALL.back, front + 1.5]) box.expandByPoint(c.worldToLocal(_p.set(x, y, z)));
+    for (const x of [-half - 1.5, half + 1.5]) for (const y of [0, crest + 3]) for (const z of [HALL.back, front + (this.place ? 9 : 1.5)]) box.expandByPoint(c.worldToLocal(_p.set(x, y, z)));
     Object.assign(c, { left: box.min.x, right: box.max.x, bottom: box.min.y, top: box.max.y, near: -box.max.z - 2, far: -box.min.z + 1 });
     c.updateProjectionMatrix();
   }
@@ -1118,11 +1131,16 @@ export class Environment {
     cookie.uRight.value.crossVectors(UP, dir).normalize();
     cookie.uUp.value.crossVectors(dir, cookie.uRight.value);
     cookie.uTime.value = wall * (this.theme.film?.cookie?.speed ?? 0);
-    if (!this.place) return;
+    if (!this.place) {
+      this.daylight = 0.3 + 0.7 * lit.base;
+      this.air = this.filmed ? HALL_AIR : null;
+      return;
+    }
     if (mood) this._tmpColor.setHex(moodFor(this.theme, mood.fromRole).accent).lerp(_c2.setHex(moodFor(this.theme, mood.role).accent), mood.blend);
     else this._tmpColor.setHex(this.theme.accents[0]);
     // Le lieu suit la conduite lumière : le jour baisse avec elle, l'air prend un peu de la section.
-    const day = 0.3 + 0.7 * lit.base;
+    const day = (this.daylight = 0.3 + 0.7 * lit.base);
+    this.air = (this.filmed ? this.shot : this.salle).air ?? this.shot.air ?? null; // voir postfxNodes.setAir
     this.scene.fog.color.lerp(this._tmpColor, 0.07).multiplyScalar(day);
     this.place.update({ wall, day, accent: this._tmpColor, pulse, energy });
   }
@@ -1231,6 +1249,11 @@ export class Environment {
     return list;
   }
 
+  useStudio() {
+    this.scene.environment = this.studio;
+    nodes.room.uShare.value = 0;
+  }
+
   /** @param faces faces à rendre d'un coup, hors cadence (rodage) ; par défaut, la cadence normale. */
   renderProbe(faces) {
     // (Qualité basse : l'atelier garde la sonde faite au rodage ; les reflets du studio sont ceux de la salle.)
@@ -1255,6 +1278,20 @@ export class Environment {
     for (const s of shadows) s.needsUpdate = false;
     renderer.shadowMap.needsUpdate = false;
     const fresh = this.probe.update(this.scene, this.probePosition, faces);
+    // (Le studio fixe n'est pas une pièce : il se lit toujours à l'infini.)
+    if (fresh) {
+      const { uLow, uHigh, uEye, uShare } = nodes.room;
+      uEye.value.copy(this.probePosition);
+      if (this.filmed) {
+        uLow.value.set(-HALL.half, 0, HALL.back);
+        uHigh.value.set(HALL.half, this.grilY, HALL.front);
+      } else {
+        const r = this.wallRadius;
+        uLow.value.set(-r, 0, -r);
+        uHigh.value.set(r, this.grilY, r * 2.2);
+      }
+      uShare.value = 1;
+    }
     shadows.forEach((s, i) => (s.needsUpdate = due[i]));
     renderer.shadowMap.needsUpdate = dueAll;
     hidden.forEach((o, i) => (o.visible = visible[i]));
@@ -1282,7 +1319,7 @@ export class Environment {
     // qualité haute, 128 en moyenne ; aucune en qualité basse ni en scène brute (?raw).
     this.probeFaces = level === 'low' || RAW ? 0 : 1;
     this.probe.setSize(level === 'high' ? 256 : 128);
-    if ((!this.probeFaces && !(this.filmed && !RAW)) || !this.probe.filtered) this.scene.environment = this.studio;
+    if ((!this.probeFaces && !(this.filmed && !RAW)) || !this.probe.filtered) this.useStudio();
     // Trois cartes d'ombres (ensemble + deux poursuites) : 2K en qualité haute, 1K en moyenne.
     for (const light of [this.key, ...this.follows.map((f) => f.light)]) {
       light.castShadow = level !== 'low';

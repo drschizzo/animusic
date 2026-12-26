@@ -1,5 +1,5 @@
 import { InstrumentView } from './instrumentView.js';
-import { StringsView } from './stringsView.js';
+import { harpFeet, StringsView } from './stringsView.js';
 import { harpColumn } from './luthier.js';
 import { LUTHIER_WOODS, plinth } from './parts.js';
 import * as THREE from 'three';
@@ -27,7 +27,10 @@ export class StringTowerView extends InstrumentView {
     // Socle d'un seul tenant, sous la rampe du bas et les colonnes du fond.
     const front = Math.max(...model.row.stations.filter((st) => st.tier === 0).map((st) => st.feed.points[0][2])) + 0.2;
     const back = places.at(-1)[2] - 0.35;
-    const base = plinth(2 * half - 0.12, front - back, shelf.top, { mounted: model.mounted });
+    const mid = (front + back) / 2;
+    const seats = harpFeet(model.tiers[0]).map((f) => ({ ...f, x: f.x + places[0][0], z: places[0][2] - mid }));
+    for (const [, , z] of places.slice(1)) for (const s of [-1, 1]) seats.push({ x: s * (half - 0.2), z: z + (shelf.front + shelf.back) / 2 - mid, y: shelf.top - 0.02, half: 0.095 });
+    const base = plinth(2 * half - 0.12, front - back, shelf.top, { seats, mounted: model.mounted });
     base.group.position.z = (front + back) / 2;
     g.add(base.group);
     this.leds = [base.led];

@@ -127,6 +127,7 @@ export class ChoirView extends InstrumentView {
       kit.add(gold, put(new THREE.TorusGeometry(v.rb, 0.0115, 12, 60), my, mz));
       // Pistil : trois étamines et un bulbe, au fond de la gorge.
       const len = o.pavLen * 0.72;
+      kit.add(gold, bar([v.x - t, my, zb + 0.004], [v.x + t, my, zb + 0.004], 0.0035, 8)); // il est tenu par une traverse, d'une paroi à l'autre
       kit.add(gold, put(toZ(cylinder(0.0045, len, 0.001, 10)).translate(0, 0, len / 2), my, zb));
       kit.add(gold, put(new THREE.SphereGeometry(0.095 * v.rb, 18, 12), my, zb + len));
       for (let k = 0; k < 3; k++) {

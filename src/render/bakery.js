@@ -223,7 +223,8 @@ export const caustics = () =>
       const s = seeds(at.add(bend), float(n), float(seed));
       return smoothstep(0.34, 0, s.y.sub(s.x)).pow(2.6);
     };
-    const v = web(5, 11).mul(0.75).add(web(9, 41).mul(0.4)).add(0.1);
+    // (L'eau concentre la lumière, elle ne l'éteint pas : entre les filets, il en reste près de la moitié.)
+    const v = web(5, 11).mul(0.6).add(web(9, 41).mul(0.32)).add(0.26);
     return vec4(v.clamp(0, 1), v.clamp(0, 1), v.clamp(0, 1), 1);
   });
 

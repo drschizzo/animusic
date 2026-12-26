@@ -44,7 +44,7 @@ export class LaserView extends InstrumentView {
       // Mât télescopique : bagues de serrage en laiton, vis à oreilles, et le collet du pied.
       for (const u of [0.34, 0.67]) {
         const y = 0.06 + u * (focus.y + 0.14);
-        const clamp = lathe([[0.07, -0.045], [0.084, -0.045], [0.09, -0.038], [0.09, 0.038], [0.084, 0.045], [0.07, 0.045]], 30, brass);
+        const clamp = lathe([[0.056, -0.045], [0.068, -0.045], [0.074, -0.038], [0.074, 0.038], [0.068, 0.045], [0.056, 0.045]], 30, brass);
         clamp.position.set(x, y, zm);
         const screw = rod(V(x, y, zm + 0.08), V(x, y, zm + 0.13), 0.009, chrome, 10);
         const wing = new THREE.Mesh(softBox(0.05, 0.016, 0.01), brass);
@@ -146,7 +146,9 @@ export class LaserView extends InstrumentView {
     this.sky.position.copy(focus);
     this.lamp = lamp(0xffffff, 0, 14, 1.6);
     this.lamp.position.copy(focus);
-    g.add(this.halo, this.sky, this.lamp);
+    // Le rayon le plus fort éclaire aussi le plateau d'où il sort et les canons voisins.
+    this.spill = lamp(0xffffff, 0, 2.6, 1.5);
+    g.add(this.halo, this.sky, this.lamp, this.spill);
     this.attachRow();
 
     // Rayon subdivisé sur sa longueur : il se courbe avec le pitch bend et ondule avec la modulation.
@@ -192,13 +194,17 @@ export class LaserView extends InstrumentView {
       const sheathMat = bendable(mat.light(0x000000));
       const core = fx(new THREE.Mesh(beamGeo, coreMat));
       const sheath = fx(new THREE.Mesh(beamGeo, sheathMat));
+      // Le rayon écrit sa profondeur : sans elle, l'eau ou la brume l'absorbait comme s'il était au fond, et il
+      // changeait de couleur selon ce qui passait derrière. (Le cœur d'abord, la gaine l'enveloppe.)
+      coreMat.depthWrite = sheathMat.depthWrite = true;
+      sheath.renderOrder = core.renderOrder + 1;
       for (const b of [core, sheath]) {
         b.position.copy(p);
         b.quaternion.copy(head.quaternion);
         b.visible = false;
         g.add(b);
       }
-      core.scale.set(0.009, len, 0.009);
+      core.scale.set(0.0065, len, 0.0065);
       sheath.scale.set(0.045, len, 0.045);
       return { e, irisMat, core, sheath, coreMat, sheathMat, len, p, s };
     });
@@ -239,8 +245,8 @@ export class LaserView extends InstrumentView {
       if (on) {
         // Léger scintillement : le rayon « vit » pendant la note.
         const flicker = 0.9 + 0.1 * Math.sin(t * 47 + v.e.index * 1.7);
-        v.coreMat.color.copy(color).lerp(WHITE, 0.6).multiplyScalar(5 * level * flicker);
-        v.sheathMat.color.copy(color).multiplyScalar(0.4 * level * flicker);
+        v.coreMat.color.copy(color).lerp(WHITE, 0.42).multiplyScalar(6 * level * flicker);
+        v.sheathMat.color.copy(color).multiplyScalar(0.55 * level * flicker);
         const w = 0.6 + 0.4 * level;
         v.sheath.scale.set(0.045 * w, v.len, 0.045 * w);
         // Courbure (en mètres, au milieu du rayon) ramenée à l'échelle locale de chaque gaine.
@@ -258,6 +264,7 @@ export class LaserView extends InstrumentView {
       energy += level;
       if (level > best) {
         best = level;
+        this.spill.position.copy(v.p).lerp(this.focusAt, 0.14);
         this._c.copy(color);
         this._lit = color;
       }
@@ -273,7 +280,9 @@ export class LaserView extends InstrumentView {
     this.halo.visible = this.sky.visible = energy > 0.004;
     this.skyMat.color.copy(this._c).multiplyScalar(0.04 * energy);
     this.lamp.color.copy(best > 0 ? this._c : WHITE);
-    this.lamp.intensity = 5 * energy;
+    this.spill.color.copy(this.lamp.color);
+    this.spill.intensity = 11 * best;
+    this.lamp.intensity = 14 * energy; // (le cristal éclaire ce qui l'entoure)
     this.led.emissiveIntensity = 0.25 + 3 * energy;
   }
 }

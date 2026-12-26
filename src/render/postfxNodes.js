@@ -39,7 +39,7 @@
 // (copie dans src/vendor/).
 
 import { pauseNodeUpdate } from './threeInternals.js';
-import { RenderPipeline, HalfFloatType, UnsignedByteType, RedFormat, BlendMode, MaterialBlending, Matrix4, Vector2, Vector3, DepthTexture, LessEqualCompare, AgXToneMapping, SRGBColorSpace, NearestFilter } from 'three/webgpu';
+import { RenderPipeline, HalfFloatType, UnsignedByteType, RedFormat, BlendMode, MaterialBlending, Matrix4, Vector2, Vector3, Vector4, DataTexture, DepthTexture, LessEqualCompare, AgXToneMapping, SRGBColorSpace, NearestFilter } from 'three/webgpu';
 import {
   Fn,
   If,
@@ -85,6 +85,7 @@ import {
   floatBitsToUint,
   perspectiveDepthToViewZ,
   interleavedGradientNoise,
+  vogelDiskSample,
   builtinAOContext,
   workingToColorSpace,
   toneMappingExposure,
@@ -95,7 +96,8 @@ import { xeGTAO } from './vendor/three-advanced-techniques/rendering/ambient-occ
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ssr, ssrComposite, ssrGBuffer } from './vendor/three-advanced-techniques/rendering/screen-space-reflections/SSRNode.js';
 import { colorPyramid } from './vendor/three-advanced-techniques/rendering/screen-space-reflections/utils/ColorPyramidNode.js';
-import { environmentShare, motion } from './nodes.js';
+import { leaves } from './bakery.js';
+import { behind, cookie, cookieAt, environmentShare, motion } from './nodes.js';
 
 const TILE = 16; // côté (pixels) des pavés du flou de mouvement
 const BLUR_SAMPLES = 16;
@@ -103,6 +105,7 @@ const DOF_TAPS = 26;
 const BEAMS = 8; // têtes de projecteur tracées dans la brume
 const SHADOWED = 2; // dont celles qui lisent leur carte d'ombres (les poursuites)
 const BEAM_STEPS = 10;
+const AIR_STEPS = 18; // pas de la lumière principale dans l'air (voir `air`)
 // Virage des noirs des ambiances (theme.js), amplifié : à leur échelle d'origine (±0,01 en
 // valeurs perçues), il ne se voyait pas. Ombres bleutées ou violacées face à une face chaude.
 const SHADOW_TINT_GAIN = 2.5;
@@ -136,6 +139,8 @@ const nonFinite = (x) => floatBitsToUint(x).bitAnd(uint(0x7f800000)).equal(uint(
  */
 const sanitized = (c) => vec4(clamp(select(nonFinite(c.r).or(nonFinite(c.g)).or(nonFinite(c.b)), vec3(0), c.rgb), 0, 256), 1);
 
+const CONTACTS = 10; // lectures par pixel des ombres de contact
+const SPOTS = 16; // instruments éclairés à part dans un plan large (et le cylindre)
 const HALO = 0.31; // force du halo dans l'atelier
 
 export class PostFX {
@@ -153,11 +158,27 @@ export class PostFX {
       aperture: uniform(0),
       maxCoc: uniform(9),
       ao: uniform(1),
+      contact: uniform(1), // ombres de contact fines
+      grime: uniform(new Vector3(0.42, 0.31, 0.2)), // teinte de ce qui se loge dans les joints
+      grimeShare: uniform(0.7),
+      rub: uniform(0.35), // éclat des arêtes frottées
+      tick: uniform(0),
       projection: uniform(new Matrix4()),
       projectionInverse: uniform(new Matrix4()),
       cameraWorld: uniform(new Matrix4()),
       eye: uniform(new Vector3()),
       giIntensity: uniform(0.2),
+      spotLow: uniform(0.6), // part de lumière laissée à la structure
+      faint: uniform(0.8), // plan large : part de l'arrière-plan dans un fil plus fin que le grain
+      spotHigh: uniform(1.45), // et donnée aux instruments
+      spotTone: uniform(new Vector3(1, 1, 1)), // couleur de cette lumière (sous l'eau, le blanc ne reste pas blanc)
+      hush: uniform(0), // plan large : le décor, derrière la machine, perd de sa couleur
+      frame: uniform(new Vector4(0, 0, 0, 1)), // la machine : demi-largeur, hauteur, arrière, avant (0 : aucune)
+      spots: uniformArray(Array.from({ length: SPOTS }, () => new Vector4(1e3, 0, 0, 0))), // instruments : centre et demi-côtés, de face
+      spotFrom: uniformArray(Array.from({ length: SPOTS }, () => new Vector4())), // et leur arrière (z)
+      spotGain: uniform(0), // de près : 0 ; plan large : 1
+      frameDim: uniform(0), // ce que perd de lumière son plan le plus reculé
+      giNear: uniform(0), // part prise tout près (1/8 de la résolution) : un tube colore ce qui le touche
       giClamp: uniform(8),
       time: uniform(0),
       vignette: uniform(0.3),
@@ -182,6 +203,21 @@ export class PostFX {
       hdrPeak: uniform(1),
       hdrKnee: uniform(1.5),
       hdrSoft: uniform(6),
+      // Le milieu où baigne la scène (eau, air humide, pluie) : voir `air` plus bas.
+      airLoss: uniform(new Vector3()), // absorption par mètre et par couleur
+      airGlow: uniform(new Vector3()), // lumière d'ensemble du milieu, vue à l'infini
+      airTint: uniform(new Vector3(1, 1, 1)), // couleur que le milieu donne aux rayons
+      airSun: uniform(0), // densité des rayons de la lumière principale (0 : ni rayons ni absorption)
+      airNear: uniform(0), // part de cette absorption dès l'objectif (dans l'eau, le sujet aussi est derrière de l'eau)
+      airClear: uniform(0), // (m) avant cette distance, le milieu n'absorbe rien : le sujet garde ses couleurs
+      airBroad: uniform(2.6), // les rayons viennent de plus grandes trouées que les taches au sol
+      airFar: uniform(40), // (m) portée des rayons
+      airSky: uniform(90), // épaisseur d'air (m) devant le ciel du lieu, qui porte déjà sa brume
+      airClumps: uniform(0), // part des bancs de brume : 0, un voile égal partout
+      airPool: uniform(0), // le fond s'éteint vers les bords du cadre : la lumière est derrière le sujet
+      beamBirth: uniform(0.3), // (m) un faisceau naît peu à peu : vu de face, sa lampe n'est pas dans le champ
+      airPhase: uniform(0.55), // anisotropie de la diffusion (Henyey-Greenstein)
+      sunDirection: uniform(new Vector3(0, 1, 0)), // vers la lumière principale
     });
     this._viewProjection = new Matrix4();
 
@@ -200,7 +236,9 @@ export class PostFX {
       normal: opaqueOnly(vec4(normalView, environmentShare)), // alpha : reflet d'environnement déjà dans l'image
       albedo: opaqueOnly(giAlbedo),
       ssrNormals: opaqueOnly(gBuffer.ssrNormals),
-      ssrSpecular: opaqueOnly(gBuffer.ssrSpecular),
+      // (`facetted` : une cuve martelée, un pavillon cabossé gardent le reflet de l'environnement. Tracé à demi-résolution sur des facettes, celui de
+      // l'écran s'y cassait en marches d'escalier. Une rugosité de 1 passe le seuil : aucun rayon n'est lancé.)
+      ssrSpecular: Fn(({ material }) => (material.transparent ? vec4(0) : material.facetted ? vec4(gBuffer.ssrSpecular.rgb, 1) : gBuffer.ssrSpecular))(),
     };
     const sceneMRT = mrt(outputs);
     for (const name of Object.keys(outputs)) if (name !== 'output') sceneMRT.setBlendMode(name, new BlendMode(MaterialBlending));
@@ -227,7 +265,7 @@ export class PostFX {
     // qu'elle se dessine) : un retard d'une image, sous l'accumulation du module (~10
     // images). Le décalage de caméra de TAAU est pris en compte par le module.
     const occlusion = (this.occlusion = xeGTAO(depth, camera, { normalNode: solidNormal, velocityNode: speed, radius: 0.5 }));
-    scenePass.contextNode = builtinAOContext(mix(1, occlusion.getMaterialAONode(), u.ao));
+    scenePass.contextNode = builtinAOContext(mix(1, occlusion.getMaterialAONode().clamp(0, 1).pow(1.6), u.ao));
 
     // --- Anticrénelage temporel, avec montée en résolution (TAAU de three-advanced-techniques :
     // détails fins verrouillés, reconstruction en 4 lectures). L'image nettoyée de ses
@@ -241,12 +279,57 @@ export class PostFX {
     const linearDepth = rtt(select(depthAt(uv()).lessThan(1), viewDist(uv()), 0), null, null, { type: HalfFloatType, format: RedFormat, depthBuffer: false });
     const reflections = (this.reflections = ssr(color, scenePass, { linearDepthNode: linearDepth, roughnessFadeStart: 0.45, roughnessCutoff: 0.75, thickness: 0.2, resolutionScale: 0.5 }));
     // L'environnement est figé à la construction : refait quand la sonde le remplace (render()).
-    this.shaded = () => sanitized(ssrComposite(color, reflections, scene.environment, {
+    // Ombres de contact : l'occlusion ci-dessus porte à un mètre et ne marque pas la ligne où deux pièces se touchent.
+    // Celle-ci ne regarde qu'à quelques centimètres (un peu plus de loin, pour qu'il en reste quelque chose), et assombrit
+    // toute la lumière. Tirage tournant, avant l'anticrénelage temporel qui en fait la moyenne. Ce qui luit n'y perd rien.
+    const contact = Fn(([lit]) => {
+      const d = depthAt(uv()).toVar();
+      const touch = vec3(1).toVar();
+      If(d.lessThan(0.9999999).and(u.contact.greaterThan(0)), () => {
+        const p = viewAt(uv(), d).toVar();
+        const n = normalAt(uv()).toVar();
+        const far = p.z.negate();
+        const up = u.cameraWorld.mul(vec4(n, 0)).y;
+        const ground = smoothstep(0.93, 0.99, up).toVar();
+        const r = max(mix(float(0.085), float(0.14), ground), far.mul(0.0042)).toVar();
+        const span = min(r.div(far).mul(0.5), 0.05).mul(vec2(u.projection.element(0).element(0), u.projection.element(1).element(1))).toVar();
+        const phi = interleavedGradientNoise(screenCoordinate.xy.add(u.tick.mul(5.588238))).mul(6.2831853);
+        const sum = float(0).toVar(); // ce qui se dresse autour : un joint, un creux
+        const bare = float(0).toVar(); // ce qui se dérobe : une arête
+        Loop(CONTACTS, ({ i }) => {
+          const q = uv().add(vogelDiskSample(i, CONTACTS, phi).mul(span));
+          const v = viewAt(q, depthAt(q)).sub(p).toVar();
+          const near = max(r.mul(r).sub(v.dot(v)), 0).div(r.mul(r));
+          const rise = v.dot(n).toVar();
+          const slack = far.mul(0.0006).add(0.002);
+          sum.addAssign(near.mul(max(rise.sub(slack), 0)).div(length(v).add(0.001)));
+          bare.addAssign(near.mul(max(rise.negate().sub(slack), 0)).div(length(v).add(0.001)));
+        });
+        const calm = smoothstep(0.8, 2.4, luminance(lit)).oneMinus();
+        const snug = sum.div(CONTACTS).toVar();
+        // Vécu : la crasse se loge dans les joints, par plaques, et l'arête que l'on frotte s'éclaircit. L'usure des matières
+        // (nodes.js, `curvature`) ne lit que la forme d'une pièce ; ici, on voit où deux pièces se rencontrent.
+        const w = u.cameraWorld.mul(vec4(p, 1)).xyz.toVar();
+        const patch = sin(w.dot(vec3(7.1, 11.3, -5.7)).add(sin(w.dot(vec3(17.3, -9.1, 13.7))).mul(1.8))).mul(0.5).add(0.5);
+        const fine = sin(w.dot(vec3(61, -47, 53)).add(sin(w.dot(vec3(-37, 71, 29))).mul(2.1))).mul(0.5).add(0.5);
+        const grime = smoothstep(0.03, 0.2, snug.mul(1.2).mul(patch.mul(0.9).add(fine.mul(0.5)).add(0.35))).mul(u.grimeShare);
+        const rub = smoothstep(0.06, 0.24, bare.div(CONTACTS)).mul(patch.oneMinus().mul(0.7).add(0.3)).mul(u.rub);
+        // (Au sol, un pied mince occupe peu de lectures : son ombre y compte davantage, et la poussière s'amasse autour.)
+        const shade = snug.mul(mix(float(5.5), float(15), ground)).clamp(0, 0.84).oneMinus();
+        touch.assign(mix(vec3(1), mix(vec3(1), u.grime, grime).mul(shade).mul(rub.add(1)), calm.mul(u.contact)));
+      });
+      return lit.mul(touch);
+    });
+    const grounded = (c) => vec4(contact(c.rgb), c.a);
+    this.shaded = () => grounded(sanitized(ssrComposite(color, reflections, scene.environment, {
       environmentIntensity: () => scene.environmentIntensity,
       environmentShare: (p) => solidNormal.load(ivec2(p)).a,
-    }));
+    })));
     this.reflectedEnvironment = scene.environment;
     const beauty = (this.beauty = rtt(this.shaded(), null, null, { type: HalfFloatType, depthBuffer: false }));
+    // Le verre lit cette image-ci à la suivante (nodes.bentGlass).
+    behind.map.value = beauty.renderTarget.texture;
+    behind.uShare.value = 1;
     const resolve = (this.taa = taau(beauty, depth, speed, camera));
     const steady = resolve.getTextureNode();
 
@@ -261,14 +344,65 @@ export class PostFX {
     const pyramid = colorPyramid(color, { levels: 5 });
     const lit = rtt(
       Fn(() => {
-        const base = steady.sample(uv());
+        const base = steady.sample(uv()).toVar();
         // Hors des surfaces opaques (fond, vitres seules) : ni ombre ni lumière.
         const solid = step(depthAt(uv()), 0.9999999);
         const bounce = min(pyramid.sample(uv(), float(5)), u.giClamp);
         // Lumière ambiante comme une autre : l'occlusion l'éteint au fond des creux et au
         // contact des pièces (sans elle, ce voile uniforme aplatissait le modelé des contacts).
         const shade = mix(1, occlusion.getAONode().r.clamp(0, 1), u.ao);
-        return vec4(base.rgb.add(bounce.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid.mul(shade)).mul(u.giIntensity)), base.a);
+        // (Plafonnée : le sol porte sa couleur dans son graphe et passerait ici pour du blanc.)
+        const near = min(pyramid.sample(uv(), float(3)), 2).mul(min(scenePass.getTextureNode('albedo').sample(uv()).rgb.add(0.03), 0.14)).mul(solid.mul(shade)).mul(u.giNear);
+        // Étagement : au fond d'une machine aussi dense, douze plans de rouages se cachent le jour les uns aux autres.
+        // L'occlusion à l'écran n'en voit rien (elle ne porte qu'à un mètre) : le fond y était aussi clair que le
+        // devant, et de loin tout se confondait en un treillis. Ce qui luit par soi-même n'y perd rien.
+        const at = u.cameraWorld.mul(vec4(viewAt(uv(), depthAt(uv())), 1)).xyz.toVar();
+        const { x: half, y: high, z: back, w: ahead } = u.frame;
+        const inside = smoothstep(half.add(0.5), half, at.x.abs()).mul(smoothstep(high.add(0.6), high, at.y)).mul(smoothstep(0.02, 0.5, at.y)).mul(step(back.sub(0.4), at.z));
+        const sunk = smoothstep(ahead, back, at.z).mul(inside).mul(u.frameDim).mul(smoothstep(0.5, 1.6, luminance(base.rgb)).oneMinus()).mul(solid);
+        base.rgb.mulAssign(sunk.oneMinus());
+        // Plan large : le chef opérateur pose sa lumière sur les instruments et la retire à ce qui les porte. À valeur
+        // égale, rails, montants et cordes ne font qu'une dentelle où l'œil ne trouve rien.
+        // (Distance au plus proche instrument, chacun une boîte : quelques opérations par boîte, et rien hors de la machine.)
+        const body = smoothstep(half.add(0.5), half, at.x.abs()).mul(smoothstep(high.add(2.4), high.add(1.8), at.y)).mul(smoothstep(0.02, 0.4, at.y)).mul(step(back.sub(1.4), at.z)).mul(smoothstep(3.5, 2.9, at.z)).mul(solid).mul(u.spotGain).toVar();
+        If(body.greaterThan(0.004), () => {
+          const off = float(1).toVar();
+          const fall = float(0).toVar();
+          const pale = float(0).toVar(); // (la batterie : peaux blanches en avant de tout, déjà en pleine lumière)
+          for (let i = 0; i < SPOTS; i++) {
+            const b = u.spots.element(i);
+            const q = at.xy.sub(b.xy).abs().sub(b.zw);
+            const from = u.spotFrom.element(i);
+            const gap = max(max(q.x, q.y), from.x.sub(at.z)).toVar();
+            fall.assign(select(gap.lessThan(off), from.y, fall));
+            pale.assign(select(gap.lessThan(off), from.z, pale));
+            off.assign(min(off, gap));
+          }
+          // (`fall` : une lumière qui vient d'en haut et se perd vers le bas, le long de l'élévateur.)
+          const lead = smoothstep(0.14, -0.06, off).mul(mix(float(1), smoothstep(-1, high, at.y).mul(0.95).add(0.05), fall)).toVar();
+          const calm = smoothstep(0.45, 1.55, luminance(base.rgb)).oneMinus(); // ce qui brille déjà n'en a pas besoin
+          const hold = body.mul(calm).toVar();
+          // Un fil plus fin que le grain de l'image s'y fond dans ce qu'il cache, au lieu de s'y découper en pointillé
+          // noir : vide des deux côtés, à moins de deux pixels, il prend pour part la couleur de ses voisins.
+          // (Une bille, trois fois plus large, garde la sienne ; les cordes des instruments aussi.)
+          const depthOf = (p) => viewAt(p, depthAt(p)).z.negate();
+          const here = depthOf(uv()).add(0.3).toVar();
+          const reach = u.size.y.mul(0.0021).div(u.size);
+          const ghost = vec4(0).toVar();
+          for (const way of [vec2(1, 0), vec2(0, 1)]) {
+            const [a, b] = [uv().add(way.mul(reach)), uv().sub(way.mul(reach))];
+            const alone = step(here, depthOf(a)).mul(step(here, depthOf(b)));
+            ghost.addAssign(vec4(steady.sample(a).rgb.add(steady.sample(b).rgb).mul(0.5), 1).mul(alone));
+          }
+          base.rgb.assign(mix(base.rgb, ghost.rgb.div(ghost.w.max(1)), ghost.w.min(1).mul(lead.oneMinus()).mul(body).mul(u.faint)));
+          // Ce qui porte passe derrière : moins de lumière et moins de couleur, sauf les billes et les tubes allumés.
+          base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)), hold.mul(lead.oneMinus()).mul(0.45)));
+          base.rgb.mulAssign(mix(vec3(1), mix(vec3(u.spotLow), u.spotTone.mul(u.spotHigh).mul(pale.mul(-0.5).add(1)), lead), hold));
+        });
+        const beyond = smoothstep(back.sub(1), back.sub(5), at.z).mul(u.hush).mul(u.spotGain).mul(solid);
+        // (Moins de couleur et de lumière, jamais un voile : un décor laiteux ne ressemble plus à du carton éclairé.)
+        base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)).mul(0.62), beyond));
+        return vec4(base.rgb.add(bounce.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid.mul(shade)).mul(u.giIntensity)).add(near), base.a);
       })(),
     );
 
@@ -333,64 +467,6 @@ export class PostFX {
     })();
     const moving = rtt(blurred);
 
-    // --- Profondeur de champ.
-    // Première passe : le disque de flou, tourné au hasard d'un pixel à l'autre ; elle laisse un
-    // grain et, dans l'alpha, le rayon de flou (px) que lit la seconde.
-    const scattered = Fn(() => {
-      const base = moving.sample(uv());
-      const result = vec4(base.rgb, 0).toVar();
-      const coc = (z) => clamp(u.aperture.mul(z.sub(u.focus).abs()).div(max(z, 0.1)).mul(18), 0, u.maxCoc);
-      // Les points lumineux pèsent plus lourd : hors du point, une source devient un disque net.
-      const glint = (c) => min(luminance(c), 8).add(1);
-      const z = viewDist(uv()).toVar();
-      // Poussières (canal z de la vitesse, voir nodes.dust) : elles n'écrivent pas la profondeur,
-      // leur flou serait celui du décor derrière elles, nettes ici et effacées là. Elles restent
-      // nettes, et n'entrent pas dans le flou de leurs voisins.
-      const dustAt = (at) => speed.sample(at).level(0).z.clamp(0, 1);
-      const c = coc(z).mul(dustAt(uv()).oneMinus()).toVar();
-      If(c.greaterThanEqual(0.6), () => {
-        const total = glint(base.rgb).toVar();
-        const sum = base.rgb.mul(total).toVar();
-        const turn = interleavedGradientNoise(screenCoordinate.xy).mul(6.2831853);
-        Loop(DOF_TAPS, ({ i }) => {
-          const a = float(i).mul(2.39996).add(turn);
-          const r = float(i).add(0.5).div(DOF_TAPS).sqrt().mul(c);
-          // Disque de flou écrasé en largeur : le bokeh ovale d'une optique anamorphique.
-          const at = uv().add(vec2(cos(a).mul(u.squeeze), sin(a)).mul(r).div(u.size));
-          const zs = viewDist(at);
-          const s = moving.sample(at).level(0).rgb;
-          const w = select(coc(zs).greaterThanEqual(r.mul(0.9)).or(zs.greaterThan(z)), glint(s), 0).mul(dustAt(at).oneMinus());
-          sum.addAssign(s.mul(w));
-          total.addAssign(w);
-        });
-        result.assign(vec4(sum.div(total), c));
-      });
-      return result;
-    })();
-    // Seconde passe : le grain se fond avec les voisins aussi flous que le pixel (un bord net
-    // n'y entre pas, il baverait) ; sans elle, l'arrière-plan paraissait moucheté.
-    const bokeh = rtt(scattered);
-    const focused = Fn(() => {
-      const base = bokeh.sample(uv());
-      const result = vec4(base.rgb, 1).toVar();
-      const c = base.a.toVar();
-      If(c.greaterThanEqual(1), () => {
-        const sum = base.rgb.toVar();
-        const total = float(1).toVar();
-        const reach = min(c.mul(0.38), 3.2);
-        Loop(8, ({ i }) => {
-          const a = float(i).mul(2.39996);
-          const r = float(i).add(1).div(8).sqrt().mul(reach);
-          const s = bokeh.sample(uv().add(vec2(cos(a), sin(a)).mul(r).div(u.size))).level(0);
-          const w = smoothstep(0.45, 0.85, s.a.div(c));
-          sum.addAssign(s.rgb.mul(w));
-          total.addAssign(w);
-        });
-        result.assign(vec4(sum.div(total), 1));
-      });
-      return result;
-    })();
-
     // --- Faisceaux des projecteurs dans la brume, au quart de la résolution.
     const vectors = () => Array.from({ length: BEAMS }, () => new Vector3());
     const beams = (this.beams = { apex: vectors(), axis: vectors(), color: vectors(), shape: vectors() }); // shape : cosinus du demi-angle, longueur, indice de carte d'ombres (−1 : aucune)
@@ -418,6 +494,23 @@ export class PostFX {
       });
       return visible;
     };
+    // Lumière principale dans l'air : marche dans sa carte d'ombres et dans ce qu'elle traverse avant la
+    // scène (nodes.cookie). Les trouées du feuillage et les rides de l'eau y deviennent des rayons, et la
+    // machine y découpe son ombre.
+    const sun = (this.sunShadow = (() => {
+      const blank = new DepthTexture(1, 1);
+      blank.compareFunction = LessEqualCompare;
+      return { map: texture(blank), matrix: uniform(new Matrix4()) };
+    })());
+    const sunlit = (p) => {
+      const c = sun.matrix.mul(vec4(p, 1)).toVar();
+      const inside = c.x.greaterThan(0).and(c.x.lessThan(1)).and(c.y.greaterThan(0)).and(c.y.lessThan(1)).and(c.z.lessThan(1));
+      const seen = sun.map.sample(vec2(c.x, c.y.oneMinus())).compare(c.z.sub(0.0008));
+      return select(inside, seen, float(1)).mul(cookieAt(p, 2, u.airBroad).pow(1.8));
+    };
+    // (La carte des bancs est posée par setAir : cuite d'ici, en plein rendu, elle sortait noire, et le reste avec elle.)
+    const mistMap = (this.mistMap = texture(new DataTexture(new Uint8Array([128, 128, 128, 128]), 1, 1)));
+    mistMap.value.needsUpdate = true;
     const reachAt = (at) => length(viewAt(at, depthAt(at)));
     const marched = rtt(
       Fn(() => {
@@ -426,6 +519,19 @@ export class PostFX {
         const dir = world.sub(u.eye).div(max(reach, 1e-4)).toVar();
         const noise = interleavedGradientNoise(screenCoordinate.xy).toVar();
         const sum = vec3(0).toVar();
+        If(u.airSun.greaterThan(0), () => {
+          const far = min(reach, u.airFar).toVar();
+          const pace = far.div(AIR_STEPS).toVar();
+          const got = float(0).toVar();
+          Loop({ start: 0, end: AIR_STEPS, name: 'q' }, ({ q }) => {
+            const d = float(q).add(noise).mul(pace).toVar();
+            got.addAssign(sunlit(u.eye.add(dir.mul(d))).mul(exp(d.mul(-0.03))).mul(smoothstep(u.airClear.mul(0.6), u.airClear.mul(1.12), d).mul(0.94).add(0.06)));
+          });
+          const g = u.airPhase;
+          const toward = dot(dir, u.sunDirection);
+          const phase = g.mul(g).oneMinus().div(g.mul(g).add(1).sub(g.mul(2).mul(toward)).pow(1.5));
+          sum.addAssign(cookie.uColor.mul(u.airTint).mul(got.mul(pace).mul(u.airSun).mul(min(phase, 6).mul(0.6).add(0.4))));
+        });
         Loop(BEAMS, ({ i }) => {
           const color = colors.element(i).toVar();
           If(color.r.add(color.g).add(color.b).lessThanEqual(0), () => {
@@ -501,7 +607,7 @@ export class PostFX {
             const core = smoothstep(cosEdge, mix(cosEdge, 1, 0.7), cosine);
             const radial = core.mul(core);
             const spread = float(1).div(along.mul(along).mul(0.1).add(1));
-            const fade = smoothstep(len.mul(0.55), len, along).oneMinus();
+            const fade = smoothstep(len.mul(0.55), len, along).oneMinus().mul(smoothstep(0, u.beamBirth, along));
             const visible = float(1).toVar();
             If(shape.z.greaterThanEqual(0), () => {
               visible.assign(litBy(shape.z, p));
@@ -526,7 +632,7 @@ export class PostFX {
     );
     // Agrandissement : seuls comptent les voisins qui ont marché jusqu'à la même distance.
     const hazed = Fn(() => {
-      const base = vec4(focused);
+      const base = moving.sample(uv()).toVar();
       const reach = reachAt(uv()).toVar();
       const sum = vec3(0).toVar();
       const total = float(0).toVar();
@@ -538,9 +644,83 @@ export class PostFX {
       });
       // Assaini comme l'image d'origine (voir sanitized) : la brume est ajoutée après, et
       // c'est elle qui nourrit le halo, les traînées et la halation.
-      return vec4(sanitized(vec4(base.rgb.add(sum.div(max(total, 1e-6))), 1)).rgb, base.a);
+      // Le milieu absorbe chaque couleur à son rythme au-delà du sujet, et rend la sienne : le lointain
+      // perd ses rouges sous l'eau, bleuit dans la forêt, et la machine s'en détache.
+      // La brume dort au sol et passe par bancs ; égale partout, elle relevait tous les noirs d'un même voile.
+      const far = u.cameraWorld.mul(vec4(viewAt(uv(), depthAt(uv())), 1)).xyz.sub(u.eye).toVar();
+      const bank = u.eye.add(far.mul(min(float(1), u.airClear.add(5).div(max(length(far), 0.1))))).toVar();
+      const mist = mistMap.sample(vec2(bank.x.mul(0.045).add(bank.z.mul(0.021)), bank.y.mul(0.07).add(bank.z.mul(0.013)))).level(5.4).r;
+      const dense = mix(float(1), smoothstep(0.25, 0.7, mist).mul(1.3).add(0.25).mul(exp(max(bank.y, 0).mul(-0.13)).mul(1.1).add(0.35)), u.airClumps).toVar();
+      const through = exp(u.airLoss.mul(dense).mul(max(select(reach.greaterThan(110), u.airSky, min(reach, 90)).sub(u.airClear), 0).add(min(reach, u.airClear).min(7).mul(u.airNear))).negate()).toVar();
+      const off = uv().sub(vec2(0.5, 0.52)).mul(vec2(1.75, 1.9)).toVar();
+      const pool = mix(float(1), exp(dot(off, off).mul(-1.7)).mul(1.35), u.airPool).toVar();
+      const beyond = smoothstep(u.airClear, u.airClear.add(5), reach);
+      const seen = base.rgb.mul(through).mul(mix(float(1), pool.min(1).mul(0.6).add(0.4), beyond)).add(u.airGlow.mul(through.oneMinus()).mul(pool));
+      return vec4(sanitized(vec4(seen.add(sum.div(max(total, 1e-6))), 1)).rgb, base.a);
     })();
-    const sharp = rtt(hazed);
+    // (Avant la mise au point : l'objectif photographie la brume avec le reste. Ajoutée après le flou, elle suivait
+    // une profondeur restée nette et cernait d'un trait clair tout ce qui se découpait sur le lointain.)
+    const veiled = rtt(hazed);
+
+    // --- Profondeur de champ.
+    // Première passe : le disque de flou, tourné au hasard d'un pixel à l'autre ; elle laisse un
+    // grain et, dans l'alpha, le rayon de flou (px) que lit la seconde.
+    const scattered = Fn(() => {
+      const base = veiled.sample(uv());
+      const result = vec4(base.rgb, 0).toVar();
+      const coc = (z) => clamp(u.aperture.mul(z.sub(u.focus).abs()).div(max(z, 0.1)).mul(18), 0, u.maxCoc);
+      // Les points lumineux pèsent plus lourd : hors du point, une source devient un disque net.
+      const glint = (c) => min(luminance(c), 8).add(1);
+      const z = viewDist(uv()).toVar();
+      // Poussières (canal z de la vitesse, voir nodes.dust) : elles n'écrivent pas la profondeur,
+      // leur flou serait celui du décor derrière elles, nettes ici et effacées là. Elles restent
+      // nettes, et n'entrent pas dans le flou de leurs voisins.
+      const dustAt = (at) => speed.sample(at).level(0).z.clamp(0, 1);
+      const c = coc(z).mul(dustAt(uv()).oneMinus()).toVar();
+      If(c.greaterThanEqual(0.6), () => {
+        const total = glint(base.rgb).toVar();
+        const sum = base.rgb.mul(total).toVar();
+        const turn = interleavedGradientNoise(screenCoordinate.xy).mul(6.2831853);
+        Loop(DOF_TAPS, ({ i }) => {
+          const a = float(i).mul(2.39996).add(turn);
+          const r = float(i).add(0.5).div(DOF_TAPS).sqrt().mul(c);
+          // Disque de flou écrasé en largeur : le bokeh ovale d'une optique anamorphique.
+          const at = uv().add(vec2(cos(a).mul(u.squeeze), sin(a)).mul(r).div(u.size));
+          const zs = viewDist(at);
+          const s = veiled.sample(at).level(0).rgb;
+          const w = select(coc(zs).greaterThanEqual(r.mul(0.9)).or(zs.greaterThan(z)), glint(s), 0).mul(dustAt(at).oneMinus());
+          sum.addAssign(s.mul(w));
+          total.addAssign(w);
+        });
+        result.assign(vec4(sum.div(total), c));
+      });
+      return result;
+    })();
+    // Seconde passe : le grain se fond avec les voisins aussi flous que le pixel (un bord net
+    // n'y entre pas, il baverait) ; sans elle, l'arrière-plan paraissait moucheté.
+    const bokeh = rtt(scattered);
+    const focused = Fn(() => {
+      const base = bokeh.sample(uv());
+      const result = vec4(base.rgb, 1).toVar();
+      const c = base.a.toVar();
+      If(c.greaterThanEqual(1), () => {
+        const sum = base.rgb.toVar();
+        const total = float(1).toVar();
+        const reach = min(c.mul(0.38), 3.2);
+        Loop(8, ({ i }) => {
+          const a = float(i).mul(2.39996);
+          const r = float(i).add(1).div(8).sqrt().mul(reach);
+          const s = bokeh.sample(uv().add(vec2(cos(a), sin(a)).mul(r).div(u.size))).level(0);
+          const w = smoothstep(0.45, 0.85, s.a.div(c));
+          sum.addAssign(s.rgb.mul(w));
+          total.addAssign(w);
+        });
+        result.assign(vec4(sum.div(total), 1));
+      });
+      return result;
+    })();
+
+    const sharp = rtt(focused);
 
     // --- Halo, puis objectif.
     const halo = (image) => {
@@ -710,6 +890,12 @@ export class PostFX {
   setLook(filmed, look = {}) {
     const u = this.uniforms;
     u.contrast.value = look.contrast ?? (filmed ? 1.42 : 1.7);
+    u.giNear.value = look.spill ?? 0;
+    this.lampShare = look.lamps ?? 1;
+    const { tint = [0.42, 0.31, 0.2], share = 0.7, rub = 0.35 } = look.grime ?? {};
+    u.grime.value.set(...tint);
+    u.grimeShare.value = share;
+    u.rub.value = rub;
     u.toe.value = look.toe ?? (filmed ? 1.16 : 1.25);
     u.grain.value = filmed ? 0.018 : 0.03;
     u.vignette.value = look.vignette ?? (filmed ? 0.36 : 0.3);
@@ -718,6 +904,65 @@ export class PostFX {
     u.streak.value = filmed ? 0 : 0.022;
     u.halation.value.set(0.15, 0.035, 0.003).multiplyScalar(filmed ? 0.4 : 1);
     this.occlusion.radius.value = filmed ? 1.1 : 0.5;
+    this.uniforms.beamBirth.value = filmed ? 9 : 0.3;
+  }
+
+  /** Encombrement de la machine unique (repère du monde), pour l'étager en profondeur ; null : l'orchestre. */
+  setFrame(tower, look = {}) {
+    const u = this.uniforms;
+    u.frameDim.value = tower ? (look?.sunk ?? 0.35) : 0; // (décor clair derrière : moins, l'ombre y paraîtrait sans cause)
+    this.spotted = Boolean(tower);
+    u.spotLow.value = look?.low ?? 0.6;
+    u.spotHigh.value = look?.high ?? 1.55;
+    u.spotTone.value.set(...(look?.tone ?? [1, 1, 1]));
+    u.hush.value = look?.hush ?? 0;
+    for (let i = 0; i < SPOTS; i++) {
+      const d = tower?.drum;
+      const b = tower && i === tower.bays.length ? { x0: -d.half, x1: d.half, y: d.y - d.r + 0.12, height: 2 * d.r, z: d.z } : tower?.bays[i];
+      // L'élévateur aussi a sa lumière : il porte toutes les billes, et ses chaînes n'étaient que des traits noirs.
+      const lift = tower && i === tower.bays.length + 1 && tower.lanes.map((l) => l.chain);
+      u.spotFrom.array[i].y = u.spotFrom.array[i].z = 0;
+      if (lift) {
+        const [xs, high] = [lift.map((c) => c.x), Math.max(...lift.map((c) => c.top))];
+        u.spots.array[i].set((Math.min(...xs) + Math.max(...xs)) / 2, high / 2, (Math.max(...xs) - Math.min(...xs)) / 2 + 0.12, high / 2);
+        u.spotFrom.array[i].set(tower.zl - 0.35, 1, 0, 0);
+      } else if (!b) u.spots.array[i].set(1e3, 0, 0, 0);
+      else {
+        u.spots.array[i].set((b.x0 + b.x1) / 2, b.y + b.height / 2 - 0.06, Math.abs(b.x1 - b.x0) / 2, b.height / 2 + 0.06);
+        u.spotFrom.array[i].x = Math.min(b.z - (b.ring === -1 && b.level === 0 ? 1.3 : 0.5), ...(b.boxes ?? []).map((q) => q[0])) - 0.1; // (la batterie : jusqu'à l'éventail qui lui lance ses billes)
+        u.spotFrom.array[i].z = b.ring === -1 && b.level === 0 ? 1 : 0;
+      }
+    }
+    if (tower) u.frame.value.set(tower.half, tower.crest, tower.tray.z0, tower.tray.z1 + 0.15);
+  }
+
+  /**
+   * Le milieu : { loss: [r, v, b] absorption par mètre, glow: [r, v, b] sa lumière propre, sun: densité des
+   * rayons, phase, far, clear: part de la distance du sujet laissée limpide }. Rien : l'air de l'atelier.
+   */
+  setAir(air = null, day = 1) {
+    const u = this.uniforms;
+    if (air?.clumps) this.mistMap.value = leaves();
+    u.airLoss.value.set(...(air?.loss ?? [0, 0, 0]));
+    u.airGlow.value.set(...(air?.glow ?? [0, 0, 0])).multiplyScalar(day);
+    u.airTint.value.set(...(air?.tint ?? [1, 1, 1]));
+
+    u.airPhase.value = air?.phase ?? 0.55;
+    u.airPool.value = air?.pool ?? 0;
+    u.airClumps.value = air?.clumps ?? 0;
+    u.airSky.value = air?.sky ? u.focus.value * 1.05 + air.sky : 90;
+    u.airFar.value = air?.far ?? 40;
+    u.airBroad.value = air?.broad ?? 2.6;
+    u.airNear.value = air?.near ?? 0;
+    u.airClear.value = u.focus.value * (air?.clear ?? 1.05) + 0.5;
+    // (Vus de loin, les rayons s'additionnent sur toute la distance : à densité égale, un voile.)
+    u.airSun.value = (air?.sun ?? 0) * Math.min(0.5, 14 / u.airClear.value);
+    const { key } = this.environment ?? {};
+    if (!air || !key) return;
+    u.sunDirection.value.copy(key.position).sub(key.target.position).normalize();
+    const map = key.shadow.map?.depthTexture;
+    if (map) this.sunShadow.map.value = map;
+    this.sunShadow.matrix.value.copy(key.shadow.matrix);
   }
 
   /** Mise au point : distance (m) et ouverture relative (0 = tout net). Appelée à chaque image. */
@@ -733,7 +978,7 @@ export class PostFX {
   setQuality(level) {
     this.enabled = level !== 'low';
     const high = level === 'high';
-    this.uniforms.ao.value = high ? 1 : 0;
+    this.uniforms.ao.value = this.uniforms.contact.value = high ? 1 : 0;
     // L'occlusion est câblée dans les matériaux de la scène : pour la couper sans tout
     // recompiler, elle cesse simplement d'être calculée.
     pauseNodeUpdate(this.occlusion, !high);
@@ -779,10 +1024,15 @@ export class PostFX {
     u.near.value = camera.near;
     u.far.value = camera.far;
     u.time.value = wall;
+    u.tick.value = (u.tick.value + 1) % 64;
     u.projection.value.copy(camera.projectionMatrix);
     u.projectionInverse.value.copy(camera.projectionMatrixInverse);
     u.cameraWorld.value.copy(camera.matrixWorld);
     u.eye.value.setFromMatrixPosition(camera.matrixWorld);
+    const wide = Math.min(1, Math.max(0, (u.focus.value - 11) / 11));
+    u.spotGain.value = this.spotted ? wide * wide * (3 - 2 * wide) : 0;
+    // Plan large : des centaines de tiges d'un pixel ou deux. Reconstruites aussi net que de près, elles se crénellent.
+    this.taa.kernelSigma = 0.47 + 0.14 * u.spotGain.value;
     this.updateBeams();
     if (this.scene.environment !== this.reflectedEnvironment) {
       this.reflectedEnvironment = this.scene.environment;

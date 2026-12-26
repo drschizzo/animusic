@@ -23,12 +23,13 @@ import { wellsOf } from './tour.js';
 import { frameOf } from './passes.js';
 import { MINT, mintOf } from './mint.js';
 import { layTrain, spin } from './geartrain.js';
+import { laneSpan } from './kitLane.js';
 import { duosOf } from './duo.js';
 import { sorterOf } from './sorter.js';
 import { crownOf, escapementOf } from './escapement.js';
 import { clearanceOf } from './clearance.js';
 import { commandOf } from './command.js';
-import { staysOf } from './stays.js';
+import { bridgesOf, staysOf } from './stays.js';
 import { segment } from './figures.js';
 import { lowerBound, upperBound } from '../core/util.js';
 
@@ -101,7 +102,7 @@ const BODY = {
   tesla: [-1.56, 0.51, 0],
   glass: [-1.37, 0.56, 0.75],
 };
-const LOW = new Set(['laser', 'bells']); // leurs patins descendent sous leur sol
+const LOW = { laser: 0.041, bells: 0.041 }; // (m) leurs patins descendent d'autant sous leur sol
 const TIERS = [-0.95, 2, 0];
 
 /** Profil d'un instrument : des rectangles [z0, z1, haut] posés sur son sol (corps, chute des billes, collecteur). */
@@ -410,6 +411,7 @@ export function planTower(ensemble, plan) {
   tower.duos = duosOf(tower, { clear, track, lineUp, blocked: (l) => blockers(l, l.run) });
   tower.command = commandOf(tower, inst, clear);
   tower.stays = staysOf(tower, inst, clear);
+  tower.bridges = bridgesOf(tower, clear);
   return tower;
 }
 
@@ -700,6 +702,7 @@ function frameOfTower(tower, inst) {
   const board = (x0, x1, y0, y1, z0, z1, extra = {}) => boards.push({ c: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], size: [Math.abs(x1 - x0), y1 - y0, z1 - z0], ...extra });
   const rib = (x, high) => high > 0.3 && board(x - 0.045, x + 0.045, 0, high, w - 0.17, w + 0.15, { rib: true });
   const head = tower.crest + 0.3;
+  const ledger = (x0, x1, y0, y1) => board(x0, x1, y0, y1, w + 0.145, w + 0.205);
   for (const bay of tower.bays) {
     const ins = inst[bay.instrument];
     const kit = ins.kind === 'drums';
@@ -710,14 +713,17 @@ function frameOfTower(tower, inst) {
     }
     const zone = ins.model.ride.zone;
     const g = ins.footprint;
-    const deck = { x0: bay.x0, x1: bay.x1, z0: Math.max(Math.min(zone.z0, g.center[1] - g.halfD), tower.vat.z1 + 0.03), z1: g.center[1] + g.halfD, y: bay.y, instrument: bay.instrument, kit, wells: ins.model.pieces.filter((p) => p.station.well).map((p) => [...p.station.port, 0.12]) };
+    // Le plancher porte tous les pieds de la voie, même là où elle déborde la travée. (Deux cornets étaient plantés dans le vide.)
+    const [left, right] = laneSpan(ins.model);
+    const deck = { x0: Math.min(bay.x0, left - 0.07), x1: Math.max(bay.x1, right + 0.07), z0: Math.max(Math.min(zone.z0, g.center[1] - g.halfD), tower.vat.z1 + 0.03), z1: g.center[1] + g.halfD, y: bay.y, instrument: bay.instrument, kit, wells: ins.model.pieces.filter((p) => p.station.well).map((p) => [...p.station.port, 0.12]) };
     bay.deck = deck;
     decks.push(deck);
-    for (const x of [bay.x0 + 0.1, bay.x1 - 0.1]) for (const z of [o.rail + 0.35, deck.z1 - 0.1]) board(x - 0.05, x + 0.05, 0, bay.y - 0.1, z - 0.05, z + 0.05);
+    for (const x of [deck.x0 + 0.1, deck.x1 - 0.1]) for (const z of [o.rail + 0.35, deck.z1 - 0.1]) board(x - 0.05, x + 0.05, 0, bay.y - 0.1, z - 0.05, z + 0.05);
   }
   const carry = supports(tower);
   for (const c of tower.columns) {
     const s = (q) => c.side * q;
+    const posts = c.ring < 0 ? [-(o.core - 0.05), o.core - 0.05] : [s(c.inner - 0.1)]; // abscisses des montants qui bordent la colonne
     if (c.ring >= 0) {
       // Montants : au bord intérieur, puis tous les deux mètres environ, aussi hauts que ce qu'ils portent.
       const highAt = (x) => Math.max(0, ...c.bays.filter((b) => Math.max(Math.abs(b.x0), Math.abs(b.x1)) >= x - 0.05).map((b) => b.y + b.height * 0.92));
@@ -726,23 +732,55 @@ function frameOfTower(tower, inst) {
       for (let i = 1; i <= n; i++) {
         const x = c.inner + ((c.far - c.inner - 0.1) * i) / n;
         rib(s(x), Math.max(highAt(x), i === n ? 0 : 1));
+        posts.push(s(x));
       }
     }
     for (const b of c.bays) {
       const { row } = inst[b.instrument].model;
       const e = row.extent;
-      const deepest = b.z + Math.min(0.5, e.frontZ - 0.15);
+      const kind = inst[b.instrument].kind;
+      // (Un meuble posé devant sa rangée : la console va jusque sous lui. Arrêtée avant, elle le laissait dans le vide.)
+      const [, ahead, low] = BODY[kind] ?? [];
+      const deepest = Math.max(b.z + Math.min(0.5, e.frontZ - 0.15), low > 0 || kind === 'tesla' ? b.z + ahead - 0.1 : -Infinity);
       // Consoles sous l'instrument, du châssis vers l'avant, là où ni une voie ni un voisin ne passe.
       const under = carry(b, (x) => [[x, b.y - 0.07, w + 0.1], [x, b.y - 0.07, deepest]], 0.05);
-      if (under.length > 1) for (const x of under) board(x - 0.035, x + 0.035, b.y - o.air + 0.02, b.y - (LOW.has(inst[b.instrument].kind) ? 0.075 : 0.003), w + 0.1, deepest, { gusset: true });
+      if (under.length > 1) for (const x of under) board(x - 0.035, x + 0.035, b.y - o.air + 0.02, b.y - (LOW[kind] ?? 0.003), w + 0.1, deepest, { gusset: true });
+      if (under.length > 1) {
+        // Une console ne tient que par son talon : une lisse court d'un montant à l'autre et les reçoit toutes.
+        const sole = b.y - (LOW[kind] ?? 0.003);
+        const [left, right] = [Math.min(...under), Math.max(...under)];
+        const from = Math.max(...posts.filter((x) => x <= left), -Infinity);
+        const to = Math.min(...posts.filter((x) => x >= right), Infinity);
+        const [a, z] = [Number.isFinite(from) ? from : Math.min(...posts), Number.isFinite(to) ? to : Math.max(...posts)];
+        ledger(Math.min(a, left), Math.max(z, right), b.y - o.air - 0.05, sole - 0.004);
+        // Dans l'axe de chaque montant, une console et sa jambe de force : on voit où va le poids.
+        for (const x of posts) {
+          if (x < b.x0 + 0.06 || x > b.x1 - 0.06) continue;
+          if (under.every((q) => Math.abs(q - x) > 0.09)) {
+            if (!carry.clear(b, [x, b.y - 0.07, w + 0.1], [x, b.y - 0.07, deepest], 0.05)) continue;
+            board(x - 0.035, x + 0.035, b.y - o.air + 0.02, sole, w + 0.1, deepest, { gusset: true });
+          }
+          brace: for (const share of [0.62, 0.5, 0.4, 0.32, 0.25]) {
+            const out = w + 0.15 + (deepest - w - 0.15) * share;
+            for (const drop of [1.15, 0.9, 0.7, 0.5]) {
+              if (drop > (out - w) * 1.4) continue; // plus raide, elle ne porterait que le mur
+              const [foot, top] = [[x, b.y - o.air - drop, w + 0.13], [x, b.y - o.air + 0.06, out]];
+              if (foot[1] < 0.6 || !carry.clear(b, foot, top, 0.03)) continue;
+              bar(foot, top, 0.036, 'pale');
+              break brace;
+            }
+          }
+        }
+      }
       if (under.length < 2) {
         // Trop avancé au-dessus de son voisin : deux équerres le tiennent par le dos, plus haut que la goulotte d'en dessous.
         const rear = Math.min(...b.boxes.map((q) => q[0]));
-        const sole = b.y - (LOW.has(inst[b.instrument].kind) ? 0.08 : 0.004);
+        const sole = b.y - (LOW[kind] ?? 0.004);
         let hung = false;
         for (let y = b.y + 0.15; y < b.y + b.height; y += 0.12) {
           const held = carry(b, () => [[0, y, w + 0.1], [0, y, rear - 0.07]], 0.05);
           if (held.length < 2) continue;
+          ledger(Math.min(...posts, held[0]), Math.max(...posts, held[held.length - 1]), y - 0.06, y + 0.06);
           for (const x of [held[0], held[held.length - 1]]) {
             board(x - 0.035, x + 0.035, y - 0.05, y + 0.05, w + 0.1, rear - 0.07);
             board(x - 0.035, x + 0.035, sole - 0.065, y + 0.05, rear - 0.07, rear - 0.01);
@@ -781,6 +819,13 @@ function frameOfTower(tower, inst) {
     const d = tower.drum;
     board(s * (d.half + 0.1) - 0.04, s * (d.half + 0.1) + 0.04, d.y - 0.16, d.y + 0.16, w + 0.1, d.z + 0.2, { arm: true });
     bar([s * (d.half + 0.1), d.y, w], [s * (o.core - 0.05), d.y, w], 0.05);
+    // Une jambe de force du bras au montant : de loin, c'est elle qui dit que le cylindre est porté.
+    for (const drop of [1.5, 1.2, 0.95, 0.7]) {
+      const [foot, head] = [[s * (o.core - 0.05), d.y - 0.12 - drop, w + 0.13], [s * (d.half + 0.1), d.y - 0.12, d.z + 0.02]];
+      if (!carry.clear(null, foot, head, 0.045)) continue;
+      bar(foot, head, 0.045, 'pale');
+      break;
+    }
   }
   // Peigne de lecture du cylindre, tenu par ses deux flasques.
   const d = tower.drum;
@@ -866,7 +911,7 @@ function supports(tower) {
     for (const path of [l.feed, l.back]) for (let s = 0; s <= path.length; s += 0.05) pts.push(path.pointAt(s));
     return { pts, r: l.tube };
   });
-  return (bay, line, radius) => {
+  const carry = (bay, line, radius) => {
     const free = (x) => {
       const [a, b] = line(x);
       const z0 = Math.min(a[2], b[2]);
@@ -883,6 +928,17 @@ function supports(tower) {
     }
     return ok.length > 4 ? [ok[0], ok[ok.length >> 1], ok[ok.length - 1]] : ok.length > 1 ? [ok[0], ok[ok.length - 1]] : ok;
   };
+  /** Une pièce droite de a à b, de rayon donné : libre de toute voie et de tout autre instrument ? */
+  carry.clear = (bay, a, b, radius) => {
+    const n = Math.max(2, Math.ceil(Math.hypot(...a.map((v, k) => b[k] - v)) / 0.04));
+    for (let i = 0; i <= n; i++) {
+      const [x, y, z] = a.map((v, k) => v + ((b[k] - v) * i) / n);
+      for (const q of tower.bays) if (q !== bay && q.boxes && q.x0 < x + 0.05 && q.x1 > x - 0.05 && q.boxes.some(([p, m, h]) => y > q.y - o.air - radius && y < h + radius + 0.02 && z > p - radius && z < m + radius)) return false;
+      if (roads.some(({ pts, r }) => pts.some((p) => Math.hypot(p[0] - x, p[1] - y, p[2] - z) < radius + r + 0.03))) return false;
+    }
+    return true;
+  };
+  return carry;
 }
 
 /** Axe [y, z] de la barre du peigne : juste au-dessus de la ligne de lecture ; ses doigts descendent jusqu'à elle. */

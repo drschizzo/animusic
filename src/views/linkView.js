@@ -140,6 +140,7 @@ export function buildLink(x, kit, M) {
     kit.add(M.rubber, turn([[0.03, -0.012], [0.045, -0.012], [0.048, -0.006], [0.048, 0.006], [0.045, 0.012], [0.03, 0.012]], { segments: 40 }), m);
     kit.add(M.steel, cylinder(0.031, 0.02, 0.002, 28).translate(0, -0.01, 0), m);
     kit.add(M.brass, cylinder(0.009, 0.03, 0.002, 16).translate(0, -0.006, 0), m);
+    kit.add(M.steel, cylinder(0.012, 0.026, 0.001, 20).translate(0, -0.031, 0), m); // l'arbre, du moteur au galet
     kit.add(M.iron, cylinder(0.026, 0.05, 0.004, 24).translate(0, -0.066, 0), m);
     kit.add(M.iron, rod(add(c, [0, -0.05, 0]), add(C, [0, -(b + o.beam), 0]), 0.008, 10));
   }

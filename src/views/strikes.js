@@ -1,0 +1,73 @@
+// Le choc : ce qui fait lire, d'un coup d'œil, que c'est la bille qui joue la note.
+//
+//   - la bille arrive dans la couleur de sa voix, flambe au contact, puis repart d'acier : la note est
+//     passée d'elle à l'instrument (dans la machine, ce qui descend a joué, ce qui arrive va jouer) ;
+//   - ce flash éclaire vraiment la pièce frappée : une lampe se tient au point de contact ;
+//   - la pièce touchée répond dans la même couleur, à pleine force quelle que soit la prise de vue
+//     (`struck`) : l'éclairage filmé éteint les veilleuses et les filets, pas les notes.
+
+import * as THREE from 'three';
+import { lastHop } from '../models/ballistics.js';
+import { realism } from '../render/nodes.js';
+import { upperBound } from '../core/util.js';
+import { lamp } from './parts.js';
+
+export const RAW = new THREE.Color(0x9ba0a8); // une bille qui a joué : de l'acier
+
+// (Au-delà, la bille sature : un disque blanc, sans volume ni couleur. C'est la lampe qui porte le choc autour d'elle.)
+const FLASH = 2.4; // surcroît d'éclat de la bille au contact
+const FADE = 14; // (1/s) il s'éteint
+const COOL = 0.3; // (s) la bille perd sa couleur en ce temps, au plus tard quand le cornet l'avale
+const POWER = 3.4; // lampe du contact
+const REACH = 2.2; // (m) sa portée : l'instrument frappé, pas ses voisins
+
+/** Gain à donner à la lueur d'une pièce frappée (voir Environment.setPlace). */
+export const struck = () => realism.struck;
+
+/** Âge du dernier contact, dt secondes après la première frappe (sauts sur place compris). */
+export function sinceContact(dt, hops) {
+  let from = 0;
+  if (hops) for (const h of hops) if (h <= dt) from = h;
+  return dt - from;
+}
+
+/** Couleur d'une bille de station, dt secondes après sa frappe, écrite dans `out`. */
+export function strikeColor(out, color, shot, dt) {
+  out.copy(color);
+  if (dt < 0) return out;
+  const last = lastHop(shot);
+  const leaves = Math.max(last, shot.hold ?? 0);
+  if (dt > leaves) {
+    const u = Math.min(1, (dt - leaves) / Math.min(COOL, shot.station.flightOut));
+    out.lerp(RAW, u * u * (3 - 2 * u));
+  }
+  return out.multiplyScalar(1 + FLASH * realism.flash * (0.5 + 0.5 * (shot.velocity ?? 1)) * Math.exp(-FADE * sinceContact(dt, shot.hops)));
+}
+
+/** Lampe d'un instrument, au point où la dernière bille l'a frappé. */
+export class StrikeLamp {
+  constructor(parent, shots, trackColors) {
+    this.shots = shots;
+    this.trackColors = trackColors;
+    this.light = lamp(0xffffff, 0, REACH, 1.4);
+    parent.add(this.light);
+  }
+
+  update(t) {
+    const { shots, light } = this;
+    let best = 0;
+    for (let i = upperBound(shots, t, (s) => s.time) - 1, n = 0; i >= 0 && n < 8; i--, n++) {
+      const shot = shots[i];
+      const since = sinceContact(t - shot.time, shot.hops);
+      const power = POWER * (0.35 + 0.65 * (shot.velocity ?? 1)) * Math.exp(-10 * since);
+      if (power <= best) continue;
+      best = power;
+      const { hit, normal } = shot.station;
+      const off = 2.5 * shot.station.ballRadius; // du côté de la bille
+      light.position.set(hit[0] + normal[0] * off, hit[1] + normal[1] * off, hit[2] + normal[2] * off);
+      light.color.copy(this.trackColors[shot.track]).lerp(WHITE, 0.06);
+    }
+    light.intensity = best > 0.05 ? best : 0;
+  }
+}
+const WHITE = new THREE.Color(1, 1, 1);

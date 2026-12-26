@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mat, fx } from '../render/materials.js';
-import { softCylinder, ROUND, CHUNK } from './machineKit.js';
+import { cylinder, hewn, Kit, softCylinder, toX, toZ, turn, ROUND, CHUNK } from './machineKit.js';
 import { nodes } from '../render/gpu.js';
 import { tone } from '../core/theme.js';
 
@@ -57,7 +57,7 @@ function cabinet(width, depth, height, bottom, radius) {
 // Machine unique, trois plans de valeur : le mécanisme, sombre et mat, au fond ; le châssis, chêne fumé ; devant, les
 // instruments, seuls bois clairs ou vifs, chacun le sien.
 export const MACHINE_WOOD = 0x564638;
-export const LUTHIER_WOODS = { honey: 0xd39a55, maple: 0xeacb94, mahogany: 0x6e2c17, walnut: 0x9c6a42 };
+export const LUTHIER_WOODS = { honey: 0x9a7349, maple: 0x86664a, mahogany: 0x6e2c17, walnut: 0x9c6a42 };
 
 /**
  * Dessus d'estrade ou de socle : parquet verni, et un filet de laiton incrusté à `inset` du bord,
@@ -88,9 +88,9 @@ export function deckTop(width, depth, y, inset, color) {
  * face avant (+z) quand il est assez haut. Occupe y ∈ [bottom, bottom + height].
  * @returns { group, led } led = matériau du filet, à faire pulser depuis la vue
  */
-export function plinth(width, depth, height, { bottom = 0, color = 0x49d8ff, mounted = false } = {}) {
+export function plinth(width, depth, height, { bottom = 0, color = 0x49d8ff, mounted = false, seats = [] } = {}) {
   const group = new THREE.Group();
-  if (mounted) return sommier(group, width, depth, height, bottom, color);
+  if (mounted) return sommier(group, width, depth, height, bottom, color, seats);
   group.add(...cabinet(width, depth, height, bottom, 0.03));
   if (height >= 0.3 && width >= 0.8) {
     // Plaque posée contre la face (3 mm d'épaisseur), sous le filet lumineux.
@@ -115,24 +115,109 @@ export function plinth(width, depth, height, { bottom = 0, color = 0x49d8ff, mou
   return { group, led };
 }
 
+/**
+ * Tubes lumineux logés dans une gorge de laiton, d'axe x, centrés : des tronçons d'un mètre environ entre leurs douilles.
+ * `spill` : part de la lueur que rend chaque sommet (voir nodes.tubeLight). La gorge : { half, lip, deep }, face avant en z = 0.
+ */
+function tubeRun(length, { half, lip, deep, trim }) {
+  const [pos, nor, spill] = [[], [], []];
+  const quad = (pts, n, s) => {
+    for (const k of [0, 1, 2, 0, 2, 3]) pos.push(...pts[k]), nor.push(...n), spill.push(s[k]);
+  };
+  const count = Math.max(1, Math.round(length / 1.1));
+  const span = length / count;
+  const e = 0.0012; // la tôle de laiton, posée sur le bois de la rainure
+  const [h, z1, z2] = [half - e, -lip * 0.7 + e, -deep + e];
+  for (let i = 0; i < count; i++) {
+    const [a, b] = [-length / 2 + i * span, -length / 2 + (i + 1) * span];
+    const cuts = [a, a + 0.05, (a + b) / 2, b - 0.05, b];
+    const dim = [0.25, 0.85, 1, 0.85, 0.25];
+    for (let k = 0; k < 4; k++) {
+      const [x0, x1, d0, d1] = [cuts[k], cuts[k + 1], dim[k], dim[k + 1]];
+      quad([[x0, -h, z2], [x1, -h, z2], [x1, h, z2], [x0, h, z2]], [0, 0, 1], [0.3 * d0, 0.3 * d1, 0.3 * d1, 0.3 * d0]);
+      for (const s of [-1, 1]) {
+        const wall = [[x0, s * h, z2], [x1, s * h, z2], [x1, s * h, z1], [x0, s * h, z1]];
+        const flare = [[x0, s * h, z1], [x1, s * h, z1], [x1, s * (half + lip - e), e * 0.5], [x0, s * (half + lip - e), e * 0.5]];
+        const way = (p) => (s < 0 ? [...p].reverse() : p);
+        const lit = (u, v) => way([u * d0, u * d1, v * d1, v * d0]);
+        quad(way(wall), [0, -s, 0], lit(0.34, 0.3));
+        quad(way(flare), [0, -s * 0.573, 0.819], lit(0.36, 0.2));
+        // Le couvre-joint, à plat sur le bois : la lueur s'y étale et s'y éteint.
+        const plate = [[x0, s * (half + lip - e), e * 0.5], [x1, s * (half + lip - e), e * 0.5], [x1, s * (half + lip + trim), e * 0.5], [x0, s * (half + lip + trim), e * 0.5]];
+        quad(way(plate), [0, 0, 1], lit(0.2, 0.02));
+      }
+    }
+    const [r, zc, sides] = [half * 0.52, z2 + half * 0.62, 10];
+    const tubeEnds = [a + 0.022, a + 0.05, b - 0.05, b - 0.022];
+    const bright = [0.55, 1, 1, 0.55];
+    for (let k = 0; k < 3; k++)
+      for (let q = 0; q < sides; q++) {
+        const p = (x, t) => [x, r * Math.sin(t), zc + r * Math.cos(t)];
+        const [t0, t1] = [(q / sides) * 2 * Math.PI, ((q + 1) / sides) * 2 * Math.PI];
+        const m = (t0 + t1) / 2;
+        quad([p(tubeEnds[k], t0), p(tubeEnds[k + 1], t0), p(tubeEnds[k + 1], t1), p(tubeEnds[k], t1)], [0, Math.sin(m), Math.cos(m)], [bright[k], bright[k + 1], bright[k + 1], bright[k]]);
+      }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('spill', new THREE.Float32BufferAttribute(spill, 1));
+  const sockets = [];
+  for (let i = 0; i <= count; i++) {
+    const x = -length / 2 + i * span;
+    sockets.push(i === 0 ? x + 0.013 : i === count ? x - 0.013 : x);
+  }
+  return { tubes: g, sockets, at: z2 + half * 0.62, r: half * 0.8 };
+}
+
 /** Socle d'un instrument porté par la machine unique : un cadre ajouré du même bois, deux longerons et leurs traverses. */
-function sommier(group, width, depth, height, bottom, color) {
+function sommier(group, width, depth, height, bottom, color, seats) {
   const h = Math.max(0.07, height + 0.027);
   const top = bottom + height + 0.027;
   const wood = mat.wood(MACHINE_WOOD);
-  const beam = (w, d, x, z) => {
-    const m = roundedBox(w, h, d, 0.012, wood);
+  const beam = (w, d, x, z, o) => {
+    const m = new THREE.Mesh(hewn(w, h, d, 0.006, o), wood);
+    m.castShadow = m.receiveShadow = true;
     m.position.set(x, top - h / 2, z);
     group.add(m);
   };
   const side = Math.min(0.1, depth / 4);
-  for (const s of [-1, 1]) beam(width, side, 0, (s * (depth - side)) / 2);
+  // Rainure du longeron de devant : la lumière y est logée, elle ne court plus sur le bois comme un trait.
+  const slot = { half: 0.0085, lip: 0.008, deep: 0.02, trim: 0.007 };
+  const y = h * 0.05;
+  beam(width, side, 0, (depth - side) / 2, { groove: { y, ...slot } });
+  beam(width, side, 0, (side - depth) / 2);
   const n = Math.max(2, Math.round(width / 0.55) + 1);
-  for (let i = 0; i < n; i++) beam(0.07, depth - 2 * side, -width / 2 + 0.035 + ((width - 0.07) * i) / (n - 1), 0);
-  const led = mat.glow(color, 0.3);
-  const strip = new THREE.Mesh(new THREE.BoxGeometry(width - 0.06, 0.014, 0.012), led);
-  strip.position.set(0, top - h * 0.45, depth / 2 + 0.002);
+  const bolts = new Kit();
+  const brass = mat.brass();
+  for (let i = 0; i < n; i++) {
+    const x = -width / 2 + 0.035 + ((width - 0.07) * i) / (n - 1);
+    beam(0.07, depth - 2 * side, x, 0);
+    // Chaque traverse est tenue par un boulon et sa rondelle, à travers le longeron.
+    bolts.add(brass, toZ(turn([[0, -0.003], [0.0095, -0.003], [0.0095, 0.0005], [0.0062, 0.0008], [0.0062, 0.004], [0, 0.0046]], { segments: 14 })).translate(x, top - h * 0.84, depth / 2 + 0.0025));
+  }
+  // Entretoises : un pied de colonne { x, z, y, half } qui tombe entre deux traverses serait dans le vide.
+  const step = (width - 0.07) / (n - 1);
+  const bays = new Set();
+  for (const s of seats) for (let i = 0; i < n - 1; i++) {
+    const from = -width / 2 + 0.07 + step * i;
+    const to = from + step - 0.07;
+    if (s.x + s.half < from || s.x - s.half > to || bays.has(`${i}|${s.z}`)) continue;
+    bays.add(`${i}|${s.z}`);
+    const tall = s.y - (top - h);
+    const m = new THREE.Mesh(hewn(to - from, tall, 0.2, 0.006), wood);
+    m.castShadow = m.receiveShadow = true;
+    m.position.set((from + to) / 2, top - h + tall / 2, s.z);
+    group.add(m);
+  }
+  const led = mat.tubeLight(color, 0.3);
+  const run = tubeRun(width - 0.012, slot);
+  const strip = new THREE.Mesh(run.tubes, led);
+  strip.position.set(0, top - h / 2 + y, depth / 2);
+  strip.receiveShadow = true;
   group.add(strip);
+  for (const x of run.sockets) bolts.add(brass, toX(cylinder(run.r, 0.024, 0.0015, 12)).translate(x, top - h / 2 + y, depth / 2 + run.at));
+  bolts.build(group, 'socle');
   return { group, led };
 }
 

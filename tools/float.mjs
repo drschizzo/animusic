@@ -5,6 +5,8 @@
 // passent à moins de GAP l'un de l'autre. Tout ce qui n'est relié, de proche en proche, ni au
 // plancher ni à la machinerie des cintres est flottant.
 //
+//   ONLY=laser : ne détaille que ces groupes-là.
+//   PRESENTATION=machine contrôle la machine unique.
 //   node tools/float.mjs [fichier.mid ...]     (sans argument : morceau de démonstration du site)
 //   DETAIL=1 : pièces du premier groupe de chaque
 //   sorte (repère de l'instrument) et pièces portées les plus proches, avec leur distance.
@@ -173,16 +175,19 @@ function detail(list, box, held, roots) {
 async function check(name, song) {
   const { assignRoles, buildEnsemble, groupParts } = await import('../src/core/arranger.js');
   const { mountInstruments } = await import('../src/stage/scene.js');
+  // (La machine roule des billes nues, comme dans l'application.)
+  if (process.env.PRESENTATION === 'machine') (await import('../src/views/creatureSkin.js')).creatures.on = false;
   const { riggingFor } = await import('../src/core/rigging.js');
   const { spreadOf } = await import('../src/core/util.js');
   const roles = assignRoles(song.tracks);
   song.tracks.forEach((t, i) => (t.role = roles[i]));
-  const ens = buildEnsemble(groupParts(song.tracks), song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod })), song.tracks.map((t) => t.program ?? -1));
-  const layout = riggingFor({ R: ens.radius, stage: Math.max(ens.radius + 6.2, ens.stageRadius), spread: spreadOf(ens), airTop: ens.air ? ens.air.headerY + ens.air.options.headerR : 0, wallGap: ens.air?.options.wallGap ?? 5 });
+  const ens = buildEnsemble(groupParts(song.tracks), song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod })), song.tracks.map((t) => t.program ?? -1), { presentation: process.env.PRESENTATION ?? 'orchestra', meter: song.meter });
+  // (La machine tient toute au sol : ni cintres ni grille au-dessus d'elle.)
+  const layout = ens.tower ? { grilY: 1e3 } : riggingFor({ R: ens.radius, stage: Math.max(ens.radius + 6.2, ens.stageRadius), spread: spreadOf(ens), airTop: ens.air ? ens.air.headerY + ens.air.options.headerR : 0, wallGap: ens.air?.options.wallGap ?? 5 });
   const scene = new THREE.Group();
   const mounted = mountInstruments(ens, song.tracks.map(() => new THREE.Color(1, 1, 1)), scene, { freeze: false, ceiling: layout.grilY });
   const rest = ens.start + 0.35 * (ens.end - ens.start);
-  for (const v of [...mounted.views, mounted.passView, mounted.trunkView, mounted.airView]) v?.update(rest);
+  for (const v of [...mounted.views, mounted.passView, mounted.trunkView, mounted.airView, mounted.towerView]) v?.update(rest);
   scene.updateMatrixWorld(true);
 
   const pieces = []; // { name, owner, box, tris }
@@ -200,6 +205,7 @@ async function check(name, song) {
   mounted.views.forEach((v, k) => v.group && roots.set(`${ens.instruments[k].kind}#${k}`, v.group));
   mounted.trunkView?.group.traverse((o) => ownerOf.set(o, 'réseau'));
   mounted.airView?.group.traverse((o) => ownerOf.set(o, 'air'));
+  mounted.towerView?.group.traverse((o) => ownerOf.set(o, 'machine'));
   for (const b of mounted.passView?.batteries ?? []) for (const r of [b.hatch, b.group]) r?.traverse((o) => ownerOf.set(o, 'batterie'));
   scene.traverse((o) => {
     if (!o.isMesh || o.userData.fx || o.userData.batched || !visible(o)) return;
@@ -214,6 +220,16 @@ async function check(name, song) {
       }
     } else add(o, o.matrixWorld, owner);
   });
+
+  // Un pied de colonne (luthier.js, harpColumn) tenu de côté passe pour porté : il lui faut quelque chose dessous.
+  const SOLE = ['x', 'y', 'z'];
+  for (const p of pieces) {
+    const d = SOLE.map((k) => p.box.max[k] - p.box.min[k]);
+    if (!/RoundedBox.*wood/.test(p.name) || Math.abs(d[1] - 0.05) > 0.002 || Math.abs(d[0] - d[2]) > 0.002) continue;
+    const share = (q, k) => Math.min(p.box.max[k], q.box.max[k]) - Math.max(p.box.min[k], q.box.min[k]);
+    const held = pieces.some((q) => q !== p && q.box.max.y > p.box.min.y - 0.004 && q.box.min.y < p.box.min.y - 0.01 && share(q, 'x') > d[0] * 0.3 && share(q, 'z') > d[2] * 0.3 && !/Torus|Cylinder/.test(q.name));
+    if (!held) console.log(`  ✗ pied dans le vide : ${p.owner} en (${SOLE.map((k) => p.box.min[k].toFixed(2)).join(', ')})`);
+  }
 
   // Paires de boîtes voisines (balayage le long de x), puis contact réel des triangles ; deux
   // pièces déjà reliées par d'autres n'ont pas à être comparées.
@@ -259,7 +275,7 @@ async function check(name, song) {
   }
   for (const [sig, { n, at, list, box }] of seen) {
     console.log(`  ✗ ${n} × ${sig}, ex. ${at}`);
-    if (process.env.DETAIL) detail(list, box, pieces.filter((_, k) => held.has(find(k))), roots);
+    if (process.env.DETAIL && sig.includes(process.env.ONLY ?? '')) detail(list, box, pieces.filter((_, k) => held.has(find(k))), roots);
   }
   return loose.size;
 }

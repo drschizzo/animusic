@@ -1,11 +1,15 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { struck } from './strikes.js';
 import { InstrumentView } from './instrumentView.js';
 import { stringVibration, damperLift, DAMPER, harpFrame } from '../models/strings.js';
 import { mat, fx } from '../render/materials.js';
+import { strung } from '../render/nodes.js';
 import { LUTHIER_WOODS, rod, plinth, roundedBox, lathe, V } from './parts.js';
 import { CHUNK, Kit, rod as bar, softCylinder, softBox, softTorus, toZ, turn } from './machineKit.js';
-import { blade, harpColumn, swell, curve, BLADE_V } from './luthier.js';
+import { blade, harpColumn, swell, curve, BLADE_V, BLADE_Z } from './luthier.js';
 
+const GUT = new THREE.Color(0.8, 0.66, 0.46); // boyau : ambré, jamais blanc
 const VEIL = new THREE.Color(0xfff0dc); // une corde qui vibre garde sa teinte claire
 
 /**
@@ -22,6 +26,13 @@ function fanBridge(strings) {
   const feet = strings.map((s) => s.ends[0]).sort((p, q) => p[0] - q[0]);
   const [a, b] = [feet[0], feet[feet.length - 1]];
   return { bx0: a[0], bx1: b[0], at: (x) => a[1] - 0.05 + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]) };
+}
+/** Abscisses des colonnettes qui portent ce chevalet. */
+const fanFeet = ({ bx0, bx1 }) => [bx0 + 0.3, (bx0 + bx1) / 2, bx1 - 0.3];
+/** Pieds de colonne d'une harpe, dans son repère : ce que son socle doit porter (parts.js, `seats`). */
+export function harpFeet(model) {
+  const fan = (model.form ?? 'harp') === 'fan';
+  return (fan ? fanFeet(fanBridge(model.strings)) : harpFrame(model).posts.map((p) => p.x)).map((x) => ({ x, z: 0, y: 0.1, half: fan ? 0.075 : 0.13 }));
 }
 
 /** Rayon d'une corde : fine, plus forte dans le grave. */
@@ -40,6 +51,8 @@ export class StringsView extends InstrumentView {
     const finish = (model.variant ?? 0) % 3;
     const plucked = model.style === 'plucked';
     const frame = mat.wood((plucked ? [LUTHIER_WOODS.maple, LUTHIER_WOODS.mahogany, LUTHIER_WOODS.honey] : [LUTHIER_WOODS.mahogany, LUTHIER_WOODS.honey, LUTHIER_WOODS.walnut])[finish]);
+    // Une harpe n'est pas d'un seul bois : ce qui porte (chevalets, caisse) est plus sombre que ce qui se voit (console, colonnes).
+    const under = mat.wood(0x4b3422);
     const chrome = mat.chrome();
     const gold = [mat.gold(), mat.brass(), mat.chrome()][finish];
     const stringMat = finish === 1 ? mat.machined : mat.copper;
@@ -55,16 +68,19 @@ export class StringsView extends InstrumentView {
     // (Gradin d'une machine à étages : le bâti porte le socle et le circuit, voir stringTowerView.js.)
     const tier = o.tier !== undefined;
     if (!tier) {
-      const base = plinth(baseW, front + 0.55, 0.12, { color: [0x3dc6ff, 0x8f7bff, 0x49d8ff][finish], mounted: model.mounted });
-      base.group.position.x = (x0 + x1) / 2;
-      base.group.position.z = (front - 0.55) / 2;
+      const cx = (x0 + x1) / 2;
+      const cz = (front - 0.55) / 2;
+      const feet = harpFeet(model).map((f) => ({ ...f, x: f.x - cx, z: -cz }));
+      const base = plinth(baseW, front + 0.55, 0.12, { seats: feet, color: [0x3dc6ff, 0x8f7bff, 0x49d8ff][finish], mounted: model.mounted });
+      base.group.position.x = cx;
+      base.group.position.z = cz;
       this.led = base.led;
       g.add(base.group);
     }
 
     const form = model.form ?? 'harp';
-    if (form === 'fan') this.buildFan(g, strings, { frame, gold });
-    else this.buildFrame(g, strings, { frame, gold, x0, x1, form });
+    if (form === 'fan') this.buildFan(g, strings, { frame, under, gold });
+    else this.buildFrame(g, strings, { frame, under, gold, x0, x1, form });
 
     // Cordes : âme métallique + enveloppe floue qui s'élargit quand la corde vibre.
     const blurGeo = new THREE.LatheGeometry(
@@ -86,8 +102,10 @@ export class StringsView extends InstrumentView {
       const gut = model.mixed ? s.family === 'plucked' : plucked;
       const mark = gut ? { 0: 0xb3241c, 5: 0x1d2c66 }[s.midi % 12] : undefined;
       const coreMat = mark !== undefined ? mat.plastic(mark, 0.38) : gut ? mat.ivory() : stringMat();
+      if (gut && mark === undefined) coreMat.color.multiply(GUT);
       coreMat.emissive = new THREE.Color(0x000000);
       if (s.type === 'bell') return this.addBell(g, s, gold);
+      strung(coreMat);
       // La corde va d'un bout à l'autre (verticale, ou inclinée dans l'éventail).
       const [a, b] = (s.ends ?? [[s.x, o.bottom], [s.x, o.bottom + s.length]]).map(([x, y]) => V(x, y));
       const len = a.distanceTo(b);
@@ -95,7 +113,7 @@ export class StringsView extends InstrumentView {
       const core = new THREE.Mesh(softCylinder(r, r, len, 10), coreMat);
       core.position.copy(a).add(b).multiplyScalar(0.5);
       core.quaternion.copy(tilt);
-      const blurMat = mat.light(0x000000);
+      const blurMat = mat.sway();
       const blur = fx(new THREE.Mesh(blurGeo, blurMat));
       blur.position.copy(core.position);
       blur.quaternion.copy(tilt);
@@ -129,7 +147,7 @@ export class StringsView extends InstrumentView {
       return { s, coreMat, blur, blurMat };
     });
     for (const m of fittings.build(g, 'chevilles')) m.userData.mergeable = true;
-    this.buildSoundboxes(g, strings.filter(upright), { frame, gold, spacing: model.spacing });
+    this.buildSoundboxes(g, strings.filter(upright), { frame: under, gold, spacing: model.spacing });
     this.buildDampers(g, strings.filter(upright), model, { dark, spacing: model.spacing });
     if (!tier) this.attachRow([{}, { pipe: 'gunmetal', horn: 'chrome' }, { pipe: 'copper', horn: 'brass' }][finish]);
   }
@@ -210,13 +228,14 @@ export class StringsView extends InstrumentView {
     if (!strings.length) return;
     const y = model.strikeY + DAMPER.above;
     const zRail = -0.17;
-    const felt = mat.felt(0xd9cfbd);
+    const felt = mat.felt(0x9c8f7a);
     const block = mat.wood(0x3a1c0e);
     const lever = mat.gunmetal();
     const w = Math.min(0.07, spacing * 0.75);
-    const feltGeo = softBox(w, 0.1, 0.026);
-    const blockGeo = softBox(w, 0.13, 0.04);
-    const armGeo = softBox(0.014, 0.014, -zRail - 0.07);
+    const feltGeo = softBox(w * 0.74, 0.1, 0.026);
+    const blockGeo = softBox(w, 0.17, 0.04);
+    // Le bras tient le bloc par une vis au-dessus du feutre et une autre dessous (dans la pièce du bras : aucun objet de plus).
+    const screws = [-1, 1].map((e) => softCylinder(0.0085, 0.0085, 0.008, 12).toNonIndexed().rotateX(Math.PI / 2).translate(0, e * 0.068, 0));
     // Une barre par groupe de cordes voisines, portée par deux montants sur le socle.
     const sorted = [...strings].sort((p, q) => p.x - q.x);
     const runs = [];
@@ -235,13 +254,13 @@ export class StringsView extends InstrumentView {
       // Levier articulé sur la barre ; le feutre au bout, contre le dos de la corde.
       const pivot = new THREE.Group();
       pivot.position.set(s.x, y, zRail);
-      const arm = new THREE.Mesh(armGeo, lever);
-      arm.position.z = (-zRail - 0.07) / 2;
       // Tête : un bloc de bois, et le feutre clair qui appuie au dos de la corde.
       const pad = new THREE.Mesh(feltGeo, felt);
       pad.position.z = -zRail - 0.013 - stringRadius(s) - 0.001;
       const head = new THREE.Mesh(blockGeo, block);
       head.position.z = pad.position.z - 0.013 - 0.02;
+      const long = head.position.z - 0.02;
+      const arm = new THREE.Mesh(mergeGeometries([softBox(0.014, 0.014, long).toNonIndexed().translate(0, 0, long / 2), ...screws.map((q) => q.clone().translate(0, 0, head.position.z + 0.022))]), lever);
       pivot.add(arm, head, pad);
       g.add(pivot);
       this.dampers.push({ s, pivot });
@@ -304,12 +323,13 @@ export class StringsView extends InstrumentView {
    * de la tête des cordes ; aux bouts, deux colonnes cannelées et la console finit en volute
    * (harpe), ou deux bras cintrés qui s'enroulent vers le dehors (lyre).
    */
-  buildFrame(g, strings, { frame, gold, x0, x1, form }) {
+  buildFrame(g, strings, { frame, under, gold, x0, x1, form }) {
     const model = this.model;
     const yb = model.options.bottom - 0.05;
     const harp = harpFrame(model);
     const look = { wood: frame, gold };
-    g.add(...blade([[x0, yb], [(x0 + x1) / 2, yb], [x1, yb]], look));
+    const low = { wood: under, gold };
+    g.add(...blade([[x0, yb], [(x0 + x1) / 2, yb], [x1, yb]], low));
     const lyre = form === 'lyre';
     const last = harp.necks.length - 1;
     harp.necks.forEach((pts, i) => {
@@ -326,7 +346,11 @@ export class StringsView extends InstrumentView {
       // Machine fusionnée : entre deux sections, la colonne porte un fleuron.
       const cap = lathe(finialProfile(0.5), 28, gold);
       cap.position.set(x, top + BLADE_V * 0.9, 0);
-      g.add(cap);
+      // Une douille coiffe le joint des deux consoles et porte le fleuron ; elles sont coupées en biais à cet
+      // endroit, et il restait entre lui et la colonne un jour où il flottait.
+      const joint = roundedBox(0.1, BLADE_V * 2.1, BLADE_Z * 2 + 0.026, 0.01, gold);
+      joint.position.set(x, top - BLADE_V * 0.1, 0);
+      g.add(cap, joint);
     });
     if (lyre)
       for (const [x, top, s] of [[x0, harp.posts[0].top, 1], [x1, harp.posts.at(-1).top, -1]]) {
@@ -348,7 +372,7 @@ export class StringsView extends InstrumentView {
       if (sec.orient === 'fan') {
         // Éventail : un chevalet juste sous la frappe, sur deux colonnettes posées sur le chevalet bas.
         const { bx0, bx1, at } = fanBridge(own);
-        g.add(...blade([[bx0, at(bx0)], [bx1, at(bx1)]].map(([x, y]) => [x, y - 0.012, 0.8]), look));
+        g.add(...blade([[bx0, at(bx0)], [bx1, at(bx1)]].map(([x, y]) => [x, y - 0.012, 0.8]), low));
         for (const xc of [bx0 + 0.12, bx1 - 0.12]) g.add(rod(V(xc, yb, 0), V(xc, at(xc) - 0.02, 0), 0.018, gold, 12));
       } else if (sec.orient === 'flat') {
         const lo = V(...own[0].ends[0], -0.06);
@@ -361,26 +385,37 @@ export class StringsView extends InstrumentView {
 
   /**
    * Éventail : un chevalet juste sous le point de frappe, sur trois colonnettes, et une couronne
-   * cintrée, volutes aux bouts, qui tient les têtes des cordes. Deux haubans de laiton, derrière
+   * cintrée, volutes aux bouts, qui tient les têtes des cordes. Deux bras de bois, derrière
    * le plan des cordes (les billes frappent devant), la portent.
    */
-  buildFan(g, strings, { frame, gold }) {
+  buildFan(g, strings, { frame, under, gold }) {
     const look = { wood: frame, gold };
     const tops = strings.map((s) => s.ends[1]);
     const { bx0, bx1, at } = fanBridge(strings);
     // Le chevalet ne déborde pas des cordes, ses colonnettes sont en retrait des bouts : les
     // machines de la rangée sont juste au-delà.
-    g.add(...blade([bx0, (bx0 + bx1) / 2, bx1].map((x) => [x, at(x) - 0.004, 1]), look));
-    for (const x of [bx0 + 0.3, (bx0 + bx1) / 2, bx1 - 0.3]) g.add(...harpColumn(x, 0.1, at(x), { ...look, r: 0.036 }));
+    g.add(...blade([bx0, (bx0 + bx1) / 2, bx1].map((x) => [x, at(x) - 0.004, 1]), { wood: under, gold }));
+    for (const x of fanFeet({ bx0, bx1 })) g.add(...harpColumn(x, 0.1, at(x), { ...look, r: 0.036 }));
     const crown = curve([...tops].sort((p, q) => p[0] - q[0]).map(([x, y]) => [x, y + 0.05, 1]), 90);
     g.add(...blade(crown, { ...look, from: { R: 0.1, turn: -1 }, to: { R: 0.1, turn: 1 } }));
     const mid = (bx0 + bx1) / 2;
     const foot = V(mid, at(mid), -0.12);
     for (const u of [0.3, 0.7]) {
       const [x, y] = crown[Math.round(u * (crown.length - 1))];
-      g.add(rod(foot, V(x, y, -0.12), 0.016, gold, 12), rod(V(x, y, -0.13), V(x, y, 0), 0.014, gold, 10));
+      // Deux bras de bois moulurés, évasés au pied : c'est eux qui portent la couronne, et cela se voit.
+      // (En tiges, ils passaient pour des cordes croisées, et la couronne semblait flotter.)
+      const s = u < 0.5 ? -1 : 1;
+      const x0 = mid + s * 0.075;
+      const arm = new THREE.Group();
+      arm.add(...blade(curve([[x0, foot.y - 0.03, 0.95], [x0 + (x - x0) * 0.16, foot.y + (y - foot.y) * 0.3, 0.72], [x0 + (x - x0) * 0.52, foot.y + (y - foot.y) * 0.68, 0.6], [x, y, 0.7]], 40), look));
+      arm.position.z = foot.z;
+      g.add(arm, rod(V(x, y, -0.13), V(x, y, 0), 0.02, gold, 12));
     }
-    g.add(rod(V(mid, at(mid), -0.135), V(mid, at(mid), 0), 0.022, gold, 12));
+    // Semelle : les deux bras y sont enchâssés, deux broches la tiennent au chevalet.
+    const shoe = roundedBox(0.32, 0.1, 0.085, 0.012, gold);
+    shoe.position.set(mid, foot.y - 0.02, foot.z);
+    g.add(shoe);
+    for (const s of [-1, 1]) g.add(rod(V(mid + s * 0.1, at(mid) - 0.02, foot.z), V(mid + s * 0.1, at(mid + s * 0.1) - 0.02, 0), 0.02, gold, 12));
   }
 
   update(t) {
@@ -392,20 +427,20 @@ export class StringsView extends InstrumentView {
       if (v.bell) {
         // Cloche : elle s'illumine au coup et s'éteint lentement.
         if (color) v.coreMat.emissive.copy(color);
-        v.coreMat.emissiveIntensity = amp * 2.2;
+        v.coreMat.emissiveIntensity = amp * 2.2 * struck();
         glow = Math.max(glow, amp);
         continue;
       }
       // Vibration visible : le voile d'une corde trop rapide pour l'œil, à peine teinté ; il oscille un peu en largeur.
-      const width = amp > 0.002 ? amp * (0.04 + 0.008 * Math.sin(since * 90)) : 0.001;
+      const width = amp > 0.002 ? amp * (0.034 + 0.006 * Math.sin(since * 90)) : 0.001;
       v.blur.scale.x = v.blur.scale.z = width;
       v.blur.visible = amp > 0.002;
       if (color) {
-        v.blurMat.color.copy(color).lerp(VEIL, 0.45).multiplyScalar(Math.min(0.32, amp * 0.32));
+        v.blurMat.color.copy(color).lerp(VEIL, 0.45).multiplyScalar(Math.min(0.6, amp * 0.65));
         v.coreMat.emissive.copy(color);
         if (amp > glow) this._lit = color;
       }
-      v.coreMat.emissiveIntensity = amp * 1.5;
+      v.coreMat.emissiveIntensity = amp * 0.4 * struck(); // (au-delà, un tube de néon : c'est la bille et sa lampe qui montrent la note)
       glow = Math.max(glow, amp);
     }
     // Le voyant garde la couleur de la dernière piste jouée : sa couleur par référence (elle suit le thème).

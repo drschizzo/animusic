@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { grained } from './grain.js';
-import { facets } from './style.js';
+import { facets, weathered } from './style.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -33,6 +33,9 @@ export class Kit {
     if (matrix) geometry.applyMatrix4(matrix);
     if (!this.lists.has(material)) this.lists.set(material, []);
     const g = plain(geometry);
+    // Planche d'un plancher : son numéro et son milieu en travers (nodes.js, plankOf).
+    const { board } = geometry.userData;
+    if (board) g.setAttribute('board', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2).map((_, i) => board[i % 2]), 2));
     this.lists.get(material).push(material.userData?.timber ? grained(g) : g);
     return geometry;
   }
@@ -175,6 +178,97 @@ export function rbox(w, h, d, r = 0.006) {
     boxes.set(key, (box = new RoundedBoxGeometry(w, h, d, r <= 0.003 ? 1 : 3, fillet(r, w / 2, h / 2, d / 2))));
   }
   return new THREE.BufferGeometry().copy(box);
+}
+
+const roll = (k) => {
+  const x = Math.sin(k * 91.7 + 17.3) * 43758.5453;
+  return x - Math.floor(x);
+};
+let sawn = 0;
+/**
+ * Pièce de charpente w × h × d, centrée : équarrie et usée. Chacune de ses quatre arêtes s'arrondit plus ou moins d'un
+ * bout à l'autre et porte quelques épaufrures ; aucune n'est droite. Tout est pris dans la masse : la pièce ne dépasse
+ * jamais la boîte demandée. `groove` : { y, half, lip, deep } creuse une rainure le long de la face avant (+z) d'une
+ * pièce couchée selon x (hauteur de son axe, demi-hauteur du fond, évasement, profondeur).
+ */
+export function hewn(w, h, d, r = 0.008, { groove = null } = {}) {
+  const size = [w, h, d];
+  const along = groove ? 0 : size.indexOf(Math.max(...size));
+  const [L, A, B] = [size[along], size[(along + 1) % 3] / 2, size[(along + 2) % 3] / 2];
+  const worn = weathered();
+  const thin = Math.min(A, B);
+  const id = ++sawn;
+  // (Une arête ne mord jamais sur la rainure.)
+  const most = groove ? Math.min(0.6 * thin, A - Math.abs(groove.y) - groove.half - groove.lip - (groove.trim ?? 0) - 0.002) : 0.6 * thin;
+  const base = Math.min(Math.max(r, 0.16 * thin), most);
+  const rings = Math.max(4, Math.min(110, Math.ceil(L / 0.045)));
+  const step = L / rings;
+  const nicks = [0, 1, 2, 3].map((c) => Array.from({ length: Math.ceil(L / 0.7) }, (_, k) => ({ s: roll(id * 13.7 + c * 5.1 + k) * L, wide: Math.max(step * 0.9, 0.012 + 0.03 * roll(id * 3.3 + c + k * 7.7)), deep: 0.55 * thin * roll(id + c * 9.1 + k * 2.3) ** 3 })));
+  const radius = (c, s) => {
+    const q = id * 7.13 + c * 31.7;
+    const wave = 0.5 + 0.25 * Math.sin(s * 2.3 + q) + 0.25 * Math.sin(s * 7.9 + 2.1 * q);
+    let v = base * (1 + worn * 1.5 * wave * wave);
+    for (const n of nicks[c]) v += worn * n.deep * Math.exp(-(((s - n.s) / n.wide) ** 2));
+    return Math.min(v, most);
+  };
+  const N = 3;
+  // Un anneau de la pièce : sommets [a, b, normale a, normale b, pente], deux à deux (chaque pan a ses normales).
+  const outline = (s, inset) => {
+    const out = [];
+    [[1, 1], [-1, 1], [-1, -1], [1, -1]].forEach(([sa, sb], c) => {
+      const v = Math.max(radius(c, s), inset);
+      const slope = (radius(c, s + 0.004) - radius(c, s - 0.004)) / 0.008;
+      for (let i = 0; i <= N; i++) {
+        const t = ((c + i / N) * Math.PI) / 2;
+        const [x, y] = [Math.cos(t), Math.sin(t)];
+        out.push([sa * (A - inset - v) + v * x, sb * (B - inset - v) + v * y, x, y, slope * (Math.abs(x) + Math.abs(y) - 1)]);
+      }
+    });
+    if (groove) {
+      // (Face +b, entre le coin 0 et le coin 1 : a y décroît.)
+      const { y, half, lip, deep } = groove;
+      const pts = [[y + half + lip, B], [y + half, B - lip * 0.7], [y + half, B - deep], [y - half, B - deep], [y - half, B - lip * 0.7], [y - half - lip, B]];
+      out.splice(N + 1, 0, ...pts.map(([a, b]) => [a, b - inset, 0, 1, 0]));
+    }
+    return out;
+  };
+  const cut = Math.min(0.004, L * 0.1);
+  const at = [[0, cut], [cut, 0], ...Array.from({ length: rings - 1 }, (_, k) => [(k + 1) * step, 0]), [L - cut, 0], [L, cut]];
+  const loops = at.map(([s, inset]) => outline(s, inset));
+  const n = loops[0].length;
+  const [pos, nor] = [[], []];
+  const axes = [along, (along + 1) % 3, (along + 2) % 3];
+  const put = (p, m) => {
+    const [v, q] = [[0, 0, 0], [0, 0, 0]];
+    axes.forEach((k, i) => ((v[k] = p[i]), (q[k] = m[i])));
+    const l = Math.hypot(...q) || 1;
+    pos.push(...v);
+    nor.push(q[0] / l, q[1] / l, q[2] / l);
+  };
+  const flat = (i) => groove && i >= N && i < N + 7; // pans de la rainure : une normale par pan
+  for (let k = 0; k < loops.length - 1; k++) {
+    const [s0, s1] = [at[k][0] - L / 2, at[k + 1][0] - L / 2];
+    const lean = k === 0 ? -1 : k === loops.length - 2 ? 1 : 0;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const [p, q, u, v] = [loops[k][i], loops[k][j], loops[k + 1][j], loops[k + 1][i]];
+      const m = flat(i) ? [q[1] - p[1], p[0] - q[0]] : null;
+      const l = m ? Math.hypot(...m) || 1 : 1;
+      const normal = (o) => [lean || o[4], m ? m[0] / l : o[2], m ? m[1] / l : o[3]];
+      const [P, Q, U, V] = [[s0, p[0], p[1]], [s0, q[0], q[1]], [s1, u[0], u[1]], [s1, v[0], v[1]]];
+      put(P, normal(p)), put(Q, normal(q)), put(U, normal(u));
+      put(P, normal(p)), put(U, normal(u)), put(V, normal(v));
+    }
+  }
+  for (const [loop, s, way] of [[loops[0], -L / 2, -1], [loops[loops.length - 1], L / 2, 1]]) {
+    const flatLoop = loop.map((p) => new THREE.Vector2(p[0], p[1]));
+    for (const f of THREE.ShapeUtils.triangulateShape(flatLoop, [])) for (const i of way > 0 ? f : [...f].reverse()) put([s, loop[i][0], loop[i][1]], [way, 0, 0]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  return g;
 }
 
 /**

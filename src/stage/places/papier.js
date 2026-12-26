@@ -32,8 +32,8 @@ function sheets() {
     const edge = float(0.5).sub(max(f.x, f.y));
     const fold = smoothstep(px.mul(1.5).add(0.006), 0, edge).mul(smoothstep(0.2, 0.03, px));
     const checker = fract(cell.x.add(cell.y).mul(0.5)).mul(2);
-    const tint = mix(vec3(0.86, 0.72, 0.52), vec3(0.9, 0.8, 0.62), checker).mul(h.mul(0.06).add(0.95));
-    return { color: tint.mul(a.a.mul(0.14).add(b.a.mul(0.2)).add(0.78)).add(a.b.mul(0.06)).mul(a.c.mul(-0.22).add(1)).mul(far.a.mul(0.12).add(0.92)).mul(fold.mul(-0.2).add(1)).mul(cavity(a.ao, 0.4)), normal: bumped(a.dh.add(b.dh.mul(0.7)), embossed(fold.mul(-0.003))) };
+    const tint = mix(vec3(0.62, 0.5, 0.34), vec3(0.69, 0.58, 0.42), checker).mul(h.mul(0.06).add(0.95));
+    return { color: tint.mul(a.a.mul(0.14).add(b.a.mul(0.2)).add(0.78)).add(a.b.mul(0.06)).mul(a.c.mul(-0.22).add(1)).mul(far.a.mul(0.12).add(0.92)).mul(fold.mul(-0.2).add(1)).mul(cavity(a.ao, 0.4)).mul(nodes.seated(p, float(0.5))), normal: bumped(a.dh.add(b.dh.mul(0.7)), embossed(fold.mul(-0.003))) };
   });
   return Object.assign(m, { colorNode: r.color, normalNode: r.normal });
 }
@@ -172,25 +172,44 @@ export class Papier extends Place {
     const sheet = painted(THREE.DoubleSide);
     this.add(this.bend(fuse(hills)), sheet, { cast: true, name: 'collines' });
 
-    // --- Bois et villages sur les crêtes.
-    const greens = [0x2f7d6a, 0x4a9c6c, 0xe08a3c, 0xd9543a, 0xe8b440];
-    for (let k = 0; k < greens.length; k++) {
-      const list = [];
-      for (let i = 0; i < 26; i++) {
-        const [depth, profile] = tops[i % 3];
-        const u = d.range(-span * 0.9, span * 0.9);
-        list.push(this.spot(u, profile(u) - 0.35, depth + 0.04, { yaw: d.range(0, 3), scale: d.range(0.8, 1.7) * (1 + (i % 3) * 0.25) }));
-      }
-      this.many(tree(d, k % 2 === 0, greens[k]), painted(THREE.DoubleSide), list, { cast: true });
-    }
+    // --- Villages et bois sur les crêtes. Chacun prend sa place au sol, et rien ne pousse à travers un voisin.
+    const taken = [];
+    const free = (u, depth, r) => {
+      const [x, z, nx, nz] = this.edge(u);
+      const [px, pz] = [x + nx * depth, z + nz * depth];
+      if (taken.some((o) => Math.hypot(o.x - px, o.z - pz) < o.r + r)) return false;
+      taken.push({ x: px, z: pz, r });
+      return true;
+    };
     const town = [];
     for (const [centre, n] of [[-front * 0.52, 7], [front * 0.6, 8], [-span * 0.62, 6], [span * 0.55, 6]])
       for (let i = 0; i < n; i++) {
         const [depth, profile] = tops[1 + (i % 2)];
         const u = centre + (i - n / 2) * 1.75;
-        town.push(house(d, d.pick([0xf6ead2, 0xf4c878, 0xe9b8a4, 0xbfdcd8]), d.pick([0xd9543a, 0x2f78a8, 0x7a62b0, 0xe08a3c])).applyMatrix4(this.spot(u, profile(u) - 0.55, depth + 0.5, { yaw: d.range(-0.25, 0.25), scale: d.range(0.9, 1.35) })));
+        const scale = d.range(0.9, 1.35);
+        const home = house(d, d.pick([0xf6ead2, 0xf4c878, 0xe9b8a4, 0xbfdcd8]), d.pick([0xd9543a, 0x2f78a8, 0x7a62b0, 0xe08a3c]));
+        home.computeBoundingBox(); // (débords du toit compris)
+        if (free(u, depth + 0.5, Math.hypot(home.boundingBox.max.x, home.boundingBox.max.z) * scale)) town.push(home.applyMatrix4(this.spot(u, profile(u) - 0.55, depth + 0.5, { yaw: d.range(-0.25, 0.25), scale })));
       }
     this.add(fuse(town), painted(), { cast: true, name: 'villages' });
+    const greens = [0x2f7d6a, 0x4a9c6c, 0xe08a3c, 0xd9543a, 0xe8b440];
+    const woods = greens.map(() => []);
+    for (let n = 0; n < greens.length * 26; n++) {
+      const k = n % greens.length;
+      const layer = n % 3;
+      const [depth, profile] = tops[layer];
+      for (let tries = 0; tries < 30; tries++) {
+        const u = d.range(-span * 0.9, span * 0.9);
+        const scale = d.range(0.8, 1.7) * (1 + layer * 0.25);
+        const [r, y] = [0.87 * scale, profile(u) - 0.35];
+        // Le feuillage commence au-dessus de la crête, même quand elle monte à côté.
+        if (Math.max(profile(u - r), profile(u + r)) > y + 0.7 * scale) continue;
+        if (!free(u, depth + 0.04, r + 0.06)) continue;
+        woods[k].push(this.spot(u, y, depth + 0.04, { yaw: d.range(0, 3), scale }));
+        break;
+      }
+    }
+    woods.forEach((list, k) => this.many(tree(d, k % 2 === 0, greens[k]), painted(THREE.DoubleSide), list, { cast: true, name: 'arbres' }));
 
     // --- Mobiles : soleil, nuages, étoiles, montgolfières, chacun à son fil.
     const threads = [];
@@ -255,21 +274,27 @@ export class Papier extends Place {
 
     // --- Le cadre du théâtre : deux rideaux plissés et leur lambrequin.
     const drapes = [];
+    // Plis roulés à la main, jamais deux pareils : serrés sous la tringle, ils s'ouvrent vers l'ourlet et y ondulent.
+    // (Tous restent entre z − 0,4 et z : le galon passe devant sans les toucher.)
     const pleat = (u0, u1, y0, y1, hex, z) => {
-      const n = Math.round(Math.abs(u1 - u0) / 0.42);
-      const pos = [];
-      const col = [];
-      const c = [new THREE.Color(hex), new THREE.Color(hex).multiplyScalar(0.86)];
-      for (let i = 0; i < n; i++) {
-        const [a, b] = [u0 + ((u1 - u0) * i) / n, u0 + ((u1 - u0) * (i + 1)) / n];
-        const [za, zb] = i % 2 ? [z, z - 0.4] : [z - 0.4, z];
-        const low = typeof y0 === 'function' ? y0 : () => y0;
-        for (const v of [[a, low(a), za], [b, low(b), zb], [b, y1, zb], [a, low(a), za], [b, y1, zb], [a, y1, za]]) pos.push(...v);
-        for (let k = 0; k < 6; k++) col.push(...c[i % 2].toArray());
+      const n = Math.round(Math.abs(u1 - u0) / 0.62);
+      const [nx, ny] = [n * 10, 14];
+      const low = typeof y0 === 'function' ? y0 : () => y0;
+      const c = new THREE.Color(hex);
+      const g = new THREE.PlaneGeometry(1, 1, nx, ny);
+      const p = g.attributes.position;
+      const col = new Float32Array(p.count * 3);
+      for (let k = 0; k < p.count; k++) {
+        const [s, v] = [p.getX(k) + 0.5, p.getY(k) + 0.5]; // le long de la tringle ; de l'ourlet à la tringle
+        const u = u0 + (u1 - u0) * s;
+        const open = 0.55 + 0.45 * (1 - v) ** 0.7;
+        const at = s * n + 0.55 * (noise(u * 0.9, 3) - 0.5) + 0.22 * (1 - v) * (noise(u * 1.3, v * 2.2, 7) - 0.5);
+        const fold = 0.5 + 0.5 * Math.cos(at * 6.2832);
+        const deep = (0.65 + 0.35 * noise(Math.floor(at) * 7.3, 1)) * open;
+        p.setXYZ(k, u, low(u) + (y1 - low(u)) * v, z - 0.4 * (1 - fold ** 0.8 * deep));
+        col.set([c.r, c.g, c.b].map((x) => x * (0.62 + 0.38 * fold)), k * 3);
       }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
       g.computeVertexNormals();
       return g;
     };
@@ -284,6 +309,31 @@ export class Papier extends Place {
     drapes.push(pleat(-wing - 8, wing + 8, scallop, high + 4, 0xc8402e, -1.4));
     drapes.push(pleat(-wing - 8, wing + 8, (u) => scallop(u) - 0.35, high + 0.4, 0xf0b43a, -1.75));
     this.add(this.bend(fuse(drapes)), painted(THREE.DoubleSide), { cast: true, name: 'rideaux' });
+
+    // --- Avant-plan : l'établi du maquettiste. Chutes de papier, crayons, touffes découpées sur les côtés.
+    if (film) {
+      const e = dice(97);
+      const scrap = shape([[-0.2, -0.09], [0.16, -0.12], [0.22, 0.07], [-0.04, 0.13]], 0xffffff, 0.006, 0).rotateX(-Math.PI / 2);
+      this.many(scrap, painted(THREE.DoubleSide), this.near(e, 150, { low: true, scale: [0.3, 1], y: 0.012 }), { cast: true, tints: () => e.pick([0xee6a4c, 0x3f9fb4, 0xf0a93a, 0x7a62b0, 0x4fae7c, 0xf6ead2]) });
+      const tuft = [];
+      for (let i = 0; i < 11; i++) {
+        const h = e.range(0.45, 1.1);
+        const b = new THREE.BufferGeometry();
+        const [w, lean] = [0.06, e.range(-0.25, 0.25)];
+        b.setAttribute('position', new THREE.Float32BufferAttribute([-w, 0, 0, w, 0, 0, lean * 0.4 + w * 0.7, h * 0.55, 0.05, -w, 0, 0, lean * 0.4 + w * 0.7, h * 0.55, 0.05, lean * 0.4 - w * 0.7, h * 0.55, 0.05, lean * 0.4 - w * 0.7, h * 0.55, 0.05, lean * 0.4 + w * 0.7, h * 0.55, 0.05, lean, h, 0.16], 3));
+        b.computeVertexNormals();
+        tuft.push(paint(b, e.pick([0x2f7d6a, 0x4a9c6c, 0x7ab86c])).rotateY(e.range(0, 6.28)).translate(e.range(-0.25, 0.25), 0, e.range(-0.25, 0.25)));
+      }
+      this.many(fuse(tuft), painted(THREE.DoubleSide), [...this.near(e, 34, { scale: [0.8, 1.4] }), ...this.near(e, 18, { mid: true, scale: [0.3, 0.7] })]);
+      const pencil = (len, hex) => fuse([
+        paint(new THREE.CylinderGeometry(0.17, 0.17, len, 6).translate(0, len / 2, 0), hex),
+        paint(new THREE.CylinderGeometry(0.055, 0.165, 0.42, 24).translate(0, len + 0.21, 0), 0xe4bf8c),
+        paint(new THREE.CylinderGeometry(0.008, 0.055, 0.16, 16).translate(0, len + 0.5, 0), 0x2a2a30),
+        paint(new THREE.CylinderGeometry(0.175, 0.175, 0.3, 24).translate(0, -0.12, 0), 0xc8b070),
+        paint(new THREE.CylinderGeometry(0.16, 0.16, 0.26, 24).translate(0, -0.38, 0), 0xe88a8a),
+      ]).rotateZ(Math.PI / 2).translate(len / 2, 0.15, 0);
+      this.add(fuse([pencil(4.6, 0xf0b43a).rotateY(0.32).translate(-11.4, 0, 8.2), pencil(3.4, 0x2f78a8).rotateY(-0.5).translate(6.4, 0, 7.6), pencil(2.6, 0xd9543a).rotateY(2.6).translate(12.4, 0, 6.6)]), painted(), { cast: true, name: 'crayons' });
+    }
 
     // --- Confettis.
     const bits = [];

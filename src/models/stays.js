@@ -167,6 +167,72 @@ export function staysOf(tower, inst, clear, options = {}) {
   return held;
 }
 
+/**
+ * Ponts des roues : elles tournent juste derrière les montants, et leur arbre finit dans un palier que deux bras plats
+ * tiennent, boulonnés chacun au dos d'un montant. Rend [{ gear, at, arms: [[x, y, z], …] }] ; un bras qui ne trouve pas de
+ * passage n'est pas construit. (Avant eux, leur arbre s'arrêtait dans le vide.)
+ */
+export function bridgesOf(tower, clear) {
+  const T = tower.options;
+  const r = 0.024;
+  const wheels = tower.gears.filter((g) => g.kind !== 'flywheel'); // (un volant a son montant derrière lui)
+  if (!wheels.length) return [];
+  const ribs = tower.frame.boards.filter((b) => b.rib).map((b) => ({ x: b.c[0], high: b.c[1] + b.size[1] / 2, back: b.c[2] - b.size[2] / 2 }));
+  const z = Math.min(...ribs.map((q) => q.back)) - r - 0.01;
+  const bridges = [];
+  for (const g of [...wheels].sort((a, b) => b.r - a.r)) {
+    const at = [g.x, g.y, z];
+    const ways = [];
+    for (const q of ribs) {
+      const dx = Math.abs(q.x - g.x);
+      if (dx > 3.2) continue;
+      for (const dy of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.2, -1.2, 1.7, -1.7]) {
+        const y = g.y + dy;
+        if (y > q.high - 0.06 || y < 0.3) continue;
+        const end = [q.x, y, z];
+        const long = Math.hypot(dx, dy);
+        if (long < 0.12) {
+          ways.push({ q, end, long: 0 });
+          continue;
+        }
+        if (wheels.some((w) => w !== g && away([w.x, w.y, z], at, end) < 0.13)) continue;
+        ways.push({ q, end, long });
+      }
+    }
+    ways.sort((a, b) => a.long - b.long);
+    const arms = [];
+    for (const w of ways) {
+      if (arms.length > 1) break;
+      const first = arms[0];
+      // Le second bras part ailleurs que le premier : deux bras du même côté s'écartent d'au moins trente degrés.
+      if (first && (first.q === w.q || (first.long && w.long && ((first.end[0] - g.x) * (w.end[0] - g.x) + (first.end[1] - g.y) * (w.end[1] - g.y)) / (first.long * w.long) > 0.86))) continue;
+      if (w.long && !clear([at, w.end], r)) continue;
+      arms.push(w);
+      if (!w.long) break; // (posé sur le montant même)
+    }
+    if (!arms.length) continue;
+    for (const { end } of arms) clear.add([at, end], r);
+    bridges.push({ gear: g, at, arms: arms.map((w) => w.end) });
+  }
+  // Sans montant à portée : le bras va jusqu'au palier d'une roue voisine, qui, lui, est tenu.
+  for (const g of wheels) {
+    if (bridges.some((q) => q.gear === g)) continue;
+    const at = [g.x, g.y, z];
+    const near = bridges.map((q) => ({ q, long: Math.hypot(q.at[0] - g.x, q.at[1] - g.y) })).filter((w) => w.long < 3.2).sort((a, b) => a.long - b.long);
+    const arms = [];
+    for (const { q, long } of near) {
+      const stop = q.at.map((v, k) => v + ((at[k] - v) * 0.16) / long);
+      if (arms.length > 1 || wheels.some((w) => w !== g && w !== q.gear && away([w.x, w.y, z], at, q.at) < 0.13)) continue;
+      const first = arms[0];
+      if (first && ((first[0] - g.x) * (q.at[0] - g.x) + (first[1] - g.y) * (q.at[1] - g.y)) / (Math.hypot(first[0] - g.x, first[1] - g.y) * long) > 0.86) continue;
+      if (clear([at, stop], r)) arms.push(q.at);
+    }
+    for (const end of arms) clear.add([at, end], r);
+    if (arms.length) bridges.push({ gear: g, at, arms, shared: true });
+  }
+  return bridges;
+}
+
 /** Distance d'un point au segment [a, b]. */
 function away(p, a, b) {
   const u = b.map((v, k) => v - a[k]);

@@ -55,11 +55,15 @@ function flagstones() {
     // (Chaque dalle s'est affaissée à sa façon.)
     const seat = f.x.mul(h(3).sub(0.5)).add(f.y.mul(h(7).sub(0.5))).mul(0.035).sub(joint.mul(0.02));
     const ao = a.ao.mul(joint.mul(-0.6).add(1));
+    // Il a plu : l'eau reste dans les dalles affaissées et les joints, le grès mouillé s'assombrit autour.
+    const low = broad.r.mul(0.5).add(mid.b.mul(0.3)).add(h(5).mul(0.2)).add(joint.mul(0.12)).sub(a.h.sub(0.5).mul(0.14)).toVar();
+    const wet = smoothstep(0.4, 0.54, low).mul(g.on.oneMinus()).toVar();
+    const pool = smoothstep(0.555, 0.585, low).mul(g.on.oneMinus()).toVar();
     return {
-      color: mix(stone.mul(cavity(ao, 0.7)), g.color, g.on),
-      rough: mix(a.b.mul(0.1).add(0.8), g.rough, g.on),
-      normal: bumped(mix(a.dh.add(b.dh.mul(0.8)), g.dh, g.on), embossed(seat)),
-      ao: mix(ao, g.ao, g.on),
+      color: mix(stone.mul(cavity(ao, 0.7)), g.color, g.on).mul(wet.mul(-0.5).add(1)).mul(pool.mul(-0.35).add(1)).mul(nodes.seated(p, broad.a)),
+      rough: mix(mix(a.b.mul(0.1).add(0.8), g.rough, g.on).sub(wet.mul(0.34)), float(0.04), pool),
+      normal: mix(bumped(mix(a.dh.add(b.dh.mul(0.8)), g.dh, g.on), embossed(seat)), bumped(vec2(0)), pool.mul(0.96)).normalize(),
+      ao: mix(mix(ao, g.ao, g.on), float(1), pool.mul(0.6)),
     };
   });
 }
@@ -99,10 +103,15 @@ function bark() {
 
 /** Feuillage : la couleur du sommet ; à contre-jour, la lumière passe au travers. */
 function foliage(day, sun, gain = 1) {
-  const m = nodes.physical({ color: 0xffffff, vertexColors: true, roughness: 0.52, metalness: 0, side: THREE.DoubleSide });
-  const c = vertexColor().rgb;
+  const m = nodes.physical({ color: 0xffffff, vertexColors: true, roughness: 0.7, metalness: 0, side: THREE.DoubleSide });
+  const c = vertexColor().rgb.mul(vec3(0.74, 0.82, 0.6));
+  // Nervure pâle, limbe qui fonce vers le bord et jaunit par places : lues dans la teinte des sommets et dans le monde.
+  const age = texture(leaves(), positionWorld.xz.mul(0.13).add(positionWorld.y.mul(0.07))).r;
+  const flesh = c.mul(mix(vec3(0.72, 0.8, 0.7), vec3(1.18, 1.02, 0.72), smoothstep(0.3, 0.7, age)));
   const through = pow(dot(positionViewDirection.negate(), nodes.viewDirection(sun)).mul(0.5).add(0.5), 2);
-  m.emissiveNode = c.mul(vec3(1.1, 1.25, 0.45)).mul(through.mul(0.5).add(0.09)).mul(day).mul(gain);
+  m.colorNode = flesh;
+  m.vertexColors = false;
+  m.emissiveNode = flesh.mul(vec3(1.05, 1.05, 0.5)).mul(through.mul(0.36).add(0.05)).mul(day).mul(gain);
   return m;
 }
 
@@ -120,8 +129,12 @@ function leaf(len, wide, droop, hex, { segments = 6, rise = 0.6 } = {}) {
       const [a, b] = [i / segments, (i + 1) / segments];
       const q = [at(a, 0), at(a, s), at(b, s), at(b, 0)];
       for (const k of s > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) pos.push(...q[k]);
-      const shade = 0.82 + 0.3 * a;
-      for (let k = 0; k < 6; k++) col.push(c.r * shade, c.g * shade, c.b * shade);
+      // (Ordre des sommets : 0 et 3 sur la nervure, 1 et 2 au bord.)
+      for (const k of s > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) {
+        const rib = k === 0 || k === 3;
+        const shade = (0.72 + 0.34 * a) * (rib ? 1.28 : 0.74 + 0.16 * (i % 2));
+        col.push(c.r * shade * (rib ? 1.12 : 1), c.g * shade, c.b * shade * (rib ? 1.2 : 0.9));
+      }
     }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -157,25 +170,66 @@ function block(d, w, h, deep, x, y, z, loose = 1) {
 
 /** Pilier de visages empilés : arcades, yeux ronds, nez, bouche ouverte, coiffe. */
 function totem(d, n) {
-  const list = [];
+  const all = [];
   const s = 1.7;
+  let level = 0;
   for (let k = 0; k < n; k++) {
-    const y = k * s * 1.02;
-    const add = (g) => list.push(g.translate(0, y, 0));
-    add(new THREE.BoxGeometry(s, s, s * 0.95, 2, 2, 2).translate(0, s / 2, 0));
-    add(new THREE.BoxGeometry(s * 1.12, s * 0.16, s * 1.08).translate(0, s * 0.92, 0)); // coiffe
-    for (const x of [-1, 1]) {
-      add(new THREE.TorusGeometry(s * 0.14, s * 0.045, 8, 18).translate(x * s * 0.25, s * 0.6, s * 0.48));
-      add(new THREE.SphereGeometry(s * 0.09, 12, 8).translate(x * s * 0.25, s * 0.6, s * 0.46));
-      add(new THREE.BoxGeometry(s * 0.4, s * 0.09, s * 0.14).rotateZ(-x * 0.25).translate(x * s * 0.26, s * 0.79, s * 0.5));
-      add(new THREE.CylinderGeometry(s * 0.12, s * 0.12, s * 0.16, 14).rotateZ(Math.PI / 2).translate(x * s * 0.57, s * 0.42, s * 0.08)); // tambours d'oreille
+    const list = [];
+    // Aucun visage ne revient : regard, nez, bouche, coiffe, et ce que le temps a emporté.
+    const [wide, eye, brow, nose, mouth, hat, turn] = [d.range(0.2, 0.26), d.range(0.09, 0.14), d.range(-0.25, 0.5), d.range(0.8, 1.25), d.range(0.7, 1.2), d.range(0.12, 0.22), d.range(-0.05, 0.05)];
+    const [lost, square, teeth] = [d.next() < 0.3 ? d.sign() : 0, d.next() < 0.4, d.next() < 0.65];
+    const add = (...gs) => list.push(...gs.map((g) => g.rotateY(turn)));
+    // Le visage est taillé dans le bloc, et non collé dessus : une seule peau de pierre, creusée et bombée.
+    const bump = (x, w) => Math.exp(-((x / w) ** 2));
+    const relief = (u, v) => {
+      const x = Math.abs(u);
+      const [ex, ey] = [x - wide, v - 0.1];
+      const e = square ? Math.max(Math.abs(ex), Math.abs(ey) * 1.25) : Math.hypot(ex, ey * 1.2);
+      let h = 0.035 * bump(x - 0.24, 0.13) * bump(v + 0.1, 0.13); // pommettes
+      h -= 0.075 * smooth(eye * 1.75, eye * 1.15, e); // orbite
+      h += 0.075 * Math.sqrt(Math.max(0, 1 - (e / (eye * 1.05)) ** 2)) - 0.022 * smooth(eye * 0.42, eye * 0.3, e); // globe, pupille percée
+      h += 0.062 * bump(v - 0.255 + brow * (x - 0.2) * 0.35, 0.036) * smooth(0.46, 0.4, x); // arcade
+      const run = smooth(0.24, -0.07, v); // le nez s'élargit et avance en descendant
+      const side = 0.035 + 0.075 * nose * run;
+      h += (0.045 + 0.115 * nose * run) * smooth(side, side * 0.55, x) * smooth(-0.105, -0.07, v) * smooth(0.27, 0.2, v);
+      const m = Math.hypot(x / (0.27 * mouth), (v + 0.27) / 0.115);
+      h += 0.06 * bump(m - 1, 0.22) - 0.095 * smooth(0.92, 0.72, m); // lèvres, bouche ouverte
+      if (teeth) h += 0.075 * smooth(0.8, 0.7, m) * smooth(-0.255, -0.24, v) * smooth(0.5, 0.36, Math.abs((((u / 0.075) % 1) + 1.5) % 1 - 0.5));
+      const band = smooth(0.5 - hat - 0.015, 0.5 - hat + 0.015, v); // coiffe : un bandeau et sa grecque
+      const key = Math.max(Math.abs((((u / 0.17) % 1) + 1.5) % 1 - 0.5) * 2, Math.abs((v - 0.5 + hat / 2) / hat) * 2);
+      h = h * (1 - band) + band * (0.06 - 0.03 * smooth(0.45, 0.55, key) * smooth(0.82, 0.72, key));
+      return h * smooth(0.5, 0.45, x);
+    };
+    const stone = new THREE.BoxGeometry(1, 1, 1, 44, 44, 8);
+    for (let i = 0, q = stone.attributes.position; i < q.count; i++) {
+      const [u, v, w] = [q.getX(i), q.getY(i), q.getZ(i)];
+      // Arêtes mangées : le bloc est un cube aux angles ronds.
+      const near = [u, v, w].map((c) => Math.sign(c) * Math.max(0, Math.abs(c) - 0.44));
+      const far = Math.hypot(...near);
+      const pull = far > 0.06 ? 0.06 / far : 1;
+      const at_ = [u, v, w].map((c, a) => c - near[a] + near[a] * pull);
+      if (w > 0.499) at_[2] += relief(u, v);
+      q.setXYZ(i, at_[0] * s, (at_[1] + 0.5) * s, at_[2] * s * 0.95);
     }
-    add(new THREE.CylinderGeometry(s * 0.07, s * 0.14, s * 0.34, 4).rotateY(0.785).translate(0, s * 0.48, s * 0.5));
-    add(new THREE.BoxGeometry(s * 0.56, s * 0.07, s * 0.1).translate(0, s * 0.29, s * 0.5));
-    add(new THREE.BoxGeometry(s * 0.5, s * 0.07, s * 0.1).translate(0, s * 0.12, s * 0.5));
-    for (let i = -2; i <= 2; i++) add(new THREE.BoxGeometry(s * 0.07, s * 0.08, s * 0.08).translate(i * s * 0.1, s * 0.23, s * 0.49));
+    add(stone);
+    for (const x of [-1, 1]) if (x !== lost) add(new THREE.CylinderGeometry(s * 0.13, s * 0.14, s * 0.14, 24, 2).rotateZ(Math.PI / 2).translate(x * s * 0.55, s * 0.44, s * 0.06), new THREE.TorusGeometry(s * 0.085, s * 0.022, 8, 24).rotateY(Math.PI / 2).translate(x * s * 0.62, s * 0.44, s * 0.06)); // tambours d'oreille
+    // Chaque tambour a été taillé puis remonté à part : ni la même hauteur, ni la même largeur, ni d'aplomb. La
+    // pluie a mangé les arêtes, et l'un ou l'autre a perdu un coin.
+    const g = fuse(list);
+    const [high, broad, yaw] = [d.range(0.72, 1.28), d.range(0.86, 1.1), d.range(-0.16, 0.16)];
+    const [dx, dz, seed] = [d.range(-0.07, 0.07), d.range(-0.07, 0.07), d.range(0, 50)];
+    const chip = d.next() < 0.45 ? d.sign() : 0;
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const v = [p.getX(i), p.getY(i), p.getZ(i)];
+      const worn = v.map((c, j) => 0.12 * (noise(v[0] * 1.9 + seed, v[1] * 1.9 + j * 7, v[2] * 1.9) - 0.5));
+      const corner = chip ? Math.max(0, (chip * v[0] + v[1] - s * 0.5 + v[2] * 0.6) / s - 0.95) : 0;
+      p.setXYZ(i, v[0] + worn[0] - chip * corner * s * 0.8, v[1] * high + worn[1] * (v[1] > 0.05 && v[1] < s - 0.05 ? 1 : 0) - corner * s * 0.7, v[2] + worn[2] - corner * s * 0.4);
+    }
+    all.push(g.applyMatrix4(new THREE.Matrix4().makeRotationY(yaw).scale(new THREE.Vector3(broad, 1, broad)).setPosition(dx, level, dz)));
+    level += s * high;
   }
-  return fuse(list);
+  return fuse(all);
 }
 
 export class Temple extends Place {
@@ -196,7 +250,15 @@ export class Temple extends Place {
       const toSun = pow(dot(dir, sun).clamp(0, 1), 5);
       const mist = mix(vec3(0.13, 0.18, 0.075), vec3(0.42, 0.36, 0.13), toSun);
       const canopy = vec3(0.03, 0.065, 0.014).add(vec3(1, 0.96, 0.62).mul(holes).mul(toSun.mul(3).add(0.8)));
-      return mix(mist.add(accent.mul(0.02)), canopy, smoothstep(0.08, 0.5, up)).mul(day).mul(0.8);
+      // L'horizon n'est pas un voile uni : trois rideaux de feuillage s'y devinent, plus pâles de l'un à l'autre.
+      const az = dir.x.atan(dir.z);
+      const veil = (k, o) => smoothstep(0.32, 0.62, texture(leaves(), vec2(az.mul(k), dir.y.mul(k * 0.55)).add(o)).r);
+      const depths = veil(2.7, 0.1).mul(0.36).add(veil(6.1, 0.47).mul(0.4)).add(veil(14, 0.73).mul(0.3)).add(0.16);
+      // Entre les rideaux, le jour passe par des trous nets : c'est lui, derrière, qui découpe les feuilles et les fûts.
+      const hole = (k, o) => texture(leaves(), vec2(az.mul(k), dir.y.mul(k * 0.9)).add(o)).r;
+      const gaps = smoothstep(0.45, 0.8, hole(4.3, 0.21)).mul(smoothstep(0.35, 0.8, hole(13, 0.6))).mul(smoothstep(0.2, 0.7, hole(29, 0.37)).mul(0.7).add(0.3));
+      const low = gaps.mul(smoothstep(0.02, 0.14, dir.y)).mul(toSun.mul(2.2).add(0.75));
+      return mix(mist.mul(depths).add(accent.mul(0.02)), canopy, smoothstep(0.08, 0.5, up)).add(vec3(0.8, 0.86, 0.5).mul(low)).mul(day).mul(0.8);
     });
     const ground = (u, z) => -0.15 + smooth(0, 8, z) * (0.8 * noise(u * 0.15, z * 0.14) + 0.2 * noise(u * 0.6, z * 0.6)) + smooth(12, 50, z) * (13 * noise(u * 0.06, z * 0.05, 2) + 4);
     this.add(this.bend(terrain(span, 90, ground, { nx: 230, nz: 30 })), undergrowth(), { name: 'sous-bois' });
@@ -226,7 +288,7 @@ export class Temple extends Place {
       // Le remblai derrière : il ferme les jours.
       stones.push(new THREE.BoxGeometry(2 * half - 1.6, step * 0.94, 2.2, 16, 1, 1).translate(0, tier * step + step * 0.47, -depth - 2.1));
     }
-    this.add(this.bend(fuse(stones)), carvedStone(0x48463a, { size: 1.5, moss: 1.1, share: 0.4 }), { cast: true, name: 'pyramide' });
+    this.add(this.bend(fuse(stones)), carvedStone(0x34352c, { size: 1.5, moss: 1.1, share: 0.4 }), { cast: true, name: 'pyramide' });
     // Portail au sommet, au-dessus de ce qui joue : deux montants, un linteau, le disque.
     const gate = [];
     const [gy, gz] = [tall + 1.2, 3.4];
@@ -235,12 +297,12 @@ export class Temple extends Place {
     for (let i = -1; i <= 1; i++) gate.push(block(d, 2, 0.95, 1.6, i * 2, gy + 6.35, -gz - 1, 0.6));
     // Il est porté par deux pylônes qui descendent jusqu'au sol, devant le premier degré.
     for (const s of [-1, 1]) for (let y = -0.2; y < gy - 1.4; y += 1.7) gate.push(block(d, 1.9, Math.min(1.7, gy - 1.2 - y), 1.7, s * 4.3, y, -gz - 1, 0.5));
-    this.add(this.bend(fuse(gate)), carvedStone(0x6e6850, { size: 0.8, moss: 0.9 }), { cast: true, name: 'portail' });
+    this.add(this.bend(fuse(gate)), carvedStone(0x4c4938, { size: 0.8, moss: 0.9 }), { cast: true, name: 'portail' });
     const gold = mat.gold();
     const disc = [new THREE.CylinderGeometry(1.35, 1.45, 0.4, 48).rotateX(Math.PI / 2), new THREE.TorusGeometry(1.75, 0.13, 10, 60), new THREE.TorusGeometry(2.55, 0.1, 10, 72)];
     for (let i = 0; i < 24; i++) disc.push(new THREE.ConeGeometry(i % 2 ? 0.13 : 0.2, i % 2 ? 0.75 : 1.15, 4).translate(0, i % 2 ? 2.15 : 2.35, 0).rotateZ((i / 24) * 6.283));
     for (const x of [-0.45, 0.45]) disc.push(new THREE.TorusGeometry(0.2, 0.06, 8, 18).translate(x, 0.25, 0.2));
-    disc.push(new THREE.TorusGeometry(0.55, 0.07, 8, 24, 2.2).rotateZ(-2.67).translate(0, 0.05, 0.2), new THREE.CylinderGeometry(0.08, 0.16, 0.5, 4).rotateX(0.2).translate(0, 0.05, 0.28));
+    disc.push(new THREE.TorusGeometry(0.34, 0.075, 8, 32).scale(1, 0.42, 1).translate(0, -0.55, 0.2), ...[-1, 1].map((x) => new THREE.TorusGeometry(0.42, 0.06, 8, 18, 1.5).rotateZ(0.82).scale(1, 0.6, 1).translate(x * 0.45, 0.3, 0.2)), new THREE.CylinderGeometry(0.08, 0.16, 0.5, 4).rotateX(0.2).translate(0, 0.05, 0.28));
     const relief = this.add(new THREE.Mesh(fuse(disc), gold), gold, { cast: true, name: 'disque' });
     this.spot(0, gy + 2.7, gz + 0.9).decompose(relief.position, relief.quaternion, relief.scale);
     const axle = mat.steel();
@@ -252,14 +314,14 @@ export class Temple extends Place {
     // --- Piliers aux visages, et blocs tombés.
     const carved = [];
     for (const [u, n, lean] of [[-0.72, 5, 0], [0.7, 6, 0.03], [-1.08, 4, -0.09], [1.04, 4, 0.05], [-1.5, 5, 0.02], [1.45, 5, -0.05]]) carved.push(totem(d, n).applyMatrix4(this.spot(u * front, -0.25, 1.9, { roll: lean, yaw: d.range(-0.15, 0.15) })));
-    this.add(fuse(carved), carvedStone(0x66604c, { size: 0.42, moss: 0.9 }), { cast: true, name: 'piliers' });
+    this.add(fuse(carved), carvedStone(0x8c856c, { moss: 0.75 }), { cast: true, name: 'piliers' });
     const fallen = [];
     for (let i = 0; i < 26; i++) {
       const u = d.sign() * d.range(front * 0.5, span * 0.85);
       fallen.push(block(d, d.range(0.8, 1.8), d.range(0.6, 1), d.range(0.7, 1.2), 0, 0, 0).applyMatrix4(this.spot(u, -0.2, d.range(0.9, 3.4), { yaw: d.range(0, 3), roll: d.range(-0.35, 0.35), pitch: d.range(-0.2, 0.2) })));
     }
     for (let i = 0; i < 14; i++) fallen.push(boulder(i * 2.3, 3, 0.6).scale(d.range(0.8, 2), d.range(0.6, 1.4), d.range(0.8, 1.8)).applyMatrix4(this.spot(d.sign() * d.range(front * 0.6, span * 0.9), 0.1, d.range(4, 9))));
-    this.add(fuse(fallen), carvedStone(0x9c9070, { size: 0.55, moss: 1 }), { cast: true, name: 'éboulis' });
+    this.add(fuse(fallen), carvedStone(0x6e6650, { size: 0.55, moss: 1 }), { cast: true, name: 'éboulis' });
 
     // --- Les arbres : troncs, contreforts, branches ; les lianes en pendent.
     const wood = [];
@@ -291,6 +353,14 @@ export class Temple extends Place {
     };
     for (const [u, depth, r] of [[-0.9, 3.4, 1.15], [0.88, 3.6, 1.3], [-0.55, 12.5, 1.1], [0.5, 13, 1.2], [-1.3, 5, 1], [1.28, 4.6, 1.1]]) trunk(u * front, depth, r);
     for (let u = -span; u < span; u += d.range(4, 7)) trunk(u, d.range(14, 34), d.range(0.7, 1.4));
+    // Entre les grands, des fûts minces par bouquets, de plus en plus loin : la brume les pâlit rang après rang.
+    for (let i = 0; i < 64; i++) {
+      const [u, depth, r] = [d.range(-span, span), 9 + 30 * (i / 64) ** 0.8, d.range(0.13, 0.42)];
+      if (Math.abs(u) < L + 1.5 && depth < 14) continue;
+      const lean = d.range(-2.4, 2.4);
+      const y0 = ground(u, depth) - 0.3;
+      wood.push(tube([[u, y0, -depth], [u + lean * 0.3 + d.range(-0.5, 0.5), top * 0.4, -depth], [u + lean, top + 4, -depth]], (t) => r * (1 - 0.5 * t) * (1 + 0.6 * Math.exp(-t * 26)), { segments: 12, sides: 7, wobble: 0.2 }));
+    }
     this.add(this.bend(fuse(wood)), bark(), { cast: true, name: 'arbres' });
 
     // Lianes : une corde qui se balance à peine, ses feuilles ; quelques-unes festonnent la pyramide.
@@ -321,7 +391,27 @@ export class Temple extends Place {
 
     // --- Couronnes et sous-bois.
     const lush = (g, list, reach, tallness, cast = false) => list.length && this.many(g, sway(foliage(day, sun), { reach, speed: 0.9, tall: tallness }), list, { cast, tints: () => new THREE.Color().setHSL(0.22 + d.range(-0.05, 0.05), 0.25, d.range(0.7, 1)).getHex() });
-    const bough = fuse(Array.from({ length: 34 }, () => leaf(d.range(0.7, 1.2), d.range(0.13, 0.2), 0.8, d.pick(green), { segments: 3, rise: 0.3 }).rotateX(d.range(-0.8, 0.8)).rotateY(d.range(0, 6.28)).translate(d.range(-1.5, 1.5), d.range(-0.7, 0.7), d.range(-1.5, 1.5))));
+    // Une ramure, et non des feuilles semées : des rameaux partent du cœur, retombent, et portent leurs feuilles de part et
+    // d'autre, de plus en plus petites. Le cœur, à l'ombre des autres, est presque noir ; les bouts prennent le jour.
+    const branch = (twigs, blades, segments, big) => {
+      const all = [];
+      for (let k = 0; k < twigs; k++) {
+        const [yaw, len, lift] = [(k / twigs) * 6.283 * 2 + d.range(-0.3, 0.3), d.range(1.2, 1.9), d.range(-0.3, 1.2)];
+        const at = (t) => new THREE.Vector3(Math.sin(yaw) * len * t, lift * t - 0.85 * t * t, Math.cos(yaw) * len * t);
+        all.push(paint(tube([at(0), at(0.5), at(1)], (t) => 0.022 * (1 - 0.7 * t), { segments: 4, sides: 3 }), 0x2c2614));
+        for (let i = 1; i <= blades; i++) {
+          const t = i / blades;
+          const p = at(t);
+          const blade = leaf(big * d.range(0.46, 0.7) * (1.1 - 0.45 * t), big * d.range(0.11, 0.17) * (1.1 - 0.4 * t), d.range(0.5, 1.1), d.pick(green), { segments, rise: d.range(0, 0.5) });
+          const c = blade.attributes.color;
+          for (let n = 0; n < c.array.length; n++) c.array[n] *= 0.3 + 0.8 * t;
+          all.push(blade.rotateZ(d.range(-0.5, 0.5)).rotateY(yaw + (i === blades ? 0 : (i % 2 ? 1 : -1) * d.range(0.6, 1.2))).translate(p.x, p.y, p.z));
+        }
+      }
+      return fuse(all);
+    };
+    const bough = branch(9, 7, 2, 1.25);
+    const thicket = branch(8, 7, 2, 1.05); // au loin : moins de feuilles, plus larges
     const heads = [];
     const heads2 = [];
     for (const [u, y, depth] of crowns) for (let i = 0; i < 5; i++) heads.push(this.spot(u + d.range(-2.4, 2.4), y + d.range(-0.8, 1.6), Math.max(2.4, depth + d.range(-1.6, 2.4)), { yaw: d.range(0, 6), scale: d.range(1, 1.9) }));
@@ -341,7 +431,12 @@ export class Temple extends Place {
       const [u, depth] = [d.range(-span, span), d.range(12, 40)];
       heads2.push(this.spot(u, ground(u, depth) + d.range(0.2, 3.5), depth, { yaw: d.range(0, 6), scale: d.range(1.8, 3.8) }));
     }
-    lush(bough, heads2, 0.1, 1);
+    // Entre les fûts, l'étage moyen : de jeunes arbres par bouquets, et des trouées de jour entre eux.
+    for (let i = 0; i < 46; i++) {
+      const [u, depth, y] = [d.range(-span, span), d.range(13, 34), d.range(5, top * 0.6)];
+      for (let k = 0; k < 7; k++) heads2.push(this.spot(u + d.range(-3, 3), ground(u, depth) + y + d.range(-1.6, 1.6), depth + d.range(-1.5, 1.5), { yaw: d.range(0, 6), scale: d.range(1.5, 3) }));
+    }
+    lush(thicket, heads2, 0.1, 1);
     strew(tallones, 70, front * 0.8, span * 0.95, 4.5, 16, 1.6, 3.4);
     // Sur les degrés de la pyramide aussi.
     for (let i = 0; i < 46; i++) {
@@ -353,13 +448,29 @@ export class Temple extends Place {
     lush(broadleaf(d, 11, [0x3c6a1e, 0x4f8426, 0x6a9a30]), broad, 0.1, 0.9, true);
     lush(broadleaf(dice(3), 13, [0x35611c, 0x467a22, 0x5c8f2c]), tallones, 0.16, 0.9);
 
+    // --- Avant-plan : feuilles tombées et cailloux sur les dalles, fougères et blocs gravés sur les côtés.
+    if (film) {
+      const e = dice(83);
+      const fallenLeaf = leaf(0.34, 0.075, 0.25, 0xb07a34, { segments: 5, rise: 0.12 });
+      this.many(fallenLeaf, foliage(day, sun, 0.5), this.near(e, 420, { low: true, scale: [0.5, 1.3], y: 0.015 }), { cast: true, tints: () => e.pick([0xffffff, 0xffb070, 0xd0a060, 0xa0d060, 0xff8050]) });
+      this.many(boulder(3, 2, 0.6).scale(1, 0.6, 0.85), carvedStone(0x5a5442, { moss: 0.8 }), this.near(e, 150, { low: true, scale: [0.02, 0.1] }));
+      // Contre le socle et les pieds : des années de feuilles, et la mousse qui a pris dedans.
+      const drifted = leaf(0.34, 0.075, 0.25, 0xb07a34, { segments: 4, rise: 0.12 }).translate(0, 0, -0.17);
+      this.many(drifted, foliage(day, sun, 0.4), this.banked(e, 1100, { reach: 0.19, far: 0.55, scale: [0.3, 0.8], y: 0.014, tilt: 0.22 }), { cast: true, tints: () => e.pick([0xb09080, 0x8a6a50, 0xffb070, 0xd0a060, 0x9ab060, 0x705040]) });
+      this.many(boulder(5, 2, 0.55).scale(1, 0.42, 0.9), carvedStone(0x3a3222, { moss: 1.6 }), this.banked(e, 300, { reach: 1.3, far: 0.12, scale: [0.02, 0.085] }), { cast: true });
+      this.many(fern(e, 9), sway(foliage(day, sun), { reach: 0.1, speed: 0.9, tall: 0.6 }), [...this.near(e, 26, { scale: [0.7, 1.25] }), ...this.near(e, 16, { mid: true, scale: [0.22, 0.5] })]);
+      this.many(broadleaf(e, 11, [0x3c6a1e, 0x4f8426, 0x6a9a30]), sway(foliage(day, sun), { reach: 0.1, speed: 0.9, tall: 0.9 }), [...this.near(e, 16, { scale: [0.6, 1.1] }), ...this.near(e, 9, { mid: true, scale: [0.18, 0.36] })]);
+      const lumps = this.near(e, 9, { scale: [0.7, 1.1], sink: 0.12 }).map((m) => block(e, e.range(0.9, 1.5), e.range(0.5, 0.8), e.range(0.7, 1), 0, 0, 0).applyMatrix4(m));
+      this.add(fuse(lumps), carvedStone(0x5e5744, { size: 0.42, moss: 1 }), { name: 'blocs' });
+    }
+
     // --- L'air : rayons, pollen qui luit, feuilles qui tombent, papillons.
     const lean = this.o.sun;
     shafts(this, Array.from({ length: 11 }, (_, i) => {
       const p = new THREE.Vector3().setFromMatrixPosition(this.spot(((i - 5) / 5) * front * 1.15 + d.range(-2, 2), 0, d.range(1, 9)));
       const h = top + 4;
       return { from: [p.x + (lean.x / lean.y) * h * 0.85, h, p.z], to: [p.x, 0.3, p.z], wide: d.range(0.7, 2.2), phase: d.next() };
-    }), 0xffe6a0, { gain: 0.2, speed: 0.12 });
+    }), 0xffe6a0, { gain: 0.15, speed: 0.12 });
     const strewn = (n, z1, s0, s1) => Array.from({ length: n }, () => {
       const p = new THREE.Vector3().setFromMatrixPosition(this.spot(d.range(-front * 1.4, front * 1.4), 0, d.range(0.5, z1)));
       return { x: p.x, z: p.z, size: d.range(s0, s1) };

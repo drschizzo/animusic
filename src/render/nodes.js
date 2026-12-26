@@ -7,6 +7,7 @@ import {
   MeshPhysicalNodeMaterial,
   MeshBasicNodeMaterial,
   NodeMaterial,
+  PMREMNode,
   PointsNodeMaterial,
   QuadMesh,
   RenderTarget,
@@ -17,6 +18,7 @@ import {
   Vector3,
   Color,
   Vector2,
+  Vector4,
   AdditiveBlending,
   CustomBlending,
   OneFactor,
@@ -54,6 +56,7 @@ import {
   cos,
   atan,
   exp,
+  sqrt,
   floor,
   fract,
   mod,
@@ -91,6 +94,7 @@ import {
   viewportSize,
   screenDPR,
   materialColor,
+  faceDirection,
   materialRoughness,
   materialOpacity,
   materialEmissive,
@@ -103,8 +107,11 @@ import {
   diffuseContribution,
   specularColor,
   screenCoordinate,
+  screenUV,
+  cameraProjectionMatrix,
   materialReference,
   property,
+  varyingProperty,
 } from 'three/tsl';
 
 import { VOICE, VOICES, voiceLevels } from '../core/voices.js';
@@ -116,6 +123,29 @@ export const standard = (o) => new MeshStandardNodeMaterial(o);
 
 export const physical = (o) => new MeshPhysicalNodeMaterial(o);
 export const basic = (o) => new MeshBasicNodeMaterial(o);
+
+/**
+ * Flou d'une corde qui vibre : elle passe vite au milieu et s'attarde aux bords de sa course, l'œil voit un
+ * fuseau transparent bordé de deux traits. Plein, il faisait un tube de néon.
+ */
+export const swayColor = () => recipe('sway', () => materialColor.mul(positionViewDirection.dot(normalView).abs().clamp(0, 1).oneMinus().pow(3.4).mul(1.25).add(0.05)));
+
+/**
+ * Trou d'écoulement percé dans une tôle : un disque où l'on voit le puits, sa paroi éclairée du côté opposé au
+ * regard et le noir au fond. Peint en noir uni, il faisait une pastille collée. (Disque couché, face en haut.)
+ */
+export const wellColor = (deep = 2.4) =>
+  recipe(`well|${deep}`, () => {
+    const p = uv().mul(2).sub(1);
+    const ray = normalize(positionWorld.sub(cameraPosition));
+    const d = vec2(ray.x, ray.z.negate()).toVar();
+    const l = length(d).max(1e-3).toVar();
+    const u = d.div(l);
+    const along = dot(p, u);
+    const reach = along.negate().add(sqrt(along.mul(along).add(float(1).sub(dot(p, p))).max(0))); // jusqu'à la paroi
+    const sink = reach.mul(ray.y.abs()).div(l); // profondeur du point vu, en rayons
+    return vec3(0.075, 0.055, 0.033).mul(exp(sink.mul(-deep))).mul(smoothstep(0.02, 0.2, sink).mul(0.6).add(0.4));
+  });
 
 /**
  * Uniformes partagés : { nom: { value } } → { nom: nœud uniforme }. Les nœuds gardent
@@ -202,6 +232,40 @@ const glassBody = property('vec3', 'glassBody');
 export const environmentShare = property('float', 'environmentShare');
 const bareReflection = property('vec3', 'bareReflection');
 
+/**
+ * La pièce que la sonde a filmée : sa boîte (m) et le point de vue. Une carte d'environnement est lue comme si tout y était
+ * à l'infini : vingt cornets alignés sur douze mètres renvoyaient la même image, au même endroit. On lance donc le rayon
+ * réfléchi jusqu'à la paroi, et on lit ce que la sonde voit là : chaque pièce a le reflet de sa place.
+ */
+export const room = { uLow: uniform(new Vector3(-25, 0, -6)), uHigh: uniform(new Vector3(25, 14, 46)), uEye: uniform(new Vector3(0, 4, 6)), uShare: uniform(0) };
+
+const fromHere = Fn(([ray]) => {
+  const d = normalize(ray).toVar();
+  const safe = select(d.greaterThanEqual(0), max(d, 1e-4), min(d, -1e-4));
+  const far = select(d.greaterThanEqual(0), room.uHigh, room.uLow).sub(positionWorld).div(safe).toVar();
+  const reach = max(min(far.x, far.y, far.z), 0.3);
+  return normalize(mix(d, normalize(positionWorld.add(d.mul(reach)).sub(room.uEye)), room.uShare));
+});
+
+function installRoom() {
+  const setup = PMREMNode.prototype.setup;
+  PMREMNode.prototype.setup = function (builder) {
+    const { context } = builder;
+    const { getUV, getTextureLevel } = context;
+    // (La lumière ambiante, elle, vient de toute la pièce : sa rugosité est une constante, on la laisse.)
+    if (this.uvNode !== null || !getUV || !getTextureLevel || getTextureLevel(this).isConstNode) return setup.call(this, builder);
+    context.getUV = (...a) => fromHere(getUV(...a));
+    try {
+      return setup.call(this, builder);
+    } finally {
+      context.getUV = getUV;
+    }
+  };
+}
+installRoom();
+
+const HOTTEST = 3.5; // luminance que le reflet d'une lampe n'atteint jamais tout à fait
+
 export function installLampModel(minRoughness, specular, minCoatRoughness = minRoughness) {
   installGlassOutput();
   for (const Material of [MeshStandardNodeMaterial, MeshPhysicalNodeMaterial]) {
@@ -266,7 +330,10 @@ export function installLampModel(minRoughness, specular, minCoatRoughness = minR
           clearcoatRoughness.assign(max(coatRough, minCoatRoughness));
         }
         direct.call(this, input, stack);
-        reflectedLight.directSpecular.assign(mix(before, reflectedLight.directSpecular, share));
+        // Le reflet d'une lampe s'arrondit en haut, comme sur une pellicule : un tube chromé pris de face restait blanc sur toute
+        // sa longueur, et le halo en faisait un néon.
+        const flare = reflectedLight.directSpecular.sub(before).mul(share).toVar();
+        reflectedLight.directSpecular.assign(before.add(flare.div(luminance(flare).div(HOTTEST).add(1))));
         roughness.assign(rough);
         if (this.clearcoat === true) {
           this.clearcoatSpecularDirect.assign(mix(coatBefore, this.clearcoatSpecularDirect, specular));
@@ -306,9 +373,21 @@ export function voiced(material) {
 /**
  * Prise de vue réaliste (machine unique, voir Environment) : réglages communs à toutes les
  * matières. uGlow : part gardée de ce qui luit (cordes, lames, filets : une vraie machine n'est
- * pas faite de néons) ; uGlass : verre de laboratoire, aux bords épais ; uDust : poussière posée sur ce qui regarde le ciel.
+ * pas faite de néons) ; struck : ce que regagne la lueur d'une pièce frappée (views/strikes.js) ; flash : éclat de la bille au choc, plus vif en plein jour ; uGlass : verre de laboratoire, aux bords épais ; uDust : poussière posée sur ce qui regarde le ciel.
  */
-export const realism = { uGlow: uniform(1), uDust: uniform(0), uGlass: uniform(0) };
+export const realism = { uFoot: uniform(new Vector4(0, -1, 1, 0)), uGlow: uniform(1), uDust: uniform(0), uGlass: uniform(0), uPane: uniform(new Color(1, 1, 1)), struck: 1, flash: 1 };
+
+/**
+ * Assise de la machine sur son sol (uFoot : demi-largeur, arrière, avant, force). L'occlusion à l'écran ne porte qu'à
+ * 50 cm : sous douze mètres de charpente le sol restait aussi clair qu'en plein champ, et tout semblait posé dessus.
+ * Ici, le ciel masqué sous la machine, et ce qui s'y ramasse (poussière, boue, vase) : un bord irrégulier, `n` 0..1.
+ */
+export const seated = (p, n) => {
+  const { x: half, y: back, z: front, w: force } = realism.uFoot;
+  const out = vec2(p.x.abs().sub(half), max(back.sub(p.y), p.y.sub(front)));
+  const d = length(max(out, 0)).add(min(max(out.x, out.y), 0)).add(n.sub(0.5).mul(1.1));
+  return smoothstep(1.5, -0.7, d).mul(force).oneMinus();
+};
 
 /** Luminosité propre des matières éclairées, mise à l'échelle commune (sauf `lamp` : une vraie ampoule). */
 function installGlowScale() {
@@ -328,6 +407,17 @@ function installGlowScale() {
 }
 installGlowScale();
 
+/**
+ * Vécu d'un lieu (0..1) : deux pièces de la même matière, à un mètre l'une de l'autre, n'ont ni le même âge ni la même
+ * teinte (planches de plusieurs arbres, laiton touché ici, oublié là). Lu dans le monde, sans motif qui revienne.
+ */
+const livedAt = () => {
+  const w = positionWorld;
+  const slow = sin(w.dot(vec3(1.9, 1.31, 2.3)).add(sin(w.dot(vec3(-0.83, 2.17, 0.71))).mul(1.7)));
+  const quick = sin(w.dot(vec3(5.3, -3.7, 4.1)).add(sin(w.dot(vec3(3.1, 4.9, -2.3))).mul(1.9)));
+  return slow.mul(0.32).add(quick.mul(0.2)).add(0.5);
+};
+
 /** Poussière (0..1) sur les faces tournées vers le ciel ; `veil` : nappes, pour qu'elle ne soit jamais égale. */
 const dustOn = (veil) => smoothstep(0.55, 0.98, normalWorldGeometry.y).mul(smoothstep(0.25, 0.7, veil).mul(0.75).add(0.25)).mul(realism.uDust);
 const DUST = vec3(0.36, 0.33, 0.29);
@@ -342,6 +432,8 @@ export function timber(material, map, { bump = 1, wear = null } = {}) {
     // Une pièce plus large qu'un arbre est un panneau collé : des lames de 12 à 20 cm, aboutées en quinconce,
     // chacune tirée d'un autre endroit de la planche (grain.js marque ces pièces en décalant v de 64).
     const wide = step(32, uv().y);
+    // Ton propre à la pièce, de 0 à 7 (grain.js) : deux planches ne sortent ni du même arbre, ni du même pot de vernis.
+    const tree = fract(floor(uv().x.div(64)).mul(0.381966).add(0.1));
     const row = floor(uv().y.mul(4));
     const cell = vec2(floor(uv().x.mul(1.1).add(fract(sin(row.mul(12.9898)).mul(437.585)))), row);
     const jump = fract(sin(vec2(cell.dot(vec2(127.1, 311.7)), cell.dot(vec2(269.5, 183.3)))).mul(437.585));
@@ -355,13 +447,16 @@ export function timber(material, map, { bump = 1, wear = null } = {}) {
     // Teinte : la couleur au carré, plus dense, dans les veines sombres.
     const c = materialColor;
     const deep = c.mul(c).mul(1.6).add(c.mul(0.12));
-    let color = mix(deep, c.mul(1.12), smoothstep(0.35, 1.15, tone)).mul(tone.mul(0.45).add(0.6)).mul(t.a.mul(0.4).add(0.8)).mul(shade);
-    let rough = materialRoughness.add(t.g.oneMinus().mul(0.35)).add(t.a.sub(0.5).mul(0.16));
+    let color = mix(deep, c.mul(1.12), smoothstep(0.35, 1.15, tone)).mul(tone.mul(0.45).add(0.6)).mul(t.a.mul(0.4).add(0.8)).mul(shade).mul(mix(vec3(0.7, 0.62, 0.55), vec3(1.16, 1.18, 1.2), tree));
+    let rough = materialRoughness.add(t.g.oneMinus().mul(0.35)).add(t.a.sub(0.5).mul(0.16)).add(tree.sub(0.5).mul(0.14));
     if (wear) {
       const k = curvature();
       const edge = smoothstep(wear.from ?? 14, wear.to ?? 50, k).mul(smoothstep(0.3, 0.7, t.a)).mul(wear.amount);
       color = mix(color, c.mul(1.5).add(0.05), edge).mul(smoothstep(-14, -70, k).mul(-0.4).add(1));
     }
+    const lived = livedAt().toVar();
+    color = color.mul(mix(vec3(0.7, 0.66, 0.62), vec3(1.17, 1.12, 1.02), lived));
+    rough = rough.add(lived.oneMinus().sub(0.5).mul(0.24));
     const dust = dustOn(t.a);
     // Relief : pente du bois lue à l'écran (la carte n'a pas de repère tangent commun aux pièces).
     const h = t.b.mul(0.0011 * bump);
@@ -444,6 +539,22 @@ function detailNodes(map, { scale, bump, rough, tarnish, tint, wear }) {
     const cavity = smoothstep(-(wear.from ?? 14), -(wear.to ?? 50) * 1.5, k).mul(wear.grime ?? 0);
     colorNode = mix(colorNode ?? materialColor, vec3(...wear.color), edge).mul(cavity.mul(-0.55).add(1));
     roughnessNode = roughnessNode.sub(edge.mul(wear.polish ?? 0)).add(cavity.mul(0.15));
+    const lived = livedAt().toVar();
+    colorNode = colorNode.mul(mix(vec3(0.68, 0.6, 0.5), vec3(1.08, 1.06, 1.03), lived));
+    roughnessNode = roughnessNode.add(lived.oneMinus().sub(0.5).mul(0.2));
+  }
+  if (wear?.prints) {
+    // Traces de doigts : des groupes d'empreintes ovales, mates, posées là où l'on a tenu la pièce ; le métal y brunit un peu.
+    const at = pick(p.yz, p.xz, p.xy).div(0.052).toVar();
+    const cell = floor(at).toVar();
+    const luck = (k) => fract(sin(cell.dot(vec2(127.1 + k, 311.7 - k))).mul(437.585));
+    const lean = luck(3).mul(3.1416).toVar();
+    const off = fract(at).sub(0.5).sub(vec2(luck(5), luck(8)).sub(0.5).mul(0.35)).toVar();
+    const oval = vec2(off.x.mul(cos(lean)).add(off.y.mul(sin(lean))).mul(3.4), off.y.mul(cos(lean)).sub(off.x.mul(sin(lean))).mul(2.3));
+    const held = smoothstep(0.45, 0.62, broad.g);
+    const print = smoothstep(1, 0.55, length(oval)).mul(step(0.35, luck(1))).mul(held).mul(fine.b.mul(0.6).add(0.6)).mul(wear.prints).toVar();
+    roughnessNode = roughnessNode.add(print.mul(0.26));
+    colorNode = colorNode.mul(print.mul(-0.2).add(1));
   }
   const dust = dustOn(broad.b).toVar();
   out.roughnessNode = mix(roughnessNode, float(0.92), dust).clamp(0.04, 1);
@@ -466,13 +577,14 @@ function detailNodes(map, { scale, bump, rough, tarnish, tint, wear }) {
  * eux, s'ajoutent entiers (setupOutput ci-dessous) : fondus avec l'opacité, comme le fait le
  * mélange ordinaire, il fallait épaissir la paroi pour qu'elle brille, et le verre devenait laiteux.
  */
-export function rimmed(material, edge) {
-  const r = recipe(`rimmed|${edge}`, () => {
+export function rimmed(material, edge, fine = false) {
+  // (`fine` : verre de lampe, mince et sans couleur. Un tube à billes, lui, doit se voir : sinon ses billes flottent.)
+  const r = recipe(`rimmed|${edge}|${fine}`, () => {
     const glance = positionViewDirection.dot(normalView).abs().saturate().oneMinus();
     // Un vrai tube se lit à ses bords : on y traverse la paroi dans sa longueur, elle y fonce et verdit.
     const thick = realism.uGlass.mul(edge / 0.7);
-    const opacity = mix(materialOpacity.mul(mix(float(0.35), float(0.8), thick)), mix(float(edge * 0.62), float(edge * 1.15), thick), glance.pow(mix(float(4), float(1.7), thick)));
-    return { opacity: opacity.clamp(0, 1), color: mix(materialColor, mix(vec3(0.62, 0.74, 0.7), vec3(0.8, 0.95, 0.9), glance.pow(1.5)), thick) };
+    const opacity = mix(materialOpacity.mul(mix(float(0.35), float(0.5), thick)), mix(float(edge * 0.62), float(edge * 1.15), thick), glance.pow(mix(float(4), float(fine ? 2.1 : 1.7), thick)));
+    return { opacity: opacity.clamp(0, 1), color: mix(materialColor, mix(vec3(0.62, 0.74, 0.7), vec3(0.8, 0.95, 0.9), glance.pow(1.5)).mul(smoothstep(0.62, 0.97, glance).mul(-0.82).add(1)).mul(fine ? 0.62 : 0.9), thick) };
   });
   material.opacityNode = r.opacity;
   material.colorNode = r.color;
@@ -483,6 +595,54 @@ export function rimmed(material, edge) {
   return material;
 }
 
+/**
+ * Corde ou fil : à trois pixels de large, un cylindre éclairé de partout devient un trait plat. Le flanc, qui ne voit que
+ * les pièces voisines, s'y assombrit franchement, et l'axe garde un filet de lumière : la corde reste ronde.
+ */
+const strands = new WeakMap();
+const plainStrand = {};
+export function strung(material) {
+  const base = material.colorNode;
+  let node = strands.get(base ?? plainStrand);
+  if (!node) {
+    const facing = positionViewDirection.dot(normalView).saturate();
+    strands.set(base ?? plainStrand, (node = (base ?? materialColor).mul(mix(float(0.2), float(1), smoothstep(0.3, 0.98, facing)))));
+  }
+  material.colorNode = node;
+  return material;
+}
+
+/**
+ * Ce qu'on voit à travers le verre : l'image d'avant (posée par postfxNodes.js), relue de côté là où la paroi tourne.
+ * Un tube creux ne dévie presque rien de face et beaucoup sur ses bords : le décor s'y tasse et s'y courbe.
+ */
+export const behind = { map: texture(new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)), uShare: uniform(0) };
+behind.map.value.needsUpdate = true;
+const bentGlass = (lit, body) => {
+  const glance = positionViewDirection.dot(normalView).abs().saturate().oneMinus();
+  const rim = smoothstep(0.3, 0.66, glance).mul(realism.uGlass).mul(behind.uShare).toVar();
+  const reach = float(0.1).div(max(positionView.z.negate(), 0.4)).mul(glance); // (m) à la distance de la paroi
+  const shift = normalView.xy.mul(vec2(cameraProjectionMatrix.element(0).element(0), cameraProjectionMatrix.element(1).element(1).negate())).mul(reach).mul(0.5);
+  const seen = min(behind.map.sample(screenUV.sub(shift)).level(0).rgb, vec3(4));
+  const hold = rim.mul(0.92).toVar();
+  // (Vu de loin, ce bord tient dans moins d'un pixel : il s'élargit alors, sans quoi le tube disparaît.)
+  const wide = fwidth(glance).mul(1.6).clamp(0, 0.45);
+  const edge = smoothstep(float(0.7).sub(wide), 0.95, glance).mul(-0.72).add(1); // au ras de la paroi, la lumière n'en ressort plus
+  const own = body.mul(lit.a.mul(rim.mul(0.65).oneMinus())).add(lit.rgb.sub(body)).toVar();
+  // L'image relue complète les reflets sans s'y ajouter : un tube qui se relit lui-même retombe sur sa propre
+  // lumière. (Additionnée, elle s'amplifiait d'image en image et des tubes entiers viraient au blanc.)
+  // Deux filets de jour couchés le long du tube, celui de la verrière et son rappel : c'est à eux qu'on reconnaît un verre.
+  // (De près, ils s'affinent et s'effacent devant les vrais reflets ; la paroi du fond n'en porte pas, on en comptait quatre.)
+  const nx = normalView.x;
+  const far = wide.mul(7).clamp(0, 1).toVar();
+  const band = (at, soft) => smoothstep(soft, 0, nx.sub(at).abs().sub(wide.mul(0.12)));
+  const strip = band(-0.62, mix(float(0.045), float(0.1), far)).mul(0.34).add(band(0.74, mix(float(0.022), float(0.05), far)).mul(0.16));
+  const broken = sin(positionWorld.y.mul(3.1).add(positionWorld.x.mul(5.7))).mul(0.3).add(sin(positionWorld.y.mul(7.7).sub(positionWorld.x.mul(2.3))).mul(0.2)).add(0.6);
+  const front = select(faceDirection.greaterThan(0), float(1), float(0.15));
+  own.addAssign(realism.uPane.mul(strip.mul(broken).mul(mix(float(0.3), float(1.5), far)).mul(front).mul(normalView.y.abs().oneMinus()).mul(realism.uGlass).mul(behind.uShare)));
+  return vec4(own.add(max(seen.mul(vec3(0.88, 0.95, 0.92)).mul(edge).sub(own), vec3(0)).mul(hold)), max(lit.a, hold));
+};
+
 /** Parois de verre : lumière diffuse retenue par l'opacité, reflets ajoutés entiers (mélange prémultiplié). */
 function installGlassOutput() {
   for (const Material of [MeshStandardNodeMaterial, MeshPhysicalNodeMaterial]) {
@@ -492,7 +652,7 @@ function installGlassOutput() {
       // `glassBody` : ce que la matière diffuse (voir installLampModel) ; le reste est reflet.
       const lit = setupOutput.call(this, builder, outputNode);
       const body = min(glassBody, lit.rgb);
-      return vec4(body.mul(lit.a).add(lit.rgb.sub(body)), lit.a);
+      return bentGlass(lit, body);
     };
   }
 }
@@ -503,6 +663,12 @@ export function lathed(material, u) {
   const r = length(p.xz);
   const phase = r.mul(u.uLathe.x);
   material.roughnessNode = materialRoughness.add(sin(r.mul(71)).mul(sin(r.mul(23).add(1.3))).mul(0.07)).clamp(0.04, 1);
+  // Le tour laisse des bandes, plus claires ou plus brunes ; les doigts et les ans ont voilé le bronze par nappes, le bord surtout.
+  const bands = sin(r.mul(190)).mul(sin(r.mul(57).add(0.8))).mul(0.5).add(sin(r.mul(410)).mul(0.25));
+  const turnAt = atan(p.z, p.x);
+  const veil = sin(turnAt.mul(2).add(r.mul(9))).mul(sin(turnAt.mul(3).sub(r.mul(21)).add(1.7))).mul(0.5).add(0.5);
+  material.colorNode = materialColor.mul(bands.mul(0.16).add(1)).mul(mix(vec3(1.08, 1.06, 1), vec3(0.7, 0.6, 0.46), veil.mul(smoothstep(0.03, 0.3, r)).mul(0.7)));
+  material.roughnessNode = material.roughnessNode.add(veil.mul(0.12)).add(bands.mul(0.05)).clamp(0.05, 1);
   const sharp = smoothstep(0.8, 2.4, fwidth(phase)).oneMinus();
   const out = unit(varying(axisView(vec3(positionGeometry.x, 0, positionGeometry.z)), 'vLatheOut'), 1e-5);
   const around = unit(varying(axisView(vec3(positionGeometry.z.negate(), 0, positionGeometry.x)), 'vLatheAround'), 1e-5);
@@ -559,6 +725,9 @@ export function seeThrough(material) {
   return overrideVelocity(material, recipe('seeThrough', () => mrt({ velocity: vec4(0) })));
 }
 
+/** Répartition de l'éclat sur une bille allumée, 1 en moyenne à peu près. */
+export const hotCore = () => positionViewDirection.dot(normalView).clamp(0, 1).pow(2.2).mul(1.75).add(0.12);
+
 /**
  * Billes : chrome teinté légèrement lumineux, dans la couleur de l'instance (matériau
  * blanc). Leur vitesse à l'écran vient de l'attribut `instanceVelocity` (m/s), pas de la
@@ -567,12 +736,19 @@ export function seeThrough(material) {
 export function ballGlow(material) {
   const r = recipe('ballGlow', () => ({
     // Chauffée à blanc à sa naissance (couleur au-delà de 1), elle rayonne ; ensuite, c'est une bille.
-    emissive: max(diffuseColor.rgb.sub(1.2), 0).mul(0.3),
+    // (Le cœur brûle, le bord garde sa couleur : d'un éclat égal, la sphère se lisait comme un disque découpé.)
+    emissive: max(varyingProperty('vec3', 'vInstanceColor').sub(1.2), 0).mul(0.36).mul(hotCore()),
     velocity: mrt({ velocity: screenVelocity(positionWorld, positionWorld.sub(attribute('instanceVelocity', 'vec3').mul(motion.uDt))) }),
   }));
   material.emissiveNode = r.emissive;
   return overrideVelocity(material, r.velocity);
 }
+
+/**
+ * Teinte d'une laque : une lampe donne une couleur vive partout, un pigment en absorbe une part. Trop claire, la bille
+ * semblait luire et ses reflets s'y perdaient ; plus profonde, c'est son vernis qui la fait briller.
+ */
+export const lacquer = (c, painted) => mix(c, c.max(1e-4).pow(1.4).mul(0.8), painted);
 
 /**
  * Billes de la machine : laquées dans la couleur de leur voix sous un vernis tendu ; grises, celles
@@ -590,10 +766,37 @@ export function ballSurface(material, map) {
     const y = varying(normalGeometry, 'vBallN').y.abs();
     const px = fwidth(y).max(0.02);
     const groove = smoothstep(float(0.085).add(px), float(0.085).sub(px), y).max(smoothstep(float(0.965).sub(px.mul(0.5)), float(0.965).add(px.mul(0.5)), y));
-    return { color: materialColor.mul(groove.mul(-0.72).add(1)), metal: steel, rough: mix(float(0.3), float(0.09), steel).add(s.a.sub(0.5).mul(0.22)).add(s.b.mul(0.3)).clamp(0.05, 1) };
+    // Une laque se lit en profondeur : elle fonce vers les bords, où le regard la traverse en biais, et une bille qui a servi
+    // garde un voile de graisse. Au choc, sa couleur dépasse 1 : ce surcroît rayonne (ballGlow) sans l'éclaircir encore.
+    const own = varyingProperty('vec3', 'vInstanceColor');
+    const most = max(own.r, max(own.g, own.b));
+    const least = min(own.r, min(own.g, own.b));
+    const painted = smoothstep(0.16, 0.3, most.sub(least).div(max(most, 1e-4)));
+    const deep = mix(float(1), positionViewDirection.dot(normalView).clamp(0, 1).mul(0.62).add(0.38).mul(s.a.mul(0.3).add(0.82)).mul(normalWorld.y.mul(0.32).add(0.68)), painted); // (le ventre, tourné vers la machine, reçoit moins de ciel)
+    return { color: lacquer(materialColor, painted).mul(groove.mul(-0.72).add(1)).mul(deep).mul(min(float(1), float(1.25).div(max(most, 1e-4)))), metal: steel, rough: mix(float(0.3), float(0.09), steel).add(s.a.sub(0.5).mul(0.22)).add(s.b.mul(0.3)).clamp(0.05, 1) };
   });
   material.colorNode = r.color;
   material.metalnessNode = r.metal;
+  material.roughnessNode = r.rough;
+  return material;
+}
+
+/** Pavillon vieilli (style.js, `aged`) : là où sa teinte a bruni, le laiton est mat ; là où on l'a frotté, il brille. */
+export function dulled(material) {
+  const base = material.roughnessNode;
+  const own = material.colorNode;
+  const r = recipe(`dulled|${base ? base.uuid : material.roughness}|${own?.uuid ?? ''}`, () => {
+    const c = attribute('color', 'vec3');
+    const brown = smoothstep(1.0, 0.3, c.dot(vec3(0.4, 0.4, 0.2)));
+    // Le dedans ne voit le jour que par l'ouverture, et aucun chiffon n'y passe : sombre au col, voilé jusqu'au bord.
+    const inside = faceDirection.lessThan(0).select(float(1), float(0));
+    const deep = inside.mul(smoothstep(1.1, 0.35, c.dot(vec3(0.4, 0.4, 0.2))).mul(0.5).add(0.22));
+    return {
+      color: (own ?? materialColor).mul(deep.oneMinus()),
+      rough: (base ?? float(material.roughness)).add(brown.mul(0.34)).add(inside.mul(0.12)).clamp(0.05, 1),
+    };
+  });
+  material.colorNode = r.color;
   material.roughnessNode = r.rough;
   return material;
 }
@@ -848,15 +1051,33 @@ export function glowSlots(count) {
   return { base, data: glowAtlas.data, texture: glowAtlas.texture, release };
 }
 
+/**
+ * Tube lumineux et sa gorge, d'un seul tenant : l'attribut `spill` dit ce que chaque sommet donne de la lueur (1 : le tube ;
+ * moins : le métal de la gorge, qui la renvoie et la perd vers son bord).
+ */
+export function tubeLight(material) {
+  const r = recipe('tubeLight', () => {
+    const spill = attribute('spill', 'float');
+    const glassy = smoothstep(0.42, 0.5, spill);
+    const look = positionViewDirection.dot(normalView).clamp(0, 1);
+    return { glow: materialEmissive.mul(spill).mul(mix(float(1), look.mul(0.8).add(0.35), glassy)), color: mix(vec3(0.2, 0.13, 0.06), vec3(0.42, 0.42, 0.4), glassy), rough: mix(float(0.45), float(0.12), glassy), metal: glassy.oneMinus().mul(0.8) };
+  });
+  Object.assign(material, { emissiveNode: r.glow, colorNode: r.color, roughnessNode: r.rough, metalnessNode: r.metal });
+  Object.assign(material.userData, { glows: true, spill: true });
+  return material;
+}
+
 /** Lueur par pièce d'un maillage fusionné : case `glowSlot` de la texture. */
 export function slotGlow(material, glow) {
   const own = material.emissiveNode ?? materialEmissive;
   if (glow === glowAtlas.texture) {
-    material.emissiveNode = recipe(`slotGlow|${own.id}`, () => {
+    const spill = material.userData.spill;
+    material.emissiveNode = recipe(`slotGlow|${own.id}|${spill ? 1 : 0}`, () => {
       const slot = attribute('glowSlot', 'float');
       const x = mod(slot, GLOW_W).add(0.5).toInt();
       const y = floor(slot.div(GLOW_W).add(0.5 / GLOW_W)).toInt();
-      return own.add(textureLoad(glow, ivec2(x, y)).rgb);
+      const lit = textureLoad(glow, ivec2(x, y)).rgb;
+      return own.add(spill ? lit.mul(attribute('spill', 'float')) : lit);
     });
     return material;
   }
@@ -1071,6 +1292,17 @@ function boards(p, width, length) {
   return { tone: hash(id), tilt: vec2(hash(id.add(3.7)), hash(id.add(9.1))).sub(0.5), across, along, seam, slope, shift: vec2(hash(id.add(1.3)), hash(id.add(5.9))) };
 }
 
+/**
+ * La même chose pour une vraie planche, qui porte son numéro et son milieu (attribut `board`) : ses joints et ses chanfreins
+ * sont dans la géométrie. (Le parquet dessiné par-dessus ne tombait pas en face : on voyait deux lattages mélangés.)
+ */
+function plankOf(p) {
+  const board = varying(attribute('board', 'vec2'), 'vBoard');
+  const id = floor(board.x.add(0.5)); // (l'interpolation ne rend pas toujours un entier)
+  const hash = (x) => fract(sin(x.mul(12.9898).add(4.1)).mul(43758.5453));
+  return { tone: hash(id).mul(0.6).add(0.2), tilt: vec2(hash(id.add(0.37)), hash(id.add(0.91))).sub(0.5), across: p.y.sub(board.y), seam: float(0), slope: vec2(0), saw: hash(id.add(0.77)), shift: vec2(hash(id.add(0.13)), hash(id.add(0.59))) };
+}
+
 /** Fil du bois lu lame par lame (chacune à sa place dans la texture), dérivées explicites. */
 const boardGrain = (map, p, b, scale) => {
   const at = vec2(p.x.mul(0.42), b.across.mul(1.7)).mul(scale);
@@ -1080,25 +1312,73 @@ const boardGrain = (map, p, b, scale) => {
 };
 
 /**
+ * Fil d'une vraie planche. Le débit change d'une planche à l'autre : cernes droits et serrés (sur quartier) ou flammes
+ * larges (sur dosse), et des fibres fines par-dessus. (Lues toutes à la même échelle, elles semblaient imprimées.)
+ */
+const sawnGrain = (map, p, b) => {
+  const quarter = smoothstep(0.35, 0.65, b.saw);
+  const read = (sx, sy, move) => {
+    const k = vec2(sx, sy);
+    return texture(map, vec2(p.x, b.across).mul(k).add(move)).grad(dFdx(p).mul(k), dFdy(p).mul(k));
+  };
+  const rings = read(mix(float(0.42), float(0.11), quarter), mix(float(1.25), float(1.75), quarter), b.shift);
+  const fibre = read(0.9, 5.3, b.shift.yx);
+  return rings.r.mul(0.5).add(fibre.g.mul(0.3)).add(rings.a.mul(0.2)).add(0.02);
+};
+
+/**
  * Dessus d'estrade et de socle (materials.js, `deck`) : parquet de lames étroites sous un vernis,
  * chaque lame d'une nuance, d'un fil et d'une inclinaison à elle (les reflets se brisent d'une
  * lame à l'autre, comme sur un vrai parquet). Repère de la pièce : les lames courent selon x.
  */
-export function deckBoards(material, map) {
-  const r = recipe(`deck|${map.uuid}`, () => {
+export function deckBoards(material, map, marks, planks = false) {
+  const r = recipe(`deck|${map.uuid}|${planks}`, () => {
     const g = varying(positionGeometry, 'vDeckP');
     const p = g.xz;
-    const b = boards(p, 0.09, 1.35);
+    const b = planks ? plankOf(p) : boards(p, 0.09, 1.35);
     const up = smoothstep(0.7, 0.95, varying(normalGeometry, 'vDeckN').y); // dessus seulement, pas le chant
-    const grain = boardGrain(map, p, b, 1);
-    const shade = b.tone.mul(0.7).add(0.62).mul(smoothstep(0.25, 0.9, grain).mul(0.8).add(0.35)).mul(b.seam.mul(0.8).oneMinus());
+    const grain = planks ? sawnGrain(map, p, b) : boardGrain(map, p, b, 1);
+    // Vécu : le vernis a fondu là où l'on passe, par plages qui ignorent les lames ; le bois nu y grise, des rayures fines
+    // le traversent, un peu de poussière dort dans les joints. Et chaque lame vient d'un autre arbre.
+    // (De vraies planches ont vieilli chacune pour soi : une tache qui enjambe un joint se lisait comme un calque.)
+    const own = planks ? b.shift.sub(0.5).mul(0.45) : vec2(0);
+    const broad = texture(marks, p.mul(0.23).add(0.17).add(own)).grad(dFdx(p).mul(0.23), dFdy(p).mul(0.23)).a;
+    const speck = texture(marks, p.mul(1.7)).r;
+    const worn = smoothstep(0.42, 0.7, broad.add(speck.sub(0.5).mul(0.35)).add(b.tone.sub(0.5).mul(0.14))).mul(up).toVar();
+    const scratch = smoothstep(0.7, 0.9, texture(marks, vec2(p.x.mul(0.9).add(p.y.mul(0.5)), p.y.mul(7).sub(p.x.mul(2.6)))).g).mul(worn.mul(0.7).add(0.3)).mul(up);
+    const tree = mix(mix(planks ? vec3(1.08, 0.97, 0.86) : vec3(1.12, 0.94, 0.8), vec3(0.94, 1.02, 1.04), b.shift.x), vec3(1), 0.25);
+    const shade = b.tone.mul(b.tone).mul(0.85).add(0.62).mul(smoothstep(0.25, 0.9, grain).mul(0.8).add(0.35)).mul(b.seam.mul(0.8).oneMinus());
+    // Bords d'une vraie planche : la crasse s'y tient, l'arête elle-même est usée au bois clair, par longueurs.
+    const rim = planks ? smoothstep(0.045, 0.078, b.across.abs().add(speck.sub(0.5).mul(0.03))).mul(up) : float(0);
     const right = varying(axisView(vec3(1, 0, 0)), 'vDeckX');
     const front = varying(axisView(vec3(0, 0, 1)), 'vDeckZ');
-    const lean = b.slope.add(b.tilt.mul(0.012)).mul(up);
+    // Une vraie planche tuile en séchant : son dessus se creuse ou se bombe, chacune à sa façon, et le reflet s'y casse.
+    const cup = planks ? vec2(0, b.across.mul(b.shift.x.sub(0.35)).mul(0.7)) : vec2(0);
+    const lean = b.slope.add(b.tilt.mul(planks ? 0.03 : 0.012)).add(cup).mul(up);
     const bent = unit(normalView.add(unit(right).mul(lean.x)).add(unit(front).mul(lean.y)));
+    // Semelles et pieds traînés : des traits de gomme sombres et courbes. Et la poussière que le balai laisse, par nappes.
+    let scuff = float(0);
+    if (planks)
+      for (const [size, k] of [[0.62, 2.3], [0.41, 7.9]]) {
+        const cell = floor(p.div(size).add(k));
+        const luck = (n) => fract(sin(cell.dot(vec2(127.1, 311.7)).add(n + k)).mul(43758.5453));
+        const at = fract(p.div(size).add(k)).sub(0.5).mul(size);
+        const turn = luck(1).mul(6.2832);
+        const run = at.x.mul(cos(turn)).add(at.y.mul(sin(turn)));
+        const off = at.y.mul(cos(turn)).sub(at.x.mul(sin(turn))).sub(run.mul(run).mul(luck(2).sub(0.5).mul(5)));
+        const long = smoothstep(size * 0.36, size * 0.12, run.abs());
+        scuff = max(scuff, smoothstep(0.007, 0.0015, off.abs()).mul(long).mul(step(0.5, luck(3))).mul(speck.mul(0.9).add(0.15)));
+      }
+    // (La semelle ne marque que les planches qui dépassent un peu : le trait s'interrompt aux joints.)
+    scuff = scuff.mul(planks ? smoothstep(0.3, 0.6, b.shift.y) : 1).mul(up).toVar();
+    const powder = planks ? smoothstep(0.5, 0.85, texture(marks, p.mul(0.31).add(0.63)).a.mul(0.75).add(speck.mul(0.3))).mul(0.34).mul(up).toVar() : float(0);
+    // (Le vernis qui reste n'est qu'un peu plus chaud que le bois nu : bien plus rouge, il faisait des taches de lumière sans source.)
+    const base = planks ? mix(materialColor, vec3(luminance(materialColor)).mul(vec3(1.42, 0.98, 0.66)), 0.55) : materialColor;
+    const wood = mix(base.mul(mix(vec3(0.8), tree.mul(shade), up)), vec3(luminance(materialColor)).mul(vec3(1.5, 1.38, 1.22)).mul(shade), worn.mul(0.42)).mul(scratch.mul(0.35).add(1)).mul(rim.mul(broad.mul(-0.75).add(0.12)).add(1)).mul(scuff.mul(-0.55).add(1));
     return {
-      color: materialColor.mul(mix(float(0.8), shade, up)),
-      rough: materialRoughness.add(grain.sub(0.62).mul(-0.3)).add(b.seam.mul(0.3)).clamp(0.05, 1),
+      color: mix(wood, vec3(0.12, 0.105, 0.088), powder.mul(0.55)),
+      rough: materialRoughness.add(grain.sub(0.62).mul(-0.3)).add(b.seam.mul(0.3)).add(rim.mul(0.14)).add(worn.mul(0.16)).add(b.shift.y.sub(0.5).mul(planks ? 0.3 : 0.14)).add(scuff.mul(0.12)).add(powder.mul(0.3)).clamp(0.05, 1),
+      gloss: float(0.22).mul(powder.oneMinus()).mul(worn.mul(0.85).oneMinus()).mul(b.shift.y.mul(0.5).add(0.75)),
       normal: bent,
     };
   });
@@ -1106,6 +1386,7 @@ export function deckBoards(material, map) {
   material.roughnessNode = r.rough;
   material.normalNode = r.normal;
   material.clearcoatNormalNode = r.normal;
+  material.clearcoatNode = r.gloss;
   return material;
 }
 
@@ -1160,21 +1441,36 @@ export const cookie = {
   uColor: uniform(new Color(0, 0, 0)), // couleur × intensité de la lumière
   uRight: uniform(new Vector3(1, 0, 0)), // plan perpendiculaire à la lumière, repère du monde
   uUp: uniform(new Vector3(0, 1, 0)),
+  uBays: uniform(new Vector4(-20, 0, 6, 0)), // la verrière d'où vient le soleil : abscisse, premier trumeau (z), travée (m), part d'ombre
 };
 
 /** Direction du monde, vue de la caméra. */
 export const viewDirection = (v) => cameraViewMatrix.transformDirection(v);
 
+/** Part de la lumière principale qui atteint le point `at` (monde). `level` : niveau réduit imposé (hors des matériaux) ; `broad` : motif élargi. */
+export const cookieAt = (at, level = null, broad = 1) => {
+  const p = vec2(at.dot(cookie.uRight), at.dot(cookie.uUp)).div(cookie.uSize).div(broad).toVar();
+  const t = cookie.uTime;
+  const turned = vec2(p.x.mul(0.61).sub(p.y.mul(0.52)), p.x.mul(0.52).add(p.y.mul(0.61)));
+  const read = (q) => (level === null ? cookie.map.sample(q) : cookie.map.sample(q).level(level)).r;
+  const one = read(p.add(vec2(t.mul(0.031), t.mul(0.017))));
+  const two = read(turned.add(vec2(t.mul(-0.023), t.mul(0.027))));
+  // L'atelier : on remonte vers le soleil jusqu'au plan des vitres. À cette distance les petits fers ont fondu dans la
+  // pénombre ; il reste les trumeaux et, à peine, un gros fer sur trois.
+  const sun = cookie.uRight.cross(cookie.uUp).toVar();
+  const far = cookie.uBays.x.sub(at.x).div(min(sun.x, -0.05)).toVar();
+  const soft = max(far, 0).mul(0.011).add(0.05).toVar();
+  const pierced = at.add(sun.mul(far)).toVar();
+  const z = fract(pierced.z.sub(cookie.uBays.y).div(cookie.uBays.z).add(0.5)).sub(0.5).abs().mul(cookie.uBays.z);
+  const pier = smoothstep(float(0.55).add(soft), float(0.55).sub(soft), z);
+  const row = fract(pierced.y.div(3.9)).sub(0.5).abs().mul(3.9);
+  const bar = smoothstep(soft.add(0.04), 0, row).mul(float(0.06).div(soft.add(0.06)));
+  const window = max(pier, bar).mul(cookie.uBays.w).oneMinus();
+  return mix(float(1), min(one, two).mul(2.4), cookie.uShare).mul(window);
+};
+
 /** Couleur d'une lumière directionnelle vue à travers `cookie` (à poser sur `light.colorNode`). */
-export const cookieLight = () =>
-  recipe('cookieLight', () => {
-    const p = vec2(positionWorld.dot(cookie.uRight), positionWorld.dot(cookie.uUp)).div(cookie.uSize);
-    const t = cookie.uTime;
-    const turned = vec2(p.x.mul(0.61).sub(p.y.mul(0.52)), p.x.mul(0.52).add(p.y.mul(0.61)));
-    const one = cookie.map.sample(p.add(vec2(t.mul(0.031), t.mul(0.017)))).r;
-    const two = cookie.map.sample(turned.add(vec2(t.mul(-0.023), t.mul(0.027)))).r;
-    return cookie.uColor.mul(mix(float(1), min(one, two).mul(2.4), cookie.uShare));
-  });
+export const cookieLight = () => recipe('cookieLight', () => cookie.uColor.mul(cookieAt(positionWorld)));
 
 /**
  * Ombre d'une source étendue (une boîte à lumière, une verrière) : nette au contact, de plus en
@@ -1200,7 +1496,8 @@ export function areaShadow(u) {
       const inv = select(det.abs().greaterThan(1e-14), float(1).div(det), float(0));
       const steep = float(2.2).mul(u.uExtent.x).div(u.uExtent.z); // (en profondeur de carte par largeur de carte)
       const slope = vec2(dy.y.mul(dx.z).sub(dx.y.mul(dy.z)), dx.x.mul(dy.z).sub(dy.x.mul(dx.z))).mul(inv).clamp(steep.negate(), steep).toVar();
-      const reach = u.uSpread.mul(3.2); // (m) on cherche ce qui cache jusqu'à 3,2 m devant
+      // (m) On cherche ce qui cache jusqu'à 3,2 m devant ; plus loin pour une source étroite, dont le disque reste petit.
+      const reach = max(u.uSpread.mul(3.2), min(u.uSpread.mul(9), 0.11)).toVar();
       const sum = float(0).toVar();
       const count = float(0).toVar();
       Loop(BLOCKERS, ({ i }) => {
@@ -1253,13 +1550,13 @@ export const bumped = (dh, n = normalView) => {
   return unit(n.mul(det.abs()).sub(r1.mul(dh.x).add(r2.mul(dh.y)).mul(sign(det))), 1e-12);
 };
 
-/** Relief d'une hauteur h (m) lue à l'écran, sur la normale géométrique. */
-export const embossed = (h) => {
+/** Relief d'une hauteur h (m) lue à l'écran, sur la normale géométrique ou sur un relief déjà posé (`over`). */
+export const embossed = (h, over = normalView) => {
   const [px, py] = [dFdx(positionView), dFdy(positionView)];
   const n = normalView;
   const [r1, r2] = [cross(py, n), cross(n, px)];
   const det = px.dot(r1);
-  return unit(n.mul(det.abs()).sub(r1.mul(dFdx(h)).add(r2.mul(dFdy(h))).mul(sign(det))), 1e-12);
+  return unit(over.mul(det.abs()).sub(r1.mul(dFdx(h)).add(r2.mul(dFdy(h))).mul(sign(det))), 1e-12);
 };
 
 /**
@@ -1280,15 +1577,33 @@ export function castWall(material, map, side = false) {
     const tie = length(vec2(f.x.abs().sub(0.78), f.y.abs().sub(0.34)));
     const hole = smoothstep(px.add(0.024), float(0.017), tie).mul(smoothstep(0.06, 0.012, px));
     const drip = smoothstep(0.5, 0.95, texture(map, vec2(p.x.mul(0.9), p.y.mul(0.05))).r).mul(smoothstep(-0.6, 0.6, f.y));
+    // Cinquante ans de halle : la pluie a coulé sous les verrières, les fers ont rouillé et pleuré, on a rebouché des
+    // panneaux d'un enduit plus clair, une inondation a laissé sa ligne.
+    const soak = texture(map, vec2(p.x.mul(0.21).add(0.4), p.y.mul(0.018))).a.toVar();
+    const thread = texture(map, vec2(p.x.mul(1.7), p.y.mul(0.03).add(0.2))).r;
+    const runs = smoothstep(0.4, 0.66, soak.add(thread.sub(0.5).mul(0.4))).mul(smoothstep(1.5, 8.5, p.y)).toVar();
+    const weep = smoothstep(0.05, 0.008, f.x.abs().sub(0.78).abs().add(thread.sub(0.5).mul(0.03))).mul(smoothstep(-0.42, 0.3, f.y.abs().sub(0.34).mul(sign(f.y)))).mul(step(f.y, 0.34)).mul(step(0.68, hash(5))).mul(smoothstep(0.06, 0.012, px)).toVar();
+    const mend = step(0.86, hash(7)).mul(smoothstep(0.02, 0.14, toEdge.add(c.stain.sub(0.5).mul(0.3)))).toVar();
+    const tide = p.y.sub(1.35).add(c.broad.sub(0.5).mul(0.35));
+    const flood = smoothstep(0.02, -0.05, tide).mul(0.14).add(exp(tide.div(0.035).pow(2).negate()).mul(0.16));
     const foot = smoothstep(2.6, 0, p.y).mul(c.stain.mul(0.7).add(0.3));
-    const tone = c.tone.mul(0.95).add(0.36).mul(hash(1).mul(0.16).add(0.92)).mul(c.broad.mul(0.35).add(0.8)).mul(drip.mul(-0.16).add(1)).mul(foot.mul(-0.35).add(1));
+    const tone = c.tone.mul(0.95).add(0.36).mul(hash(1).mul(0.52).add(0.72)).mul(c.broad.mul(0.7).add(0.6)).mul(drip.mul(-0.16).add(1)).mul(foot.mul(-0.35).add(1)).mul(runs.mul(-0.62).add(1)).mul(mend.mul(0.24).add(1)).mul(flood.oneMinus());
     return {
-      color: materialColor.mul(tone).mul(seam.mul(-0.55).add(1)).mul(hole.mul(-0.75).add(1)),
-      rough: materialRoughness.add(c.grain.oneMinus().mul(0.25)).sub(c.stain.sub(0.5).mul(0.2)).clamp(0.3, 1),
-      normal: embossed(c.height.mul(0.004).sub(seam.mul(0.006)).sub(hole.mul(0.01)).add(hash(2).mul(0.002))),
+      color: materialColor.mul(tone).mul(mix(vec3(1), vec3(1.15, 0.72, 0.46), weep.mul(0.7))).mul(mix(vec3(1), vec3(0.94, 1.02, 0.94), runs)).mul(seam.mul(-0.55).add(1)).mul(hole.mul(-0.75).add(1)),
+      rough: materialRoughness.add(c.grain.oneMinus().mul(0.25)).sub(c.stain.sub(0.5).mul(0.2)).sub(runs.mul(0.14)).add(hash(4).sub(0.5).mul(0.26)).clamp(0.3, 1),
+      // (Les banches n'étaient jamais d'aplomb : chaque panneau prend le jour sous un angle à lui, et le béton y fait des ventres.)
+      normal: embossed(c.height.mul(0.007).sub(seam.mul(0.009)).sub(hole.mul(0.012)).add(c.broad.mul(0.05)).add(f.x.mul(hash(2).sub(0.5)).add(f.y.mul(hash(3).sub(0.5))).mul(0.07))),
     };
   });
-  return Object.assign(material, { colorNode: r.color, roughnessNode: r.rough, normalNode: r.normal });
+  // Le jour des verrières rebondit dans la halle : une ombre portée sur le mur reste froide et lisible, jamais noire.
+  // Et l'air de la halle : des mètres de poussière éclairée par les verrières de jardin, entre la machine et le mur. Le
+  // fond pâlit avec la distance, ses ombres aussi ; la machine s'en détache.
+  const bounce = recipe(`castWall:jour|${map.uuid}|${side}`, () => {
+    const depth = float(1).sub(exp(max(length(positionWorld.sub(cameraPosition)).sub(7), 0).mul(-0.055)));
+    const lit = exp(max(positionWorld.x.add(20), 0).div(-17)).mul(0.8).add(0.35).mul(smoothstep(-2, 9, positionWorld.y).mul(0.6).add(0.4));
+    return r.color.mul(vec3(0.92, 1, 1.12)).add(vec3(0.04, 0.045, 0.053).mul(depth).mul(lit));
+  });
+  return Object.assign(material, { colorNode: r.color, roughnessNode: r.rough, normalNode: r.normal, emissiveNode: bounce });
 }
 
 /** Sol de béton lissé à la machine : flaques de cire, joints de dilatation, traces de pneus, taches d'huile. */
@@ -1304,7 +1619,7 @@ export function trowelFloor(material, map) {
     const oil = smoothstep(0.72, 0.86, texture(map, p.mul(0.071).add(0.4)).a);
     const tone = c.tone.mul(0.85).add(0.36).mul(c.broad.mul(0.4).add(0.76)).mul(joint.mul(-0.7).add(1)).mul(oil.mul(-0.45).add(1));
     return {
-      color: materialColor.mul(tone),
+      color: materialColor.mul(tone).mul(seated(p, c.broad)),
       rough: materialRoughness.add(worn.sub(0.45).mul(0.34)).add(c.grain.oneMinus().mul(0.2)).sub(oil.mul(0.14)).add(joint.mul(0.4)).clamp(0.1, 1),
       normal: embossed(c.height.mul(0.0012).sub(joint.mul(0.004)).add(c.broad.mul(0.004))),
     };
@@ -1314,21 +1629,55 @@ export function trowelFloor(material, map) {
 
 /**
  * Verre dépoli d'une verrière, éclairé par le jour : plus clair vers le ciel, sali vers les fers,
- * carreau par carreau d'une nuance. u : { uDay } (couleur × intensité) ; `size` : largeur et hauteur d'un carreau (m).
+ * carreau par carreau d'une nuance. u : { uDay } (couleur × intensité) ; les UV comptent les carreaux
+ * (workshop.js, `sheet`).
  */
-export function skylight(u, map, size, side = false) {
+export function skylight(u, map, side = false) {
   const material = new NodeMaterial();
   material.fog = true;
   material.lights = false;
   const p = side ? positionWorld.zy : positionWorld.xy;
-  const pane = vec2(...size);
-  const cell = floor(p.div(pane));
-  const f = fract(p.div(pane)).sub(0.5).abs().mul(2);
+  const pane = uv();
+  const cell = floor(pane);
+  const f = fract(pane).sub(0.5).abs().mul(2);
   const h = fract(sin(cell.dot(vec2(41.3, 289.1))).mul(43758.5453));
   const dirt = texture(map, p.div(3.1)).r;
-  const rim = max(f.x, f.y).pow(9);
-  const level = h.mul(0.16).add(0.86).mul(dirt.mul(0.5).add(0.68)).mul(rim.mul(-0.4).add(1)).mul(smoothstep(-2, 16, positionWorld.y).mul(0.5).add(0.6));
-  material.colorNode = u.uDay.mul(level);
+  const rim = max(f.x, f.y).pow(14);
+  // Dehors, flou derrière le dépoli : un ciel qui se couche à gauche, des nuages, la ligne des toits.
+  // Chaque carreau, posé un rien de travers, en montre un morceau un peu décalé.
+  const q = p.add(vec2(h.sub(0.5), fract(h.mul(57.3)).sub(0.5)).mul(0.22)).toVar();
+  const cloud = smoothstep(0.35, 0.7, texture(map, q.div(vec2(23, 9))).a);
+  // (À jardin, c'est là que le soleil se couche : la clé, chaude et rasante, vient de ce côté, et le verre le dit.)
+  const sunward = side
+    ? smoothstep(-10, 6, q.x).mul(0.7).add(0.3).mul(exp(q.y.sub(8.5).div(7).pow2().negate()))
+    : exp(q.x.add(7).div(11).pow2().negate()).mul(exp(q.y.sub(11).div(7).pow2().negate()));
+  // En face, d'autres ateliers : des masses de hauteurs inégales, une cheminée ici et là, fondues par le dépoli.
+  const block = (wide, seed, soft) => {
+    const u = q.x.div(wide).add(seed).toVar();
+    const tall = (k) => fract(sin(floor(u).add(k).mul(127.1).add(seed)).mul(43758.5453));
+    return mix(tall(0), tall(1), smoothstep(float(1).sub(soft), 1, fract(u)));
+  };
+  const stack = smoothstep(0.3, 0.12, fract(q.x.div(5.3).add(0.37)).sub(0.5).abs().mul(5.3)).mul(block(5.3, 3.7, 0.01)).mul(2.6);
+  const line = max(block(4.1, 1.3, 0.09).mul(2.4), stack).add(side ? 3.9 : 7.6).toVar();
+  const roofs = smoothstep(-0.12, 0.5, q.y.sub(line));
+  const sky = mix(vec3(0.72, 0.8, 1), vec3(1.15, 1, 0.9), cloud);
+  // (uDay est bleu : l'or du couchant se donne d'autant plus rouge pour rester de l'or une fois filtré.)
+  const outside = side
+    ? mix(vec3(0.62, 0.32, 0.2), sky.mul(vec3(0.5, 0.45, 0.26)).add(vec3(4.4, 1.6, 0.22).mul(sunward)), roofs)
+    : mix(vec3(0.3, 0.33, 0.42), sky.add(vec3(1.9, 1.25, 0.6).mul(sunward)), roofs);
+  // Un verre coulé d'avant-guerre : chaque carreau penche à sa façon et accroche le ciel d'un bord plus que de l'autre ; la
+  // pluie a laissé des coulures, la poussière s'est tassée en bas, contre le fer ; quelques-uns, changés depuis, sont
+  // d'un autre verre, plus vert et plus sombre.
+  const other = fract(h.mul(91.7));
+  const lean = fract(pane).sub(0.5).dot(vec2(fract(h.mul(13.3)), fract(h.mul(29.9))).sub(0.5)).mul(0.9).add(1);
+  const runs = texture(map, vec2(p.x.mul(0.9), p.y.mul(0.07))).g.sub(0.5).mul(0.28).add(1);
+  const settled = smoothstep(0.34, 0, fract(pane).y.add(dirt.sub(0.5).mul(0.3))).mul(0.14).oneMinus();
+  const swapped = step(0.965, other);
+  const cast = mix(mix(vec3(1.02, 1, 0.97), vec3(0.98, 1, 1.02), other), vec3(0.7, 0.8, 0.74), swapped);
+  // Le soleil lui-même, derrière : le dépoli l'étale en une tache qui brûle.
+  const blaze = side ? exp(vec2(q.x.sub(3.2), q.y.sub(8.6)).length().div(1.5).pow2().negate()).mul(roofs).mul(7) : float(0);
+  const level = h.mul(0.11).add(0.89).mul(dirt.mul(0.6).add(0.62)).mul(rim.mul(-0.4).add(1)).mul(lean).mul(runs).mul(settled);
+  material.colorNode = u.uDay.mul(level).mul(outside.add(vec3(1.5, 0.85, 0.24).mul(blaze))).mul(cast);
   return material;
 }
 

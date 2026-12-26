@@ -70,6 +70,26 @@ export function planLane(drops, way, options = {}) {
   return { path, taps, options: o };
 }
 
+/**
+ * Pied d'un cornet : [x, z] de la voie sous son coude, et `out`, direction (unitaire, au sol) où il se tient, à
+ * l'extérieur de la voie, à `reach` de son axe.
+ */
+export function spoutFoot(lane, tap, center, reach) {
+  const s = tap.s - lane.options.spout;
+  const [x, , z] = lane.path.pointAt(s);
+  const t = lane.path.tangentAt(s);
+  let out = [-t[2], t[0]];
+  if (out[0] * (x - center[0]) + out[1] * (z - center[2]) < 0) out = out.map((v) => -v);
+  return { x, z, out, at: [x + out[0] * reach, z + out[1] * reach] };
+}
+
+/** Ce que les pieds de la voie demandent au plancher, en x : [au plus à gauche, au plus à droite]. */
+export function laneSpan(kit) {
+  const { ballRadius: b, pipeRadius: R } = kit.options;
+  const xs = (kit.lanes ?? []).flatMap((lane) => [...lane.path.points.flatMap((p) => [p[0] - b - 0.05, p[0] + b + 0.05]), ...lane.taps.flatMap((tap) => spoutFoot(lane, tap, kit.center, b + R + 0.03).at[0]).flatMap((x) => [x - 0.045, x + 0.045])]);
+  return [Math.min(...xs), Math.max(...xs)];
+}
+
 /** Col d'un cornet : de la capture au bec, couché dans le sens de la voie. */
 export function spoutPath(lane, tap, caught) {
   const o = lane.options;

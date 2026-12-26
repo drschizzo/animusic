@@ -8,10 +8,11 @@
 // matières cuites en vraie grandeur, pente et occlusion comprises (reliefs.js).
 
 import * as THREE from 'three';
-import { cos, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, length, max, min, mix, normalize, positionGeometry, normalGeometry, modelScale, positionView, positionViewDirection, normalView, normalViewGeometry, normalWorldGeometry, materialColor, materialEmissive, materialMetalness, materialOpacity, materialRoughness, diffuseColor, select, sign, sin, smoothstep, step, texture, varying, vec2, vec3 } from 'three/tsl';
+import { attribute, cos, exp, screenCoordinate, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, length, max, min, mix, normalize, positionGeometry, normalGeometry, modelScale, positionView, positionViewDirection, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, materialColor, materialEmissive, materialMetalness, materialOpacity, materialRoughness, diffuseColor, select, sign, sin, smoothstep, step, texture, varying, varyingProperty, vec2, vec3 } from 'three/tsl';
 import { nodes } from './gpu.js';
 import { concrete, surface, timber } from './bakery.js';
 import { ashlar, carvings, cirripeds, crust, lamellae, lay, moss, planished, pulp, rain, tesserae, veined } from './reliefs.js';
+import { spillLight } from './spill.js';
 import { tone } from '../core/theme.js';
 
 const { recipe, bumped, embossed } = nodes;
@@ -77,10 +78,11 @@ export const cavity = (ao, k = 0.6) => float(1).sub(ao.oneMinus().mul(k));
 
 /** Ce que les vues demandent en « bois » : la charpente d'un côté, les instruments de l'autre. */
 const FRAME_WOODS = new Set([0x564638, 0x6a5542, 0x43352a, 0x4a3222, 0x4a2c1a]);
+const MAPLE = 0x9c6c3e; // l'érable des luthiers (views/parts.js, LUTHIER_WOODS)
 function woodKind(hex) {
   if (FRAME_WOODS.has(hex)) return 'frame';
   const [r, g, b] = [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
-  if (r + g + b > 480) return 'pale';
+  if (hex === MAPLE || r + g + b > 480) return 'pale';
   if (r > 0x90) return 'warm';
   if (r > 0x60) return 'red';
   return 'dark';
@@ -104,15 +106,18 @@ const free = (m) => ((m.userData.freezable = true), m);
 /** Billes : `make(c)` peint la bille, c = sa couleur ; `grey` (0..1) : elle a déjà joué, elle est brute. */
 function ball(material, key, make) {
   nodes.ballGlow(material);
-  const born = material.emissiveNode;
+  // La couleur au-delà de 1 rayonne (cœur brûlant, bord teinté) ; éclairée en plus comme une peinture, elle s'écrêtait.
+  const born = recipe('skin:ball:born', () => max(varyingProperty('vec3', 'vInstanceColor').sub(1.2), 0).mul(0.36).mul(nodes.hotCore()));
   const r = recipe(`skin:ball:${key}`, () => {
-    const c = diffuseColor.rgb;
+    // (`diffuseColor` n'est écrite qu'après la couleur : lue ici, elle vaudrait zéro, et toute bille passerait pour jouée.)
+    const c = varyingProperty('vec3', 'vInstanceColor');
     const top = max(c.r, max(c.g, c.b));
     const grey = smoothstep(0.3, 0.16, top.sub(min(c.r, min(c.g, c.b))).div(max(top, 1e-4)));
     const q = varying(positionGeometry.mul(9), 'vBallP');
     const a = q.abs();
     const at = select(a.x.greaterThan(max(a.y, a.z)), q.yz, select(a.y.greaterThan(a.z), q.xz, q.xy));
-    return make({ c, grey, at, q, y: varying(normalGeometry, 'vBallN').y.abs() });
+    const made = make({ c, grey, at, q, y: varying(normalGeometry, 'vBallN').y.abs() });
+    return { ...made, color: nodes.lacquer(made.color, grey.oneMinus()).mul(mix(float(1), normalWorld.y.mul(0.26).add(0.74), grey.oneMinus())).mul(min(float(1), float(1.25).div(max(top, 1e-4)))) };
   });
   material.colorNode = r.color;
   if (r.rough) material.roughnessNode = r.rough;
@@ -121,6 +126,54 @@ function ball(material, key, make) {
   if (r.glow) material.emissiveNode = recipe(`skin:ball:${key}:glow`, () => born.add(r.glow));
   return material;
 }
+
+/**
+ * Roue de machine, coulée puis tournée : la face de jante garde les sillons du tour (les reflets s'y ouvrent en éventail),
+ * les flancs des dents sont polis par l'engrènement, le chanfrein est à nu, l'huile a noirci le pied des dents et le
+ * moyeu ; le reste est resté brut de fonderie. Attribut `wheel` : distance (m) au pied des dents, puis au bord du moyeu.
+ * `rim` : lumière de la rue prise par le chanfrein (néon).
+ */
+export const turnedWheel = (material, { key = 'plain', polish = 2.4, rim = null, green = 0 } = {}) =>
+  wear(material, `wheel:${key}`, () => {
+    const g = planar();
+    const p = g.p;
+    const at = varying(attribute('wheel', 'vec2'), 'vWheel');
+    const face = varying(normalGeometry, 'vWheelN').z.abs();
+    const r = length(p.xy).toVar();
+    const cloud = g.read(concrete(), 1.3, true).toVar();
+    const grit = g.read(surface(), 0.5).toVar();
+    const teeth = smoothstep(0.004, 0.02, at.x);
+    const turned = smoothstep(0.041, 0.044, p.z.abs()).mul(smoothstep(0.97, 0.995, face)).toVar();
+    const bevel = smoothstep(0.12, 0.3, face).mul(smoothstep(0.985, 0.95, face)).mul(smoothstep(0.25, 0.6, cloud.r.mul(0.6).add(grit.a.mul(0.4))).mul(0.6).add(0.4)).toVar();
+    // (Là où deux dents roulent l'une sur l'autre, une bande de métal nu ; la tête et le pied gardent leur crasse.)
+    const rubbed = smoothstep(0.012, 0.035, at.x).mul(smoothstep(0.125, 0.085, at.x)).mul(grit.a.mul(0.5).add(0.65));
+    const flank = teeth.mul(smoothstep(0.3, 0.1, face)).mul(rubbed.mul(1.15).add(0.15)).toVar();
+    const oil = smoothstep(0.05, 0, at.x.abs()).mul(0.95).add(smoothstep(0.09, 0, at.y.abs()).mul(0.8)).mul(smoothstep(0.35, 0.65, cloud.a).mul(0.7).add(0.3)).clamp(0, 1).toVar();
+    const bare = max(bevel, max(flank.mul(0.8), turned.mul(0.42))).mul(oil.mul(-0.6).add(1)).toVar();
+    // Passes d'outil : des bandes larges, et sous le pixel un tirage au hasard, dans le sens du rayon seulement.
+    const band = sin(r.mul(97)).mul(0.5).add(sin(r.mul(211).add(1.7)).mul(0.3)).add(sin(r.mul(41).add(0.6)).mul(0.4));
+    const dither = fract(fract(screenCoordinate.xy.dot(vec2(0.06711056, 0.00583715))).mul(52.9829189)).mul(2).sub(1);
+    const slope = band.mul(0.035).add(dither.mul(0.16)).mul(turned);
+    let color = materialColor.mul(cloud.r.mul(0.85).add(0.42)).mul(bare.mul(polish).add(1)).mul(oil.mul(-0.75).add(1));
+    let crusted = float(0);
+    let dh = vec2(dFdx(r), dFdy(r)).mul(slope);
+    if (green) {
+      // Vert-de-gris : il s'amasse dans le voile et au bas de la roue, en croûtes, et respecte ce que l'engrènement frotte.
+      const a = g.lay(crust(), { scale: 0.5 });
+      const low = smoothstep(0.02, 0.2, at.y).mul(smoothstep(-0.05, -0.16, at.x)).mul(0.16);
+      crusted = smoothstep(0.5, 0.64, cloud.a.mul(0.5).add(a.h.mul(0.42)).add(low).add(green)).mul(bare.mul(-1.3).add(1).clamp(0, 1)).toVar();
+      const scale = mix(vec3(0.02, 0.075, 0.06), vec3(0.2, 0.36, 0.28), smoothstep(0.25, 0.9, a.a)).mul(a.b.mul(-0.4).add(1));
+      color = mix(color.mul(mix(vec3(1), vec3(0.5, 0.36, 0.26), smoothstep(0.38, 0.52, cloud.a.mul(0.5).add(a.h.mul(0.42)).add(green)).mul(0.7))), scale, crusted.mul(0.85)).mul(cavity(a.ao, crusted.mul(0.7)));
+      dh = dh.add(a.dh.mul(crusted.mul(0.9)));
+    }
+    return {
+      color,
+      rough: mix(materialRoughness.add(grit.a.sub(0.5).mul(0.35)).add(0.08), float(0.27).add(grit.b.mul(0.25)).add(band.mul(0.04)), bare.clamp(0, 1)).sub(oil.mul(0.22)).add(crusted.mul(0.3)).clamp(0.12, 1),
+      metal: mix(materialMetalness, float(1), bare.clamp(0, 1)).mul(crusted.oneMinus()),
+      dh,
+      glow: rim ? materialEmissive.add(rim({ bevel, cloud })) : null,
+    };
+  });
 
 // ---- Les abysses ----------------------------------------------------------------------------
 
@@ -135,11 +188,13 @@ const patina = (material, amount, kind = 'green') =>
     const b = g.lay(crust(), { scale: 1.9, turn: true, shift: 0.37 });
     const far = g.read(concrete(), 2.3, true).toVar();
     const k = curvature().toVar();
-    const field = far.a.mul(0.55).add(b.a.mul(0.45)).add(hollow(k).mul(0.35)).sub(ridge(k, 14, 60).mul(0.24)).add(amount).add(a.h.sub(0.45).mul(0.34)).toVar();
-    const eaten = smoothstep(0.55, 0.61, field).toVar();
+    // L'eau descend : l'oxyde suit ses coulures et s'amasse au bas des pièces, pas au hasard.
+    const run = texture(concrete(), vec2(g.q.x.div(0.34), g.q.y.div(2.9)).add(0.21)).a.toVar();
+    const field = far.a.mul(0.3).add(run.mul(0.24)).add(b.a.mul(0.24)).add(0.1).add(hollow(k).mul(0.75)).sub(ridge(k, 14, 60).mul(0.5)).add(amount).add(a.h.sub(0.45).mul(0.34)).toVar();
+    const eaten = smoothstep(0.54, 0.65, field).toVar();
     const film = smoothstep(0.36, 0.55, field).toVar();
     const rust = kind === 'rust';
-    const [deep, mid, pale] = rust ? [vec3(0.05, 0.016, 0.008), vec3(0.24, 0.075, 0.02), vec3(0.46, 0.22, 0.08)] : [vec3(0.012, 0.075, 0.07), vec3(0.055, 0.26, 0.22), vec3(0.36, 0.62, 0.5)];
+    const [deep, mid, pale] = rust ? [vec3(0.05, 0.016, 0.008), vec3(0.24, 0.075, 0.02), vec3(0.46, 0.22, 0.08)] : [vec3(0.012, 0.075, 0.07), vec3(0.05, 0.2, 0.165), vec3(0.25, 0.44, 0.35)];
     const salt = a.a.mul(0.75).add(b.a.mul(0.35)).toVar();
     const scale = mix(mix(deep, mid, smoothstep(0.1, 0.5, salt)), pale, smoothstep(0.55, 1, salt)).mul(a.b.mul(-0.35).add(1));
     const oxide = rust ? vec3(0.075, 0.045, 0.034) : vec3(0.13, 0.052, 0.026);
@@ -155,25 +210,28 @@ const patina = (material, amount, kind = 'green') =>
   });
 
 /** Chêne d'épave : le veinage de l'atelier, noirci et creusé ; film d'algues dessus, balanes par colonies. */
-function wreckWood(color) {
+export function wreckWood(color, shade = 1, shells = 1) {
   const material = nodes.timber(P({ color, roughness: 0.8, metalness: 0, clearcoat: 0.35, clearcoatRoughness: 0.28 }), timber(), { bump: 2.6 });
   material.userData.timber = true;
   const [wood, rough, grain] = [material.colorNode, material.roughnessNode, material.normalNode];
-  return wear(material, 'wreck', () => {
+  return wear(material, `wreck:${shade}:${shells}`, () => {
     const g = planar();
     const far = g.read(concrete(), 3.1, true).toVar();
     const near = g.read(concrete(), 0.9).toVar();
     const s = g.lay(cirripeds(), { scale: 1.15 });
     const film = g.lay(crust(), { scale: 0.8, turn: true });
+    // Le jour vient d'en haut : chaque coquille en couvre une autre de son ombre.
+    const above = lay(cirripeds(), g.q.add(vec2(0, 0.011)), g.gx, g.gy, { scale: 1.15 });
+    const cast = smoothstep(0.03, 0.4, above.h.sub(s.h)).toVar();
     // (Une colonie : dense au cœur, ses dernières coquilles isolées au bord.)
-    const colony = smoothstep(0.5, 0.56, far.a.mul(0.75).add(near.a.mul(0.2)).add(s.h.mul(0.12)).sub(0.15)).mul(smoothstep(0.35, 0.75, s.b)).toVar();
-    const slime = skyward(near.r).mul(0.6).add(smoothstep(0.5, 0.72, far.r.mul(0.7).add(film.h.mul(0.35))).mul(0.65)).clamp(0, 0.92).mul(colony.oneMinus()).toVar();
-    const weed = mix(vec3(0.014, 0.017, 0.01), vec3(0.07, 0.07, 0.026), film.a);
-    const lime = mix(vec3(0.05, 0.045, 0.035), vec3(0.34, 0.3, 0.235), s.a).mul(mix(vec3(1), vec3(0.86, 0.72, 0.8), s.c.mul(0.7)));
+    const colony = smoothstep(0.5, 0.56, far.a.mul(0.75).add(near.a.mul(0.2)).add(s.h.mul(0.12)).sub(0.15)).mul(smoothstep(0.35, 0.75, s.b)).mul(shells).toVar();
+    const slime = skyward(near.r).mul(0.6).add(smoothstep(0.5, 0.72, far.r.mul(0.7).add(film.h.mul(0.35))).mul(0.65)).clamp(0, 0.74).mul(colony.oneMinus()).toVar();
+    const weed = mix(vec3(0.028, 0.032, 0.018), vec3(0.058, 0.06, 0.026), film.a);
+    const lime = mix(vec3(0.05, 0.045, 0.035), vec3(0.27, 0.235, 0.18), s.a).mul(cast.mul(-0.65).add(1)).mul(mix(vec3(1), vec3(0.86, 0.72, 0.8), s.c.mul(0.7)));
     return {
-      color: mix(mix(wood.mul(0.8), weed, slime), lime, colony).mul(mix(cavity(film.ao, 0.4), cavity(s.ao, 0.85), colony)),
+      color: mix(mix(wood.mul(0.8), weed, slime), lime, colony).mul(mix(cavity(film.ao, 0.4), cavity(s.ao, 0.85), colony)).mul(shade),
       rough: mix(mix(rough, float(0.42), slime), float(0.82), colony).add(s.lost).clamp(0.05, 1),
-      normal: bumped(s.dh.mul(colony).add(film.dh.mul(slime.mul(0.5))), grain),
+      normal: embossed(colony.mul(s.h.mul(0.5).add(0.5)).mul(0.012), bumped(s.dh.mul(colony.mul(1.5)).add(film.dh.mul(slime.mul(1.5))), grain)),
       ao: mix(mix(float(1), film.ao, slime), s.ao, colony),
     };
   });
@@ -193,6 +251,50 @@ const hide = (material, stain) =>
       dh: a.dh.mul(0.16).add(v.dh.mul(1.4)),
     };
   });
+
+/**
+ * Peau qui a servi, par-dessus la matière du monde : lustrée et noircie là où tombe la bille, criblée de ses marques autour ;
+ * le pli de l'arête du fût en dessous, la crasse contre le cercle. Attribut `strike` : écart au point de frappe (m), part
+ * du rayon, rayon (m).
+ */
+export function played(material) {
+  const [own, dull] = [material.colorNode, material.roughnessNode];
+  const r = recipe(`played|${own?.id ?? ''}|${dull?.id ?? ''}`, () => {
+    const s = varying(attribute('strike', 'vec4'), 'vStrike');
+    const q = s.xy;
+    const cloud = texture(concrete(), q.div(0.6).add(0.3)).toVar();
+    const fine = texture(surface(), q.div(0.19)).toVar();
+    const off = length(q).add(cloud.a.sub(0.5).mul(0.09)).toVar();
+    const worn = smoothstep(0.1, 0.012, off).toVar();
+    // Une marque par frappe un peu forte : des ronds gris, serrés au point de chute, de plus en plus rares en s'éloignant.
+    let marks = float(0);
+    for (const [size, k] of [[0.019, 3], [0.027, 17], [0.041, 31]]) {
+      const at = q.div(size).add(k * 0.37);
+      const c = floor(at);
+      const heart = vec2(hash2(c, k), hash2(c, k + 5)).sub(0.5).mul(0.4).add(0.5);
+      const far = length(fract(at).sub(heart));
+      const on = step(hash2(c, k + 9), exp(length(q).div(-0.055)).mul(1.1)).mul(hash2(c, k + 13).mul(0.7).add(0.3));
+      marks = max(marks, smoothstep(0.29, 0.17, far).mul(smoothstep(0.02, 0.2, far).mul(0.45).add(0.55)).mul(on));
+    }
+    const smudge = marks.mul(fine.a.mul(0.6).add(0.6)).clamp(0, 1).toVar();
+    const collar = exp(s.z.sub(0.94).div(0.011).pow(2).negate());
+    const grime = smoothstep(0.8, 1, s.z.add(cloud.r.sub(0.5).mul(0.18))).toVar();
+    const tone = worn.mul(-0.24).add(1).mul(smudge.mul(-0.34).add(1)).mul(collar.mul(-0.2).add(1)).mul(grime.mul(-0.4).add(1));
+    // Peau de veau : des nuages d'épaisseur, ambrés où elle est mince, et de fines veines ; jamais une feuille unie.
+    const hide = texture(concrete(), q.div(1.13).add(0.71)).toVar();
+    const thin = smoothstep(0.35, 0.7, hide.a.mul(0.6).add(cloud.r.mul(0.4))).toVar();
+    const vein = smoothstep(0.035, 0, hide.r.add(cloud.a.mul(0.35)).sub(0.67).abs()).mul(0.13);
+    const calf = mix(vec3(1.06, 1.05, 1.04), vec3(0.86, 0.75, 0.58), thin.mul(0.75)).mul(vein.oneMinus());
+    // Le coup éclaire la peau par transparence, au plus fort sous la bille, et s'étale en s'éloignant ; la peau mince laisse mieux passer.
+    const spread = exp(length(q).div(s.w.mul(0.62)).pow(1.4).negate()).mul(1.05).add(0.1).mul(thin.mul(0.5).add(0.75)).mul(fine.a.mul(0.3).add(0.85));
+    return {
+      glow: vec3(materialEmissive).mul(spread),
+      color: (own ?? materialColor).mul(tone).mul(calf).mul(mix(vec3(1), vec3(1, 0.9, 0.76), max(grime, worn.mul(0.6)))),
+      rough: (dull ?? materialRoughness).sub(worn.mul(0.2)).add(thin.sub(0.5).mul(0.16)).sub(smudge.mul(0.1)).add(grime.mul(0.15)).clamp(0.12, 1),
+    };
+  });
+  return Object.assign(material, { colorNode: r.color, roughnessNode: r.rough, emissiveNode: r.glow });
+}
 
 /** Nacre : couches de croissance qui affleurent, et leur interférence, réglée par l'épaisseur et le regard. */
 const nacre = (material, sheen = 1) =>
@@ -224,10 +326,10 @@ const sponge = (material) =>
   });
 
 const WRECK_WOODS = { frame: 0x3a3630, dark: 0x4a4238 };
-const SHELL_WOODS = { pale: 0xf6ece2, warm: 0xf2d4c4, red: 0xd98a80 };
+const SHELL_WOODS = { pale: 0xa3978b, warm: 0xd8b6a6, red: 0xd98a80 };
 
 const abysses = {
-  chrome: () => patina(S({ color: 0xc4cfc6, roughness: 0.26, metalness: 1 }), -0.2),
+  chrome: () => patina(S({ color: 0xaab4aa, roughness: 0.32, metalness: 1 }), -0.1),
   machined: () => patina(S({ color: 0xc8ccb8, roughness: 0.32, metalness: 1 }), -0.16),
   steel: () => patina(S({ color: 0x7e8a86, roughness: 0.5, metalness: 0.9 }), 0, 'rust'),
   gunmetal: () => patina(S({ color: 0x33403f, roughness: 0.6, metalness: 0.8 }), 0.04, 'rust'),
@@ -237,26 +339,26 @@ const abysses = {
   hammered: () => patina(S({ color: 0xc87850, roughness: 0.36, metalness: 1 }), 0.06),
   gold: () => patina(S({ color: 0xffcf6a, roughness: 0.2, metalness: 1 }), -0.3),
   cymbal: cymbal({ color: 0x9fb088, roughness: 0.36, metalness: 0.9 }),
-  shell: () => shellOf(0xe8e0d0),
+  shell: () => shellOf(0xc8bdac),
   lacquer: (color) => shellOf(tone(color)),
   enamel: (color = 0x24453a) => twoSided(nacre(P({ color: tone(color), roughness: 0.36, metalness: 0.05, clearcoat: 0.8, clearcoatRoughness: 0.2 }), 0.45)),
   plastic: (color = 0x141518) => nacre(S({ color: tone(color), roughness: 0.4, metalness: 0 }), 0.35),
-  deck: () => wreckWood(0x57503f),
+  deck: () => wreckWood(0x57503f, 1, 0), // (ses balanes sont de vraies pièces : views/overgrowth.js)
   wood: (color = 0xb5562a) => (woodKind(color) in WRECK_WOODS ? wreckWood(WRECK_WOODS[woodKind(color)]) : shellOf(SHELL_WOODS[woodKind(color)])),
-  paleWood: () => shellOf(0xf6ece2),
-  ivory: () => shellOf(0xf4eadc, { emissive: 0x000000 }),
+  paleWood: () => shellOf(0xccbeb2),
+  ivory: () => shellOf(0xd8cbbb, { emissive: 0x000000 }),
   ebony: () => shellOf(0x24484e, { emissive: 0x000000 }),
-  skin: () => hide(P({ color: 0xb9b79c, roughness: 0.55, metalness: 0, emissive: 0x000000, sheen: 0.4, sheenRoughness: 0.4, sheenColor: 0x9fe8d8 }), [0.5, 0.62, 0.45]),
+  skin: () => hide(P({ color: 0x7c7a66, roughness: 0.55, metalness: 0, emissive: 0x000000, sheen: 0.4, sheenRoughness: 0.4, sheenColor: 0x9fe8d8 }), [0.5, 0.62, 0.45]),
   felt: (color = 0xd9cfbd) => sponge(S({ color: tone(color), roughness: 1 })),
   cloth: () => sponge(S({ color: 0xb06a4a, roughness: 1 })),
   rubber: () => patina(S({ color: 0x14261e, roughness: 0.55, metalness: 0 }), -0.5),
-  glass: () => free(glassy(0x9fe8d8, { opacity: 0.2 })),
+  glass: () => free(glassy(0x9fe8d8, { opacity: 0.14, env: 1.3 })),
   mechanism: (color = 0xffffff) => patina(S({ color: new THREE.Color(color).lerp(new THREE.Color(0x6a8a80), 0.35), roughness: 0.7, metalness: 0.35, envMapIntensity: 0.7 }), 0.02),
   /** Perles : la couleur de la note sous un orient irisé. */
   ball: () =>
     ball(P({ color: 0xffffff, metalness: 0, roughness: 0.24, clearcoat: 1, clearcoatRoughness: 0.06 }), 'pearl', ({ grey }) => {
       const film = cos(facing().mul(0.95).add(vec3(0, 0.33, 0.67)).mul(TAU)).mul(0.5).add(0.5);
-      return { color: materialColor.mul(mix(vec3(1), film.mul(0.7).add(0.65), mix(0.35, 0.8, grey))), rough: float(0.24), glow: diffuseColor.rgb.mul(facing().oneMinus().pow(2).mul(0.22)) };
+      return { color: materialColor.mul(mix(vec3(1), film.mul(0.7).add(0.65), mix(0.35, 0.8, grey))).mul(mix(float(1), float(0.2), grey)), rough: float(0.24), glow: diffuseColor.rgb.mul(facing().oneMinus().pow(2).mul(0.22)).mul(grey.oneMinus()) }; // jouée : une perle noire
     }),
 };
 
@@ -272,9 +374,25 @@ const folded = () =>
 /**
  * Papier à la cuve, teinté dans la masse : dents du feutre, fibres couchées dans la pâte, tranche
  * claire et pelucheuse là où l'on a coupé. `ribs` : carton ondulé, ses cannelures sous la feuille.
+ * `print` : papier imprimé (pois, rayures, chevrons), l'encre claire un peu mangée par le grain.
  */
-const paper = (material, { ribs = false } = {}) =>
-  wear(material, `paper:${ribs}`, () => {
+const PRINTS = {
+  dots: (q) => {
+    const f = q.div(0.055).toVar();
+    const c = fract(f.add(vec2(floor(f.y).mul(0.5), 0))).sub(0.5);
+    return smoothstep(0.24, 0.2, length(c)).mul(smoothstep(0.5, 0.2, fwidth(f.x)));
+  },
+  stripes: (q) => {
+    const x = q.x.div(0.032).toVar();
+    return smoothstep(0.17, 0.21, fract(x).sub(0.5).abs()).oneMinus().mul(smoothstep(0.6, 0.25, fwidth(x)));
+  },
+  chevrons: (q) => {
+    const y = q.y.add(fract(q.x.div(0.06)).sub(0.5).abs().mul(0.05)).div(0.026).toVar();
+    return smoothstep(0.17, 0.22, fract(y).sub(0.5).abs()).oneMinus().mul(smoothstep(0.6, 0.25, fwidth(y)));
+  },
+};
+const paper = (material, { ribs = false, print = '' } = {}) =>
+  wear(material, `paper:${ribs}:${print}`, () => {
     const g = planar();
     const a = g.lay(pulp(), { scale: 0.7 });
     const b = g.lay(pulp(), { scale: 1.9, turn: true, shift: 0.43 });
@@ -284,12 +402,13 @@ const paper = (material, { ribs = false } = {}) =>
     const dye = a.a.mul(0.2).add(b.a.mul(0.3)).add(0.74);
     let color = materialColor.mul(dye);
     color = mix(color, materialColor.mul(0.5).add(vec3(0.44, 0.41, 0.35)), a.b.mul(0.42).add(b.b.mul(0.16)));
+    if (print) color = mix(color, mix(materialColor, vec3(0.95, 0.9, 0.78), 0.72).mul(dye), PRINTS[print](g.q).mul(a.a.mul(0.5).add(0.5)).mul(0.8));
     color = color.mul(a.c.mul(-0.32).add(1)).mul(cavity(a.ao, 0.55));
     let dh = a.dh.add(b.dh.mul(0.5));
     let ao = a.ao;
     if (ribs) {
       const x = g.q.x.mul(TAU / 0.013).add(b.a.mul(0.9));
-      const seen = smoothstep(2.2, 0.7, fwidth(x));
+      const seen = smoothstep(1.1, 0.35, fwidth(x)); // (éteint avant le moiré)
       const wave = sin(x).mul(0.5).add(0.5);
       const slope = cos(x).mul(0.32).mul(seen);
       dh = dh.add(vec2(g.gx.x, g.gy.x).mul(slope));
@@ -297,49 +416,59 @@ const paper = (material, { ribs = false } = {}) =>
       // Kraft : paillettes de bois et reste de colle au sommet des cannelures.
       color = color.mul(wave.mul(0.16).mul(seen).add(0.9)).mul(mix(float(1), float(0.72), a.c.mul(0.8)));
     }
-    return { color: mix(color, mix(materialColor, vec3(0.93, 0.89, 0.8), 0.62).mul(a.a.mul(0.3).add(0.78)), cut.mul(0.6)), rough: float(0.93), normal: bumped(dh, folded()), ao };
+    return { color: mix(color, mix(materialColor, vec3(0.93, 0.89, 0.8), 0.62).mul(a.a.mul(0.3).add(0.78)), cut.mul(0.85)), rough: float(0.93), normal: bumped(dh, folded()), ao };
   });
-const sheet = (hex, o = {}) => paper(S({ color: hex, roughness: 0.92, metalness: 0, envMapIntensity: 1, ...o }));
+const sheet = (hex, o = {}, print = '') => paper(S({ color: hex, roughness: 0.92, metalness: 0, envMapIntensity: 1, ...o }), { print });
+/**
+ * Carton doré : une encre mate tirée sur bristol, pas du métal. L'encre manque au sommet des grains et laisse le
+ * blanc du carton à la coupe ; seul un léger satiné la distingue des autres feuilles.
+ */
+const gilded = (hex) => paper(S({ color: hex, roughness: 0.7, metalness: 0.12, envMapIntensity: 0.9 }));
 const board = (hex) => paper(S({ color: hex, roughness: 0.95, metalness: 0 }), { ribs: true });
 
 /** Papier calque : laiteux, un peu plus dense de biais ; la bille s'y voit. */
 const tracing = (opacity = 0.2) => {
-  const m = P({ color: 0xf6f1e4, roughness: 0.5, metalness: 0, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 0.6 });
+  const m = P({ color: 0xf6f1e4, roughness: 0.95, metalness: 0, specularIntensity: 0.25, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 0.6 });
   return wear(m, 'tracing', () => {
     const a = planar().lay(pulp(), { scale: 0.9 });
-    return { opacity: mix(materialOpacity.mul(a.a.mul(0.9).add(0.55)).add(a.b.mul(0.1)), float(0.62), facing().oneMinus().pow(2.2)), dh: a.dh.mul(0.5) };
+    const f = facing().toVar();
+    // Une feuille roulée : clair au milieu, dense vers le bord, et l'épaisseur du papier en trait net sur la tranche.
+    const wall = smoothstep(0.66, 0.5, f);
+    const body = mix(materialOpacity.mul(a.a.mul(0.4).add(0.8)).add(a.b.mul(0.08)), float(0.6), f.oneMinus().pow(2.6));
+    return { color: materialColor.mul(wall.mul(-0.16).add(1)).mul(a.a.mul(0.16).add(0.9)), opacity: mix(body, float(0.86), wall), dh: a.dh.mul(0.5) };
   });
 };
 
-const PAPER_WOODS = { frame: 0xc79c6a, dark: 0x2f4a72, pale: 0xf6e6c4, warm: 0xf0b256, red: 0xd9543a };
+// (La charpente en carton brun passait pour du bois : elle est de bristol peint, blanc à la coupe.)
+const PAPER_WOODS = { frame: 0xcf6248, dark: 0x2f4a72, pale: 0xf6e6c4, warm: 0xf0b256, red: 0xd9543a };
 
 const papier = {
   chrome: () => sheet(0xe9eef0),
   machined: () => sheet(0xf4f0e6),
   steel: () => sheet(0x8fb3c4),
-  gunmetal: () => sheet(0x35507c),
-  castIron: () => twoSided(sheet(0x2f4a72)),
-  brass: () => sheet(0xefac38),
-  copper: () => sheet(0xe8744e),
+  gunmetal: () => sheet(0x4d78ae, {}, 'dots'),
+  castIron: () => twoSided(sheet(0x2f4a72, {}, 'dots')),
+  brass: () => gilded(0xe6a53a),
+  copper: () => sheet(0xe8744e, {}, 'chevrons'),
   hammered: () => sheet(0xe8744e),
-  gold: () => sheet(0xf8cf5c),
-  cymbal: cymbal({ color: 0xf4c04a, roughness: 0.9, metalness: 0, grooves: 0.12 }),
+  gold: () => gilded(0xf2c659),
+  cymbal: cymbal({ color: 0xf0b63c, roughness: 0.46, metalness: 0.7, grooves: 0.32 }),
   shell: () => sheet(0xf4ead6),
-  lacquer: (color) => sheet(tone(color)),
-  enamel: (color = 0x24453a) => twoSided(sheet(tone(color))),
+  lacquer: (color) => sheet(tone(color), {}, 'chevrons'),
+  enamel: (color = 0x24453a) => twoSided(sheet(tone(color), {}, 'stripes')),
   plastic: (color = 0x141518) => sheet(color === 0x141518 ? 0x35507c : tone(color)),
-  paintedDrum: () => twoSided(sheet(0x3f9fb4)),
+  paintedDrum: () => twoSided(sheet(0x3f9fb4, {}, 'stripes')),
   grille: () => sheet(0x35507c),
   cloth: () => board(0xc79c6a),
   deck: () => board(0xe4c594),
-  wood: (color = 0xb5562a) => (woodKind(color) === 'frame' ? board(PAPER_WOODS.frame) : sheet(PAPER_WOODS[woodKind(color)])),
+  wood: (color = 0xb5562a) => sheet(PAPER_WOODS[woodKind(color)]),
   paleWood: () => sheet(0xf6e6c4),
   ivory: () => sheet(0xfaf4e6, { emissive: 0x000000 }),
   ebony: () => sheet(0x2b3f63, { emissive: 0x000000 }),
   skin: () => paper(P({ color: 0xf6efdf, roughness: 0.9, metalness: 0, emissive: 0x000000 })),
   felt: (color = 0xd9cfbd) => sheet(tone(color)),
-  rubber: () => sheet(0x4a4a5c),
-  glass: () => tracing(0.2),
+  rubber: () => sheet(0xb08a62), // (des bandes de kraft : noires, les courroies passaient pour des traits)
+  glass: () => tracing(0.34),
   bowlGlass: () => tracing(0.07),
   floorGlass: () => tracing(0.16),
   mechanism: (color = 0xffffff) => sheet(new THREE.Color(color).lerp(new THREE.Color(0xa8c4c0), color === 0xffffff ? 0 : 0.5)),
@@ -353,6 +482,20 @@ const papier = {
 
 // ---- Nuit néon ------------------------------------------------------------------------------
 
+/**
+ * La rue comme trois grandes gélatines : cyan d'en haut, rose de gauche, ambre de droite, violet du sol. C'est elle qui
+ * modèle les pièces : chaque face prend sa couleur selon où elle regarde. (Les tubes seuls ne dessinaient que des arêtes.)
+ */
+const gels = () => {
+  const n = normalWorld;
+  const from = (x, y, z, p) => n.dot(normalize(vec3(x, y, z))).mul(0.8).add(0.2).clamp(0, 1).pow(p);
+  return vec3(0.1, 0.5, 0.78).mul(from(0.2, 0.9, 0.3, 2.2)).add(vec3(1, 0.14, 0.42).mul(from(-0.9, 0.1, 0.45, 2.6)).mul(0.85)).add(vec3(1, 0.42, 0.1).mul(from(0.95, 0, 0.35, 3)).mul(0.5)).add(vec3(0.2, 0.08, 0.5).mul(from(0, -1, 0.2, 2)).mul(0.35));
+};
+/** Lumière des billes et des pavillons allumés, reçue par une pièce (spill.js) : ce qu'elle en diffuse, et son reflet. */
+const caught = (body, shine, base = 0.035) => {
+  const s = spillLight();
+  return s.soft.mul(materialColor.mul(body).add(base)).add(s.gloss.mul(shine));
+};
 const PINK = [1, 0.06, 0.36];
 const CYAN = [0.03, 0.72, 1];
 const VIOLET = [0.34, 0.1, 1];
@@ -370,13 +513,17 @@ const tube = (material, gas, { from = 13, to = 30, power = 1 } = {}) =>
     const look = facing().toVar();
     const core = look.pow(3);
     const c = vec3(...gas);
-    const far = planar().read(surface(), 2.1, true);
+    const g = planar();
+    const far = g.read(surface(), 2.1, true);
+    // Tube fatigué : des longueurs pleines, d'autres à bout de gaz, et la couleur qui vire en s'éteignant.
+    const old = g.read(concrete(), 1.1, true).toVar();
+    const alive = smoothstep(0.42, 0.6, old.a.mul(0.6).add(old.r.mul(0.4))).toVar();
     return {
       color: mix(materialColor, vec3(0.02), lit),
       rough: materialRoughness.add(far.a.sub(0.5).mul(0.2)).clamp(0.05, 1),
       metal: materialMetalness.mul(lit.oneMinus()),
       // (Le gaz n'est pas égal : il se serre par endroits, comme dans un vrai tube.)
-      glow: materialEmissive.add(c.mul(look.mul(1.5).add(0.45)).add(vec3(core.mul(core).mul(1.1))).mul(lit).mul(far.a.mul(0.5).add(0.76)).mul(power)).add(c.mul(look.oneMinus().pow(4)).mul(0.22 * power)),
+      glow: materialEmissive.add(mix(c.mul(vec3(0.75, 0.45, 1)), c, alive).mul(look.mul(1.5).add(0.45)).add(vec3(core.mul(core).mul(1.1))).mul(lit).mul(far.a.mul(0.5).add(0.76)).mul(alive.mul(1.05).add(0.12)).mul(power)).add(c.mul(look.oneMinus().pow(4)).mul(0.22 * power)).add(materialColor.mul(gels()).mul(far.a.mul(0.5).add(0.7)).mul(lit.oneMinus()).mul(0.3)).add(caught(1.2, materialColor.mul(1.6))),
     };
   });
 
@@ -384,14 +531,28 @@ const tube = (material, gas, { from = 13, to = 30, power = 1 } = {}) =>
  * Verre noir sous la pluie : un vernis profond, la tranche éclairée de l'intérieur, des gouttes
  * bombées qui prennent chacune toute la rue. Le vernis porte l'eau, le fond reste lisse.
  */
-const blackGlass = (material, gas, power = 0.55) =>
-  wear(material, `black:${gas}:${power}`, () => {
+// (La tranche ne luit que par endroits : égale d'un bout à l'autre, elle cernait chaque pièce comme un trait de dessin.)
+// La rue vue par la tranche des pièces : l'anneau cyan au-dessus et derrière, les enseignes roses à gauche, ambre à
+// droite. Seules les arêtes rasantes les reflètent ; de face, la machine reste noire et la note garde la lumière.
+const street = () => {
+  const n = normalWorld;
+  const graze = facing().oneMinus().pow(2.6);
+  const side = (x, y, z) => n.dot(normalize(vec3(x, y, z))).clamp(0, 1).pow(1.5);
+  return vec3(...CYAN).mul(side(0.25, 0.75, -0.5)).add(vec3(...PINK).mul(side(-0.95, 0.15, -0.1))).add(vec3(...AMBER).mul(side(0.95, 0.1, -0.1)).mul(0.7)).mul(graze).mul(smoothstep(0.6, 0.85, n.y).oneMinus());
+};
+// `floor` : un plancher. Ses joints sont noirs (allumés, ils le réglaient comme une portée), et l'eau y renvoie les lampes.
+const blackGlass = (material, gas, power = 0.55, floor = false) =>
+  wear(material, `black:${gas}:${power}:${floor}`, () => {
     const g = planar();
     const a = g.lay(rain(), { scale: 0.55 });
     const far = g.read(concrete(), 2.6, true).toVar();
     const k = curvature().toVar();
-    const edge = smoothstep(9, 26, k);
+    const edge = smoothstep(9, 26, k).mul(floor ? 0.1 : 1);
     const c = vec3(...gas);
+    // Un liseré n'est jamais continu : ici l'enseigne d'en face l'allume, là il s'éteint, plus loin il en prend une autre.
+    const along = g.read(concrete(), 0.95, true).toVar();
+    const sign = smoothstep(0.44, 0.6, along.a.mul(0.65).add(far.r.mul(0.35))).toVar();
+    const hue = mix(c, vec3(...VIOLET).mul(1.2), smoothstep(0.48, 0.62, along.r).mul(0.7));
     const wet = smoothstep(0.38, 0.55, far.a).mul(0.75).add(0.25).toVar();
     const fine = g.read(surface(), 0.8).toVar();
     // Bord de goutte : la lumière de la tranche s'y rassemble.
@@ -401,7 +562,7 @@ const blackGlass = (material, gas, power = 0.55) =>
       rough: mix(materialRoughness.add(a.c.sub(0.45).mul(0.34)).add(fine.b.mul(0.2)), float(0.03), a.a.mul(wet)).add(a.lost).clamp(0.03, 1),
       dh: a.dh.mul(wet),
       coat: a.dh.mul(wet),
-      glow: materialEmissive.add(c.mul(edge.mul(power).mul(fine.a.mul(0.5).add(0.72)).add(facing().oneMinus().pow(4).mul(0.5 * power)).add(lens.mul(0.02 * power)))),
+      glow: materialEmissive.add(hue.mul(edge.mul(power).mul(sign.mul(1.25).add(0.03)).add(facing().oneMinus().pow(4).mul(0.5 * power)).add(lens.mul(0.02 * power)))).add(street().mul(edge.mul(0.5).mul(sign.mul(0.85).add(0.15)).add(0.03))).add(materialColor.mul(gels()).mul(sign.mul(0.75).add(0.35)).mul(0.6)).add(floor ? caught(3, wet.mul(1.5).add(0.35), 0.16) : caught(2.2, wet.mul(0.3).add(0.12))),
     };
   });
 /** Métal nu sous la même pluie : brossage, rayures, gouttes. */
@@ -417,34 +578,53 @@ const wetMetal = (material) =>
       color: materialColor.mul(veil.r.mul(0.5).add(0.62)).mul(fine.b.mul(0.35).add(1)),
       rough: mix(materialRoughness.add(a.c.sub(0.45).mul(0.4)).add(fine.b.mul(0.25)).add(veil.g.oneMinus().mul(0.2)), float(0.05), w).add(a.lost).clamp(0.05, 1),
       dh: a.dh.mul(wet),
+      glow: materialEmissive.add(street().mul(0.3)).add(materialColor.mul(gels()).mul(veil.r.mul(0.6).add(0.5)).mul(0.2)).add(caught(0.8, materialColor.mul(1.3))),
     };
   });
-const slab = (hex, gas, power) => blackGlass(P({ color: hex, roughness: 0.2, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.05, emissive: 0x000000 }), gas, power);
-const NEON_WOODS = { frame: [0x0c0c14, CYAN, 0.16], dark: [0x0e0c18, VIOLET, 0.4], pale: [0x101a22, CYAN, 0.9], warm: [0x1a0e18, PINK, 0.9], red: [0x1c0e0c, AMBER, 0.8] };
+/** Roues du néon : fonte noire et huilée ; seul le chanfrein prend la couleur de l'enseigne qu'il regarde. */
+const wheelRim = ({ bevel, cloud }) => gels().mul(bevel).mul(cloud.r.mul(0.7).add(0.4)).mul(0.13);
+/** Peau de tambour translucide, éclairée par-dessous : la lueur passe inégalement, les gouttes la concentrent. */
+const wetSkin = (material) =>
+  wear(material, 'wetSkin', () => {
+    const g = planar();
+    const a = g.lay(rain(), { scale: 0.42 });
+    const cloud = g.read(concrete(), 0.9, true).toVar();
+    const fine = g.read(surface(), 0.36).toVar();
+    return {
+      color: materialColor.mul(cloud.r.mul(0.6).add(0.55)),
+      rough: mix(materialRoughness.add(fine.b.mul(0.3)), float(0.04), a.a).clamp(0.04, 1),
+      dh: a.dh,
+      coat: a.dh,
+      glow: materialEmissive.mul(smoothstep(0.25, 0.75, cloud.a).mul(0.3).add(0.14).add(a.a.mul(0.25))).mul(fine.b.mul(-0.4).add(1)).add(caught(1.6, 0.12)),
+    };
+  });
+const slab = (hex, gas, power, floor) => blackGlass(P({ color: hex, roughness: 0.2, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.05, emissive: 0x000000 }), gas, power, floor);
+const NEON_WOODS = { frame: [0x181a26, CYAN, 0.05], dark: [0x1c182c, VIOLET, 0.14], pale: [0x223440, CYAN, 0.26], warm: [0x381a30, PINK, 0.26], red: [0x3e1a16, AMBER, 0.26] };
 const dim = (hex, k = 0.35) => new THREE.Color(hex).multiplyScalar(k);
 
+// Au repos, presque rien ne luit : la lumière revient à ce qui joue, sinon la corde frappée se perd parmi ses voisines.
 const neon = {
   chrome: () => wetMetal(S({ color: 0x9aa4bc, roughness: 0.12, metalness: 1 })),
   machined: () => wetMetal(S({ color: 0x8a92a8, roughness: 0.2, metalness: 1 })),
   steel: () => wetMetal(S({ color: 0x6a7288, roughness: 0.3, metalness: 1 })),
   gunmetal: () => wetMetal(S({ color: 0x343848, roughness: 0.4, metalness: 0.9 })),
   castIron: () => wetMetal(twoSided(S({ color: 0x2c2f3e, roughness: 0.42, metalness: 0.85 }))),
-  brass: () => tube(S({ color: 0x6a5880, roughness: 0.16, metalness: 1 }), PINK, { power: 0.95 }),
-  copper: () => tube(S({ color: 0x74464e, roughness: 0.16, metalness: 1 }), AMBER, { power: 0.9 }),
-  hammered: () => tube(S({ color: 0x74464e, roughness: 0.22, metalness: 1 }), AMBER, { power: 0.9 }),
-  gold: () => tube(S({ color: 0x24344a, roughness: 0.14, metalness: 1 }), CYAN, { power: 1 }),
+  brass: () => tube(S({ color: 0x72607e, roughness: 0.2, metalness: 1 }), PINK, { power: 0.22 }),
+  copper: () => tube(S({ color: 0x7c5256, roughness: 0.2, metalness: 1 }), AMBER, { power: 0.22 }),
+  hammered: () => tube(S({ color: 0x7c5256, roughness: 0.26, metalness: 1 }), AMBER, { power: 0.22 }),
+  gold: () => tube(S({ color: 0x3c5870, roughness: 0.17, metalness: 1 }), CYAN, { power: 0.2 }),
   cymbal: cymbal({ color: 0xb8a4e0, roughness: 0.24, metalness: 1 }),
-  shell: () => slab(0x181824, CYAN, 0.4),
+  shell: () => slab(0x26283c, CYAN, 0.26),
   lacquer: (color) => slab(dim(tone(color)), PINK, 0.5),
   enamel: (color = 0x24453a) => twoSided(slab(dim(tone(color), 0.6), VIOLET, 0.25)),
   plastic: (color = 0x141518) => slab(dim(tone(color), 0.6), CYAN, 0.12),
-  paintedDrum: () => twoSided(slab(0x14141e, AMBER, 0.6)),
-  deck: () => slab(0x0b0b12, VIOLET, 0.1),
+  paintedDrum: () => twoSided(slab(0x281e28, AMBER, 0.4)),
+  deck: () => slab(0x14141e, VIOLET, 0.1, true),
   wood: (color = 0xb5562a) => slab(...NEON_WOODS[woodKind(color)]),
   paleWood: () => slab(...NEON_WOODS.pale),
-  ivory: () => slab(0xb8bce0, CYAN, 0.3),
-  ebony: () => slab(0x0c0a16, PINK, 0.7),
-  skin: () => free(P({ color: 0x5a5478, roughness: 0.35, metalness: 0, emissive: 0x000000, clearcoat: 0.6, clearcoatRoughness: 0.2 })),
+  ivory: () => slab(0x8e92b4, CYAN, 0.03),
+  ebony: () => slab(0x0c0a16, PINK, 0.3),
+  skin: () => wetSkin(P({ color: 0x3a3650, roughness: 0.35, metalness: 0, emissive: 0x000000, clearcoat: 0.8, clearcoatRoughness: 0.12 })),
   felt: (color = 0xd9cfbd) => free(P({ color: tone(color), roughness: 0.9, metalness: 0, sheen: 1, sheenRoughness: 0.4, sheenColor: 0x9a62ff })),
   rubber: () => free(S({ color: 0x07070b, roughness: 0.5, metalness: 0 })),
   glass: () => {
@@ -452,12 +632,24 @@ const neon = {
     m.emissiveNode = recipe('skin:neonGlass', () => vec3(...VIOLET).mul(facing().oneMinus().pow(3)).mul(0.3));
     return m;
   },
-  mechanism: (color = 0xffffff) => tube(S({ color: new THREE.Color(color).multiplyScalar(0.3), roughness: 0.35, metalness: 0.8 }), VIOLET, { from: 24, to: 60, power: 0.2 }),
-  /** Billes : des lampes. Celles qui ont joué sont éteintes, de verre fumé. */
+  wheel: () => turnedWheel(S({ color: new THREE.Color(0xffffff).multiplyScalar(0.3), roughness: 0.42, metalness: 0.85 }), { key: 'neon', polish: 2.6, rim: wheelRim }),
+  mechanism: (color = 0xffffff) => tube(S({ color: new THREE.Color(color).multiplyScalar(0.38), roughness: 0.35, metalness: 0.8 }), VIOLET, { from: 24, to: 60, power: 0.2 }),
+  /** Billes : du verre épais autour d'un cœur de gaz. Celles qui ont joué sont éteintes, de verre fumé. */
   ball: () =>
-    ball(P({ color: 0xffffff, metalness: 0, roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.04 }), 'lamp', ({ c, grey }) => {
-      const core = facing().toVar();
-      return { color: materialColor.mul(mix(float(0.5), float(0.35), grey)), rough: float(0.15), glow: c.mul(core.mul(2.6).add(1.1)).add(vec3(core.pow(4).mul(1))).mul(grey.oneMinus()).add(c.mul(grey).mul(0.1)) };
+    ball(P({ color: 0xffffff, metalness: 0, roughness: 0.1, clearcoat: 1, clearcoatRoughness: 0.03 }), 'lamp', ({ c, grey, at }) => {
+      const f = facing().toVar();
+      const gas = c.mul(min(float(1), float(1.5).div(max(max(c.r, max(c.g, c.b)), 1e-4)))).toVar();
+      // Volutes prises dans la masse : elles roulent avec la bille.
+      const smoke = texture(veined().tint, at.mul(0.31)).toVar();
+      const swirl = smoke.r.mul(0.9).add(smoke.g.mul(0.5)).toVar();
+      // Le cœur, net et petit ; autour, le verre se charge de couleur, puis s'assombrit avant le bord.
+      const heart = smoothstep(0.8, 0.98, f.add(swirl.sub(0.5).mul(0.07))).toVar();
+      const body = f.pow(2).mul(0.26).mul(swirl.mul(0.9).add(0.45));
+      // La lumière du cœur ressort au bas de la bille, en croissant (la caustique d'une boule pleine).
+      const under = smoothstep(0.25, 0.9, normalView.y.negate()).mul(smoothstep(0.12, 0.4, f)).mul(smoothstep(0.78, 0.5, f)).mul(0.55);
+      const rim = gels().mul(f.oneMinus().pow(3)).mul(0.5);
+      const alive = gas.mul(heart.mul(0.9).add(body).add(under)).add(vec3(heart.mul(heart).mul(0.1)));
+      return { color: materialColor.mul(mix(float(0.16), float(0.3), grey)).mul(swirl.mul(0.5).add(0.7)), rough: float(0.1), glow: alive.mul(grey.oneMinus()).add(c.mul(grey).mul(body)).add(rim) };
     }),
 };
 
@@ -471,13 +663,19 @@ const glyphs = (g, size, share) => {
   const at = g.q.div(size).toVar();
   const cell = floor(at).toVar();
   const pick = floor(vec2(hash2(cell, 3), hash2(cell, 7)).mul(8));
-  const [dx, dy] = [g.gx, g.gy];
-  const uv = pick.add(fract(at).mul(0.98).add(0.01)).div(8);
+  // Chaque case est tournée ou retournée au sort : cinq motifs ne font plus une tapisserie.
+  const [swap, sx, sy] = [step(0.5, hash2(cell, 17)), step(0.5, hash2(cell, 19)).mul(2).sub(1), step(0.5, hash2(cell, 23)).mul(2).sub(1)];
+  const turned = (v) => mix(v, v.yx, swap).mul(vec2(sx, sy));
+  const [dx, dy] = [turned(g.gx).toVar(), turned(g.gy).toVar()];
+  const uv = pick.add(turned(fract(at).sub(0.5)).mul(0.98).add(0.5)).div(8);
   const set = carvings();
   const r = texture(set.relief, uv).grad(dx.div(size * 8), dy.div(size * 8)).toVar();
   const t = texture(set.tint, uv).grad(dx.div(size * 8), dy.div(size * 8)).toVar();
   const far = max(length(dx), length(dy)).div(size);
-  const on = step(hash2(cell, 11), share).mul(smoothstep(0.25, 0.06, far)).toVar();
+  // Mille ans de pluie : des pans entiers sont effacés, d'autres à demi, et le bord de la perte ronge le motif.
+  const rain_ = g.read(concrete(), 7.3, true).a.mul(0.62).add(g.read(concrete(), 1.1).r.mul(0.38));
+  const kept = smoothstep(0.37, 0.5, rain_).mul(hash2(cell, 29).mul(0.55).add(0.45));
+  const on = step(hash2(cell, 11), share).mul(smoothstep(0.25, 0.06, far)).mul(kept).toVar();
   const slope = r.rg.sub(0.5).mul(2 * set.steep).mul(on).toVar();
   return { groove: t.r.mul(on).toVar(), pigment: t.g, dye: hash2(cell, 13), ao: mix(float(1), r.b, on), dh: vec2(dot(slope, dx), dot(slope, dy)) };
 };
@@ -510,14 +708,16 @@ const limestone = (material, { size = 0, moss: green_ = 1, share = 0.5 } = {}) =
     const m = g.lay(moss(), { scale: 0.8 });
     const damp = skyward(b.c, 0.4, 0.8).mul(smoothstep(0.4, 0.66, far.a.mul(0.75).add(b.c.mul(0.25)))).mul(green_).add(smoothstep(0.55, 0.75, far.a).mul(groove.mul(0.6).add(hollow(k, 6, 30).mul(0.6)).add(0.1)).mul(green_));
     // La mousse gagne par ses coussins : son bord est fait de touffes, pas d'un dégradé.
-    const green = smoothstep(0.5, 0.62, damp.add(m.b.sub(0.5).mul(0.55))).toVar();
+    const green = smoothstep(0.5, 0.62, damp.add(m.b.sub(0.5).mul(1.15)).add(m.a.sub(0.5).mul(0.4))).toVar();
+    const verge = green.mul(green.oneMinus()).mul(4); // elle a de l'épaisseur : son bord porte ombre sur la pierre
     const fuzz = facing().oneMinus().pow(2).mul(0.9).add(1); // les brins accrochent la lumière rasante
     const mossy = mix(mix(vec3(0.012, 0.022, 0.004), vec3(0.055, 0.1, 0.012), m.b), vec3(0.2, 0.27, 0.035), m.a.mul(m.a)).mul(fuzz).mul(m.c.mul(-0.4).add(1));
     const stoneAo = a.ao.mul(b.ao.mul(0.5).add(0.5)).mul(cut ? cut.ao : 1);
     return {
-      color: mix(color.mul(cavity(stoneAo, 0.6)), mossy.mul(cavity(m.ao, 0.7)), green),
+      color: mix(color.mul(cavity(stoneAo, 0.6)), mossy.mul(cavity(m.ao, 0.7)), green).mul(verge.mul(-0.6).add(1)),
       rough: mix(a.b.mul(0.08).add(0.86), float(1), green),
-      dh: mix(a.dh.add(b.dh.mul(0.7)).add(cut ? cut.dh : vec2(0)), m.dh, green),
+      // Le coussin se bombe au-dessus de la pierre et retombe à son bord.
+      normal: embossed(green.mul(m.b.mul(0.6).add(0.4)).mul(0.014), bumped(mix(a.dh.add(b.dh.mul(0.7)).add(cut ? cut.dh : vec2(0)), m.dh.mul(1.7), green))),
       ao: mix(stoneAo, m.ao, green),
     };
   });
@@ -534,9 +734,16 @@ const gem = (material) =>
     const body = mix(deep, materialColor.mul(1.35), a.b.mul(0.55).add(b.b.mul(0.5)).clamp(0, 1));
     const skin = facing().oneMinus().pow(2.5);
     const vein = a.a.mul(0.7).add(b.a.mul(0.35)).clamp(0, 1).toVar();
+    // Mille ans dehors : la terre tient dans les creux et par plaques, l'arête est ébréchée et mate.
+    const k = curvature().toVar();
+    const far = g.read(concrete(), 1.7, true).toVar();
+    const soil = hollow(k, 6, 40).mul(0.75).add(smoothstep(0.54, 0.7, far.a.mul(0.65).add(a.b.mul(0.35))).mul(0.5)).clamp(0, 1).toVar();
+    const chip = ridge(k, 9, 32).mul(smoothstep(0.42, 0.6, far.r)).toVar();
+    const polished = mix(body, mix(vec3(0.72, 0.66, 0.5), materialColor.mul(1.6), b.b), vein.mul(0.5)).add(materialColor.mul(skin).mul(0.25)).add(materialColor.mul(a.c).mul(0.35));
+    const tan = mix(vec3(0.055, 0.04, 0.022), vec3(0.05, 0.065, 0.025), smoothstep(0.45, 0.62, far.r));
     return {
-      color: mix(body, mix(vec3(0.72, 0.66, 0.5), materialColor.mul(1.6), b.b), vein.mul(0.6)).add(materialColor.mul(skin).mul(0.35)).add(materialColor.mul(a.c).mul(0.35)),
-      rough: materialRoughness.add(vein.mul(0.22)).add(a.c.mul(-0.06)).add(a.b.sub(0.5).mul(0.08)).clamp(0.05, 1),
+      color: mix(mix(polished, materialColor.mul(0.55).add(0.1), chip.mul(0.7)), tan, soil.mul(0.7)),
+      rough: materialRoughness.add(soil.mul(0.55)).add(chip.mul(0.35)).add(vein.mul(0.22)).add(a.c.mul(-0.06)).add(a.b.sub(0.5).mul(0.08)).clamp(0.05, 1),
       dh: a.dh,
       coat: a.dh.mul(0.4),
     };
@@ -581,16 +788,49 @@ const beaten = (material) =>
     };
   });
 
+/** Charpente du temple : un bois dur de la forêt. Le fil est creusé par les pluies, grisé là où le ciel le voit, noirci dessous ; la mousse s'installe en petits coussins sur le dessus. */
+function jungleWood(color) {
+  const material = nodes.timber(P({ color, roughness: 0.78, metalness: 0, clearcoat: 0.12, clearcoatRoughness: 0.5 }), timber(), { bump: 2.8 });
+  material.userData.timber = true;
+  const [wood, rough, grain] = [material.colorNode, material.roughnessNode, material.normalNode];
+  return wear(material, 'jungle', () => {
+    const g = planar();
+    const far = g.read(concrete(), 2.7, true).toVar();
+    const near = g.read(concrete(), 0.7).toVar();
+    const film = g.lay(crust(), { scale: 0.45, turn: true });
+    const m = g.lay(moss(), { scale: 0.34 });
+    const k = curvature().toVar();
+    const up = skyward(near.r, 0.2, 0.75).toVar();
+    // Le gris de la pluie et du soleil suit les plages du bois ; l'eau a laissé ses noirs ailleurs.
+    const lum = wood.dot(vec3(0.3, 0.55, 0.15));
+    const grey = up.mul(0.3).add(smoothstep(0.42, 0.66, far.r.mul(0.7).add(near.a.mul(0.3))).mul(0.4)).clamp(0, 0.6).toVar();
+    const wet = smoothstep(0.52, 0.7, far.a.mul(0.7).add(near.r.mul(0.3))).toVar();
+    const silver = mix(vec3(0.02, 0.018, 0.015), vec3(0.24, 0.175, 0.11), smoothstep(0.01, 0.16, lum));
+    const body = mix(wood, silver, grey).mul(wet.mul(-0.45).add(1)).mul(ridge(k, 8, 40).mul(0.45).add(1));
+    const lichen = smoothstep(0.5, 0.85, near.a.mul(0.5).add(film.a.mul(0.5))).mul(0.3).mul(wet.oneMinus()).toVar();
+    const damp = up.mul(smoothstep(0.42, 0.62, far.a.mul(0.6).add(near.a.mul(0.4))));
+    const green = smoothstep(0.55, 1.15, damp.add(m.b.sub(0.5).mul(1.3)).add(film.a.sub(0.5).mul(0.5))).toVar();
+    const mossy = mix(vec3(0.014, 0.024, 0.005), vec3(0.06, 0.066, 0.02), m.b).mul(facing().oneMinus().pow(2).mul(0.7).add(1));
+    return {
+      color: mix(mix(body, vec3(0.2, 0.19, 0.13).mul(film.a.mul(0.6).add(0.6)), lichen), mossy, green),
+      rough: mix(rough.add(grey.mul(0.14)).sub(wet.mul(0.2)), float(1), green).clamp(0.05, 1),
+      normal: embossed(green.mul(m.b.mul(0.6).add(0.4)).mul(0.004), bumped(film.dh.mul(lichen.mul(0.8)).add(m.dh.mul(green)), grain)),
+      ao: mix(mix(float(1), film.ao, lichen), m.ao, green),
+    };
+  });
+}
+
 const rock = (hex, o) => limestone(S({ color: hex, roughness: 0.9, metalness: 0 }), o);
 /** La même pierre pour l'architecture du lieu (stage/places/temple.js) ; `size` : côté d'un glyphe (m). */
 export const carvedStone = rock;
-const TEMPLE_WOODS = { dark: 0x2c5a44, pale: 0xeee2c4, warm: 0xd8703a, red: 0xa8321e };
+const TEMPLE_WOODS = { dark: 0x2c5a44, pale: 0xb8a987, warm: 0x9a4220, red: 0x8a2a1a };
 
 const temple = {
-  chrome: () => stone(0x4f9a72),
+  chrome: () => patina(S({ color: 0x9a7444, roughness: 0.4, metalness: 1 }), 0.03), // (en jade, un pied de cymbale passait pour du plastique)
   machined: () => beaten(S({ color: 0xe8c070, roughness: 0.3, metalness: 1 })),
   steel: () => beaten(S({ color: 0x8a6a42, roughness: 0.42, metalness: 1 })),
   gunmetal: () => rock(0x4a4a44, { moss: 0.7 }),
+  basin: () => rock(0x5a5a50, { moss: 0 }),
   castIron: () => twoSided(rock(0x55554c, { moss: 0.8 })),
   brass: () => beaten(S({ color: 0xffbf4a, roughness: 0.26, metalness: 1 })),
   copper: () => beaten(S({ color: 0xe88a4a, roughness: 0.3, metalness: 1 })),
@@ -602,23 +842,40 @@ const temple = {
   enamel: (color = 0x24453a) => twoSided(mosaic(S({ color: tone(color), roughness: 0.3, metalness: 0 }))),
   plastic: (color = 0x141518) => stone(color === 0x141518 ? 0x1c2a2a : tone(color)),
   paintedDrum: () => twoSided(rock(0xa89a78, { size: 0.16 })),
-  deck: () => rock(0xb5a681, { size: 0.5, moss: 0.5, share: 0.26 }),
-  wood: (color = 0xb5562a) => (woodKind(color) === 'frame' ? rock(0xc4b48c, { size: 0.15, moss: 0.7, share: 0.4 }) : stone(TEMPLE_WOODS[woodKind(color)])),
+  deck: () => rock(0x8f8160, { size: 0.5, moss: 0.2, share: 0.26 }), // (ses coussins de mousse : views/overgrowth.js)
+  wood: (color = 0xb5562a) => (woodKind(color) === 'frame' ? jungleWood(0x74431f) : stone(TEMPLE_WOODS[woodKind(color)])),
   paleWood: () => stone(0xeee2c4),
-  ivory: () => stone(0xf0e6cc, { emissive: 0x000000 }),
+  ivory: () => stone(0xcfc2a0, { emissive: 0x000000 }),
   ebony: () => stone(0x10181c, { emissive: 0x000000 }),
   skin: () => hide(P({ color: 0xc49a64, roughness: 0.6, metalness: 0, emissive: 0x000000, sheen: 0.4, sheenColor: 0xffd8a0 }), [0.6, 0.4, 0.26]),
   rubber: () => rock(0x2c2c28, { moss: 0.3 }),
   glass: () => free(glassy(0xd8f0c0, { opacity: 0.16 })),
   mechanism: (color = 0xffffff) => limestone(S({ color: new THREE.Color(color).lerp(new THREE.Color(0xa89c7c), color === 0xffffff ? 0 : 0.6), roughness: 0.9, metalness: 0 }), { size: 0.24, moss: 0, share: 0.3 }),
-  /** Billes de pierre dure, polies ; celles qui ont joué sont d'or. */
+  /** Roues de bronze antique : la fonte a verdi, les dents et les chanfreins, polis par l'engrènement, sont restés dorés. */
+  wheel: () => turnedWheel(S({ color: 0xffffff, roughness: 0.6, metalness: 0.55, envMapIntensity: 1.3 }), { key: 'temple', polish: 3, green: 0.06 }),
+  /** Billes de pierre dure, polies ; celles qui ont joué, d'obsidienne : éteintes, elles ne se confondent avec aucune voix. */
   ball: () =>
     ball(P({ color: 0xffffff, metalness: 0, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.05 }), 'gem', ({ grey, at }) => {
       const t = texture(veined().tint, at.mul(0.23)).toVar();
       const vein = t.r.mul(0.55);
-      return { color: mix(mix(materialColor.mul(t.g.mul(0.75).add(0.5)), vec3(1.3, 1.2, 1), vein), vec3(2.2, 1.5, 0.5), grey), metal: grey, rough: mix(float(0.16), float(0.28), grey) };
+      return { color: mix(mix(materialColor.mul(t.g.mul(0.75).add(0.5)), vec3(1.3, 1.2, 1), vein), vec3(0.2, 0.21, 0.2), grey), metal: grey.mul(0.5), rough: mix(float(0.16), float(0.12), grey) };
     }),
 };
 
 /** Peaux de chaque monde ; l'atelier garde les matières de materials.js. */
 export const SKINS = { abysses, papier, neon, temple };
+
+/** Ce qui pousse sur un plancher (views/overgrowth.js). */
+export const GROWTH = {
+  temple: () =>
+    wear(S({ color: 0xffffff, roughness: 1, metalness: 0 }), 'cushion', () => {
+      const g = planar();
+      const m = g.lay(moss(), { scale: 0.3 });
+      const far = g.read(concrete(), 0.8, true).toVar();
+      // Vert sombre au creux, jaune aux pointes ; par places elle a séché.
+      const live = mix(mix(vec3(0.014, 0.026, 0.004), vec3(0.06, 0.105, 0.012), m.b), vec3(0.2, 0.26, 0.035), m.a.mul(m.a));
+      const dry = mix(vec3(0.05, 0.036, 0.012), vec3(0.2, 0.15, 0.05), m.b);
+      return { color: mix(live, dry, smoothstep(0.52, 0.7, far.a).mul(0.6)).mul(facing().oneMinus().pow(2).mul(0.9).add(1)).mul(cavity(m.ao, 0.7)), rough: float(1), dh: m.dh.mul(1.4), ao: m.ao };
+    }),
+  abysses: () => S({ color: 0xb9ab94, roughness: 0.85, metalness: 0, vertexColors: true }),
+};

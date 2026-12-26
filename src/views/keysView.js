@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { keyDepth, keyHammerAngle, tineVibration, sustainPedal } from '../models/keys.js';
+import { struck } from './strikes.js';
 import { mat, instanceGlow } from '../render/materials.js';
 import { LUTHIER_WOODS, rod, roundedBox, lathe, Piston, V } from './parts.js';
 import { blade, curve, harpColumn, swell } from './luthier.js';
@@ -10,6 +11,7 @@ const KEY_TOP = 0.92; // hauteur du dessus des touches blanches
 const WHITE_LEN = 0.62;
 const BLACK_LEN = 0.39;
 const TRAVEL = 0.055; // rotation (rad) d'une touche enfoncée
+const TINT = 0.45; // part de la couleur de la bille que garde une touche d'ivoire tenue
 
 const _m = new THREE.Matrix4();
 const _r = new THREE.Matrix4();
@@ -167,6 +169,8 @@ export class KeysView extends InstrumentView {
     this.ebonyNaturals = finish === 1;
     this.whiteKeys = instanced(whiteGeo, naturals, whites.length, { cast: true, receive: true });
     this.blackKeys = instanced(blackGeo, sharps, blacks.length, { cast: true, receive: true });
+    const ivories = this.ebonyNaturals ? this.blackKeys : this.whiteKeys;
+    for (let i = 0; i < ivories.count; i++) ivories.setColorAt(i, WHITE);
     const tineMat = mat.machined();
     tineMat.emissive = new THREE.Color(0x000000);
     // Lame trempée : pied large serré dans le peigne, corps qui s'effile, arêtes abattues ; hauteur 1, mise à la
@@ -355,6 +359,7 @@ export class KeysView extends InstrumentView {
   pose(t, rest = false) {
     const m = this.model;
     let glow = 0;
+    const lit = struck();
     for (const v of this.keyViews) {
       const depth = rest || v.slot === undefined ? 0 : keyDepth(m, v.k, t);
       v.keys.setMatrixAt(v.key, _m.makeRotationX(depth * TRAVEL).setPosition(v.at));
@@ -363,11 +368,19 @@ export class KeysView extends InstrumentView {
       const { amp, since, track } = rest ? { amp: 0, since: 0, track: -1 } : tineVibration(m, v.k, t);
       if (track >= 0) v.color = this.trackColors[track];
       const color = v.color ?? _c.setRGB(0, 0, 0);
+      // Au contact, la touche s'embrase d'un coup avec la bille ; tenue, elle ne garde qu'une lueur.
+      const blow = since < 0.4 ? Math.exp(-13 * since) : 0;
       // Touche d'ébène : lueur blanchie, sinon la bille de la même couleur s'y perd.
-      if (v.k.black !== this.ebonyNaturals) glowAt(v.keys, v.key, _w.copy(color).lerp(WHITE, 0.4), depth * 0.42);
-      else glowAt(v.keys, v.key, color, depth * 0.5);
-      glowAt(this.tines, v.slot, color, amp * 0.55);
-      glowAt(this.tips, v.slot, color, amp * 2.2);
+      if (v.k.black !== this.ebonyNaturals) glowAt(v.keys, v.key, _w.copy(color).lerp(WHITE, 0.05), (depth * 0.2 + 0.18 * blow) * lit);
+      else {
+        // (Pas toute : à couleur égale, la bille disparaissait sur la touche au moment même du choc.)
+        glowAt(v.keys, v.key, color, (depth * 0.2 + 0.12 * blow) * lit);
+        // Touche d'ivoire : en pleine lumière, une lueur s'ajoute à du blanc et ne se voit pas. La touche prend la couleur de la bille.
+        v.keys.setColorAt(v.key, _w.copy(WHITE).lerp(color, Math.max(depth, blow) * TINT));
+        v.keys.instanceColor.needsUpdate = true;
+      }
+      glowAt(this.tines, v.slot, color, amp * 0.35 * lit);
+      glowAt(this.tips, v.slot, color, amp * 1.1 * lit);
       // Lame : dressée à sa longueur, elle bat autour de son pied ; sa tête la suit.
       _r.makeRotationX(amp > 0.002 ? amp * 0.05 * Math.sin(since * 75) : 0).setPosition(v.tineAt);
       this.tines.setMatrixAt(v.slot, _m.multiplyMatrices(_r, _s.makeScale(1, v.k.tine, 1)));

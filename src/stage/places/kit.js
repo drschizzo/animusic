@@ -8,9 +8,11 @@
 
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { attribute, cos, cross, float, instancedBufferAttribute, mod, normalLocal, normalize, positionGeometry, positionLocal, positionWorld, sin, smoothstep, transformNormalToView, uniform, varying, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cos, cross, float, instancedBufferAttribute, length, mod, normalLocal, normalize, positionGeometry, positionLocal, positionWorld, sin, smoothstep, transformNormalToView, uniform, varying, vec2, vec3 } from 'three/tsl';
 import { nodes } from '../../render/gpu.js';
 import { grained } from '../../views/grain.js';
+
+const uSeat = uniform(new THREE.Vector2()); // demi-longueur de l'assise (voir Place.seat)
 
 /** Tirage reproductible : même décor à chaque fois. */
 export function dice(seed) {
@@ -243,6 +245,25 @@ export function shower(geometry, material, items, { low = 0, high = 20, speed = 
   return mesh;
 }
 
+/**
+ * Ce qui flotte dans l'air ou dans l'eau, autour de l'objectif : `n` grains dans une boîte de côté `box` (m) qui suit la caméra ;
+ * chacun garde sa place dans le monde et, sorti d'un côté, revient de l'autre, où il est trop petit pour qu'on le voie.
+ */
+export function suspended(geometry, material, n, { box = 7, size = [0.003, 0.01], fall = 0.03, drift = 0.1 } = {}) {
+  const d = dice(n + 17);
+  const s = instancedBufferAttribute(new THREE.InstancedBufferAttribute(new Float32Array(Array.from({ length: n }, () => [d.next(), d.next(), d.next(), size[0] + (size[1] - size[0]) * d.next() ** 2.5]).flat()), 4));
+  const t = time.mul(s.x.mul(0.6).add(0.4)).add(s.y.mul(50));
+  const home = s.xyz.mul(box).add(vec3(sin(t.mul(0.5)).mul(drift), time.mul(-fall).mul(s.z.add(0.5)), cos(t.mul(0.37)).mul(drift)));
+  const off = mod(home.sub(cameraPosition).add(box / 2), box).sub(box / 2);
+  const edge = smoothstep(box / 2, box * 0.36, length(off)).mul(smoothstep(1.6, 3.2, length(off)));
+  material.positionNode = positionGeometry.mul(s.w.mul(edge)).add(off).add(cameraPosition);
+  const mesh = new THREE.InstancedMesh(geometry, material, n);
+  const one = new THREE.Matrix4();
+  for (let i = 0; i < n; i++) mesh.setMatrixAt(i, one);
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
 // ---- Lieu ------------------------------------------------------------------------------------
 
 const BACK = 6.6; // fond de la machine unique (m) ; ses côtés, l'arrondi des coins
@@ -259,12 +280,12 @@ export class Place {
   }
 
   /**
-   * @param o { film, half, crest, ceiling, wallR, stageR, sun } : présentation, demi-largeur et sommet de ce
+   * @param o { feet : emprises [x0, x1, z0, z1] de ce qui touche le sol (machine unique) ; film, half, crest, ceiling, wallR, stageR, sun } : présentation, demi-largeur et sommet de ce
    *   qui joue, plafond de la caméra, rayon du fond (orchestre), direction de la lumière principale
    */
   layout(o) {
     this.u.sun.value.copy(o.sun);
-    const key = [o.film, o.half, o.crest, o.ceiling, o.wallR, o.stageR].join();
+    const key = [o.film, o.half, o.crest, o.ceiling, o.wallR, o.stageR, ...(o.feet ?? []).flat().map((v) => v.toFixed(2))].join();
     if (this.key === key) return;
     this.key = key;
     this.movers.length = 0;
@@ -277,6 +298,22 @@ export class Place {
     /** Hauteur que le décor doit dépasser pour se voir au-dessus de ce qui joue. */
     this.tall = Math.max(o.crest, 8);
     this.build(o);
+    if (o.film) this.seat(o.half);
+  }
+
+  /** L'ombre d'assise de la machine : le ciel qu'elle cache au sol, sous elle et tout contre. */
+  seat(half) {
+    const [w, z0, z1, soft] = [half + 0.3, -2.6, 3.3, 1.7];
+    const m = nodes.basic({ color: 0x000000, transparent: true, depthWrite: false });
+    m.opacityNode = nodes.recipe('place:seat', () => {
+      const p = positionWorld.xz;
+      const out = vec2(p.x.abs().sub(uSeat.x), p.y.sub((z0 + z1) / 2).abs().sub((z1 - z0) / 2)).max(0);
+      const q = float(1).sub(length(out).div(soft)).clamp(0, 1);
+      return q.mul(q).mul(0.62);
+    });
+    uSeat.value.set(w, 0);
+    const g = new THREE.PlaneGeometry(2 * (w + soft), z1 - z0 + 2 * soft).rotateX(-Math.PI / 2).translate(0, 0.008, (z0 + z1) / 2);
+    this.add(g, m, { receive: false, name: 'assise' }).renderOrder = -1;
   }
 
   /** Point de la bande au bord de la scène, et normale vers l'extérieur. */
@@ -317,6 +354,49 @@ export class Place {
     return at(x + nx * depth, y, z + nz * depth, { ...turn, yaw: Math.atan2(-nx, -nz) + (turn.yaw ?? 0) });
   }
 
+  /**
+   * L'avant-plan de la machine unique : ce qui traîne sur le sol entre elle et la caméra. `low` : semis ras,
+   * partout ; `mid` : petites choses au pied de la machine, de part et d'autre, dans le champ des plans larges ;
+   * sinon, sur les côtés seulement, où ni un plan serré ni la bille suivie ne passent.
+   */
+  near(d, n, { low = false, mid = false, scale = [0.8, 1.2], y = 0, sink = 0 } = {}) {
+    return Array.from({ length: n }, () => {
+      const x = low ? d.range(-20, 20) : mid ? d.sign() * d.range(5, 12) : d.sign() * (14.5 + 7 * d.next() ** 0.8);
+      const z = low ? 5.5 + 14 * d.next() ** 1.7 : mid ? d.range(5.8, 10) : d.range(9.5, 15);
+      const s = d.range(...scale);
+      return at(x, y - sink * s, z, { yaw: d.range(0, 6.28), scale: s });
+    });
+  }
+
+  /**
+   * Ce que le vent a poussé contre la machine : n poses au pied de ce qui touche le sol, serrées contre lui et de plus
+   * en plus rares en s'éloignant. `reach` : rayon de l'objet à l'échelle 1 ; il ne touche jamais la charpente.
+   */
+  banked(d, n, { reach, far = 0.5, scale = [0.5, 1], y = 0, tilt = 0 }) {
+    const feet = this.o.feet ?? [];
+    const sides = feet.flatMap(([x0, x1, z0, z1]) => [[x0, z1, x1, z1, 0, 1], [x0, z0, x1, z0, 0, -1], [x0, z0, x0, z1, -1, 0], [x1, z0, x1, z1, 1, 0]]);
+    if (!sides.length) return [];
+    // (Un pied court retient aussi des feuilles : sa part ne descend pas sous celle de 40 cm. De face, on en voit plus.)
+    const weight = sides.map(([ax, az, bx, bz, , nz]) => Math.max(0.4, Math.hypot(bx - ax, bz - az)) * (nz > 0 ? 2.4 : nz < 0 ? 0.5 : 1));
+    const total = weight.reduce((a, b) => a + b, 0);
+    const out = [];
+    for (let tries = 0; out.length < n && tries < n * 8; tries++) {
+      let w = d.next() * total;
+      const [ax, az, bx, bz, nx, nz] = sides[Math.max(0, weight.findIndex((q) => (w -= q) <= 0))];
+      const s = d.range(...scale);
+      const r = reach * s;
+      const t = d.range(-0.05, 1.05);
+      const [x, z] = [ax + (bx - ax) * t, az + (bz - az) * t];
+      // Des congères, pas un ourlet : le vent laisse des creux.
+      if (noise(x * 0.9 + 7, 0, z * 0.9) < d.range(0.25, 0.65)) continue;
+      const off = r + 0.012 + far * d.next() ** 3;
+      const [px, pz] = [x + nx * off, z + nz * off];
+      if (feet.some(([x0, x1, z0, z1]) => px > x0 - r && px < x1 + r && pz > z0 - r && pz < z1 + r)) continue;
+      out.push(at(px, y, pz, { yaw: d.range(0, 6.28), pitch: d.range(-tilt, tilt), roll: d.range(-tilt, tilt), scale: s }));
+    }
+    return out;
+  }
+
   add(geometry, material, { cast = false, receive = true, name = '' } = {}) {
     const mesh = geometry.isObject3D ? geometry : new THREE.Mesh(geometry, material);
     mesh.name = name;
@@ -328,12 +408,12 @@ export class Place {
   }
 
   /** Exemplaires d'un modèle : matrices, et teinte facultative de chacun. */
-  many(geometry, material, matrices, { tints = null, cast = false } = {}) {
+  many(geometry, material, matrices, { tints = null, cast = false, name } = {}) {
     const mesh = new THREE.InstancedMesh(geometry, material, matrices.length);
     matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
     if (tints) matrices.forEach((_, i) => mesh.setColorAt(i, new THREE.Color(tints(i))));
     mesh.frustumCulled = false;
-    return this.add(mesh, material, { cast });
+    return this.add(mesh, material, { cast, name });
   }
 
   /** Pièce qui bouge d'un bloc : `move(objet, t)` à chaque image. */
@@ -386,11 +466,14 @@ export function shafts(place, items, color, { speed = 0.2, gain = 0.2 } = {}) {
     return g;
   });
   const g = mergeGeometries(list);
+  // (En uniformes : écrites en dur, la couleur du premier monde visité restait au suivant, programme en cache.)
+  const hue = uniform(new THREE.Color(color).multiplyScalar(gain));
+  const pace = uniform(speed);
   const m = nodes.effect({}, () => {
     const r = attribute('ray', 'vec3');
-    const breath = sin(time.mul(speed).add(r.z.mul(17))).mul(0.5).add(0.5).mul(sin(time.mul(speed * 0.61).add(r.z.mul(31))).mul(0.5).add(0.5));
+    const breath = sin(time.mul(pace).add(r.z.mul(17))).mul(0.5).add(0.5).mul(sin(time.mul(pace.mul(0.61)).add(r.z.mul(31))).mul(0.5).add(0.5));
     const soft = smoothstep(1, 0, r.x.abs()).mul(smoothstep(0, 0.08, r.y)).mul(smoothstep(1, 0.35, r.y));
-    return vec3(...new THREE.Color(color).toArray()).mul(soft.mul(breath.mul(0.8).add(0.2)).mul(gain).mul(place.u.day)).toVec4(1);
+    return hue.mul(soft.mul(breath.mul(0.8).add(0.2)).mul(place.u.day)).toVec4(1);
   }, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
   const mesh = place.add(g, m, { receive: false, name: 'rayons' });
   mesh.renderOrder = 3;

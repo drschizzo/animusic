@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { archetPose, consortState, stringAt, stringRadius, BODY } from '../models/consort.js';
+import { struck } from './strikes.js';
 import { mat, fx, instanceGlow } from '../render/materials.js';
 import { plinth, lamp, finial, lathe } from './parts.js';
 import { Kit, cylinder, ring, rod, softBox, softCylinder, toX, toZ } from './machineKit.js';
@@ -471,7 +472,7 @@ export class ConsortView extends InstrumentView {
       }
       const color = track >= 0 ? this.trackColors[track] : null;
       if (color && level > 0.003) {
-        this._c.copy(color).multiplyScalar(1.5 * level).toArray(this.glow.array, i * 3);
+        this._c.copy(color).multiplyScalar(1.5 * level * struck()).toArray(this.glow.array, i * 3);
         const wide = level * w.b.L * (0.0125 + 0.0025 * Math.sin(t * 90 + i));
         this._arm.compose(w.mid, w.turn, s1.set(wide, w.len, wide * 0.3));
         this.blurs.setColorAt(i, this._c.copy(color).lerp(VEIL, 0.45).multiplyScalar(0.3 * level));

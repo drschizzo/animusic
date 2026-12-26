@@ -4,9 +4,9 @@
 
 import * as THREE from 'three';
 import { nodes, shared } from './gpu.js';
-import { surface, timber } from './bakery.js';
+import { concrete, surface, timber } from './bakery.js';
 import { tone, theme } from '../core/theme.js';
-import { SKINS } from './skins.js';
+import { SKINS, turnedWheel } from './skins.js';
 
 /**
  * Taille apparente des lampes. Les lumières de three.js sont des points : sur une matière
@@ -592,7 +592,7 @@ function rimmed(material, edge = 0.7) {
  */
 function lathed(material, pitch = 0.006) {
   // uShimmer (force, phase) : vibration après une frappe, pilotée par la vue.
-  const uniforms = (material.userData.lathe = shared({ uLathe: { value: new THREE.Vector2((2 * Math.PI) / pitch, 0.3) }, uShimmer: { value: new THREE.Vector2(0, 0) } }));
+  const uniforms = (material.userData.lathe = shared({ uLathe: { value: new THREE.Vector2((2 * Math.PI) / pitch, 0.52) }, uShimmer: { value: new THREE.Vector2(0, 0) } }));
   material.userData.freezable = true;
   return nodes.lathed(material, uniforms);
 }
@@ -620,7 +620,7 @@ const WEAR = {
   paintedIron: { amount: 0.75, color: [0.42, 0.42, 0.44], polish: 0.25, grime: 0.45 },
   /** Acier brossé : arêtes plus claires, lustrées par les mains. */
   steel: { amount: 0.5, color: [0.86, 0.87, 0.9], polish: 0.3, grime: 0.4 },
-  brass: { amount: 0.7, color: [1, 0.84, 0.5], polish: 0.3, grime: 0.6 },
+  brass: { amount: 0.7, color: [1, 0.84, 0.5], polish: 0.3, grime: 0.6, prints: 1 },
   copper: { amount: 0.6, color: [1, 0.7, 0.52], polish: 0.25, grime: 0.55 },
   /** Vernis et laques : l'arête accroche un liseré plus clair, le creux s'encrasse. */
   lacquer: { amount: 0.18, color: [0.85, 0.83, 0.8], polish: 0, grime: 0.35 },
@@ -640,21 +640,24 @@ export const mat = {
   steel: () => detail(S({ color: 0x9aa1b2, roughness: 0.5, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.1, tarnish: 0.35, tint: [0.72, 0.69, 0.66], wear: WEAR.steel }),
   /** Fonte peinte au four : grain de poudre, poli inégal. */
   gunmetal: () => detail(S({ color: 0x23262f, roughness: 0.55, metalness: 0.9, roughnessMap: brushedTexture() }), { scale: 4.5, bump: 0.04, rough: 0.14, tarnish: 0.35, tint: [1.35, 1.3, 1.22], wear: WEAR.paintedIron }),
-  brass: () => detail(S({ color: 0xe0ac4a, roughness: 0.42, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.6, tint: [0.62, 0.55, 0.4], wear: WEAR.brass }),
+  // (Assez poli pour qu'on y lise les verrières, là où la patine ne l'a pas pris ; satiné partout, il passait pour du plastique doré.)
+  brass: () => detail(S({ color: 0xd9ab52, roughness: 0.19, metalness: 1, envMapIntensity: 2.2, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.17, tarnish: 0.6, tint: [0.62, 0.55, 0.4], wear: WEAR.brass }),
   /** Bronze de cymbale, tourné : sillons concentriques autour de l'axe de la pièce. */
-  cymbal: () => lathed(S({ color: 0xc8a258, roughness: 0.24, metalness: 1, emissive: 0x000000, side: THREE.DoubleSide })),
-  /** Cuivre martelé : mille petits coups de marteau, relief large et marqué. */
-  hammered: (color = 0xc9764e) => detail(S({ color: color, roughness: 0.34, metalness: 1 }), { scale: 2.8, bump: 0.2, rough: 0.1, wear: WEAR.copper }),
+  // (Sillons francs : ils étalent le reflet en éventail. Trop lisse, le bronze devenait noir dès qu'il reflétait le haut de la halle.)
+  cymbal: () => lathed(S({ color: 0xd8b872, roughness: 0.22, metalness: 0.93, envMapIntensity: 2.4, emissive: 0x000000, side: THREE.DoubleSide })),
+  /** Cuivre martelé : les coups sont dans la forme (style.js, `hammeredBowl`), pas dans la texture. */
+  hammered: (color = 0xc9764e) => detail(S({ color, roughness: 0.27, metalness: 1 }), { scale: 5, bump: 0.02, rough: 0.12, wear: { ...WEAR.copper, amount: 0.4 } }),
   copper: () => detail(S({ color: 0xd9825a, roughness: 0.3, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.55, tint: [0.55, 0.44, 0.4], wear: WEAR.copper }),
   gold: () => detail(S({ color: 0xffcf6a, roughness: 0.16, metalness: 1 }), { scale: 3, bump: 0, rough: 0.07, tarnish: 0.3, tint: [0.78, 0.7, 0.55] }),
   /** Laque sous vernis (fûts de batterie, carrosserie) : vernis tendu, poli marbré dessous. */
   lacquer: (color, metalness = 0.55) =>
     detail(P({ color: tone(color), roughness: 0.42, metalness, clearcoat: 1, clearcoatRoughness: 0.06 }), { scale: 2.5, bump: 0.03, rough: 0.12, wear: WEAR.lacquer }),
-  /** Parquet verni des estrades et des socles (voir nodes.deckBoards). */
-  deck: (color = 0x6a4630) => {
+  /** Parquet verni des estrades et des socles (voir nodes.deckBoards) ; `planks` : les lames sont de vraies pièces (machineKit, `board`), pas un dessin. */
+  deck: (color = 0x6a4630, planks = false) => {
+    if (planks) color = 0x614733; // chêne fumé : moins rouge que le parquet des estrades
     const m = P({ color, roughness: 0.6, metalness: 0, clearcoat: 0.22, clearcoatRoughness: 0.36 }); // vernis satiné : un projecteur s'y étale, il n'y brûle pas
     m.userData.freezable = true;
-    return nodes.deckBoards(m, timber());
+    return nodes.deckBoards(m, timber(), concrete(), planks);
   },
   /** Carter d'aluminium moulé, peint gris chaud. */
   shell: () => detail(P({ color: 0xb4b0a6, roughness: 0.5, metalness: 0, clearcoat: 0.3, clearcoatRoughness: 0.35 }), { scale: 5, bump: 0.045, rough: 0.12, wear: WEAR.shell }),
@@ -728,7 +731,17 @@ export const mat = {
   /** Fond noir d'un alésage (bouche de tube) : matière à nœuds, donc fusionnable avec ses semblables. */
   bore: () => S({ color: 0x000000, roughness: 1, metalness: 0 }),
   glow: (color = 0xffffff, intensity = 0) => S({ color: 0x050506, roughness: 0.4, emissive: tone(color), emissiveIntensity: intensity }),
+  /** Tube lumineux dans sa gorge de laiton (parts.js, `sommier`) : la vue en pilote la lueur comme celle de `glow`. */
+  tubeLight: (color = 0xffffff, intensity = 0) => nodes.tubeLight(S({ color: 0xffffff, roughness: 0.4, emissive: tone(color), emissiveIntensity: intensity })),
   /** Lumière pure additive (rayons, halos), ignorée par les ombres et l'occlusion. */
+  /** Fond d'un bac où tombent les billes : balayé par elles, rien n'y pousse. */
+  basin: () => mat.gunmetal(),
+  /** Fuseau d'une corde qui vibre (voir nodes.swayColor). */
+  sway: () => {
+    const m = lightMaterial({ color: 0x000000, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    m.colorNode = nodes.swayColor();
+    return m;
+  },
   light: (color = 0xffffff) =>
     lightMaterial({ color: tone(color), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
 };
@@ -807,6 +820,13 @@ export function mechanismMaterial(color = 0xffffff) {
   const skin = SKINS[theme().world]?.mechanism;
   if (skin) return skin(color);
   return detail(S({ color, roughness: 0.66, metalness: 0.3, envMapIntensity: 0.6 }), { scale: 3, bump: 0.035, rough: 0.12, tarnish: 0.35, tint: [0.7, 0.68, 0.66], wear: { ...WEAR.paintedIron, amount: 0.35 } });
+}
+
+/** Roues d'engrenage (towerView.js, wheelGeometry) : la teinte vient de l'instance. Un monde sans roue à lui garde sa matière de mécanisme. */
+export function wheelMaterial() {
+  const skins = SKINS[theme().world];
+  if (skins) return (skins.wheel ?? skins.mechanism)();
+  return turnedWheel(S({ color: 0xffffff, roughness: 0.62, metalness: 0.45, envMapIntensity: 0.8 }));
 }
 
 /** Notes de la partition du cylindre (towerView.js) : émail teinté par l'instance, allumé par son attribut `instanceGlow`. */

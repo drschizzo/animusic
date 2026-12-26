@@ -25,9 +25,6 @@ export class SteelpanView extends InstrumentView {
     const chrome = mat.chrome();
     const dark = mat.gunmetal();
     const baseH = 0.35;
-    const base = plinth(model.width, 1.0, baseH, { color: 0xffd36b, mounted: model.mounted });
-    this.led = base.led;
-    g.add(base.group);
     const floor = baseH + 0.027;
 
     // Portique : barre haute derrière la face des pans, deux montants aux bouts.
@@ -37,6 +34,9 @@ export class SteelpanView extends InstrumentView {
     const xa = model.pans[0].x - model.pans[0].r - 0.12;
     const last = model.pans[model.pans.length - 1];
     const xb = last.x + last.r + 0.12;
+    const base = plinth(model.width, 1.0, baseH, { seats: [xa, xb].map((x) => ({ x, z: zBar, y: floor, half: 0.064 })), color: 0xffd36b, mounted: model.mounted });
+    this.led = base.led;
+    g.add(base.group);
     // Portique de bois : deux colonnes cannelées, une lame moulurée enroulée aux bouts.
     const gate = new THREE.Group();
     gate.position.z = zBar;

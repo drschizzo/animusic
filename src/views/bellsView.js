@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { struck } from './strikes.js';
 import { InstrumentView } from './instrumentView.js';
 import { bellState } from '../models/bells.js';
 import { mat } from '../render/materials.js';
@@ -24,17 +25,19 @@ export class BellsView extends InstrumentView {
     // Estrade (jusqu'au sol) et portique.
     // L'estrade s'avance jusque sous la rampe des buses.
     const front = model.row.extent.maxZ + 0.25;
-    const base = plinth(model.width + (model.mounted ? 0.3 : 1.2), front + 1.1, model.origin[1] + 0.001, { bottom: -model.origin[1], color: 0xffc46b, mounted: model.mounted });
-    base.group.position.z = (front - 1.1) / 2;
+    const mid = (front - 1.1) / 2;
+    const seats = [-half, half].flatMap((x) => [{ x, z: -mid, y: 0, half: 0.1 }, { x, z: -0.42 - mid, y: 0, half: 0.045 }]);
+    const base = plinth(model.width + (model.mounted ? 0.3 : 1.2), front + 1.1, model.origin[1] + 0.001, { seats, bottom: -model.origin[1], color: 0xffc46b, mounted: model.mounted });
+    base.group.position.z = mid;
     this.led = base.led;
     g.add(base.group);
     this.attachRow();
     for (const x of [-half, half]) {
-      g.add(...harpColumn(x, 0, top + 0.24 + BLADE_V, { wood: post, gold, r: 0.062, ringY: top * 0.52 }));
+      g.add(...harpColumn(x, 0, top + 0.24 + BLADE_V, { wood: post, gold, r: 0.05, ringY: top * 0.52 }));
       g.add(rod(V(x, 0, -0.42), V(x, top - 0.1, -0.42), 0.045, post));
       g.add(rod(V(x, top + 0.25, 0), V(x, top - 0.1, -0.42), 0.035, post));
     }
-    g.add(rod(V(-half, top, 0), V(half, top, 0), 0.05, mat.steel(), 20));
+    g.add(rod(V(-half, top, 0), V(half, top, 0), 0.038, mat.steel(), 20));
     // Couronnement : une seconde traverse au-dessus, reliée à la première par des balustres, et
     // un fronton cintré, lame moulurée qui s'enroule au-dessus des colonnes.
     g.add(rod(V(-half, top + 0.2, 0), V(half, top + 0.2, 0), 0.03, post, 16));
@@ -106,7 +109,7 @@ export class BellsView extends InstrumentView {
       // La bille frappe par l'avant : la cloche part vers l'arrière.
       v.pivot.rotation.x = angle;
       if (track >= 0) v.tubeMat.emissive.copy(this.trackColors[track]);
-      v.tubeMat.emissiveIntensity = pulse * 0.55;
+      v.tubeMat.emissiveIntensity = pulse * 0.55 * struck();
       glow = Math.max(glow, pulse);
     }
     this.led.emissiveIntensity = 0.25 + 3 * glow;

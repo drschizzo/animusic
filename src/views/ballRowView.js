@@ -1,11 +1,13 @@
-import { hornSegments, ribbed } from './style.js';
+import { aged, hornSegments, ribbed } from './style.js';
 import * as THREE from 'three';
 import { BallPool } from './ballPool.js';
+import { StrikeLamp } from './strikes.js';
 import { polyline, cupLift } from '../models/ballistics.js';
 import { mat, fx, twoSided } from '../render/materials.js';
 import { lathe, rod, roundedBox, V } from './parts.js';
 import { upperBound, springSum } from '../core/util.js';
 import { tone } from '../core/theme.js';
+import { basic, dulled, wellColor } from '../render/nodes.js';
 import { sweepGeometry } from './trunksView.js';
 import { buildMachines, ridePaint } from './circuitView.js';
 import { softCylinder, softTorus } from './machineKit.js';
@@ -169,6 +171,16 @@ export class BallRowView {
         group.add(mesh);
       }
     }
+    // Fourreaux : fixés au tuyau de verre, les buses y coulissent au recul (sans eux, un jour de 26 mm les en séparait).
+    const guides = row.remote ? null : new THREE.InstancedMesh(
+      new THREE.LatheGeometry([[r + 0.002, 0], [r + 0.017, 0], [r + 0.017, 0.006], [r + 0.009, 0.008], [r + 0.009, 0.048], [r + 0.007, 0.05], [r + 0.002, 0.05], [r + 0.002, 0]].map(([x, y]) => new THREE.Vector2(x, y)), 24),
+      brass, count);
+    if (guides) {
+      guides.castShadow = guides.receiveShadow = true;
+      guides.frustumCulled = false;
+      guides.userData.unfold = true;
+      group.add(guides);
+    }
     row.stations.forEach((st, i) => {
       if (row.remote) {
         this.addHorn(st, i, group, { hornProfile, brass, bore, discGeo, m, q, one });
@@ -180,6 +192,7 @@ export class BallRowView {
       // Buse et collier : instanciés, posés à chaque image (recul au tir, voir updateNozzles).
       // La buse est plus longue ou plus courte selon la frappe (hors de la hauteur commune).
       this.nozzleRest[i] = { mouth, out, up: new THREE.Quaternion().setFromUnitVectors(UP, out), z: new THREE.Quaternion().setFromUnitVectors(Z, out), sy: (st.feed.length - stop) / (reach - stop) };
+      guides.setMatrixAt(i, m.compose(mouth.clone().addScaledVector(out, R + 0.002 - st.feed.length), this.nozzleRest[i].up, one));
       const back = new THREE.Mesh(discGeo, bore);
       back.position.copy(mouth).addScaledVector(out, -(st.feed.length - stop));
       back.quaternion.setFromUnitVectors(Z, out);
@@ -191,7 +204,8 @@ export class BallRowView {
 
     if (!row.remote && row.stations.some((st) => st.kick)) this.buildPaddles(group, { brass, dark, chrome });
     if (row.kind === 'cups' && !row.ownCups) this.buildCups(group, { brass, chrome, dark }); // ownCups : l'instrument porte ses cuvettes (pistons des cors)
-    this.pool = new BallPool(group, row.ballRadius, row.maxBalls);
+    this.pool = new BallPool(group, row.ballRadius, row.maxBalls, { plays: true });
+    this.strikeLamp = new StrikeLamp(group, row.shots, this.trackColors);
     this.balls = this.pool.balls;
     this.trails = this.pool.trails;
     this._c = new THREE.Color();
@@ -318,7 +332,7 @@ export class BallRowView {
     const bottom = y - row.troughDepth; // dessus du fond
     const lip = y + 0.015;
     const t = 0.012;
-    const floor = roundedBox(x1 - x0, t, z1 - z0, 0.004, dark);
+    const floor = roundedBox(x1 - x0, t, z1 - z0, 0.004, mat.basin());
     floor.position.set((x0 + x1) / 2, bottom - t / 2, (z0 + z1) / 2);
     group.add(floor);
     for (const z of [z0, z1]) {
@@ -382,7 +396,7 @@ export class BallRowView {
       const { bottom } = this.troughGeo;
       const end = V(...st.drain.points[st.drain.points.length - 1]);
       end.y += this.row.options.pipeRadius - 0.004;
-      const hole = new THREE.Mesh(discGeo, bore);
+      const hole = new THREE.Mesh(discGeo, this.well ??= Object.assign(basic({ color: 0xffffff }), { colorNode: wellColor() }));
       hole.position.set(caught.x, bottom + 0.002, caught.z);
       hole.rotation.x = -Math.PI / 2;
       hole.scale.setScalar(1.15);
@@ -391,8 +405,9 @@ export class BallRowView {
       this.catchRings.setMatrixAt(i, m.compose(this.catchRest[i].p, this.catchRest[i].q, one));
       return;
     }
-    const horn = lathe(hornProfile(st.drain.length - this.row.options.pipeRadius + 0.004), hornSegments(40), brass);
+    const horn = lathe(hornProfile(st.drain.length - this.row.options.pipeRadius + 0.004), hornSegments(40), (this.hornMat ??= dulled(Object.assign(brass.clone(), { vertexColors: true }))));
     ribbed(horn.geometry, this.row.tubeRadius * 1.1, this.row.hornRadius);
+    aged(horn.geometry, i + 5 * this.row.stations.length, this.row.tubeRadius, this.row.hornRadius);
     horn.position.copy(caught);
     horn.quaternion.setFromUnitVectors(UP, into.clone().negate());
     const bottom = new THREE.Mesh(discGeo, bore);
@@ -589,6 +604,7 @@ export class BallRowView {
     this.updateCatchRings(t);
     if (this.dishes) this.updateCups(t);
     this.pool.drawStations(t, row.shots, row, this.trackColors);
+    this.strikeLamp.update(t);
     row.stations.forEach((st, i) => {
       const glow = (mesh, offset) => {
         const k = upperBound(st.shots, t - offset, (s) => s.time) - 1;

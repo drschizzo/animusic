@@ -7,6 +7,7 @@ import { plinth, lamp, rod, roundedBox, V } from './parts.js';
 import { upperBound } from '../core/util.js';
 import { Kit, turn, ring, nut, toZ, rod as bar, softCylinder, softBox } from './machineKit.js';
 import { blade, harpColumn, swell } from './luthier.js';
+import { rimmed } from '../render/nodes.js';
 import { flameGeometry, glowColumn, glowInstances } from './glows.js';
 
 /**
@@ -24,6 +25,9 @@ export class PipesView extends InstrumentView {
     const gold = mat.gold();
     const brass = mat.brass();
     const glass = mat.glass();
+    if (glass.clearGlass) rimmed(glass, 0.7, true);
+    const heel = mat.glass(); // le talon, épais : c'est lui qu'on voit posé dans la coupe
+    heel.opacity = Math.max(heel.opacity, 0.5);
     const dark = mat.gunmetal();
     const iron = mat.castIron();
     const wood = mat.wood(0x5a2a14);
@@ -67,6 +71,8 @@ export class PipesView extends InstrumentView {
       // Brûleur tourné : semelle, nœud, coupe, et sa galerie ajourée qui serre le verre.
       kit.add(brass, put(turn([[0, 0], [r * 0.82, 0], [r * 0.86, 0.008], [r * 0.8, 0.018], [r * 0.42, 0.034], [r * 0.3, 0.055], [r * 0.34, 0.07], [r * 0.52, 0.082], [r * 0.52, 0.094], [r * 0.32, 0.106], [r * 0.34, 0.125], [r * 0.74, 0.16], [r * 0.82, 0.172], [r * 0.82, 0.182], [0, 0.182]], { segments: 30 }), y0));
       kit.add(gold, put(ring(r * 0.86, r * 0.72, 0.012, 0.003, 30), y1 - 0.012));
+      // Douille : le verre y est enfoncé. (Nu dans sa galerie, son pied s'effaçait, et la cheminée semblait planer.)
+      kit.add(brass, put(ring(r * 0.74, r * 0.66 + 0.0025, 0.017, 0.002, 36), y1));
       for (let k = 0; k < 8; k++) {
         const q = (k / 8) * Math.PI * 2;
         kit.add(gold, put(softBox(0.007, 0.05, 0.004, 0.0015).translate(0, 0.02, r * 0.79).rotateY(q), y1));
@@ -78,6 +84,9 @@ export class PipesView extends InstrumentView {
       const profile = [[0.66, 0], [0.66, 0.05], [0.8, 0.1], [0.97, 0.18], [1, 0.25], [0.95, 0.33], [0.8, 0.43], [0.69, 0.52], [0.65, 0.6]].map(([k, y]) => [k * r, y * h]);
       const lip = [[0.65, H - 0.2 * h], [0.68, H - 0.11 * h], [0.78, H - 0.05 * h], [0.92, H - 0.012], [0.95, H]].map(([k, y]) => [k * r, y]);
       kit.add(glass, put(new THREE.LatheGeometry([...profile, ...lip].map(([x, y]) => new THREE.Vector2(x, y)), 36), y1));
+      // Talon : le verre descend jusqu'au fond de la coupe, à l'intérieur de la galerie, sous un bourrelet refondu.
+      const q0 = r * 0.66;
+      kit.add(heel, put(turn([[q0 - 0.002, -0.0175], [q0 + 0.002, -0.0175], [q0 + 0.002, 0.0175], [q0 + 0.0055, 0.022], [q0 + 0.0055, 0.026], [q0 + 0.002, 0.03], [q0 + 0.001, 0.034], [q0 - 0.002, 0.034], [q0 - 0.002, -0.0175]], { segments: 36 }), y1));
       const top = y1 + H;
       kit.add(gold, put(new THREE.TorusGeometry(r * 0.95, 0.006, 8, 40).rotateX(Math.PI / 2), top));
       // Colliers : au col, sous la lèvre, et à la planche de maintien.
@@ -126,13 +135,24 @@ export class PipesView extends InstrumentView {
       return p[1] + ((q[1] - p[1]) * (x - p[0])) / (q[0] - p[0] || 1);
     };
     for (const x of [xa + 0.06, xb - 0.06]) crown.add(...harpColumn(x, chestTop + 0.02, yAt(x), { wood, gold, r: 0.026, ringY: rackY }));
+    // Les colonnes sont en retrait du coffre : un corbeau de bois, vissé à son dos, passe sous chacune.
+    // (L'encoche laisse passer la baguette de laiton de l'arête.)
+    for (const x of [xa + 0.06, xb - 0.06]) {
+      const [face, back] = [-chestD / 2, cz - 0.05];
+      for (const [y0, y1, z1] of [[chestTop - 0.12, chestTop - 0.014, face], [chestTop - 0.014, chestTop + 0.02, face - 0.013]]) {
+        const block = roundedBox(0.1, y1 - y0, z1 - back, 0.004, wood);
+        block.position.set(x, (y0 + y1) / 2, (z1 + back) / 2);
+        block.castShadow = block.receiveShadow = true;
+        g.add(block);
+      }
+    }
     g.add(crown);
     for (const v of this.pipeViews) {
       kit.add(gold, bar([v.p.x, v.top + 0.09, cz], [v.p.x, v.neck, cz], 0.0045, 8));
       kit.add(gold, bar([v.p.x, v.neck, cz], [v.p.x, v.neck, -r * 0.65 - 0.006], 0.0045, 8));
     }
     for (const m of kit.build(g, 'orgue à flammes')) {
-      if (m.material === glass) m.renderOrder = 2; // les verres, d'un seul maillage
+      if (m.material === glass || m.material === heel) m.renderOrder = 2; // les verres, d'un seul maillage
       else m.userData.mergeable = true;
     }
 
@@ -165,6 +185,7 @@ export class PipesView extends InstrumentView {
 
     // La lumière des tuyaux éclaire réellement les alentours.
     this.lamp = lamp(0xffffff, 0, 12, 1.6);
+    // (Au-dessus des ventres de verre : à hauteur des flammes, elle semait cinq points rouges sur chacun.)
     this.lamp.position.set(0, baseH + 1.3, 0.5);
     g.add(this.lamp);
     this._c = new THREE.Color();
@@ -191,18 +212,18 @@ export class PipesView extends InstrumentView {
       const w = t * 9 + v.seed;
       const flick = 1 + 0.07 * Math.sin(w * 1.9) + 0.05 * Math.sin(w * 3.7 + 1);
       const high = (0.035 + level * Math.min(0.62 * v.H, 0.34 + 0.16 * v.H)) * flick;
-      const wide = v.r * (0.14 + 0.46 * Math.sqrt(level)) * (1 + 0.04 * Math.sin(w * 2.6));
+      const wide = v.r * (0.13 + 0.31 * Math.sqrt(level)) * (1 + 0.04 * Math.sin(w * 2.6));
       this._m.makeScale(wide, high, wide);
       this._m.elements[4] = 0.03 * high * Math.sin(w); // la pointe penche, le pied reste sur le bec
       this._m.elements[6] = 0.025 * high * Math.sin(w * 1.3 + 2);
       this._m.setPosition(v.p.x, v.y1 + 0.03, 0);
       this.flames.setMatrixAt(i, this._m);
-      if (level > 0.003 && color) this._f.copy(color).lerp(WHITE, 0.18).multiplyScalar(0.7 + 1.5 * level);
+      if (level > 0.003 && color) this._f.copy(color).lerp(WHITE, 0.18).multiplyScalar(0.7 + 1.1 * level);
       else this._f.setRGB(0.16, 0.24, 0.5);
       this.flames.setColorAt(i, this._f);
       this._m.makeScale(v.r * 0.6, Math.max(0.001, v.H * (0.35 + 0.6 * level)), v.r * 0.6).setPosition(v.p.x, v.y1 + 0.03, 0);
       this.shine.setMatrixAt(i, this._m);
-      if (level > 0.003 && color) this._f.copy(color).multiplyScalar(1.1 * level * flick);
+      if (level > 0.003 && color) this._f.copy(color).multiplyScalar(0.17 * level * flick);
       else this._f.setRGB(0, 0, 0);
       this.shine.setColorAt(i, this._f);
       total += level;
@@ -218,7 +239,7 @@ export class PipesView extends InstrumentView {
     if (best > 0) this.lamp.color.copy(this._c);
     // Le voyant garde la couleur de la dernière piste jouée : sa couleur par référence (elle suit le thème).
     if (this._lit) this.led.emissive.copy(this._lit);
-    this.lamp.intensity = 9 * energy;
+    this.lamp.intensity = 6 * energy;
     this.led.emissiveIntensity = 0.25 + 3 * energy;
   }
 }

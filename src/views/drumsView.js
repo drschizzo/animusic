@@ -1,8 +1,12 @@
-import { hornSegments, ribbed } from './style.js';
+import { played } from '../render/skins.js';
+import { spill } from '../render/spill.js';
+import { hammeredBowl, railTread, solderBead, aged, agedTube, elbow, hornSegments, panels, ribbed } from './style.js';
+import { theme } from '../core/theme.js';
 import * as THREE from 'three';
 import { hitPulse } from '../models/drums.js';
 import { creatures } from './creatureSkin.js';
 import { BallPool, VELOCITY_STEP } from './ballPool.js';
+import { RAW, StrikeLamp, struck } from './strikes.js';
 import { mat, twoSided } from '../render/materials.js';
 import { nodes, shared as uniforms } from '../render/gpu.js';
 import { lathe, LUTHIER_WOODS, ringOf, rod, roundedBox, V } from './parts.js';
@@ -12,7 +16,7 @@ import { drumClipMic, clipMicMaterials } from './electronics.js';
 import { Kit, softCylinder, softBox, softTorus, turn } from './machineKit.js';
 import { buildRide, ridePaint, railPair } from './circuitView.js';
 import { sweepGeometry } from './trunksView.js';
-import { laneBall, laneBalls } from '../models/kitLane.js';
+import { laneBall, laneBalls, spoutFoot } from '../models/kitLane.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -39,6 +43,15 @@ function lugGeometry(reaches) {
 /** Peau de fût : disque subdivisé en anneaux (pour pouvoir onduler). */
 function headGeometry(radius) {
   return new THREE.RingGeometry(radius * 0.002, radius, 56, 10);
+}
+
+/** Repère d'usure d'une peau (skins.js, `played`) : écart au point de frappe [x, y], part du rayon, rayon. */
+function struckAt(geometry, radius, [hx, hy]) {
+  const p = geometry.attributes.position;
+  const out = new Float32Array(4 * p.count);
+  for (let i = 0; i < p.count; i++) out.set([p.getX(i) - hx, p.getY(i) - hy, Math.hypot(p.getX(i), p.getY(i)) / radius, radius], 4 * i);
+  geometry.setAttribute('strike', new THREE.BufferAttribute(out, 4));
+  return geometry;
 }
 
 /**
@@ -265,17 +278,19 @@ export class DrumKitView {
       // Cuivre martelé pour les fûts, laiton pour la caisse claire, acajou et bois
       // miel pour la grosse caisse : les matières du reste de l'orchestre, pas la laque
       // rouge d'un kit de rock.
-      copper: mat.hammered(),
+      copper: Object.assign(mat.hammered(), { facetted: true }),
       brass: mat.brass(),
       maple: mat.wood(LUTHIER_WOODS.honey),
       stave: mat.wood(LUTHIER_WOODS.mahogany),
       chrome: mat.chrome(),
       // Pavillons et cuvettes : vus des deux faces (voir twoSided dans materials.js).
-      horn: twoSided(mat.brass()),
+      horn: Object.assign(twoSided(mat.brass()), { facetted: true }),
+      hornOld: Object.assign(twoSided(mat.brass()), { vertexColors: true, facetted: true }), // teintes par sommet (style.js, `aged`)
       bore: mat.bore(),
       joint: mat.gunmetal(),
       rubber: mat.rubber(),
       collar: mat.steel(),
+      tread: Object.assign(mat.steel(), { vertexColors: true, roughness: 0.34 }), // rails polis par les billes (style.js, `railTread`)
       felt: mat.felt(0xe6dccb),
     });
 
@@ -290,8 +305,11 @@ export class DrumKitView {
       if (p.kind === 'drum' || p.kind === 'kick') {
         const R = p.radius;
         const kettle = p.kind === 'drum' && p.name !== 'snare';
-        const headMat = membrane(mat.skin(), R * 0.985, p.jetDir ? Math.atan2(p.jetDir[1], p.jetDir[0]) : 0);
-        const head = new THREE.Mesh(headGeometry(R * 0.985), headMat);
+        // Où tombent les billes : dans le plan de la peau (couchée, son y va vers le fond ; dressée, vers le haut).
+        const spot = p.station?.hit ?? [x, y, z];
+        const fallen = [spot[0] - x, p.kind === 'kick' ? spot[1] - y : z - spot[2]];
+        const headMat = membrane(played(mat.skin()), R * 0.985, p.jetDir ? Math.atan2(p.jetDir[1], p.jetDir[0]) : 0);
+        const head = new THREE.Mesh(struckAt(headGeometry(R * 0.985), R * 0.985, fallen), headMat);
         const hoopGeo = softTorus(R + 0.004, 0.016, 10, 56);
         const hoop = new THREE.Mesh(hoopGeo, m.chrome);
         const hoop2 = new THREE.Mesh(hoopGeo, m.chrome);
@@ -301,26 +319,25 @@ export class DrumKitView {
           // Tom : petite timbale, cuve de cuivre martelé sous la peau. Le pied s'emboîte
           // dans l'ouverture du fond.
           const d = p.depth;
-          const bowl = lathe(
-            [
-              [0.03, -d],
-              [R * 0.34, -d * 0.97],
-              [R * 0.62, -d * 0.84],
-              [R * 0.84, -d * 0.6],
-              [R * 0.96, -d * 0.3],
-              [R, -0.05],
-              [R, 0],
-            ],
-            56,
-            m.copper,
-          );
+          const shape = [
+            [0.03, -d],
+            [R * 0.34, -d * 0.97],
+            [R * 0.62, -d * 0.84],
+            [R * 0.84, -d * 0.6],
+            [R * 0.96, -d * 0.3],
+            [R, -0.05],
+            [R, 0],
+          ];
+          // (Papier et néon : la cuve pliée ou de verre de leur monde.)
+          const bowl = lathe(shape, panels(56), m.copper);
+          if (!['papier', 'neon'].includes(theme().world)) bowl.geometry = hammeredBowl(shape, 13 * x + z);
           head.rotation.x = -Math.PI / 2;
           hoop.rotation.x = Math.PI / 2;
           // Tirants courts sous le cercle, là où la cuve est encore droite.
           const lugs = ringOf(6, R + 0.014, lugGeometry([0.045]), m.chrome, -0.045);
           // Joncs de laiton : sous le cercle, au ventre de la cuve, et le collet du pied.
           const trims = new Kit();
-          const onBowl = (r0, y0, t) => trims.add(m.brass, new THREE.TorusGeometry(r0, t, 8, 64).rotateX(Math.PI / 2).translate(0, y0, 0));
+          const onBowl = (r0, y0, t) => trims.add(m.brass, new THREE.TorusGeometry(r0, t, 8, panels(64)).rotateX(Math.PI / 2).translate(0, y0, 0));
           onBowl(R * 0.962, -d * 0.3, 0.0045);
           onBowl(R * 0.842, -d * 0.6, 0.0035);
           trims.add(m.brass, turn([[0.03, -d - 0.004], [0.06, -d - 0.002], [0.068, -d + 0.006], [0.05, -d + 0.012], [0.03, -d + 0.012]], { segments: 32 }));
@@ -378,12 +395,12 @@ export class DrumKitView {
           // Peau avant (de résonance) : un vrai évent y est découpé. Elle vibre moins que
           // la peau frappée ; son cerclage chromé, collé dessus, suit la même déformation.
           const port = [R * 0.38, -R * 0.3, R * 0.26];
-          const frontMat = membrane(mat.skin(), R * 0.985, 0);
+          const frontMat = membrane(played(mat.skin()), R * 0.985, 0);
           // Peau de résonance sombre, comme sur scène : blanche, elle se lisait comme une lampe ;
           // noire, elle disparaissait dans le fond. Gris chaud satiné : elle prend la lumière.
           frontMat.color.set(0x5a524b);
           frontMat.roughness = 0.42;
-          const front = new THREE.Mesh(portedHeadGeometry(R * 0.985, port), frontMat);
+          const front = new THREE.Mesh(struckAt(portedHeadGeometry(R * 0.985, port), R * 0.985, fallen), frontMat);
           front.position.z = p.depth / 2;
           const ringGeo = softTorus(port[2] + 0.008, 0.008, 8, 40);
           ringGeo.translate(port[0], port[1], 0);
@@ -393,7 +410,7 @@ export class DrumKitView {
           // est à 6 cm de la peau frappée, hors de portée de sa vibration.
           const liner = new THREE.Mesh(softCylinder(R * 0.97, R * 0.97, p.depth, 40, 1, true), new THREE.MeshStandardMaterial({ color: 0x0b0a09, roughness: 0.9, side: THREE.BackSide }));
           liner.rotation.x = Math.PI / 2;
-          const baffle = new THREE.Mesh(new THREE.CircleGeometry(R * 0.97, 40), m.rubber);
+          const baffle = new THREE.Mesh(new THREE.CircleGeometry(R * 0.97, 40), m.bore);
           baffle.position.z = -p.depth / 2 + 0.06;
           drum.add(shell, head, hoop, hoop2, lugs, front, portRing, liner, baffle);
           drum.position.set(x, y, z);
@@ -482,7 +499,8 @@ export class DrumKitView {
       Object.assign(v, this.buildStation(p));
       return v;
     });
-    const pool = (this.pool = new BallPool(this.group, kit.options.ballRadius, kit.maxBalls));
+    const pool = (this.pool = new BallPool(this.group, kit.options.ballRadius, kit.maxBalls, { plays: true }));
+    this.strikeLamp = new StrikeLamp(this.group, kit.shots, this.trackColors);
     this.balls = pool.balls;
     this.trails = pool.trails;
     // Matériaux de construction : jamais modifiés ensuite (les pièces fixes peuvent être fusionnées).
@@ -542,10 +560,13 @@ export class DrumKitView {
     const L = path.length;
     const slide = p.kind === 'kick' ? 0.12 : 0.24; // longueur du pavillon
     const n = Math.ceil(L / 0.03);
-    add(new THREE.Mesh(sweepGeometry(Array.from({ length: n + 1 }, (_, i) => path.pointAt(((L - 0.11) * i) / n)), R, 18), m.horn));
+    const [bends, sides] = elbow(n, 18);
+    const seed = (this.horns = (this.horns ?? 0) + 1);
+    add(new THREE.Mesh(agedTube(sweepGeometry(Array.from({ length: bends + 1 }, (_, i) => path.pointAt(((L - 0.11) * i) / bends)), R, sides), sides, seed, 0.5), m.hornOld));
     // Embase : bride tournée, sur le sommier ou sur le plancher.
     const root = at(0);
-    const base = add(lathe([[R, 0.05], [R + 0.008, 0.048], [R + 0.01, 0.02], [R + 0.024, 0.01], [R + 0.026, 0]], 32, m.horn));
+    // (Bride large : la trompe sort du plancher, et doit s'y voir vissée ; sur un simple jonc, elle semblait flotter.)
+    const base = add(lathe([[R, 0.05], [R + 0.008, 0.048], [R + 0.01, 0.026], [R + 0.02, 0.016], [R + 0.05, 0.013], [R + 0.056, 0.009], [R + 0.057, 0]], 40, m.horn));
     base.position.copy(root);
     // Pavillon de trompe, dans l'axe du tir : long col, puis lèvre largement évasée.
     const bell = add(
@@ -564,17 +585,18 @@ export class DrumKitView {
           [R + 0.066, 0.007],
         ],
         hornSegments(44),
-        m.horn,
+        m.hornOld,
       ),
     );
     ribbed(bell.geometry, R + 0.013, R + 0.068);
+    aged(bell.geometry, seed, R + 0.004, R + 0.068, 0.85);
     bell.position.copy(at(L));
     const axis = dirAt(L);
     bell.quaternion.setFromUnitVectors(UP, axis);
-    const nozzleMat = mat.glow(0xffc46b, 0.2);
+    const nozzleMat = this.litLip();
     const nozzleRing = ringAt(L - 0.04, R + 0.021, 0.0045, nozzleMat); // dans la gorge du pavillon
-    const catchMat = mat.glow(0xffc46b, 0.2);
-    const catchRing = new THREE.Mesh(softTorus(st.lane ? R + 0.066 : portRadius - 0.004, 0.0045, 8, 44), catchMat);
+    const catchMat = this.litLip();
+    const catchRing = new THREE.Mesh(softTorus(st.lane ? this.kit.options.pipeRadius + 0.035 : portRadius - 0.004, 0.0045, 8, 44), catchMat);
     if (st.lane) this.buildSpout(st, catchRing);
     else {
       // Cuvette : anneau de laiton posé sur le plancher, qui plonge vers un puits noir.
@@ -593,23 +615,47 @@ export class DrumKitView {
     return { nozzleMat, catchMat, catchRing, nozzleRing, bell, axis, bellRest: bell.position.clone(), ringRest: nozzleRing.position.clone() };
   }
 
+  /** Bord roulé d'un pavillon : un jonc du même laiton, qui ne s'allume que pour la bille (un filet peint, sinon). */
+  litLip() {
+    const lip = mat.glow(0xffc46b, 0.03);
+    lip.color.copy(this.mats.horn.color);
+    return Object.assign(lip, { metalness: 1, roughness: 0.3 });
+  }
+
   /** Cornet de la collerette : pavillon dans l'axe de chute, col coudé qui relâche la bille sur la voie. */
   buildSpout(st, ring) {
     const m = this.mats;
     const R = this.kit.options.pipeRadius + 0.005; // le coude est serré
     const neck = st.drain;
-    const tube = new THREE.Mesh(sweepGeometry(Array.from({ length: 61 }, (_, i) => neck.pointAt(0.05 + ((neck.length - 0.05) * i) / 60)), R, 16), m.horn);
+    const [bends, sides] = elbow(60, 16);
+    const tube = new THREE.Mesh(sweepGeometry(Array.from({ length: bends + 1 }, (_, i) => neck.pointAt(0.05 + ((neck.length - 0.05) * i) / bends)), R, sides), m.hornOld);
+    const seed = 40 + (this.spouts = (this.spouts ?? 0) + 1);
+    agedTube(tube.geometry, sides, seed, 0.5);
     const down = V(...neck.tangentAt(0));
-    const horn = lathe([[R, -0.075], [R + 0.008, -0.07], [R + 0.008, -0.056], [R + 0.004, -0.05], [R + 0.012, -0.03], [R + 0.036, -0.006], [R + 0.062, 0.006], [R + 0.07, 0.008], [R + 0.07, 0.014]], hornSegments(40), m.horn);
+    const horn = lathe([[R, -0.075], [R + 0.008, -0.07], [R + 0.008, -0.056], [R + 0.004, -0.05], [R + 0.012, -0.03], [R + 0.036, -0.006], [R + 0.062, 0.006], [R + 0.07, 0.008], [R + 0.07, 0.014]], hornSegments(40), m.hornOld);
     ribbed(horn.geometry, R + 0.013, R + 0.07);
+    aged(horn.geometry, seed, R, R + 0.07, 0.85);
     horn.position.set(...neck.pointAt(0));
     horn.quaternion.setFromUnitVectors(UP, down.clone().negate());
     const lip = new THREE.Mesh(softTorus(R + 0.002, 0.006, 8, 32), m.horn);
     lip.position.set(...neck.pointAt(neck.length));
     lip.quaternion.setFromUnitVectors(V(0, 0, 1), V(...neck.tangentAt(neck.length)));
-    ring.position.copy(horn.position).addScaledVector(down, -0.014);
-    ring.quaternion.setFromUnitVectors(V(0, 0, 1), down);
-    for (const o of [tube, horn, lip]) {
+    // La lueur est dans le pavillon, là où la bille est tombée : c'est l'intérieur de l'évasement qui s'allume, doublé de
+    // 3 mm. (Posée sur le bord, elle n'était qu'un trait de couleur.) Le bord, lui, est un jonc de laiton.
+    ring.geometry.dispose();
+    ring.geometry = lathe([[R + 0.014, -0.025], [R + 0.036, -0.003], [R + 0.06, 0.008]], hornSegments(40), ring.material).geometry;
+    ribbed(ring.geometry, R + 0.013, R + 0.07);
+    ring.material.side = THREE.DoubleSide;
+    ring.position.copy(horn.position);
+    ring.quaternion.copy(horn.quaternion);
+    const brim = new THREE.Mesh(softTorus(R + 0.068, 0.0045, 8, 44), m.horn);
+    brim.position.copy(horn.position).addScaledVector(down, -0.014);
+    brim.quaternion.setFromUnitVectors(V(0, 0, 1), down);
+    // Le pavillon est brasé sur son coude : un cordon pâle, posé à la main.
+    const bead = new THREE.Mesh(solderBead(R + 0.0085, seed), m.collar);
+    bead.position.copy(horn.position).addScaledVector(down, 0.07);
+    bead.quaternion.copy(brim.quaternion);
+    for (const o of [tube, horn, lip, brim, bead]) {
       o.castShadow = o.receiveShadow = true;
       this.group.add(o);
     }
@@ -629,7 +675,7 @@ export class DrumKitView {
     const face = kit.jets.x + lane.side * kit.jets.half; // flanc du sommier
     const shown = path.points.filter((p) => (p[0] - face) * lane.side > 0 || Math.abs(p[2] - kit.jets.z) > 0.2);
     for (const pts of railPair(shown, b, rail)) {
-      const mesh = new THREE.Mesh(sweepGeometry(pts, rail, 8), m.collar);
+      const mesh = new THREE.Mesh(railTread(sweepGeometry(pts, rail, 14), shown, rail), m.tread);
       mesh.castShadow = mesh.receiveShadow = true;
       this.group.add(mesh);
       for (const p of [pts[0]]) {
@@ -640,6 +686,7 @@ export class DrumKitView {
     }
     const off = (b + rail + 0.002) * Math.SQRT1_2;
     const y = lane.options.y - off - rail; // dessous des rails
+    const drops = [];
     const n = Math.max(2, Math.round((path.length - 0.5) / 0.42));
     for (let i = 0; i <= n; i++) {
       const s = 0.06 + ((path.length - 0.42) * i) / n;
@@ -647,24 +694,44 @@ export class DrumKitView {
       const t = path.tangentAt(s);
       const at = (k, h) => V(x - t[2] * k, h, z + t[0] * k);
       this.group.add(rod(at(-off - 0.012, y - 0.007), at(off + 0.012, y - 0.007), 0.008, m.horn, 10));
+      // Goutte de brasure sous chaque rail, là où il pose sur sa traverse.
+      for (const e of [-1, 1]) {
+        const o = at(e * off, y - 0.0005);
+        drops.push(new THREE.SphereGeometry(0.0125, 12, 7).scale(1.15 + 0.12 * Math.sin(7 * i + e), 0.62, 1.05).translate(o.x, o.y, o.z));
+      }
       this.group.add(rod(V(x, 0.01, z), V(x, y - 0.006, z), 0.009, m.horn, 10));
       const foot = lathe([[0.034, 0], [0.034, 0.006], [0.022, 0.012], [0.012, 0.024]], 20, m.horn);
       foot.position.set(x, 0, z);
       this.group.add(foot);
     }
+    this.group.add(new THREE.Mesh(mergeGeometries(drops), m.collar));
     for (const tap of lane.taps) {
       // Pied du cornet : du plancher au coude, du côté du public (l'extérieur de la voie).
-      const [x, , z] = path.pointAt(tap.s - lane.options.spout);
-      const t = path.tangentAt(tap.s - lane.options.spout);
       const cy = lane.options.y + lane.options.drop + 0.03;
-      let k = [-t[2], t[0]];
-      if (k[0] * (x - kit.center[0]) + k[1] * (z - kit.center[2]) < 0) k = k.map((v) => -v);
-      const p = (d, h) => V(x + k[0] * d, h, z + k[1] * d);
       const D = b + R + 0.03;
+      const { x, z, out: k } = spoutFoot(lane, tap, kit.center, D);
+      const p = (d, h) => V(x + k[0] * d, h, z + k[1] * d);
       this.group.add(rod(p(D, 0.01), p(D, cy), 0.01, m.collar, 12), rod(p(D, cy), p(R * 0.96, cy), 0.008, m.collar, 10));
       const foot = lathe([[0.045, 0], [0.045, 0.008], [0.026, 0.014], [0.014, 0.03]], 24, m.joint);
       foot.position.copy(p(D, 0));
       this.group.add(foot);
+      // Collier serré sur le coude, à la hauteur du bras, et sa noix sur le pied.
+      const neck = tap.piece.station.drain;
+      let near = 0;
+      for (let s = 0.05; s < neck.length; s += 0.004) if (Math.abs(neck.pointAt(s)[1] - cy) < Math.abs(neck.pointAt(near)[1] - cy)) near = s;
+      const clamp = new THREE.Mesh(turn([[R + 0.0075, -0.017], [R + 0.014, -0.017], [R + 0.017, -0.014], [R + 0.017, 0.014], [R + 0.014, 0.017], [R + 0.0075, 0.017]], { segments: 32 }), m.collar);
+      clamp.position.set(...neck.pointAt(near));
+      clamp.quaternion.setFromUnitVectors(UP, V(...neck.tangentAt(near)));
+      const nut = new THREE.Mesh(softCylinder(0.019, 0.019, 0.044, 18), m.collar);
+      nut.position.copy(p(D, cy));
+      // Vis de serrage à six pans, à travers la noix.
+      const bolt = new THREE.Mesh(softCylinder(0.0105, 0.0105, 0.012, 6), m.joint);
+      bolt.position.copy(p(D + 0.023, cy));
+      bolt.quaternion.setFromUnitVectors(UP, V(k[0], 0, k[1]));
+      for (const o of [clamp, nut, bolt]) {
+        o.castShadow = o.receiveShadow = true;
+        this.group.add(o);
+      }
     }
     // Bouche du sommier : bague de laiton sur un fond noir.
     const mouth = new THREE.Mesh(softTorus(b + 0.02, 0.01, 10, 36), m.horn);
@@ -676,7 +743,7 @@ export class DrumKitView {
     this.group.add(mouth, dark);
   }
 
-  /** Billes qui roulent sur la collerette, à la couleur de la note qu'elles viennent de jouer. */
+  /** Billes qui roulent sur la collerette, d'acier : elles ont donné leur note. */
   drawLanes(t, pool) {
     const v = (this._lv ??= [0, 0, 0]);
     const q = (this._lq ??= [0, 0, 0]);
@@ -684,7 +751,7 @@ export class DrumKitView {
       laneBalls(lane, t, (p, ball) => {
         const moving = laneBall(lane, ball, t - VELOCITY_STEP, q);
         for (let i = 0; i < 3; i++) v[i] = moving ? (p[i] - q[i]) / VELOCITY_STEP : 0;
-        pool.add(p, v, this.trackColors[ball.track], 1, null, creatures.on && this.laneMood(lane, ball, t), t, ball);
+        pool.add(p, v, pool.plays ? RAW : this.trackColors[ball.track], 1, null, creatures.on && this.laneMood(lane, ball, t), t, ball);
       });
   }
 
@@ -717,24 +784,26 @@ export class DrumKitView {
     v.nozzleRing.position.copy(v.ringRest).addScaledVector(v.axis, kick);
     const drop = since(st.flightOut);
     const gulp = drop && drop.s < 0.4 ? 0.12 * drop.gain * Math.exp(-drop.s * 11) * Math.cos(drop.s * 38) : 0;
-    v.catchRing.scale.set(1 + gulp, 1 + gulp, 1);
+    if (!st.lane) v.catchRing.scale.set(1 + gulp, 1 + gulp, 1);
   }
 
   /** Billes en vie à l'instant t, et éclat des trompes et des cornets. */
   updateBalls(t) {
     const kit = this.kit;
     this.pool.drawStations(t, kit.shots, kit, this.trackColors, (pool) => this.drawLanes(t, pool));
+    this.strikeLamp.update(t);
     for (const v of this.views) {
       const st = v.piece.station;
       const shots = v.piece.shots;
-      const glow = (material, offset) => {
+      const glow = (material, offset, ring) => {
         const i = upperBound(shots, t - offset, (s) => s.time) - 1;
         const level = i >= 0 ? (0.4 + 0.6 * shots[i].velocity) * Math.exp(-(t - offset - shots[i].time) * 11) : 0;
         if (i >= 0) material.emissive.copy(this.trackColors[shots[i].track]);
-        material.emissiveIntensity = 0.15 + 5 * level;
+        material.emissiveIntensity = 0.03 + 3.2 * level; // (plus fort, le bord s'écrêtait en un trait plat)
+        spill.add(this.group, ring.position.x, ring.position.y, ring.position.z, material.emissive, 2.4 * level);
       };
-      glow(v.nozzleMat, -st.flightIn);
-      glow(v.catchMat, st.flightOut);
+      glow(v.nozzleMat, -st.flightIn, v.nozzleRing);
+      glow(v.catchMat, st.flightOut, v.catchRing);
       this.react(v, t);
     }
   }
@@ -772,7 +841,7 @@ export class DrumKitView {
       if (v.headMat) {
         if (color) v.headMat.emissive.copy(color);
         // La peau prend la couleur de la piste à l'impact, sans blanchir.
-        v.headMat.emissiveIntensity = pulse * 0.45;
+        v.headMat.emissiveIntensity = pulse * 0.45 * struck();
         const mem = v.headMat.userData.membrane;
         if (mem) {
           // Seule la peau bouge (le fût ne se déforme pas) : 2 % du rayon au plus fort,
@@ -793,17 +862,17 @@ export class DrumKitView {
             mem.uAmp.value = s > 0.012 ? amp * 0.35 : 0;
             if (color) v.frontMat.emissive.copy(color);
             // Peau avant sombre et large, face caméra : un éclat plus retenu suffit.
-            v.frontMat.emissiveIntensity = pulse * 0.3;
-            v.headMat.emissiveIntensity = pulse * 0.2;
+            v.frontMat.emissiveIntensity = pulse * 0.3 * struck();
+            v.headMat.emissiveIntensity = pulse * 0.2 * struck();
           }
         }
       }
       if (v.slotMat) {
         // Wood-block : le bois ne fait que rosir, c'est la fente qui s'allume, comme si le son
         // sortait de la caisse creusée.
-        v.headMat.emissiveIntensity = pulse * 0.03;
+        v.headMat.emissiveIntensity = pulse * 0.03 * struck();
         if (color) v.slotMat.emissive.copy(color);
-        v.slotMat.emissiveIntensity = pulse * 1.6;
+        v.slotMat.emissiveIntensity = pulse * 1.6 * struck();
       }
       if (v.pivot) {
         // Une charleston fermée bouge à peine (ses deux cymbales sont à 2,5 cm l'une de
@@ -818,7 +887,7 @@ export class DrumKitView {
         // NaN × 0 aussi — la normale devenait NaN, la cymbale noire.
         lathe.uShimmer.value.set(Math.min(1, pulse * 1.4), Number.isFinite(since) ? since * 55 : 0);
         if (color) v.glowMat.emissive.copy(color);
-        v.glowMat.emissiveIntensity = pulse * 0.08;
+        v.glowMat.emissiveIntensity = pulse * 0.02 * struck(); // (plus fort, le bronze virait à l'orange peint)
       }
     }
   }
