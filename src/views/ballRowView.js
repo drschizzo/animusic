@@ -1,10 +1,11 @@
+import { hornSegments, ribbed } from './style.js';
 import * as THREE from 'three';
 import { BallPool } from './ballPool.js';
 import { polyline, cupLift } from '../models/ballistics.js';
 import { mat, fx, twoSided } from '../render/materials.js';
 import { lathe, rod, roundedBox, V } from './parts.js';
 import { upperBound, springSum } from '../core/util.js';
-import { tone, themed } from '../core/theme.js';
+import { tone } from '../core/theme.js';
 import { sweepGeometry } from './trunksView.js';
 import { buildMachines, ridePaint } from './circuitView.js';
 import { softCylinder, softTorus } from './machineKit.js';
@@ -195,7 +196,7 @@ export class BallRowView {
     this.trails = this.pool.trails;
     this._c = new THREE.Color();
     this._idle = new THREE.Color();
-    themed(() => this._idle.setHex(tone(0xffc46b)).multiplyScalar(0.12));
+    this._idle.setHex(tone(0xffc46b)).multiplyScalar(0.12);
     if (this.paddle) this.updatePaddles(-100);
   }
 
@@ -390,7 +391,8 @@ export class BallRowView {
       this.catchRings.setMatrixAt(i, m.compose(this.catchRest[i].p, this.catchRest[i].q, one));
       return;
     }
-    const horn = lathe(hornProfile(st.drain.length - this.row.options.pipeRadius + 0.004), 40, brass);
+    const horn = lathe(hornProfile(st.drain.length - this.row.options.pipeRadius + 0.004), hornSegments(40), brass);
+    ribbed(horn.geometry, this.row.tubeRadius * 1.1, this.row.hornRadius);
     horn.position.copy(caught);
     horn.quaternion.setFromUnitVectors(UP, into.clone().negate());
     const bottom = new THREE.Mesh(discGeo, bore);

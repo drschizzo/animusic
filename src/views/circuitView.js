@@ -9,7 +9,6 @@ import { sweepGeometry } from './trunksView.js';
 import { fillet } from '../models/ballistics.js';
 import { RIDE } from '../models/ride.js';
 import { RESERVOIR_TOP, reservoirInlet } from '../models/circuits.js';
-import { themed } from '../core/theme.js';
 import { TRUNK_DEFAULTS, dutyAt } from '../models/trunks.js';
 import { softCylinder, softTorus } from './machineKit.js';
 
@@ -99,12 +98,12 @@ function railSaddles(bay, b, railR, group, material) {
   }
 }
 
-/** Peinture d'une voie : la couleur de la piste, qui suit le thème. */
+/** Peinture d'une voie : la couleur de la piste. */
 export function ridePaint(trackColors, track) {
   const paint = mat.enamel(0x8a1f1f).clone();
   paint.userData.tinted = true; // d'une piste à l'autre, seule la couleur change : fusionnées ensemble (freeze.js)
   paint.userData.track = track ?? 0; // sa voix (core/voices.js)
-  themed(() => trackColors[track] && paint.color.copy(trackColors[track]).multiplyScalar(0.8));
+  if (trackColors[track]) paint.color.copy(trackColors[track]).multiplyScalar(0.8);
   return paint;
 }
 

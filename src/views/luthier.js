@@ -4,6 +4,7 @@
 // volute. Tout se fait ici d'un tracé plan (x, y) que l'on habille d'une section : la lame, ses
 // filets dorés et ses volutes suivent le même tracé.
 
+import { shaft as styledShaft } from './style.js';
 import * as THREE from 'three';
 import { lathe, roundedBox } from './parts.js';
 import { softTorus } from './machineKit.js';
@@ -178,7 +179,7 @@ export function harpColumn(x, bottom, top, { wood, gold, r = 0.05, ringY }) {
   die.position.set(x, bottom + 0.025, 0);
   const foot = lathe([[0.001, 0], [r * 1.85, 0], [r * 1.95, 0.014], [r * 1.85, 0.03], [r * 1.35, 0.042], [r * 1.3, 0.056], [r * 1.55, 0.07], [r * 1.5, 0.086], [r * 1.05, 0.1], [0.001, 0.1]], 32, gold);
   foot.position.set(x, bottom + 0.05, 0);
-  const shaft = mesh(flutedShaft(r, bottom + 0.14, cap - 0.11), wood);
+  const shaft = mesh(styledShaft(r, bottom + 0.14, cap - 0.11) ?? flutedShaft(r, bottom + 0.14, cap - 0.11), wood);
   shaft.position.x = x;
   const q = r * 0.84;
   const capital = lathe([[0.001, 0], [q * 1.12, 0], [q * 1.3, 0.012], [q * 1.12, 0.026], [q * 1.02, 0.036], [q * 1.12, 0.066], [q * 1.5, 0.096], [q * 1.72, 0.106], [q * 1.72, 0.12], [0.001, 0.12]], 32, gold);

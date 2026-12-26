@@ -109,13 +109,11 @@ import {
 
 import { VOICE, VOICES, voiceLevels } from '../core/voices.js';
 
-/** Lueur propre d'une peinture de piste qui joue (part de sa couleur). */
-const VOICE_GLOW = 0.22;
+/** Lueur propre d'une peinture de piste qui joue (part de sa couleur) ; un thème la règle (`voice.glow`). */
+export const voiceGlow = uniform(0.22);
 
 export const standard = (o) => new MeshStandardNodeMaterial(o);
 
-/** Teinte propre (cristal teinté, materials.js `glassy`) : remplace la couleur sans toucher à `color`. */
-export const tint = (hex) => uniform(new Color(hex));
 export const physical = (o) => new MeshPhysicalNodeMaterial(o);
 export const basic = (o) => new MeshBasicNodeMaterial(o);
 
@@ -159,7 +157,7 @@ const unit = (v, floor_ = 1e-4) => v.div(max(length(v), floor_));
  * à fabriquer ainsi des centaines de copies d'une poignée de shaders.
  */
 const recipes = new Map();
-function recipe(key, make) {
+export function recipe(key, make) {
   let r = recipes.get(key);
   if (!r) recipes.set(key, (r = make()));
   return r;
@@ -297,7 +295,7 @@ export function voiced(material) {
     const gray = vec3(c.dot(vec3(0.2126, 0.7152, 0.0722)));
     const paint = mix(gray, c, mix(float(VOICE.rest), float(1), level)).mul(mix(float(VOICE.dim), float(1), level));
     const seen = varying(paint, 'vVoicePaint');
-    voicedColors.set(from, { color: (from ?? materialColor).mul(seen), glow: varying(paint.mul(level.mul(level)).mul(VOICE_GLOW), 'vVoiceGlow') });
+    voicedColors.set(from, { color: (from ?? materialColor).mul(seen), glow: varying(paint.mul(level.mul(level)).mul(voiceGlow), 'vVoiceGlow') });
   }
   const { color, glow } = voicedColors.get(from);
   material.colorNode = color;
@@ -395,8 +393,7 @@ export function detail(material, map, { scale, bump, rough, tarnish = 0, tint = 
  * celle de la position : sur un congé de rayon r, elle vaut 1/r dans le sens du congé.
  * Moyenne des deux directions de l'écran, ce qui suffit pour masquer arêtes et creux.
  */
-const curvature = () => {
-  const n = normalView;
+export const curvature = (n = normalView) => {
   const p = positionView;
   const along = (dn, dp) => dn.dot(dp).div(max(dp.dot(dp), 1e-12));
   return along(dFdx(n), dFdx(p)).add(along(dFdy(n), dFdy(p))).mul(0.5);
@@ -815,7 +812,9 @@ function creatureFace() {
 
 /** Lueur par instance (materials.js, `instanceGlow`) : attribut `instanceGlow` ajouté à l'émissif. */
 export function instanceGlow(material) {
-  material.emissiveNode = recipe('instanceGlow', () => materialEmissive.add(attribute('instanceGlow', 'vec3')));
+  // (Une matière qui luit déjà par elle-même, un tube au néon, garde sa lueur : voir skins.js.)
+  const own = material.emissiveNode;
+  material.emissiveNode = recipe(`instanceGlow|${own?.id ?? ''}`, () => (own ?? materialEmissive).add(attribute('instanceGlow', 'vec3')));
   return material;
 }
 
@@ -851,17 +850,18 @@ export function glowSlots(count) {
 
 /** Lueur par pièce d'un maillage fusionné : case `glowSlot` de la texture. */
 export function slotGlow(material, glow) {
+  const own = material.emissiveNode ?? materialEmissive;
   if (glow === glowAtlas.texture) {
-    material.emissiveNode = recipe('slotGlow', () => {
+    material.emissiveNode = recipe(`slotGlow|${own.id}`, () => {
       const slot = attribute('glowSlot', 'float');
       const x = mod(slot, GLOW_W).add(0.5).toInt();
       const y = floor(slot.div(GLOW_W).add(0.5 / GLOW_W)).toInt();
-      return materialEmissive.add(textureLoad(glow, ivec2(x, y)).rgb);
+      return own.add(textureLoad(glow, ivec2(x, y)).rgb);
     });
     return material;
   }
   const slot = attribute('glowSlot', 'float').add(0.5).toInt();
-  material.emissiveNode = materialEmissive.add(textureLoad(glow, ivec2(slot, 0)).rgb);
+  material.emissiveNode = own.add(textureLoad(glow, ivec2(slot, 0)).rgb);
   return material;
 }
 
@@ -1148,6 +1148,35 @@ export function stageFloor(material, u, wood) {
 }
 
 /**
+ * Ce que la lumière principale traverse avant la scène : l'eau et ses caustiques, le feuillage et ses
+ * trouées (stage/places/). Le motif (`cookie.texture`) est lu deux fois, à deux échelles qui glissent
+ * l'une sur l'autre : il bouge sans jamais défiler ni se répéter. `cookie.uShare` à 0 : rien.
+ */
+export const cookie = {
+  map: texture(new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)),
+  uShare: uniform(0),
+  uSize: uniform(4),
+  uTime: uniform(0),
+  uColor: uniform(new Color(0, 0, 0)), // couleur × intensité de la lumière
+  uRight: uniform(new Vector3(1, 0, 0)), // plan perpendiculaire à la lumière, repère du monde
+  uUp: uniform(new Vector3(0, 1, 0)),
+};
+
+/** Direction du monde, vue de la caméra. */
+export const viewDirection = (v) => cameraViewMatrix.transformDirection(v);
+
+/** Couleur d'une lumière directionnelle vue à travers `cookie` (à poser sur `light.colorNode`). */
+export const cookieLight = () =>
+  recipe('cookieLight', () => {
+    const p = vec2(positionWorld.dot(cookie.uRight), positionWorld.dot(cookie.uUp)).div(cookie.uSize);
+    const t = cookie.uTime;
+    const turned = vec2(p.x.mul(0.61).sub(p.y.mul(0.52)), p.x.mul(0.52).add(p.y.mul(0.61)));
+    const one = cookie.map.sample(p.add(vec2(t.mul(0.031), t.mul(0.017)))).r;
+    const two = cookie.map.sample(turned.add(vec2(t.mul(-0.023), t.mul(0.027)))).r;
+    return cookie.uColor.mul(mix(float(1), min(one, two).mul(2.4), cookie.uShare));
+  });
+
+/**
  * Ombre d'une source étendue (une boîte à lumière, une verrière) : nette au contact, de plus en
  * plus large à mesure que ce qui la porte s'éloigne. Recherche de ce qui cache la lumière autour du
  * point, d'où la largeur de la pénombre, puis moyenne sur ce disque. Le tirage tourne d'une image à
@@ -1212,8 +1241,20 @@ const concreteAt = (map, p) => {
   return { tone: near.r.mul(0.35).add(far.r.mul(0.65)), grain: near.g, height: near.b, broad: far.a, stain: near.a };
 };
 
+/**
+ * Normale `n` inclinée par une pente déjà connue : `dh` = variation de hauteur (m) d'un pixel au
+ * suivant, en x et en y. Venue d'une carte cuite (reliefs.js), elle reste nette en gros plan et
+ * se lisse avec les niveaux réduits, là où `embossed` ne voit qu'un carré de 2 × 2 pixels.
+ */
+export const bumped = (dh, n = normalView) => {
+  const [px, py] = [dFdx(positionView), dFdy(positionView)];
+  const [r1, r2] = [cross(py, normalView), cross(normalView, px)];
+  const det = px.dot(r1);
+  return unit(n.mul(det.abs()).sub(r1.mul(dh.x).add(r2.mul(dh.y)).mul(sign(det))), 1e-12);
+};
+
 /** Relief d'une hauteur h (m) lue à l'écran, sur la normale géométrique. */
-const embossed = (h) => {
+export const embossed = (h) => {
   const [px, py] = [dFdx(positionView), dFdy(positionView)];
   const n = normalView;
   const [r1, r2] = [cross(py, n), cross(n, px)];

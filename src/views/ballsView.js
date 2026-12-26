@@ -3,7 +3,7 @@ import { activeBallRange, ballPosition, ballScale, barPulse, launcherPose, barFr
 import { ballMatrix, flightEase } from './squash.js';
 import { CreatureSkin, creatures } from './creatureSkin.js';
 import { lowerBound, upperBound } from '../core/util.js';
-import { mat, fx, ballMaterial, glassy } from '../render/materials.js';
+import { mat, fx, ballMaterial } from '../render/materials.js';
 import { roundedBox, lathe, rod, ringOf, footShadow, channelGeometry, V, lamp } from './parts.js';
 import { sweepGeometry } from './trunksView.js';
 import { railPair } from './circuitView.js';
@@ -96,7 +96,7 @@ export class BallsView {
 
     // --- Lames de marimba (palissandre verni) + résonateurs en laiton
     this.barMeshes = ch.bars.map((bar) => {
-      const material = glassy(mat.wood(0x8a3a1e), 'bars'); // cristal sous certains thèmes (Verre et cristal)
+      const material = mat.wood(0x8a3a1e);
       material.emissive = new THREE.Color(0x000000);
       // Arêtes juste cassées, comme une lame usinée (un grand arrondi lui donne l'air d'un jouet).
       const mesh = roundedBox(bar.length, o.barThickness, bar.width, 0.012, material);

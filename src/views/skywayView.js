@@ -7,7 +7,6 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { railPair } from './circuitView.js';
 import { sweepGeometry } from './trunksView.js';
 import { rod, rbox, cylinder, turn, nut, toX } from './machineKit.js';
-import { themed } from '../core/theme.js';
 import { mat } from '../render/materials.js';
 import { nodes } from '../render/gpu.js';
 import { voicedColor, voiceOf } from '../core/voices.js';
@@ -148,20 +147,17 @@ export function buildSkyway(line, kit, M) {
   return { geometry: mergeGeometries(plain), track: mostPlayed(line) };
 }
 
-/** Toutes les voies en un seul maillage, peint par sommet : la couleur de la piste, qui suit le thème. */
+/** Toutes les voies en un seul maillage, peint par sommet : la couleur de la piste. */
 export function paintSkyways(list, trackColors) {
   if (!list.length) return null;
   const g = mergeGeometries(list.map((x) => x.geometry));
   const color = new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3);
   g.setAttribute('color', color);
-  themed(() => {
-    let i = 0;
-    for (const { geometry, track } of list) {
-      const c = trackColors[track] ?? WHITE;
-      for (let k = 0; k < geometry.attributes.position.count; k++) color.setXYZ(i++, c.r * 0.8, c.g * 0.8, c.b * 0.8);
-    }
-    color.needsUpdate = true;
-  });
+  let i = 0;
+  for (const { geometry, track } of list) {
+    const c = trackColors[track] ?? WHITE;
+    for (let k = 0; k < geometry.attributes.position.count; k++) color.setXYZ(i++, c.r * 0.8, c.g * 0.8, c.b * 0.8);
+  }
   // Rang de la piste : la voie suit sa voix (core/voices.js).
   const voice = new Float32Array(color.count);
   let at = 0;

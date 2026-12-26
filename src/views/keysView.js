@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { keyDepth, keyHammerAngle, tineVibration, sustainPedal } from '../models/keys.js';
 import { mat, instanceGlow } from '../render/materials.js';
-import { themedColor } from '../core/theme.js';
 import { LUTHIER_WOODS, rod, roundedBox, lathe, Piston, V } from './parts.js';
 import { blade, curve, harpColumn, swell } from './luthier.js';
 import { Kit, turn, softCylinder, rbox, ring, cylinder, nut, toX, between, pillowBlock, rod as tube } from './machineKit.js';
@@ -217,7 +216,7 @@ export class KeysView extends InstrumentView {
     this.damperZ = combZ - 0.035;
     const damper = new THREE.Group();
     const felt2 = roundedBox(model.width - 0.5, 0.05, 0.04, 0.012, mat.rubber());
-    felt2.material = themedColor(mat.felt(0x6b1420), 0x6b1420);
+    felt2.material = mat.felt(0x6b1420);
     damper.add(felt2);
     // La barre coulisse sur deux guides inclinés dans le sens de sa course (voir update), chacun
     // dans une douille portée par le bandeau, au-delà des dernières lames.

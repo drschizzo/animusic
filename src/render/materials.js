@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { nodes, shared } from './gpu.js';
 import { surface, timber } from './bakery.js';
-import { tone, metal, woodTone, onRetheme, theme } from '../core/theme.js';
+import { tone, theme } from '../core/theme.js';
+import { SKINS } from './skins.js';
 
 /**
  * Taille apparente des lampes. Les lumières de three.js sont des points : sur une matière
@@ -634,24 +635,24 @@ const WEAR = {
 
 /** Fabriques de matériaux : chaque appel rend un matériau neuf (textures partagées). */
 export const mat = {
-  chrome: () => detail(S({ color: metal('chrome', 0xdfe3ec), roughness: 0.12, metalness: 1 }), { scale: 3, bump: 0, rough: 0.07, tarnish: 0.3, tint: [0.78, 0.77, 0.76] }),
+  chrome: () => detail(S({ color: 0xdfe3ec, roughness: 0.12, metalness: 1 }), { scale: 3, bump: 0, rough: 0.07, tarnish: 0.3, tint: [0.78, 0.77, 0.76] }),
   /** Métaux brossés : stries (carte de rugosité), traces de doigts et micro-relief par-dessus. */
-  steel: () => detail(S({ color: metal('steel', 0x9aa1b2), roughness: 0.5, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.1, tarnish: 0.35, tint: [0.72, 0.69, 0.66], wear: WEAR.steel }),
+  steel: () => detail(S({ color: 0x9aa1b2, roughness: 0.5, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.1, tarnish: 0.35, tint: [0.72, 0.69, 0.66], wear: WEAR.steel }),
   /** Fonte peinte au four : grain de poudre, poli inégal. */
   gunmetal: () => detail(S({ color: 0x23262f, roughness: 0.55, metalness: 0.9, roughnessMap: brushedTexture() }), { scale: 4.5, bump: 0.04, rough: 0.14, tarnish: 0.35, tint: [1.35, 1.3, 1.22], wear: WEAR.paintedIron }),
-  brass: () => detail(S({ color: metal('brass', 0xe0ac4a), roughness: 0.42, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.6, tint: [0.62, 0.55, 0.4], wear: WEAR.brass }),
+  brass: () => detail(S({ color: 0xe0ac4a, roughness: 0.42, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.6, tint: [0.62, 0.55, 0.4], wear: WEAR.brass }),
   /** Bronze de cymbale, tourné : sillons concentriques autour de l'axe de la pièce. */
-  cymbal: () => lathed(S({ color: metal('cymbal', 0xc8a258), roughness: 0.24, metalness: 1, emissive: 0x000000, side: THREE.DoubleSide })),
+  cymbal: () => lathed(S({ color: 0xc8a258, roughness: 0.24, metalness: 1, emissive: 0x000000, side: THREE.DoubleSide })),
   /** Cuivre martelé : mille petits coups de marteau, relief large et marqué. */
-  hammered: (color = 0xc9764e) => detail(S({ color: metal('copper', color), roughness: 0.34, metalness: 1 }), { scale: 2.8, bump: 0.2, rough: 0.1, wear: WEAR.copper }),
-  copper: () => detail(S({ color: metal('copper', 0xd9825a), roughness: 0.3, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.55, tint: [0.55, 0.44, 0.4], wear: WEAR.copper }),
-  gold: () => detail(S({ color: metal('gold', 0xffcf6a), roughness: 0.16, metalness: 1 }), { scale: 3, bump: 0, rough: 0.07, tarnish: 0.3, tint: [0.78, 0.7, 0.55] }),
+  hammered: (color = 0xc9764e) => detail(S({ color: color, roughness: 0.34, metalness: 1 }), { scale: 2.8, bump: 0.2, rough: 0.1, wear: WEAR.copper }),
+  copper: () => detail(S({ color: 0xd9825a, roughness: 0.3, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.55, tint: [0.55, 0.44, 0.4], wear: WEAR.copper }),
+  gold: () => detail(S({ color: 0xffcf6a, roughness: 0.16, metalness: 1 }), { scale: 3, bump: 0, rough: 0.07, tarnish: 0.3, tint: [0.78, 0.7, 0.55] }),
   /** Laque sous vernis (fûts de batterie, carrosserie) : vernis tendu, poli marbré dessous. */
   lacquer: (color, metalness = 0.55) =>
     detail(P({ color: tone(color), roughness: 0.42, metalness, clearcoat: 1, clearcoatRoughness: 0.06 }), { scale: 2.5, bump: 0.03, rough: 0.12, wear: WEAR.lacquer }),
   /** Parquet verni des estrades et des socles (voir nodes.deckBoards). */
   deck: (color = 0x6a4630) => {
-    const m = P({ color: new THREE.Color(woodTone(color)).multiplyScalar(theme().deck ?? 1), roughness: 0.6, metalness: 0, clearcoat: 0.22, clearcoatRoughness: 0.36 }); // vernis satiné : un projecteur s'y étale, il n'y brûle pas
+    const m = P({ color, roughness: 0.6, metalness: 0, clearcoat: 0.22, clearcoatRoughness: 0.36 }); // vernis satiné : un projecteur s'y étale, il n'y brûle pas
     m.userData.freezable = true;
     return nodes.deckBoards(m, timber());
   },
@@ -663,7 +664,7 @@ export const mat = {
   /** Fonte noircie (bâtis, socles) : mate, à peine métallique, grain de fonderie discret. */
   castIron: () => detail(twoSided(S({ color: 0x1b1c1f, roughness: 0.58, metalness: 0.6 })), { scale: 3, bump: 0.035, rough: 0.08, tarnish: 0.4, tint: [1.45, 1.38, 1.28], wear: WEAR.paintedIron }),
   /** Acier usiné (arbres, axes, pièces tournées) : poli de tour, reflets nets. */
-  machined: () => detail(S({ color: metal('machined', 0xb9bec8), roughness: 0.24, metalness: 1, roughnessMap: brushedTexture() }), { scale: 5, bump: 0.01, rough: 0.05, tarnish: 0.25, tint: [0.8, 0.78, 0.75], wear: { ...WEAR.steel, amount: 0.3 } }),
+  machined: () => detail(S({ color: 0xb9bec8, roughness: 0.24, metalness: 1, roughnessMap: brushedTexture() }), { scale: 5, bump: 0.01, rough: 0.05, tarnish: 0.25, tint: [0.8, 0.78, 0.75], wear: { ...WEAR.steel, amount: 0.3 } }),
   /** Fût de stockage en acier peint, usé (texture complète : éclats, rouille, étiquette ; voir barrelTexture). */
   paintedDrum: () => {
     const surface = barrelSurfaceTexture();
@@ -684,27 +685,27 @@ export const mat = {
   /** Écran rétroéclairé de la console, sous sa vitre. */
   screen: (intensity = 1.4) => P({ color: 0x020203, roughness: 0.15, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05, emissive: 0xffffff, emissiveMap: screenTexture(), emissiveIntensity: intensity }),
   rubber: () => detail(S({ color: 0x0b0c10, roughness: 0.85, metalness: 0 }), { scale: 5, bump: 0.1, rough: 0.1, tarnish: 0.4, tint: [1.7, 1.65, 1.55], wear: WEAR.rubber }),
-  wood: (color = 0xb5562a) => wooden(P({ color: woodTone(color), roughness: 0.42, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.25 }), 0.5),
-  paleWood: () => wooden(S({ color: woodTone(0xf0d6a4), roughness: 0.55 })),
+  wood: (color = 0xb5562a) => wooden(P({ color: tone(color), roughness: 0.42, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.25 }), 0.5),
+  paleWood: () => wooden(S({ color: 0xf0d6a4, roughness: 0.55 })),
   /** Peau de fût : la vue y greffe sa vibration (voir drumsView.js), donc pas de grain ici. */
   skin: () => P({ color: 0xb8b1a2, map: drumheadTexture(), roughness: 0.66, metalness: 0, emissive: 0x000000, sheen: 0.6, sheenRoughness: 0.55, sheenColor: 0xfff4e0 }),
   ivory: () => detail(P({ color: 0xc9c5b8, roughness: 0.3, clearcoat: 0.6, clearcoatRoughness: 0.2, emissive: 0x000000 }), { scale: 6, bump: 0, rough: 0.12, wear: WEAR.lacquer }),
   ebony: () => detail(P({ color: 0x0c0c0f, roughness: 0.28, clearcoat: 0.8, clearcoatRoughness: 0.12, emissive: 0x000000 }), { scale: 6, bump: 0, rough: 0.12, wear: { ...WEAR.plastic, amount: 0.25 } }),
   glass: () =>
     rimmed(P({
-      color: metal('glass', 0xbfd0ff),
+      color: 0xbfd0ff,
       roughness: 0.04,
       metalness: 0,
       transparent: true,
-      opacity: theme().glass?.opacity ?? 0.16,
+      opacity: 0.16,
       depthWrite: false,
       side: THREE.DoubleSide,
       clearcoat: 1,
       clearcoatRoughness: 0.03,
-      envMapIntensity: theme().glass?.env ?? 2.2,
+      envMapIntensity: 2.2,
     })),
   /** Dalle de verre au ras du plancher, satinée par les semelles : la lumière s'y étale, on voit encore dessous. */
-  floorGlass: () => P({ color: metal('glass', 0xbfd0ff), roughness: 0.5, metalness: 0, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide, specularIntensity: 0.35, envMapIntensity: 0.8 }),
+  floorGlass: () => P({ color: 0xbfd0ff, roughness: 0.5, metalness: 0, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide, specularIntensity: 0.35, envMapIntensity: 0.8 }),
   /**
    * Verre de bols emboîtés (harmonica de verre) : vingt parois se superposent à l'image, presque
    * toujours vues en biais ; le verre ordinaire, opaque en biais, en ferait un bloc laiteux.
@@ -712,16 +713,16 @@ export const mat = {
    */
   bowlGlass: () =>
     rimmed(P({
-      color: metal('glass', 0xbfd0ff),
+      color: 0xbfd0ff,
       roughness: 0.04,
       metalness: 0,
       transparent: true,
-      opacity: (theme().glass?.opacity ?? 0.16) / 4,
+      opacity: 0.04,
       depthWrite: false,
       side: THREE.FrontSide,
       clearcoat: 1,
       clearcoatRoughness: 0.03,
-      envMapIntensity: theme().glass?.env ?? 2.2,
+      envMapIntensity: 2.2,
     }), 0.18),
   /** Surface lumineuse (éteinte par défaut) : l'intensité est pilotée par la vue. */
   /** Fond noir d'un alésage (bouche de tube) : matière à nœuds, donc fusionnable avec ses semblables. */
@@ -737,97 +738,15 @@ export const mat = {
 // confond. Sans cela, chaque pièce ayant son propre matériau, presque rien ne fusionnait.
 // Les cymbales n'en ont pas : leurs sillons tournent autour de l'axe de chaque pièce.
 //
-// Changement de thème à chaud (voir onRetheme) : la fabrique est rejouée avec les mêmes
-// arguments sous le nouveau thème, et le matériau en reprend la couleur et la lueur, si une vue
-// ne les a pas changées entre-temps (une lueur animée, une teinte posée à la main gardent la leur).
-// Les couleurs neuves sont mises en commun par recette le temps d'un changement de thème.
-let fresh = new Map();
-let freshTheme = null;
-function freshLook(name, make, args) {
-  if (freshTheme !== theme()) [fresh, freshTheme] = [new Map(), theme()];
-  const key = args.every((a) => typeof a !== 'object') ? `${name}(${args.join(',')})` : null;
-  if (key && fresh.has(key)) return fresh.get(key);
-  const m = make(...args);
-  const look = { color: m.color?.getHex(), emissive: m.emissive?.getHex(), opacity: m.opacity, env: m.envMapIntensity };
-  m.dispose();
-  if (key) fresh.set(key, look);
-  return look;
-}
+// Un monde qui a sa version d'une matière (skins.js) la donne à la place de celle de l'atelier.
 for (const [name, make] of Object.entries(mat)) {
   mat[name] = (...args) => {
-    const material = make(...args);
+    const skin = SKINS[theme().world]?.[name];
+    const material = (skin ?? make)(...args);
     // Les cymbales n'ont pas de recette : leurs sillons tournent autour de l'axe de chaque pièce.
     if (name !== 'cymbal') material.userData.recipe = `${name}(${args.join(',')})`;
-    const made = { color: material.color?.getHex(), emissive: material.emissive?.getHex(), opacity: material.opacity, env: material.envMapIntensity };
-    onRetheme(() => {
-      const look = freshLook(name, make, args);
-      if (material.opacity === made.opacity) material.opacity = made.opacity = look.opacity;
-      if (material.envMapIntensity === made.env) material.envMapIntensity = made.env = look.env;
-      if (material.color && material.color.getHex() === made.color) material.color.setHex((made.color = look.color));
-      if (material.emissive && material.emissive.getHex() === made.emissive) material.emissive.setHex((made.emissive = look.emissive));
-    });
-    followedClones(material);
     return material;
   };
-}
-
-/**
- * Les copies d'un matériau de fabrique (pavillon cloné d'un tube, fusion des pièces fixes…)
- * suivent l'original au changement de thème, tant qu'une vue n'a pas changé leur couleur.
- */
-function followedClones(material) {
-  const clone = material.clone;
-  material.clone = function () {
-    const copy = clone.call(this);
-    const made = { color: copy.color?.getHex() };
-    onRetheme(() => {
-      if (copy.color && copy.color.getHex() === made.color) copy.color.copy(material.color), (made.color = copy.color.getHex());
-    });
-    followedClones(copy);
-    if (glassyKinds.has(material)) glassy(copy, glassyKinds.get(material));
-    return copy;
-  };
-}
-
-/**
- * Cristal : sous un thème qui le demande (`crystal[kind]`, voir theme.js), la pièce devient du
- * verre (transparente, plus opaque sur les bords qu'en face, polie, sans métal ni texture) ;
- * sous les autres, elle reste exactement le matériau d'origine. La couleur n'est pas touchée :
- * le verre prend la teinte que le thème donne à la matière (bois cérusé, or devenu platine…).
- * Le thème peut aussi teinter le verre (`tint` : verre fumé, par exemple) : la teinte passe
- * par un nœud de couleur, `color` reste celle de la matière (suivie par le changement de thème).
- * Le passage d'un état à l'autre recompile ce matériau (en arrière-plan) : seules ces pièces
- * l'attendent, un court instant, au changement de thème à chaud.
- * @param kind famille de pièces (`bars`, `bells`…), réglée par le thème
- */
-const glassyKinds = new WeakMap();
-const GLASS_KEYS = ['transparent', 'opacity', 'depthWrite', 'map', 'roughnessMap', 'metalnessMap', 'metalness', 'roughness', 'envMapIntensity', 'side'];
-export function glassy(material, kind) {
-  glassyKinds.set(material, kind);
-  // Recette à part : la fusion des pièces fixes ne doit pas la confondre avec la matière d'origine.
-  if (material.userData.recipe) material.userData.recipe += `|cristal:${kind}`;
-  const solid = Object.fromEntries(GLASS_KEYS.map((k) => [k, material[k]]));
-  const grain = { colorNode: material.colorNode, roughnessNode: material.roughnessNode, metalnessNode: material.metalnessNode, normalNode: material.normalNode };
-  let glass = false;
-  const apply = () => {
-    const look = theme().crystal?.[kind];
-    if (Boolean(look) !== glass) {
-      glass = Boolean(look);
-      if (glass) {
-        // Le rebord n'est lu que si le matériau est transparent : sans effet sur la version opaque.
-        if (!material.opacityNode) rimmed(material, Math.max(0.75, look.opacity ?? 0.3)); // bords au moins aussi opaques que la face
-        Object.assign(material, { transparent: true, depthWrite: false, map: null, roughnessMap: null, metalnessMap: null, metalness: 0, roughness: 0.04, side: THREE.DoubleSide });
-        Object.assign(material, { roughnessNode: null, metalnessNode: null, normalNode: null, colorNode: look.tint === undefined ? null : nodes.tint(look.tint) });
-      } else {
-        Object.assign(material, solid, grain);
-      }
-      material.needsUpdate = true;
-    }
-    if (glass) Object.assign(material, { opacity: look.opacity ?? 0.3, envMapIntensity: look.env ?? 2.5 });
-  };
-  apply();
-  onRetheme(apply);
-  return material;
 }
 
 /**
@@ -877,12 +796,16 @@ export function slotGlow(source, sources) {
 
 /** Chrome des billes, teinté par la couleur de l'instance et légèrement lumineux dans cette couleur. */
 export function ballMaterial() {
+  const skin = SKINS[theme().world]?.ball;
+  if (skin) return skin();
   const material = P({ color: 0xffffff, metalness: 0, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05 });
   return nodes.ballSurface(nodes.ballGlow(material), surface());
 }
 
 /** Mécanisme de la machine unique : peintures et patines mates, une teinte par roue (instanceColor). */
 export function mechanismMaterial(color = 0xffffff) {
+  const skin = SKINS[theme().world]?.mechanism;
+  if (skin) return skin(color);
   return detail(S({ color, roughness: 0.66, metalness: 0.3, envMapIntensity: 0.6 }), { scale: 3, bump: 0.035, rough: 0.12, tarnish: 0.35, tint: [0.7, 0.68, 0.66], wear: { ...WEAR.paintedIron, amount: 0.35 } });
 }
 

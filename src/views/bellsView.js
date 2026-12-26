@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { bellState } from '../models/bells.js';
-import { mat, glassy } from '../render/materials.js';
+import { mat } from '../render/materials.js';
 import { LUTHIER_WOODS, rod, plinth, lathe, V } from './parts.js';
 import { Kit, softCylinder, softTorus } from './machineKit.js';
 import { blade, BLADE_V, harpColumn } from './luthier.js';
@@ -54,7 +54,7 @@ export class BellsView extends InstrumentView {
     }
     this.bellViews = model.bells.map((b) => {
       const r = model.radius;
-      const tubeMat = glassy(mat.gold(), 'bells'); // cristal sous certains thèmes (Verre et cristal)
+      const tubeMat = mat.gold();
       tubeMat.emissive = new THREE.Color(0x000000);
       const pivot = new THREE.Group();
       pivot.position.set(b.x, top, 0);

@@ -13,7 +13,7 @@ import { TrunkPool } from './core/trunkPool.js';
 import { planTowerShots } from './core/towerShots.js';
 import { planPov } from './core/pov.js';
 import { showLead } from './core/show.js';
-import { THEMES, setTheme, retheme, noteColor } from './core/theme.js';
+import { THEMES, DEFAULT_THEME, setTheme, noteColor } from './core/theme.js';
 import { parseMidi, demoSong } from './core/midi.js';
 import { isAudioFile, importAudio } from './transcription/audioImport.js';
 import { Player } from './audio/audio.js';
@@ -311,10 +311,6 @@ const canAutoplay = (req) => req === loadRequest && ensemble && !building;
 /** Charge le MIDI de démonstration ; à défaut (hors ligne…), la démo générée. */
 let demoBuffer = null;
 async function loadDemo() {
-  // La démo se présente toujours dans ses couleurs d'origine (le choix enregistré n'est pas
-  // modifié : au prochain lancement de l'application, les autres morceaux le retrouvent).
-  $('theme').value = 'kaleidoscope';
-  setTheme('kaleidoscope');
   try {
     if (!demoBuffer) {
       const res = await fetch(DEMO_URL);
@@ -577,23 +573,14 @@ setInterval(() => {
   if (player.playing) $('latency').textContent = `Latence du son compensée : ${Math.round(player.compensation() * 1000)} ms.`;
 }, 500);
 
-// Thème de couleurs (core/theme.js) : la scène et la liste des pistes sont recolorées.
-$('theme').innerHTML = Object.entries(THEMES).map(([key, t]) => `<option value="${key}">${t.name}</option>`).join('');
-$('theme').value = load('theme') in THEMES ? load('theme') : 'kaleidoscope'; // « actuel » : ancien nom du Kaléidoscope
+// Ambiance (core/theme.js) : matières, lieu, lumière et formes changent, la scène est reconstruite.
+$('theme').innerHTML = Object.entries(THEMES).map(([key, t]) => `<option value="${key}" title="${t.about}">${t.name}</option>`).join('');
+$('theme').value = load('theme') in THEMES ? load('theme') : DEFAULT_THEME;
 setTheme($('theme').value);
 $('theme').addEventListener('change', (e) => {
   save('theme', e.target.value);
-  // À chaud : seules des couleurs changent, la scène n'est pas reconstruite (voir retheme).
-  if (ensemble && !building) {
-    retheme(e.target.value);
-    // Certaines lueurs ne prennent la couleur de leur piste qu'au passage d'une note : à
-    // l'arrêt, on rejoue la dernière seconde (l'image suivante revient à l'instant courant).
-    if (!player.playing) stage.update(stage.time - 1);
-  }
-  else {
-    setTheme(e.target.value);
-    if (ensemble) rebuild(); // construction en cours : elle est refaite avec le nouveau thème
-  }
+  setTheme(e.target.value);
+  if (ensemble) rebuild();
   $('tracks').querySelectorAll('.swatch').forEach((el, i) => (el.style.background = noteColor(i)));
 });
 

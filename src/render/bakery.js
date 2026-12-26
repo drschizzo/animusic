@@ -6,7 +6,7 @@
 // Hors navigateur (tests, outils sous Node), une texture d'un pixel tient lieu de chacune.
 
 import { DataTexture, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, NodeMaterial, QuadMesh, RenderTarget, RepeatWrapping, RGBAFormat, UnsignedByteType } from 'three/webgpu';
-import { Fn, Loop, abs, cos, dot, exp, float, floor, fract, int, length, max, min, mix, mod, pow, sin, smoothstep, uint, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, Loop, abs, cos, dot, exp, float, floor, fract, int, length, max, min, mix, mod, pow, select, sin, smoothstep, uint, uv, vec2, vec3, vec4 } from 'three/tsl';
 
 let renderer = null;
 const baked = new Map();
@@ -14,10 +14,10 @@ const baked = new Map();
 /** Moteur qui cuit les textures (gpu.js, une fois prêt). */
 export const useBakery = (r) => (renderer = r);
 
-const wrap = (x, p) => mod(mod(x, p).add(p), p);
+export const wrap = (x, p) => mod(mod(x, p).add(p), p);
 
 /** Tirage (0..1) d'une case entière : mélange d'entiers, sans le motif des sinus. */
-const cellHash = Fn(([x, y, seed]) => {
+export const cellHash = Fn(([x, y, seed]) => {
   const h = uint(int(x)).mul(uint(374761393)).add(uint(int(y)).mul(uint(668265263))).add(uint(int(seed)).mul(uint(2147483647))).toVar();
   h.assign(h.bitXor(h.shiftRight(uint(13))).mul(uint(1274126177)));
   h.assign(h.bitXor(h.shiftRight(uint(16))).mul(uint(2246822519)));
@@ -26,7 +26,7 @@ const cellHash = Fn(([x, y, seed]) => {
 });
 
 /** Bruit de gradient périodique (−0,7..0,7), de période entière p = (px, py) : aucune trame visible. */
-const gradient = Fn(([at, p, seed]) => {
+export const gradient = Fn(([at, p, seed]) => {
   const i = floor(at).toVar();
   const f = fract(at).toVar();
   const corner = (ox, oy) => {
@@ -39,7 +39,7 @@ const gradient = Fn(([at, p, seed]) => {
 });
 
 /** Somme d'octaves (0..1, moyenne 0,5) ; p : périodes de la première. */
-const fbm = (at, px, py, seed, octaves = 5, gain = 0.5) => {
+export const fbm = (at, px, py, seed, octaves = 5, gain = 0.5) => {
   let sum = float(0);
   let k = 1;
   for (let o = 0; o < octaves; o++) {
@@ -51,15 +51,17 @@ const fbm = (at, px, py, seed, octaves = 5, gain = 0.5) => {
 };
 
 /** Cuit `fn(uv)` → vec4 dans une texture répétée de `w` × `h` pixels. */
-function bake(name, w, h, fn, { half = false } = {}) {
+export function bake(name, w, h, fn, { half = false, passing = false } = {}) {
   if (baked.has(name)) return baked.get(name);
   let texture;
+  let spare = null;
   if (!renderer) {
     texture = new DataTexture(new Uint8Array([128, 128, 128, 128]), 1, 1);
     texture.needsUpdate = true;
   } else {
     const target = new RenderTarget(w, h, { depthBuffer: false, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter, format: RGBAFormat, type: half ? HalfFloatType : UnsignedByteType });
     texture = target.texture;
+    spare = target;
     texture.anisotropy = 16;
     const material = new NodeMaterial();
     material.fragmentNode = Fn(() => fn(uv()))();
@@ -77,6 +79,7 @@ function bake(name, w, h, fn, { half = false } = {}) {
     material.dispose();
   }
   texture.wrapS = texture.wrapT = RepeatWrapping;
+  if (passing) return Object.assign(texture, { free: () => spare?.dispose() }); // étape intermédiaire : à jeter une fois lue
   baked.set(name, texture);
   return texture;
 }
@@ -174,4 +177,64 @@ export const concrete = () =>
     const grain = sand.sub(0.5).mul(0.5).add(0.75).sub(holes.mul(0.6));
     const height = float(0.6).add(cloud.sub(0.5).mul(0.25)).add(sand.sub(0.5).mul(0.2)).sub(holes.mul(0.55));
     return vec4(tone.clamp(0, 1), grain.clamp(0, 1), height.clamp(0, 1), wide.sub(0.5).mul(1.3).add(0.5).clamp(0, 1));
+  });
+
+/** Distances aux deux germes les plus proches d'un semis jeté sur une grille n × n : [d1, d2, tirage], en cases. */
+export const seeds = Fn(([at, n, seed]) => {
+  const p = at.mul(n).toVar();
+  const near = vec3(9, 9, 0).toVar();
+  Loop({ start: -1, end: 2, type: 'int' }, { start: -1, end: 2, type: 'int' }, ({ i, j }) => {
+    const cell = floor(p).add(vec2(float(i), float(j))).toVar();
+    const c = vec2(wrap(cell.x, n), wrap(cell.y, n)).toVar();
+    const d = length(cell.add(vec2(cellHash(c.x, c.y, seed), cellHash(c.x, c.y, seed.add(1))).mul(0.84).add(0.08)).sub(p)).toVar();
+    const closer = d.lessThan(near.x);
+    near.assign(select(closer, vec3(d, near.x, cellHash(c.x, c.y, seed.add(2))), vec3(near.x, min(near.y, d), near.z)));
+  });
+  return near;
+});
+
+/** Balanes : r : clarté ; g : présence (0 : la pièce nue) ; b : relief. 40 cm de côté. */
+export const barnacles = () =>
+  bake('barnacles', 1024, 1024, (at) => {
+    const body = float(0).toVar();
+    const tone = float(0).toVar();
+    const height = float(0).toVar();
+    for (const [n, seed] of [[9, 3], [17, 29], [31, 61]]) {
+      const s = seeds(at, float(n), float(seed));
+      const R = s.z.mul(0.22).add(0.24);
+      const u = s.x.div(R).toVar();
+      const inside = smoothstep(1, 0.9, u).mul(smoothstep(0.35, 0.45, s.z));
+      // Un cône strié, ouvert au sommet sur un creux sombre.
+      const cone = smoothstep(1, 0.38, u).sub(smoothstep(0.34, 0.2, u).mul(0.75)).mul(R);
+      const on = inside.mul(body.oneMinus()).toVar();
+      tone.assign(mix(tone, mix(float(0.72), float(0.12), smoothstep(0.34, 0.24, u)).mul(s.z.mul(0.3).add(0.75)), on));
+      height.assign(mix(height, cone.mul(9 / n + 0.35), on));
+      body.assign(max(body, inside));
+    }
+    const grit = fbm(at, 60, 60, 7, 3).sub(0.5);
+    return vec4(tone.add(grit.mul(0.25)).clamp(0, 1), body, height.add(grit.mul(0.06)).clamp(0, 1), 1);
+  });
+
+/** Caustiques : filets clairs où la surface de l'eau concentre le soleil. */
+export const caustics = () =>
+  bake('caustics', 1024, 1024, (at) => {
+    const bend = vec2(fbm(at, 4, 4, 5, 3), fbm(at, 4, 4, 23, 3)).sub(0.5).mul(0.16);
+    const web = (n, seed) => {
+      const s = seeds(at.add(bend), float(n), float(seed));
+      return smoothstep(0.34, 0, s.y.sub(s.x)).pow(2.6);
+    };
+    const v = web(5, 11).mul(0.75).add(web(9, 41).mul(0.4)).add(0.1);
+    return vec4(v.clamp(0, 1), v.clamp(0, 1), v.clamp(0, 1), 1);
+  });
+
+/** Trouées dans un feuillage : des taches de soleil rondes, serrées par plaques, des feuilles entre elles. */
+export const leaves = () =>
+  bake('leaves', 1024, 1024, (at) => {
+    const canopy = fbm(at, 4, 4, 9, 4, 0.55);
+    const twigs = fbm(at, 18, 18, 33, 3, 0.6);
+    const open = smoothstep(0.42, 0.62, canopy.mul(0.62).add(twigs.mul(0.42)));
+    const s = seeds(at, float(13), float(77));
+    const discs = smoothstep(s.z.mul(0.3).add(0.3), s.z.mul(0.2).add(0.12), s.x).mul(0.8);
+    const v = max(open, discs.mul(smoothstep(0.3, 0.5, canopy)));
+    return vec4(v, v, v, 1);
   });

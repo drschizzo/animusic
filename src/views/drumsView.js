@@ -1,3 +1,4 @@
+import { hornSegments, ribbed } from './style.js';
 import * as THREE from 'three';
 import { hitPulse } from '../models/drums.js';
 import { creatures } from './creatureSkin.js';
@@ -562,10 +563,11 @@ export class DrumKitView {
           [R + 0.068, 0.002],
           [R + 0.066, 0.007],
         ],
-        44,
+        hornSegments(44),
         m.horn,
       ),
     );
+    ribbed(bell.geometry, R + 0.013, R + 0.068);
     bell.position.copy(at(L));
     const axis = dirAt(L);
     bell.quaternion.setFromUnitVectors(UP, axis);
@@ -598,7 +600,8 @@ export class DrumKitView {
     const neck = st.drain;
     const tube = new THREE.Mesh(sweepGeometry(Array.from({ length: 61 }, (_, i) => neck.pointAt(0.05 + ((neck.length - 0.05) * i) / 60)), R, 16), m.horn);
     const down = V(...neck.tangentAt(0));
-    const horn = lathe([[R, -0.075], [R + 0.008, -0.07], [R + 0.008, -0.056], [R + 0.004, -0.05], [R + 0.012, -0.03], [R + 0.036, -0.006], [R + 0.062, 0.006], [R + 0.07, 0.008], [R + 0.07, 0.014]], 40, m.horn);
+    const horn = lathe([[R, -0.075], [R + 0.008, -0.07], [R + 0.008, -0.056], [R + 0.004, -0.05], [R + 0.012, -0.03], [R + 0.036, -0.006], [R + 0.062, 0.006], [R + 0.07, 0.008], [R + 0.07, 0.014]], hornSegments(40), m.horn);
+    ribbed(horn.geometry, R + 0.013, R + 0.07);
     horn.position.set(...neck.pointAt(0));
     horn.quaternion.setFromUnitVectors(UP, down.clone().negate());
     const lip = new THREE.Mesh(softTorus(R + 0.002, 0.006, 8, 32), m.horn);

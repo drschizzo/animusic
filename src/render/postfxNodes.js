@@ -136,6 +136,8 @@ const nonFinite = (x) => floatBitsToUint(x).bitAnd(uint(0x7f800000)).equal(uint(
  */
 const sanitized = (c) => vec4(clamp(select(nonFinite(c.r).or(nonFinite(c.g)).or(nonFinite(c.b)), vec3(0), c.rgb), 0, 256), 1);
 
+const HALO = 0.31; // force du halo dans l'atelier
+
 export class PostFX {
   /** @param environment décor : `beams()` rend les faisceaux à tracer (voir environment.js) */
   constructor(renderer, scene, camera, environment) {
@@ -542,7 +544,8 @@ export class PostFX {
 
     // --- Halo, puis objectif.
     const halo = (image) => {
-      const node = bloom(image, 0.31, 0.75, 1.7);
+      const node = bloom(image, HALO, 0.75, 1.7);
+      (this.halos ??= []).push(node);
       // Filtre adouci (voir l'en-tête) : moyenne de Karis, genou doux, plafond.
       node.highPassFn = ({ input, threshold }) =>
         Fn(() => {
@@ -702,13 +705,15 @@ export class PostFX {
   /**
    * `filmed` : la machine unique, filmée comme un objet réel. Courbe de tons plus douce, grain plus fin,
    * ni traînées anamorphiques ni halation appuyée ; l'occlusion porte plus loin, une machine a de la profondeur.
+   * `look` : ce que le monde en change (core/theme.js) ; `bloom` multiplie le halo.
    */
-  setLook(filmed) {
+  setLook(filmed, look = {}) {
     const u = this.uniforms;
-    u.contrast.value = filmed ? 1.42 : 1.7;
-    u.toe.value = filmed ? 1.16 : 1.25;
+    u.contrast.value = look.contrast ?? (filmed ? 1.42 : 1.7);
+    u.toe.value = look.toe ?? (filmed ? 1.16 : 1.25);
     u.grain.value = filmed ? 0.018 : 0.03;
-    u.vignette.value = filmed ? 0.36 : 0.3;
+    u.vignette.value = look.vignette ?? (filmed ? 0.36 : 0.3);
+    for (const h of this.halos ?? []) h.strength.value = HALO * (look.bloom ?? 1);
     u.squeeze.value = filmed ? 0.9 : 0.62;
     u.streak.value = filmed ? 0 : 0.022;
     u.halation.value.set(0.15, 0.035, 0.003).multiplyScalar(filmed ? 0.4 : 1);

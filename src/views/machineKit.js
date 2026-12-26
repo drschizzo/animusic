@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { grained } from './grain.js';
+import { facets } from './style.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -143,7 +144,7 @@ const fillet = (c, ...half) => {
 /** Cylindre plein aux arêtes arrondies, d'axe y, centré (`c` : congé minimal). */
 export const cylinder = (r, h, c, segments = 32) => {
   const f = fillet(c, r, h / 2);
-  return turn([[0, -h / 2], ...arc(r - f, -h / 2 + f, f, -H, 0), ...arc(r - f, h / 2 - f, f, 0, H), [0, h / 2]], { segments });
+  return turn([[0, -h / 2], ...arc(r - f, -h / 2 + f, f, -H, 0), ...arc(r - f, h / 2 - f, f, 0, H), [0, h / 2]], { segments: facets(segments, r) });
 };
 
 /** Bague (rondelle, collier, bride) d'axe y, centrée, percée de rIn, arêtes arrondies. */
@@ -195,7 +196,7 @@ export function softCylinder(rTop = 1, rBottom = 1, height = 1, radial = 32, hei
   if (rTop > 0) points.push(...arc(rTop - f, h - f, f, 0, H));
   points.push([0, h]);
   const unique = points.filter((p, i) => i === 0 || Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) > 1e-9);
-  return new THREE.LatheGeometry(unique.map(([x, y]) => new THREE.Vector2(Math.max(0, x), y)), radial, thetaStart, thetaLength);
+  return new THREE.LatheGeometry(unique.map(([x, y]) => new THREE.Vector2(Math.max(0, x), y)), facets(radial, Math.max(rTop, rBottom)), thetaStart, thetaLength);
 }
 
 /**

@@ -6,7 +6,7 @@ import { buildSkyway, paintSkyways, Pushers, Rockers } from './skywayView.js';
 import { ExchangeView, Shared } from './exchangeView.js';
 import { ChainView } from './chainView.js';
 import { mat, fx } from '../render/materials.js';
-import { themedColor } from '../core/theme.js';
+import { tone } from '../core/theme.js';
 import { voicedColor, voiceOf } from '../core/voices.js';
 import { lowerBound, upperBound, drain } from '../core/util.js';
 import { Kit, turn, cylinder, ring, rbox, nut, boltCircle, toX, toZ, between, rod, pillowBlock, spokedPulley, extrude, mirror, beltLoop, softCylinder } from './machineKit.js';
@@ -1048,7 +1048,7 @@ export class TrunksView {
     tank.renderOrder = 2;
     tank.name = 'bac de décapage';
     g.add(tank);
-    const bath = new THREE.Mesh(new THREE.BoxGeometry(2 * hw - 0.012, 0.07, 2 * hd - 0.012), themedColor(new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.4, roughness: 0.12, depthWrite: false }), 0x3fae7c));
+    const bath = new THREE.Mesh(new THREE.BoxGeometry(2 * hw - 0.012, 0.07, 2 * hd - 0.012), new THREE.MeshStandardMaterial({ color: tone(0x3fae7c), transparent: true, opacity: 0.4, roughness: 0.12, depthWrite: false }));
     bath.position.set(xr, 0.014 + 0.035, zt);
     bath.renderOrder = 1;
     g.add(bath);

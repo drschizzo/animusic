@@ -14,7 +14,6 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { slotGlow } from '../render/materials.js';
 import { nodes } from '../render/gpu.js';
-import { themed } from '../core/theme.js';
 
 /**
  * Apparence d'un matériau : sa recette (materials.js) et les réglages qu'une vue a pu
@@ -172,7 +171,7 @@ export function freezeStatic(lift, view, root, probe, times = []) {
     if (moved.has(c)) continue;
     const attrs = attributesOf(c.o).join(',');
     const m = c.o.material;
-    const kind = glowOnly.has(c) && !m.emissiveNode ? `lueur|${look(m, false)}` : refs.has(m) ? m.uuid : look(m);
+    const kind = glowOnly.has(c) && (!m.emissiveNode || m.userData.glows) ? `lueur|${look(m, false)}` : refs.has(m) ? m.uuid : look(m);
     const key = `${kind}|${c.o.castShadow}|${c.o.receiveShadow}|${c.o.layers.mask}|${attrs}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(c);
@@ -331,13 +330,10 @@ export function batchStage(content, entries) {
       let at = 0;
       counts.forEach((n, i) => voice.fill(paints[i].userData.track ?? 0, at, (at += n)));
       geometry.setAttribute('voice', new THREE.BufferAttribute(voice, 1));
-      themed(() => {
-        let k = 0;
-        counts.forEach((n, i) => {
-          const { r, g, b } = paints[i].color;
-          for (let j = 0; j < n; j++) color.setXYZ(k++, r, g, b);
-        });
-        color.needsUpdate = true;
+      let k = 0;
+      counts.forEach((n, i) => {
+        const { r, g, b } = paints[i].color;
+        for (let j = 0; j < n; j++) color.setXYZ(k++, r, g, b);
       });
     }
     const mesh = new THREE.Mesh(geometry, material);

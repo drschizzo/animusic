@@ -8,6 +8,7 @@
 //   node tools/collide.mjs [fichier.mid ...]     (sans argument : morceau de démonstration)
 //
 // PLAN=canyon impose un plan de scène (voir src/core/stagePlans.js).
+// THEME=papier contrôle les formes d'un autre monde (voir src/core/theme.js).
 // PRESENTATION=machine contrôle la machine unique (voir src/models/tower.js).
 // Chaque morceau est contrôlé dans son propre processus, plusieurs à la fois.
 //
@@ -29,6 +30,8 @@ globalThis.document ??= {
   }),
 };
 
+const { setTheme } = await import('../src/core/theme.js');
+setTheme(process.env.THEME);
 const { parseMidi, demoSong } = await import('../src/core/midi.js');
 const { assignRoles, ensembleSteps, groupParts } = await import('../src/core/arranger.js');
 const { exploreSteps } = await import('../src/models/trunks.js');

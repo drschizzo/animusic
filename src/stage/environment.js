@@ -7,12 +7,14 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { tex, mat, fx, base } from '../render/materials.js';
 import { RAW, WEBGPU, nodes, shared } from '../render/gpu.js';
-import { moodFor, moodGain, theme } from '../core/theme.js';
+import { DEFAULT_THEME, moodFor, moodGain, theme, withTheme } from '../core/theme.js';
 // Préfiltrage d'environnement en une passe pour tous les niveaux (three en fait une par
 // face et par niveau) : la sonde de reflets le refait toutes les six images.
 import { SlicedPMREMGenerator as PMREM } from '../render/vendor/three-advanced-techniques/rendering/environment-lighting/SlicedPMREMGenerator.js';
 import { softCylinder, softTorus, CHUNK } from '../views/machineKit.js';
 import { HALL, Workshop } from './workshop.js';
+import { PLACES } from './places/index.js';
+import { caustics, leaves } from '../render/bakery.js';
 
 const HAZE_TINT = 0.2; // part de la couleur d'horizon de la section dans la brume
 
@@ -46,6 +48,12 @@ const SCALE_LIGHT = {
   rim: { near: 1, far: 1.2 },
   kick: { near: 1, far: 0.75 },
   wall: { near: 0.85, far: 2 }, // lueur du fond : loin, la brume l'éteint
+};
+/** Réglages d'une prise de vue, complétés par ceux du monde (un niveau de profondeur). */
+const mix = (base, own = {}) => {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(own)) out[k] = v && typeof v === 'object' && !Array.isArray(v) ? { ...base[k], ...v } : v;
+  return out;
 };
 const atScale = (name, wide) => SCALE_LIGHT[name].near + (SCALE_LIGHT[name].far - SCALE_LIGHT[name].near) * wide;
 
@@ -103,7 +111,7 @@ function studioPanels(t = theme()) {
     const color = role in t.studio ? t.studio[role] : role;
     const m = new THREE.Mesh(
       new THREE.PlaneGeometry(w, h),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(gain * (t.light?.studio ?? 1)), side: THREE.DoubleSide, fog: false }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(gain), side: THREE.DoubleSide, fog: false }),
     );
     m.position.set(...pos);
     m.lookAt(...look);
@@ -222,7 +230,7 @@ class StageFloor {
 
   makeMaterial() {
     const material = base.standard({
-      color: theme().floor ?? FLOOR,
+      color: FLOOR,
       roughness: 0.5,
       metalness: 0.0,
       roughnessMap: tex.blotch(),
@@ -308,12 +316,12 @@ class StageShell {
     slats.frustumCulled = false;
     // Fond de l'image : le liseré, fait pour détacher les silhouettes, n'a rien à y faire (voir nodes.rimLight).
     for (const m of [this.wall.material, this.plinth.material, slats.material]) m.noRim = true;
-    this.paint(theme().shell);
+    this.paint();
     this.group.add(this.wall, this.plinth, this.slats);
   }
 
   /**
-   * Essence des lattes (couleur linéaire, voir le thème ; noyer par défaut), chaque latte
+   * Essence des lattes (couleur linéaire, noyer), chaque latte
    * d'une nuance un peu différente (tirage fixe : même décor à chaque fois).
    */
   paint(wood = [0.14, 0.082, 0.046]) {
@@ -524,9 +532,9 @@ export class Environment {
     // Éclairage de plateau, comme au théâtre : une base (ambiance, lumière principale, rampes
     // de face) qui fait lire tout l'orchestre au repos, des contre-jours qui détachent chaque
     // estrade du fond, et deux poursuites qui désignent ceux qui jouent.
-    this.sky = new THREE.HemisphereLight(this.theme.sky[0], this.theme.sky[1], 0.2);
+    this.sky = new THREE.HemisphereLight(0x8fa4ff, 0x1a120c, 0.2);
     root.add(this.sky);
-    const key = (this.key = new THREE.DirectionalLight(this.theme.keyLight ?? 0xffe8d0, 0.6));
+    const key = (this.key = new THREE.DirectionalLight(0xffe8d0, 0.6));
     key.castShadow = true;
     key.shadow.mapSize.set(4096, 4096);
     key.shadow.bias = -0.0003;
@@ -537,6 +545,8 @@ export class Environment {
     this.keyArea = { uSpread: nodes.scalar(0.05), uExtent: nodes.vector(30, 30, 60), uFrame: nodes.scalar(0) };
     // (WebGL 2 ne sait pas relire une carte d'ombre comparée : il garde le filtre ordinaire.)
     if (WEBGPU) key.shadow.filterNode = nodes.areaShadow(this.keyArea);
+    // Ce que la lumière traverse avant la scène (l'eau, le feuillage) : voir nodes.cookieLight.
+    key.colorNode = nodes.cookieLight();
     root.add(key, key.target);
     // Projecteurs sans ombres (aucun appel de rendu en plus) et en nombre fixe : les shaders
     // ne se recompilent jamais. Seules leur visée, leur couleur et leur intensité changent.
@@ -552,8 +562,8 @@ export class Environment {
     this.rims = [0, 1].map((i) => spot(i % 2 ? this.theme.rimWarm : this.theme.rimCool, 0, 0.6, 0.85));
     // Rampe de face : une découpe large et très fondue depuis la passerelle de la salle,
     // blanc chaud, qui baigne tout le plateau (le remplissage doux d'un plan d'ensemble).
-    this.washes = [spot(this.theme.wash ?? 0xffe2c4, 0, 0.55, 1)];
-    const fill = (this.fill = new THREE.DirectionalLight(this.theme.fill, 0.25));
+    this.washes = [spot(0xffe2c4, 0, 0.55, 1)];
+    const fill = (this.fill = new THREE.DirectionalLight(0x9fb6ff, 0.25));
     root.add(fill);
     // Liseré des silhouettes, comme l'éclairagiste d'un film d'animation en pose un par plan :
     // il suit la caméra (les contre-jours du gril ne jouent que pour les plans pris de face).
@@ -580,6 +590,16 @@ export class Environment {
     });
 
     // --- Sol et fond
+    // (La salle de concert et l'atelier gardent leurs propres matières, quel que soit le monde du démarrage.)
+    withTheme(DEFAULT_THEME, () => this.buildHouse(root));
+    this.setTheme();
+
+    this.setQuality('high');
+    this.setRadius(8);
+  }
+
+  /** La salle de concert, son gril et ses projecteurs, l'atelier de la machine unique. */
+  buildHouse(root) {
     this.floor = new StageFloor();
     root.add(this.floor.mesh);
     this.backdrop = makeBackdrop();
@@ -660,9 +680,6 @@ export class Environment {
       root.add(sprites);
       return sprites;
     });
-
-    this.setQuality('high');
-    this.setRadius(8);
   }
 
   /**
@@ -676,21 +693,24 @@ export class Environment {
    * d'elles-mêmes (lues à chaque image dans le thème).
    */
   setTheme(t = theme()) {
-    if (t === this.theme) return;
+    if (t === this.theme && this.shot) return;
     this.theme = t;
+    this.shot = mix(FILM, t.film);
+    // (Hors de la salle de concert, l'orchestre joue sous la même lumière que la machine.)
+    const { key, face, back, env, fog, glow, dust, sat, volume } = this.shot;
+    const own = PLACES[t.world] ? { key: { ...key, power: key.power * 0.74 }, face: { ...face, power: face.power * 0.8 }, back: { power: back.power * 0.7, cool: 0 }, env, fog: fog * 0.75, glow, dust, sat, volume } : {};
+    this.salle = mix(mix(SALLE, own), t.hall);
+    this.place?.dispose();
+    this.place = PLACES[t.world] ? new PLACES[t.world]() : null;
+    if (this.place) this.root.add(this.place.group);
+    this.floor.mesh.material = this.place?.floor ?? this.floor.material;
+    const { pattern, size = 4, share = 0 } = t.film?.cookie ?? {};
+    if (pattern) nodes.cookie.map.value = pattern === 'leaves' ? leaves() : caustics();
+    nodes.cookie.uSize.value = size;
+    nodes.cookie.uShare.value = pattern ? share : 0;
     this.scene.background.setHex(t.haze);
     this.scene.fog.color.setHex(t.haze);
     this.backdrop.material.uniforms.uHaze.value.setHex(t.haze);
-    this.sky.color.setHex(t.sky[0]);
-    this.sky.groundColor.setHex(t.sky[1]);
-    this.fill.color.setHex(t.fill);
-    // Lumière principale et rampe de face : blanc chaud d'origine, sauf si le thème en décide.
-    this.key.color.setHex(t.keyLight ?? 0xffe8d0);
-    for (const l of this.washes) l.color.setHex(t.wash ?? 0xffe2c4);
-    this.shell.paint(t.shell);
-    // Le plancher couvre le tiers de l'image : il prend la famille du thème (un plancher brun
-    // sous un écrin bleu ramenait tout au gris).
-    this.floor.material.color.setHex(t.floor ?? FLOOR);
     this.rims[0].color.setHex(t.rimCool);
     this.rims[1].color.setHex(t.rimWarm);
     this.edgeMat.emissive.setHex(t.accents[0]);
@@ -700,7 +720,7 @@ export class Environment {
     });
     this.panels.traverse((o) => {
       const p = o.userData.studio;
-      if (p) o.material.color.setHex(p.role in t.studio ? t.studio[p.role] : p.role).multiplyScalar(p.gain * (t.light?.studio ?? 1));
+      if (p) o.material.color.setHex(p.role in t.studio ? t.studio[p.role] : p.role).multiplyScalar(p.gain);
     });
     const old = this.studio;
     this.studio = studioEnvironment(this.renderer);
@@ -789,25 +809,29 @@ export class Environment {
   setPlace() {
     const film = (this.filmed = Boolean(this.facade));
     const g = this.rigging;
-    for (const o of [this.floor.mesh, this.shell.group, this.backdrop, this.edge, this.curb, this.rig, this.panels, g.pipes, g.cables, g.hoists, g.links, g.bags]) o.visible = !film;
+    const elsewhere = Boolean(this.place); // un autre monde : ni salle, ni gril, ni halle
+    for (const o of [this.shell.group, this.backdrop, this.edge, this.curb, this.rig, g.pipes, g.cables, g.hoists, g.links, g.bags]) o.visible = !film && !elsewhere;
+    this.panels.visible = !film;
+    this.floor.mesh.visible = !film || elsewhere;
     // Les projecteurs sans ombre éclairaient à travers les pièces : la salle seule s'en sert.
     for (const l of [this.fill, this.sky, ...this.rims, ...this.washes]) l.visible = false;
-    this.workshop.group.visible = film;
+    this.workshop.group.visible = film && !elsewhere;
+    this.place?.layout({ film, half: this.facade?.half ?? this.stageRadius, crest: this.facade?.height ?? 9, ceiling: this.grilY, wallR: this.wallRadius, stageR: this.stageRadius, sun: _s.set(...(film ? this.shot : this.salle).key.from).normalize().clone() });
     this.softbox.visible = true;
     // (Dans la salle, elle se mire aussi dans le parquet : moins vive, sinon il blanchit face à elle.)
-    this.softbox.material.color.setHex((film ? FILM : SALLE).key.color).multiplyScalar(film ? 13 : 2.5);
-    const look = film ? FILM : SALLE;
+    this.softbox.material.color.setHex((film ? this.shot : this.salle).key.color).multiplyScalar(film ? 13 : 2.5);
+    const look = film ? this.shot : this.salle;
     nodes.realism.uGlow.value = look.glow;
     nodes.realism.uGlass.value = 1;
     nodes.realism.uDust.value = look.dust;
-    for (const f of this.follows) f.light.map = f.light.castShadow && !film && f !== this.follows[1] ? this.gobo : null;
+    for (const f of this.follows) f.light.map = f.light.castShadow && !film && !this.place && f !== this.follows[1] ? this.gobo : null;
     this.probe.filled.clear();
     this.keyArea.uSpread.value = look.key.spread;
     this.scene.fog.density = look.fog;
     if (!film) {
       const R = this.stageRadius;
       const target = this.key.target.position.set(0, 1.5, this.rig.position.z);
-      const from = _s.set(...SALLE.key.from).normalize();
+      const from = _s.set(...this.salle.key.from).normalize();
       this.key.position.copy(target).addScaledVector(from, R * 2 + 14);
       this.softbox.position.copy(target).addScaledVector(from, R + 6);
       this.softbox.lookAt(target);
@@ -825,9 +849,9 @@ export class Environment {
       return;
     }
     const { half, height: crest, front } = this.facade;
-    this.workshop.layout(this.grilY, crest);
+    if (!this.place) this.workshop.layout(this.grilY, crest);
     const target = new THREE.Vector3(0, crest * 0.45, 0);
-    const from = new THREE.Vector3(...FILM.key.from).normalize();
+    const from = new THREE.Vector3(...this.shot.key.from).normalize();
     this.key.target.position.copy(target);
     this.key.position.copy(target).addScaledVector(from, 45);
     this.softbox.position.copy(target).addScaledVector(from, 21);
@@ -852,9 +876,9 @@ export class Environment {
   backlight(f, h, dt, jump) {
     const x = THREE.MathUtils.clamp(h.target.x * 0.75 + this.facade.half * 0.42, -HALL.half + 2, HALL.half - 2);
     const from = (this._back ??= new THREE.Vector3(x, 0, 0));
-    from.set(jump ? x : from.x + (x - from.x) * (1 - Math.exp(-dt * 1.5)), Math.min(this.grilY - 1.2, this.crest + FILM.back.rise), HALL.back + 0.9);
+    from.set(jump ? x : from.x + (x - from.x) * (1 - Math.exp(-dt * 1.5)), Math.min(this.grilY - 1.2, this.crest + this.shot.back.rise), HALL.back + 0.9);
     f.light.position.copy(from);
-    f.light.angle = FILM.back.angle;
+    f.light.angle = this.shot.back.angle;
     f.light.target.position.set(h.target.x, h.target.y, Math.max(0, h.target.z));
   }
 
@@ -864,57 +888,60 @@ export class Environment {
     const from = (this._hallBack ??= goal.clone());
     from.lerp(goal, jump ? 1 : 1 - Math.exp(-dt * 1.2));
     f.light.position.copy(from);
-    f.light.angle = SALLE.back.angle;
+    f.light.angle = this.salle.back.angle;
     f.light.target.position.set(h.target.x, 1.6, h.target.z);
   }
 
   /** Éclairage de la salle, en lumières de tournage : tout ce qui éclaire une pièce peut être caché par une autre. */
   concert(lit, mood) {
     const on = 0.12 + 0.88 * lit.base;
-    this.key.color.setHex(SALLE.key.color);
-    this.key.intensity = SALLE.key.power * on * (1 - 0.12 * this.wide);
-    this.scene.environmentIntensity = SALLE.env * (this.theme.light?.env ?? 1) * (0.25 + 0.75 * lit.base);
+    this.key.color.setHex(this.salle.key.color);
+    this.key.intensity = this.salle.key.power * on * (1 - 0.12 * this.wide);
+    this.scene.environmentIntensity = this.salle.env * (0.25 + 0.75 * lit.base);
     nodes.rimLight.uColor.value.setRGB(0, 0, 0);
-    this.follows[0].light.intensity *= SALLE.face.power;
-    this.follows[0].light.color.lerp(_c2.setHex(SALLE.face.color), 0.6);
+    this.follows[0].light.intensity *= this.salle.face.power;
+    this.follows[0].light.color.lerp(_c2.setHex(this.salle.face.color), 0.6);
     const back = this.follows[1].light;
-    back.color.setHex(0xb8d0ff).lerp(_c2.setHex(this.theme.rimCool), 1 - SALLE.back.cool);
+    back.color.setHex(0xb8d0ff).lerp(_c2.setHex(this.theme.rimCool), 1 - this.salle.back.cool);
     if (mood) back.color.lerp(this._tmpColor.setHex(moodFor(this.theme, mood.role).accent), 0.12);
-    back.intensity = SALLE.back.power * on;
-    this.shell.uniforms.uWash.value *= SALLE.wash;
-    this.edgeMat.emissiveIntensity *= SALLE.edge;
+    back.intensity = this.salle.back.power * on;
+    this.shell.uniforms.uWash.value *= this.salle.wash;
+    this.edgeMat.emissiveIntensity *= this.salle.edge;
     if (!mood) return;
     // (Repris de la section à chaque image, voir update : ces réductions ne se cumulent pas.)
-    const u = this.backdrop.material.uniforms;
-    for (const c of [u.uA, u.uB, u.uHaze]) c.value.multiplyScalar(SALLE.far);
-    this.scene.fog.color.multiplyScalar(0.5);
+    if (this.place) this.scene.fog.color.setHex(this.shot.haze);
+    else {
+      const u = this.backdrop.material.uniforms;
+      for (const c of [u.uA, u.uB, u.uHaze]) c.value.multiplyScalar(this.salle.far);
+      this.scene.fog.color.multiplyScalar(0.5);
+    }
     const g = this.grade;
     g.shadow.multiplyScalar(0.45);
     g.high.lerp(_p.set(1, 1, 1), 0.45);
-    g.sat = 0.86 + 0.1 * g.sat;
+    g.sat = (0.86 + 0.1 * g.sat) * (this.salle.sat ?? 1);
   }
 
   /** Éclairage de l'atelier : même conduite que la salle (allumage, extinction, éclats), en lumières de tournage. */
   film(lit, mood) {
     const on = 0.1 + 0.9 * lit.base;
-    this.key.color.setHex(FILM.key.color);
-    this.key.intensity = FILM.key.power * on;
-    this.scene.environmentIntensity = FILM.env * (0.3 + 0.7 * lit.base);
+    this.key.color.setHex(this.shot.key.color);
+    this.key.intensity = this.shot.key.power * on;
+    this.scene.environmentIntensity = this.shot.env * (0.3 + 0.7 * lit.base);
     nodes.rimLight.uColor.value.setRGB(0, 0, 0);
     if (mood) this._tmpColor.setHex(moodFor(this.theme, mood.fromRole).accent).lerp(_c2.setHex(moodFor(this.theme, mood.role).accent), mood.blend);
-    this.workshop.setDay(FILM.day * (0.35 + 0.65 * lit.base), this._tmpColor, mood ? FILM.tint : 0);
-    this.scene.fog.color.setHex(FILM.haze);
+    this.workshop.setDay(this.shot.day * (0.35 + 0.65 * lit.base), this._tmpColor, mood ? this.shot.tint : 0);
+    this.scene.fog.color.setHex(this.shot.haze);
     // (La face suit le sujet ; le contre-jour vient de derrière, à l'opposé de la clé, et traverse la machine.)
-    this.follows[0].light.intensity *= FILM.face.power;
-    this.follows[0].light.color.setHex(FILM.face.color);
+    this.follows[0].light.intensity *= this.shot.face.power;
+    this.follows[0].light.color.setHex(this.shot.face.color);
     const back = this.follows[1].light;
-    back.color.setHex(FILM.back.color);
-    back.intensity = FILM.back.power * on;
+    back.color.setHex(this.shot.back.color);
+    back.intensity = this.shot.back.power * on;
     // Étalonnage : presque neutre, l'ambiance de la section n'est plus qu'une inflexion.
     const g = this.grade;
     g.shadow.multiplyScalar(0.3);
     g.high.lerp(_p.set(1, 1, 1), 0.65);
-    g.sat = 0.9;
+    g.sat = 0.9 * (this.shot.sat ?? 1);
   }
 
   /**
@@ -1051,16 +1078,16 @@ export class Environment {
     this.key.intensity = scale('key') * house * lit.base * lift;
     this.fill.intensity = scale('fill') * house * lit.base * lift;
     this.sky.intensity = 0.2 * (0.15 + 0.85 * lit.base);
-    this.scene.environmentIntensity = scale('env') * house * (this.theme.light?.env ?? 1) * (0.12 + 0.88 * lit.base);
+    this.scene.environmentIntensity = scale('env') * house * (0.12 + 0.88 * lit.base);
     // Contre-jours : stables (un liseré qui clignote se lirait comme une panne), à peine animés.
-    for (const l of this.rims) l.intensity = this.rimGain * scale('rim') * (this.theme.light?.rim ?? 1) * (0.85 + 0.25 * energy + 0.15 * pulse) * lit.rims;
+    for (const l of this.rims) l.intensity = this.rimGain * scale('rim') * (0.85 + 0.25 * energy + 0.15 * pulse) * lit.rims;
     // Découpe : stable, un peu plus franche en plan serré (le liseré y fait le modelé) ; couleur
     // froide du thème teintée par l'accent de la section, pour l'opposer à la face chaude.
     if (mood) {
       this._tmpColor.setHex(moodFor(this.theme, mood.fromRole).accent).lerp(_c2.setHex(moodFor(this.theme, mood.role).accent), mood.blend);
       this.kickColor.setHex(this.theme.rimCool).lerp(this._tmpColor, 0.3);
     }
-    const kick = this.kickGain * (this.theme.light?.rim ?? 1) * scale('kick') * (0.9 + 0.2 * energy) * lit.rims;
+    const kick = this.kickGain * scale('kick') * (0.9 + 0.2 * energy) * lit.rims;
     nodes.rimLight.uColor.value.copy(this.kickColor).multiplyScalar(kick);
     for (const d of this.dusts) d.material.uniforms.uTime.value = wall;
     // Les grains prennent la lumière des faisceaux visibles, à proportion de leur éclat.
@@ -1084,6 +1111,20 @@ export class Environment {
     this.edgeMat.emissiveIntensity = (0.4 + 0.8 * energy + 2 * pulse) * (0.25 + 0.75 * lit.house);
     if (this.filmed) this.film(lit, mood);
     else this.concert(lit, mood);
+    // La lumière principale passe par le motif du lieu (nodes.cookieLight), dans un plan qui lui fait face.
+    const { cookie } = nodes;
+    cookie.uColor.value.copy(this.key.color).multiplyScalar(this.key.intensity);
+    dir.subVectors(this.key.position, this.key.target.position).normalize();
+    cookie.uRight.value.crossVectors(UP, dir).normalize();
+    cookie.uUp.value.crossVectors(dir, cookie.uRight.value);
+    cookie.uTime.value = wall * (this.theme.film?.cookie?.speed ?? 0);
+    if (!this.place) return;
+    if (mood) this._tmpColor.setHex(moodFor(this.theme, mood.fromRole).accent).lerp(_c2.setHex(moodFor(this.theme, mood.role).accent), mood.blend);
+    else this._tmpColor.setHex(this.theme.accents[0]);
+    // Le lieu suit la conduite lumière : le jour baisse avec elle, l'air prend un peu de la section.
+    const day = 0.3 + 0.7 * lit.base;
+    this.scene.fog.color.lerp(this._tmpColor, 0.07).multiplyScalar(day);
+    this.place.update({ wall, day, accent: this._tmpColor, pulse, energy });
   }
 
   /**
@@ -1124,10 +1165,10 @@ export class Environment {
       // Une poursuite est aussi large que sa flaque au sol et brille avec elle.
       // Têtes d'ambiance : même respiration que leurs cônes (énergie de la section, battue), en retrait.
       const breath = h.beamMat.uniforms.uIntensity.value / Math.max(this.beamGain, 1e-4);
-      beam.intensity = (this.filmed ? (follow ? FILM.volume : 0) : 1) * this.volumeGain * (follow && this.facade ? BALCONY.beam : 1) * (follow ? follow.light.intensity / (this.followGain * atScale('follow', this.wide)) : 0.3 * breath);
+      beam.intensity = (this.filmed ? (follow ? this.shot.volume : 0) : 1) * this.volumeGain * (follow && this.facade ? BALCONY.beam : 1) * (follow ? follow.light.intensity / (this.followGain * atScale('follow', this.wide)) : 0.3 * breath);
       beam.angle = follow ? follow.light.angle : 0.13;
       if (follow === this.follows[1]) {
-        const look = this.filmed ? FILM : SALLE;
+        const look = this.filmed ? this.shot : this.salle;
         beam.apex.copy(follow.light.position);
         beam.axis.subVectors(follow.light.target.position, follow.light.position).normalize();
         beam.color = follow.light.color;
@@ -1246,7 +1287,7 @@ export class Environment {
     for (const light of [this.key, ...this.follows.map((f) => f.light)]) {
       light.castShadow = level !== 'low';
       // Le gobo est projeté par la matrice d'ombre : sans carte d'ombres, pas de gobo.
-      if (light !== this.key) light.map = light.castShadow && !this.filmed && light !== this.follows[1].light ? this.gobo : null;
+      if (light !== this.key) light.map = light.castShadow && !this.filmed && !this.place && light !== this.follows[1].light ? this.gobo : null;
       // WebGPURenderer redimensionne lui-même la carte à la taille demandée.
       light.shadow.mapSize.setScalar((level === 'high' ? 2048 : 1024) * (light === this.key && level === 'high' ? 2 : 1));
     }

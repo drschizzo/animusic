@@ -9,7 +9,7 @@ import { riserDuty, PIT } from '../models/trunks.js';
 import { TRENCH } from '../models/trench.js';
 import { TrunksView } from '../views/trunksView.js';
 import { Environment } from './environment.js';
-import { theme, noteColor, onRetheme, clearRetheme, themed } from '../core/theme.js';
+import { theme } from '../core/theme.js';
 import { hitPulse } from '../models/drums.js';
 import { analyzeSong, deployAt, sectionAt } from '../core/sections.js';
 import { updateVoices, voiceOnsets } from '../core/voices.js';
@@ -24,7 +24,7 @@ import { lowerBound, lerp, drain, sliced, spreadOf } from '../core/util.js';
 import { grainAll } from '../views/grain.js';
 import { freezeStatic, batchStage, dropUnusedUV } from './freeze.js';
 import { ClippingGroup } from 'three/webgpu';
-import { gpuRenderer, NodePostFX } from '../render/gpu.js';
+import { gpuRenderer, NodePostFX, nodes } from '../render/gpu.js';
 import { elastic } from '../views/squash.js';
 import { creatures } from '../views/creatureSkin.js';
 import { withAsyncPipelines, checkInternals } from '../render/threeInternals.js';
@@ -275,8 +275,8 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
   // Coulisses sur le plateau : étagères, flight cases, palettes, établis (fixes, déjà fusionnés).
   const stageProps = ensemble.props?.length ? buildProps(ensemble.props) : null;
   if (stageProps) content.add(stageProps);
-  // Repères de scotch au sol, aux coins des estrades et des grands objets.
-  if (ensemble.trunks) content.add(buildTape([...ensemble.instruments.map((i) => i.footprint).filter(Boolean), ...(ensemble.props ?? [])]));
+  // Repères de scotch au sol, aux coins des estrades et des grands objets (sur un vrai plancher de scène seulement).
+  if (ensemble.trunks && !theme().form) content.add(buildTape([...ensemble.instruments.map((i) => i.footprint).filter(Boolean), ...(ensemble.props ?? [])]));
   yield;
   if (freeze && airView) {
     // Réseau d'air : conduites, brides, suspentes et cuves fusionnées par matière.
@@ -421,11 +421,6 @@ export class Stage {
    */
   async build(ensemble, trackColors, onProgress = () => {}, { crew = null } = {}) {
     this.clear();
-    // Changement de thème à chaud (voir retheme) : d'abord les couleurs de piste, recolorées sur
-    // place (les vues les lisent par référence), puis la salle ; les pièces s'inscrivent ensuite.
-    clearRetheme();
-    onRetheme(() => trackColors.forEach((c, i) => c.set(noteColor(i))));
-    onRetheme(() => this.environment.setTheme(theme()));
     this.ensemble = ensemble;
     this.environment.setTheme(theme());
     // Style « billes » : le mur du fond porte le réseau d'air, juste derrière le dernier gradin.
@@ -434,9 +429,13 @@ export class Stage {
     const tower = ensemble.tower;
     // Filmé comme un objet réel : des pigments au lieu de lumières, des billes rigides (les billotes, elles, restent souples).
     elastic.on = !tower && creatures.on;
-    this.post.setLook?.(Boolean(tower));
+    const { look, voice } = theme();
+    this.post.setLook?.(Boolean(tower), look);
+    this.stop = look?.exposure ?? 1; // diaphragme du monde
+    nodes.voiceGlow.value = voice?.glow ?? 0.22;
     const paints = trackColors.map((c) => c.clone());
-    themed(() => paints.forEach((p, i) => pigment(p, trackColors[i])));
+    // (Un monde dont les billes sont des lampes garde les couleurs de lumière.)
+    if (!voice?.lights) paints.forEach((p, i) => pigment(p, trackColors[i]));
     this.environment.facade = tower ? { half: tower.half, height: tower.crest, front: Math.max(...tower.bays.map((b) => b.deck.z1)) } : null;
     this.environment.setRadius(ensemble.radius, ensemble.stageRadius, spreadOf(ensemble));
     this.kick = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
@@ -459,12 +458,6 @@ export class Stage {
     performance.mark('charge:montage');
     // Robots-caméras du réalisateur (voir crew.js), montés avant le rodage (shaders prêts).
     this.setCrew(crew);
-    // En dernier, une fois toutes les pièces recolorées : la sonde de reflets refaite d'un coup
-    // (fondue face par face, elle aurait gardé quelques secondes les reflets de l'ancien thème).
-    onRetheme(() => {
-      this.environment.probe.filled.clear();
-      this.environment.renderProbe(6);
-    });
     this.lamps = [];
     this.lifts.forEach((lift, k) => lift.traverse((o) => o.userData.lamp && this.lamps.push({ o, k })));
     this.mood = sectionAt(this.song, 0);
@@ -807,7 +800,7 @@ export class Stage {
     const env = this.environment;
     env.wide += (open - env.wide) * (steady ? Math.min(1, frame * 2) : 1);
     // Coup de lumière (voir show.js) : un éclat de toute l'image, qui retombe vite.
-    this.renderer.toneMappingExposure = this.exposure * (1 + 0.12 * env.wide) * (1 + (this.lights?.flash ?? 0));
+    this.renderer.toneMappingExposure = this.exposure * (this.stop ?? 1) * (1 + 0.12 * env.wide) * (1 + (this.lights?.flash ?? 0));
     last.wall = wall;
     last.time = this.time;
     last.eye.copy(this.camera.position);

@@ -1,3 +1,4 @@
+import { wheelHoles } from './style.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mat, mechanismMaterial, scoreMaterial } from '../render/materials.js';
@@ -1062,6 +1063,7 @@ const DESIGNS = ['spokes', 'holes', 'curved', 'plate', 'cross'];
 
 /** Roue d'axe z, centrée : denture (sauf volants), jante, rayons ajourés, moyeu. */
 function wheelGeometry({ r, teeth, kind, design = 'spokes' }, module) {
+  const rank = DESIGNS.indexOf(design);
   const s = new THREE.Shape();
   const at = (a, q) => [q * Math.cos(a), q * Math.sin(a)];
   if (kind === 'flywheel') s.absarc(0, 0, r, 0, 2 * Math.PI);
@@ -1082,7 +1084,9 @@ function wheelGeometry({ r, teeth, kind, design = 'spokes' }, module) {
   const hub = Math.max(0.12, r * 0.2);
   const spokes = kind === 'main' ? 10 : design === 'cross' ? 3 : r > 0.75 ? 6 : 5;
   const half = 0.5 * Math.max(0.07, r * 0.08) * (design === 'cross' ? 1.9 : 1); // demi-largeur d'un rayon
-  if (design === 'holes' || design === 'plate') {
+  const styled = wheelHoles(hub, rim, rank);
+  if (styled) s.holes.push(...styled);
+  else if (design === 'holes' || design === 'plate') {
     // Disque plein, percé de grands trous ou seulement allégé.
     const n = design === 'plate' ? 5 : r > 0.75 ? 8 : 6;
     const mid = design === 'plate' ? lerp(hub, rim, 0.55) : (hub + rim) / 2;
