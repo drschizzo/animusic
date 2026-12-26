@@ -10,28 +10,27 @@
 //   summary description courte du modèle construit (outils)
 
 import { activeBallRange, ballPosition, ballScale, launcherPose, barPulse } from '../models/choreography.js';
-import { armAngles, hitPulse } from '../models/drums.js';
-import { hammerAngle, bellState } from '../models/bells.js';
+import { hitPulse } from '../models/drums.js';
+import { bellState } from '../models/bells.js';
 import { laserState } from '../models/laser.js';
-import { bowPose, bowedString } from '../models/bowed.js';
 import { archetPose, consortState } from '../models/consort.js';
 import { keyDepth, keyHammerAngle, tineVibration } from '../models/keys.js';
-import { carrierPose, stringVibration } from '../models/strings.js';
+import { stringVibration } from '../models/strings.js';
 import { pipeState } from '../models/pipes.js';
 import { windState } from '../models/winds.js';
 import { glassState, fingerPose, leverLift } from '../models/glass.js';
 import { voiceState, lipAngle } from '../models/choir.js';
 import { coilState, arcPath } from '../models/tesla.js';
-import { zoneState, malletAngle } from '../models/steelpan.js';
-import { tineAngle, tineState, malletAngle as tineMallet } from '../models/kalimba.js';
-import { barDip, barState, malletAngle as barMallet } from '../models/marimba.js';
+import { zoneState } from '../models/steelpan.js';
+import { tineAngle, tineState } from '../models/kalimba.js';
+import { barDip, barState } from '../models/marimba.js';
 import { boxState, devicePose } from '../models/foley.js';
 
 const width = (m) => `largeur ${m.width.toFixed(1)} m`;
 
 const stringed = {
   voice: 'mallet',
-  probe: (m, t) => [...m.strings.map((s) => stringVibration(m, s, t).amp), ...m.carriers.flatMap((c) => Object.values(carrierPose(m, c, t)))],
+  probe: (m, t) => m.strings.map((s) => stringVibration(m, s, t).amp),
   summary: (m) => `${m.strings.length} cordes, ${width(m)}`,
 };
 
@@ -54,7 +53,7 @@ export const INSTRUMENTS = {
     label: 'Carillon',
     voice: 'mallet',
     export: 'carillon',
-    probe: (m, t) => m.bells.flatMap((b) => [hammerAngle(m, b, t), bellState(m, b, t).angle, bellState(m, b, t).pulse]),
+    probe: (m, t) => m.bells.flatMap((b) => [bellState(m, b, t).angle, bellState(m, b, t).pulse]),
     summary: (m) => `${m.bells.length} cloches, ${width(m)}`,
   },
   keys: {
@@ -70,8 +69,8 @@ export const INSTRUMENTS = {
     label: 'Cordes frottées',
     voice: 'pad',
     export: 'cordes_frottees',
-    probe: (m, t) => (!m.bows ? [...m.archets.flatMap((a) => Object.values(archetPose(m, a, t))), ...m.strings.flatMap((s) => Object.values(consortState(m, s, t)))] : [...m.bows.flatMap((b) => Object.values(bowPose(m, b, t))), ...m.strings.flatMap((s) => Object.values(bowedString(m, s, t)))]),
-    summary: (m) => `${m.strings.length} cordes, ${(m.bows ?? m.archets).length} archets`,
+    probe: (m, t) => [...m.archets.flatMap((a) => Object.values(archetPose(m, a, t))), ...m.strings.flatMap((s) => Object.values(consortState(m, s, t)))],
+    summary: (m) => `${m.strings.length} cordes, ${m.archets.length} archets`,
   },
   winds: {
     label: 'Vents',
@@ -112,21 +111,21 @@ export const INSTRUMENTS = {
     label: 'Steelpans',
     voice: 'mallet',
     export: 'steelpans',
-    probe: (m, t) => m.zones.flatMap((z) => [zoneState(m, z, t).pulse, malletAngle(m, z, t)]),
+    probe: (m, t) => m.zones.map((z) => zoneState(m, z, t).pulse),
     summary: (m) => `${m.zones.length} zones sur ${m.pans.length} pans, ${width(m)}`,
   },
   kalimba: {
     label: 'Kalimba',
     voice: 'mallet',
     export: 'kalimba',
-    probe: (m, t) => m.tines.flatMap((x) => [tineAngle(m, x, t), tineState(m, x, t).pulse, tineMallet(m, x, t)]),
+    probe: (m, t) => m.tines.flatMap((x) => [tineAngle(m, x, t), tineState(m, x, t).pulse]),
     summary: (m) => `${m.tines.length} lames, ${width(m)}`,
   },
   marimba: {
     label: 'Marimba',
     voice: 'mallet',
     export: 'marimba',
-    probe: (m, t) => m.bars.flatMap((b) => [barDip(m, b, t), barState(m, b, t).pulse, barMallet(m, b, t)]),
+    probe: (m, t) => m.bars.flatMap((b) => [barDip(m, b, t), barState(m, b, t).pulse]),
     summary: (m) => `${m.bars.length} lames, ${width(m)}`,
   },
   foley: {
@@ -147,7 +146,7 @@ export const INSTRUMENTS = {
     label: 'Batterie',
     voice: null,
     export: 'batterie',
-    probe: (m, t) => m.pieces.flatMap((p) => [p.arm ? armAngles(m, p, t) : 0, hitPulse(m, p, t).pulse]),
+    probe: (m, t) => m.pieces.map((p) => hitPulse(m, p, t).pulse),
     summary: (m) => `${m.pieces.length} éléments`,
   },
 };

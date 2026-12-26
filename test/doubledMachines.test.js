@@ -61,7 +61,7 @@ test('ensemble : vents doublés sur une seule machine, avec toutes leurs pistes,
   const tracks = [role('balls', 12, line(60, 0)), role('winds', 67, line(36, 1)), role('winds', 65, line(48, 2)), role('winds', 59, line(60, 3)), role('winds', 73, line(61, 4, { late: 0.3 }))];
   const programs = tracks.map((t) => t.program);
   const parts = groupParts(tracks);
-  const e = buildEnsemble(parts, [], programs, { style: 'balls' });
+  const e = buildEnsemble(parts, [], programs);
   const winds = e.instruments.filter((i) => i.kind === 'winds');
   assert.equal(winds.length, 2);
   const tower = winds.find((i) => i.model.tiers);
@@ -69,7 +69,6 @@ test('ensemble : vents doublés sur une seule machine, avec toutes leurs pistes,
   assert.ok(!tower.model.row.remote);
   assert.ok(tower.riser + tower.model.row.extent.top <= tower.footprint.top + 1e-9);
   assert.equal(parts.length, 5, 'les parties de l\'appelant ne bougent pas');
-  assert.equal(buildEnsemble(parts, [], programs).instruments.filter((i) => i.model.tiers).length, 0, 'seulement en style billes');
 });
 
 /** Une volée : autant de billes que de voix, à la même colonne et au même instant. */
@@ -108,7 +107,7 @@ test('harpe laser à deux rangs : deux rayons par note doublée, un seul cristal
 test('une piste quitte sa partie pour rejoindre l\'instrument qu\'elle double ; l\'autre reste', () => {
   const other = line(31, 2, { late: 0.3 });
   const tracks = [{ role: 'balls', program: 12, notes: line(60, 0) }, { role: 'bass', program: 38, notes: line(48, 1) }, { role: 'bass', program: 38, notes: other }, { role: 'plucked', program: 105, notes: line(48, 3) }];
-  const e = buildEnsemble(groupParts(tracks), [], tracks.map((t) => t.program), { style: 'balls' });
+  const e = buildEnsemble(groupParts(tracks), [], tracks.map((t) => t.program));
   const tower = e.instruments.find((i) => i.voices);
   assert.equal(tower.kind, 'plucked');
   assert.deepEqual([...tower.tracks].sort(), [1, 3]);

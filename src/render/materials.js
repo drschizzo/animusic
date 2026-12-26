@@ -655,7 +655,7 @@ export const mat = {
     m.userData.freezable = true;
     return nodes.deckBoards(m, timber());
   },
-  /** Carter d'aluminium moulé, peint gris chaud (bras des robots). */
+  /** Carter d'aluminium moulé, peint gris chaud. */
   shell: () => detail(P({ color: 0xb4b0a6, roughness: 0.5, metalness: 0, clearcoat: 0.3, clearcoatRoughness: 0.35 }), { scale: 5, bump: 0.045, rough: 0.12, wear: WEAR.shell }),
   /** Émail de machine sur fonte : peinture épaisse et tendue, vernis satiné, grain à peine sensible. */
   enamel: (color = 0x24453a) =>
@@ -677,7 +677,7 @@ export const mat = {
   grille: (color = 0x4b4f56, metalness = 0.55) => detail(S({ color, map: grilleTexture(), roughness: 0.48, metalness }), { scale: 4, bump: 0.02, rough: 0.1, tarnish: 0.2, tint: [0.9, 0.88, 0.86] }),
   /** Toile de baffle d'ampli (tissée) : un carreau d'UV = 64 fils. */
   cloth: () => P({ color: 0xffffff, map: clothTexture(), roughness: 0.95, metalness: 0, sheen: 1, sheenRoughness: 0.5, sheenColor: 0x8a8a8a }),
-  /** Feutre (têtes de mailloche, patins, étouffoirs) : duvet qui s'allume en lumière rasante. */
+  /** Feutre (patins, étouffoirs) : duvet qui s'allume en lumière rasante. */
   felt: (color = 0xd9cfbd) => P({ color: tone(color), roughness: 1, metalness: 0, sheen: 1, sheenRoughness: 0.45, sheenColor: tone(color) }),
   /** Panneau sérigraphié de la console (voir CONSOLE) : aluminium anodisé, à peine verni. */
   consolePanel: () => detail(P({ color: 0xffffff, map: consoleTexture(), roughness: 0.5, metalness: 0.25, clearcoat: 0.15, clearcoatRoughness: 0.5 }), { scale: 5, bump: 0.008, rough: 0.08 }),

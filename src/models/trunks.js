@@ -179,7 +179,7 @@ function ports(ensemble, o) {
       const back = lifted(row.risers.back, row.machines?.back.times);
       out.push({ ...base, kind: 'feed', foot: footOf(W0 - d * 0.5, zf), dive: footAt(feed.riser.points[0]), reservoir, ...feed, shots: () => row.shots.map((s) => ({ time: s.time - s.station.before - along(s) - 0.03, track: s.track, ...note(s) })) });
       out.push({ ...base, kind: 'back', foot: footOf(W0 - d * 0.25, row.loop[0][2]), dive: footAt(back.riser.points[back.riser.points.length - 1]), ...back, shots: () => row.shots.map((s) => ({ time: s.time + (s.hold ?? 0) + s.station.after + alongBack(s) + 0.03, track: s.track, ...note(s) })) });
-    } else if (ins.kind === 'drums' && ins.model.player === 'balls' && g) {
+    } else if (ins.kind === 'drums' && g) {
       // Batterie : une seule ligne pour tout le kit (les tuyaux des fûts reposent déjà sur l'estrade),
       // où passent les billes de tous les fûts.
       const kit = ins.model;
@@ -189,15 +189,6 @@ function ports(ensemble, o) {
       // Au bas du grand huit, un caniveau du plateau mène chaque bille au sommier qui la relance.
       const sink = (ins.riser ?? 0) > 0.25 ? kitSink(kit, f.toWorld) : null;
       out.push({ sink, instrument: k, kit: true, kind: 'feed', foot: footAt(p), dive: footAt(p), rect: g, crest: kit.ride.crest, ballRadius: kit.options.ballRadius, ...ride, shots: () => kit.shots.map((s) => ({ time: s.time - s.station.before - (sink ? sink.span + o.stem : o.drumHidden), track: s.track, ...note(s) })) });
-    } else if (ins.model.ride && g) {
-      // Cordes frottées : une bille par coup d'archet, au bout de sa course quand l'archet attaque.
-      const { ride, bows } = ins.model;
-      const course = lifted(ride.points, ride.times);
-      const p = course.riser.points[0];
-      // Au bout de sa course, elle tombe dans un puits du plateau.
-      const e = ride.points[ride.points.length - 1];
-      const sink = (ins.riser ?? 0) > PIT + 0.05 ? timedPath([[e[0], 0, e[2]], [e[0], -PIT, e[2]]].map(f.toWorld), null, 2.4) : null;
-      out.push({ sink, instrument: k, kit: true, kind: 'feed', foot: footAt(p), dive: footAt(p), rect: g, crest: ride.crest, ballRadius: ride.ball, ...course, shots: () => bows.flatMap((b) => b.strokes.map((s) => ({ time: s.start, track: s.track, strike: s.start }))) });
     }
   });
   return out;

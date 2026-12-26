@@ -70,7 +70,7 @@ const notes = [36, 38, 42, 41, 45, 48, 49, 51, 56].map((midi, i) => ({ midi, tim
 for (let i = 0; i < 16; i++) notes.push({ midi: 42, time: 6 + i * 0.1, velocity: 0.6, track: 0 });
 
 test('batterie à billes : une station par élément, la bille touche la surface frappée', () => {
-  const kit = buildDrumKit(notes, { player: 'balls', center: [0, 0, -4] });
+  const kit = buildDrumKit(notes, { center: [0, 0, -4] });
   assert.deepEqual(kit.pieces.map((p) => p.name).sort(), Object.keys(PIECES).sort());
   const r = kit.options.ballRadius;
   for (const piece of kit.pieces) {
@@ -109,7 +109,7 @@ test('batterie à billes : la collerette ramène chaque bille au bouquet, sans q
   // Frappes serrées sur tous les éléments.
   const hits = [];
   for (let i = 0; i < 96; i++) hits.push({ midi: 42, time: 1 + i * 0.12, velocity: 1, track: 0 }, { midi: 38, time: 1.06 + i * 0.25, velocity: 1, track: 1 }, { midi: [45, 48, 41, 51, 49, 56][i % 6], time: 1 + i * 0.12, velocity: 1, track: 1 });
-  const kit = buildDrumKit(hits.sort((a, b) => a.time - b.time), { player: 'balls' });
+  const kit = buildDrumKit(hits.sort((a, b) => a.time - b.time));
   assert.equal(kit.lanes.length, 2);
   const played = kit.pieces.filter((p) => p.station.lane).reduce((n, p) => n + p.shots.length, 0);
   assert.equal(kit.lanes.reduce((n, l) => n + l.balls.length, 0), played);
@@ -137,7 +137,7 @@ test('batterie à billes : la collerette ramène chaque bille au bouquet, sans q
 
 test('batterie à billes : les billes de deux éléments ne se croisent pas', () => {
   // Tous les éléments frappés ensemble, à tous les décalages utiles.
-  const kit = buildDrumKit([36, 38, 42, 41, 45, 48, 49, 51, 56].map((midi) => ({ midi, time: 1, velocity: 1, track: 0 })), { player: 'balls' });
+  const kit = buildDrumKit([36, 38, 42, 41, 45, 48, 49, 51, 56].map((midi) => ({ midi, time: 1, velocity: 1, track: 0 })));
   const a = [0, 0, 0];
   const b = [0, 0, 0];
   for (let i = 0; i < kit.pieces.length; i++)
@@ -152,21 +152,18 @@ test('batterie à billes : les billes de deux éléments ne se croisent pas', ()
     }
 });
 
-test('style « billes » : l\'estrade de la batterie couvre ses trompes et sa collerette', () => {
+test('l\'estrade de la batterie couvre ses trompes et sa collerette', () => {
   const balls = Array.from({ length: 20 }, (_, i) => ({ midi: 60 + (i % 5), time: 1 + i * 0.5, duration: 0.2, velocity: 0.8, track: 0 }));
   const drums = notes.map((n) => ({ ...n, duration: 0.1, track: 1 }));
-  const e = buildEnsemble({ balls, drums }, [], [], { style: 'balls' });
+  const e = buildEnsemble({ balls, drums });
   const inst = e.instruments.find((i) => i.kind === 'drums');
   const kit = inst.model;
-  assert.equal(kit.player, 'balls');
   const f = inst.footprint;
   for (const path of [...kit.pieces.flatMap((p) => [p.station.feed, p.station.drain]), ...kit.lanes.map((l) => l.path)])
     for (const q of path.points) {
       assert.ok(Math.abs(q[0] - f.center[0]) <= f.halfW && Math.abs(q[2] - f.center[1]) <= f.halfD, `déborde de l'estrade en ${q}`);
       assert.ok(inst.riser + q[1] <= f.top);
     }
-  // Sans option, rien ne change : bras robotisés.
-  assert.equal(buildEnsemble({ balls, drums }).instruments.find((i) => i.kind === 'drums').model.player, 'arms');
   assert.equal(GRAVITY, 9.8);
   assert.ok(polyline(kit.lanes[0].path.points).length > 1);
 });
@@ -197,8 +194,8 @@ test('rangée : une station par cible, plans parallèles, cornets qui ne se chev
   }
 });
 
-test('carillon et cordes à billes : frappe sur le tube ou la corde, sans marteau ni chariot', () => {
-  const bells = buildBells(melody, { player: 'balls' });
+test('carillon et cordes à billes : frappe sur le tube ou la corde', () => {
+  const bells = buildBells(melody);
   assert.equal(bells.row.stations.length, bells.bells.length);
   const o = bells.options;
   for (const st of bells.row.stations) {
@@ -206,19 +203,16 @@ test('carillon et cordes à billes : frappe sur le tube ou la corde, sans martea
     assert.ok(st.hit[1] < o.top - o.cord && st.hit[1] > o.top - o.cord - o.lenHigh, 'sur le tube le plus court');
   }
   assert.equal(bells.row.shots.length, melody.length);
-  assert.equal(buildBells(melody).row, undefined);
 
-  const strings = buildBassStrings(melody, { player: 'balls' });
-  assert.equal(strings.carriers.length, 0);
+  const strings = buildBassStrings(melody);
   const so = strings.options;
   for (const st of strings.row.stations) assert.ok(st.hit[1] > so.bottom && st.hit[1] < so.bottom + so.lenHigh, 'sur la corde la plus courte');
   // Le collecteur reste au-dessus du socle.
   for (const q of strings.row.loop) assert.ok(q[1] > 0.3);
-  assert.ok(buildBassStrings(melody).carriers.length > 0);
 });
 
-test('style « billes » : carillon et cordes ont leur rampe sur l\'estrade', () => {
-  const e = buildEnsemble({ balls: melody, bells: melody.map((n) => ({ ...n, track: 1 })), bass: melody.map((n) => ({ ...n, midi: n.midi - 23, track: 2 })), plucked: melody.map((n) => ({ ...n, track: 3 })) }, [], [], { style: 'balls' });
+test('carillon et cordes ont leur rampe sur l\'estrade', () => {
+  const e = buildEnsemble({ balls: melody, bells: melody.map((n) => ({ ...n, track: 1 })), bass: melody.map((n) => ({ ...n, midi: n.midi - 23, track: 2 })), plucked: melody.map((n) => ({ ...n, track: 3 })) });
   for (const kind of ['bells', 'bass', 'plucked']) {
     const inst = e.instruments.find((i) => i.kind === kind);
     assert.ok(inst.model.row, kind);

@@ -1,14 +1,13 @@
 // Carillon de cloches tubulaires : module pur (sans Three.js).
 //
 // Une cloche par hauteur jouée, suspendue à un portique, grave (longue) à
-// gauche. Chaque cloche a son marteau, articulé derrière elle : il recule avant
-// le coup, touche le haut du tube pile à l'instant de la note, puis la cloche
-// se balance comme un pendule amorti.
+// gauche. Une bille frappe la face avant du tube, en haut, pile à l'instant de la note
+// (voir ballRow.js), puis la cloche se balance comme un pendule amorti.
 //
 // Coordonnées locales : x le long du portique, y vers le haut, z vers le public.
 
 import { recipeFor } from './circuits.js';
-import { lerp, lowerBound, strikeLift, lastHitPulse, byPitch, pitchRow } from '../core/util.js';
+import { lerp, lowerBound, lastHitPulse, byPitch, pitchRow } from '../core/util.js';
 import { buildBallRow } from './ballRow.js';
 
 export const BELL_DEFAULTS = {
@@ -18,13 +17,9 @@ export const BELL_DEFAULTS = {
   lenHigh: 0.8,
   top: 3.7, // hauteur de la traverse
   cord: 0.16, // longueur de la suspension
-  strikeTime: 0.28,
-  restLift: 0.28,
-  hammerLift: 0.95, // rotation (rad) du marteau à levée maximale
   swing: 0.13, // amplitude (rad) du balancement pour une frappe forte
   swingDecay: 1.5,
   pulseDecay: 2.2,
-  player: 'hammers', // 'hammers' = un marteau par cloche, 'balls' = billes (voir ballRow.js)
   tubeRadius: 0.075, // rayon maximal d'un tube
 };
 
@@ -55,15 +50,8 @@ export function buildBells(notes, options = {}) {
     radius: Math.min(o.tubeRadius, spacing * 0.3),
     onsets: sorted.map((n) => n.time),
   };
-  // Billes : elles frappent la face avant du tube, à la hauteur où tapait le marteau.
-  if (o.player === 'balls') model.row = buildBallRow(bells, { y: o.top - o.cord - 0.13, z: model.radius }, spacing, { recipe: recipeFor('bells') });
+  model.row = buildBallRow(bells, { y: o.top - o.cord - 0.13, z: model.radius }, spacing, { recipe: recipeFor('bells') });
   return model;
-}
-
-/** Angle du marteau (rad) : 0 au contact avec la cloche, positif en arrière. */
-export function hammerAngle(model, bell, t) {
-  const o = model.options;
-  return o.hammerLift * strikeLift(bell.hits, t, { rest: o.restLift, window: o.strikeTime });
 }
 
 /**

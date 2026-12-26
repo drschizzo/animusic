@@ -271,7 +271,7 @@ function crosses(a, b, lo, hi) {
 function rideShot(tower, a, b, rode, ear) {
   let best = null;
   for (const lane of tower.lanes) {
-    if (lane.kit || lane.ride) continue;
+    if (lane.kit) continue;
     const top = lane.feed.clock[lane.feed.pieces[0].points.length + lane.feed.pieces[1].points.length - 2];
     for (const q of lane.feeding.slice(lowerBound(lane.feeding, a, (v) => v.time))) {
       if (q.duo) continue;

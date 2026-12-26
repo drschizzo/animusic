@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
-import { barDip, barState, malletAngle } from '../models/marimba.js';
+import { barDip, barState } from '../models/marimba.js';
 import { mat, instanceGlow } from '../render/materials.js';
 import { LUTHIER_WOODS, lathe, rod, roundedBox, V } from './parts.js';
 import { Kit, rod as bar, softCylinder, toX, turn } from './machineKit.js';
@@ -142,25 +142,7 @@ export class MarimbaView extends InstrumentView {
 
     for (const m of kit.build(g, 'marimba')) m.userData.mergeable = true;
 
-    // Sans billes : une mailloche par lame jouée, articulée derrière le châssis.
-    this.mallets = [];
-    if (model.row) this.attachRow();
-    else {
-      const [py, pz] = [o.barTop + 0.16, -0.5];
-      g.add(rod(V(-railX, py, pz), V(railX, py, pz), 0.012, dark, 10));
-      for (const s of [-1, 1]) g.add(rod(V(s * railX, py, pz), V(s * railX, o.barTop - 0.05, -0.3), 0.014, dark, 10));
-      const head = new THREE.SphereGeometry(0.03, 18, 12);
-      for (const b of bars.filter((x) => x.hits.length)) {
-        const arm = new THREE.Group();
-        arm.position.set(b.x, py, pz);
-        const tip = V(0, b.top + 0.03 - py, (b.sharp ? o.sharpHit : o.hit) - 0.12 - pz);
-        const ball = new THREE.Mesh(head, mat.rubber());
-        ball.position.copy(tip);
-        arm.add(rod(V(0, 0, 0), tip, 0.006, mat.paleWood(), 8), ball);
-        g.add(arm);
-        this.mallets.push({ arm, bar: b });
-      }
-    }
+    this.attachRow();
     this.update(-100);
   }
 
@@ -176,6 +158,5 @@ export class MarimbaView extends InstrumentView {
     });
     this.bars.instanceMatrix.needsUpdate = true;
     glow.needsUpdate = true;
-    for (const { arm, bar } of this.mallets) arm.rotation.x = -malletAngle(m, bar, t);
   }
 }

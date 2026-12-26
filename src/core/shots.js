@@ -1,4 +1,4 @@
-// Plans qui collent au geste (style « billes » surtout), module pur :
+// Plans qui collent au geste, module pur :
 //  - gros plan : au téléobjectif, là où les billes frappent ; l'opérateur suit la mélodie ;
 //  - vol : une bille lancée de loin, suivie jusqu'à la note qu'elle joue ; l'instrument entre dans
 //    le cadre avant l'impact, la note sonne à l'image.

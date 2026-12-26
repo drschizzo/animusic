@@ -137,15 +137,13 @@ export class FoleyView extends InstrumentView {
       return build(root, M, model.inner, o);
     });
 
-    if (model.row) {
-      this.attachRow();
-      const z1 = zb - w - 0.06;
-      const paths = model.boxes.map((b, i) => {
-        const [x, gy, gz] = this.rowView.cupGrip(model.row.stations[i]);
-        return [[x, gy, gz], [x, gy, z1], [x, palletY + 0.02, z1], [x, palletY + 0.02, zb - w - 0.03]];
-      });
-      this.rowView.linkCups(g, paths);
-    }
+    this.attachRow();
+    const z1 = zb - w - 0.06;
+    const paths = model.boxes.map((b, i) => {
+      const [x, gy, gz] = this.rowView.cupGrip(model.row.stations[i]);
+      return [[x, gy, gz], [x, gy, z1], [x, palletY + 0.02, z1], [x, palletY + 0.02, zb - w - 0.03]];
+    });
+    this.rowView.linkCups(g, paths);
 
     this.lamp = lamp(0xffffff, 0, 8, 1.6);
     this.lamp.position.set(0, yTop - 0.1, zf + 0.5);

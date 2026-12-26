@@ -29,7 +29,7 @@ test('repère d\'un instrument : aller-retour local ↔ scène', () => {
 
 // Une guitare au premier gradin, une basse derrière elle : la basse, au fond, est jouée de loin.
 const line = (midi0, track, n = 120) => Array.from({ length: n }, (_, i) => ({ midi: midi0 + (i % 7), time: 1 + i * 0.5, duration: 0.3, velocity: 0.8, track }));
-const build = (passes = {}) => buildEnsemble({ balls: line(60, 0), plucked: line(55, 1), bass: line(36, 2) }, [], [], { style: 'balls', passes });
+const build = (passes = {}) => buildEnsemble({ balls: line(60, 0), plucked: line(55, 1), bass: line(36, 2) }, [], [], { passes });
 
 test('batterie : la basse du fond est jouée de loin, une note = une bille d\'un seul tube, jamais d\'une buse', () => {
   const e = build();
@@ -115,9 +115,8 @@ test('batterie : tubes alignés sur leurs cibles, au sol hors des estrades, lobs
   }
 });
 
-test('pas de batterie hors du style « billes », ni pour un instrument du premier rang seul', () => {
-  assert.equal(buildEnsemble({ balls: line(60, 0), bass: line(36, 2) }).passes, undefined, 'pas de passes hors du style « billes »');
-  const alone = buildEnsemble({ balls: line(60, 0), bass: line(36, 2) }, [], [], { style: 'balls' });
+test('pas de batterie pour un instrument du premier rang seul', () => {
+  const alone = buildEnsemble({ balls: line(60, 0), bass: line(36, 2) });
   assert.equal(alone.passes.batteries.length, 0);
   assert.equal(typeof planPasses, 'function');
 });
@@ -212,7 +211,7 @@ test('tremplin : ascenseur et rail communs, une piste par cible, billes jamais s
   const song = demoSong();
   const roles = assignRoles(song.tracks);
   song.tracks.forEach((t, i) => (t.role = roles[i]));
-  const e = buildEnsemble(groupParts(song.tracks), song.tracks.map(() => ({})), song.tracks.map((t) => t.program ?? -1), { style: 'balls', passes: { kinds: ['ramp'] } });
+  const e = buildEnsemble(groupParts(song.tracks), song.tracks.map(() => ({})), song.tracks.map((t) => t.program ?? -1), { passes: { kinds: ['ramp'] } });
   const bass = e.instruments.find((i) => i.kind === 'bass');
   const battery = e.passes.batteries[bass.battery];
   assert.equal(battery.kind, 'ramp');
@@ -262,7 +261,7 @@ test('relais : la tourelle tire vers la palette, qui renvoie la bille vers sa ci
   const song = demoSong();
   const roles = assignRoles(song.tracks);
   song.tracks.forEach((t, i) => (t.role = roles[i]));
-  const e = buildEnsemble(groupParts(song.tracks), song.tracks.map(() => ({})), song.tracks.map((t) => t.program ?? -1), { style: 'balls', passes: { kinds: ['relay'] } });
+  const e = buildEnsemble(groupParts(song.tracks), song.tracks.map(() => ({})), song.tracks.map((t) => t.program ?? -1), { passes: { kinds: ['relay'] } });
   const bass = e.instruments.find((i) => i.kind === 'bass');
   const battery = e.passes.batteries[bass.battery];
   assert.equal(battery.kind, 'relay');

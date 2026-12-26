@@ -74,25 +74,23 @@ test('touches : buses orientées depuis une même rampe, la bille touche la touc
 });
 
 test('instruments à billes : clavier, orgue, vents et harpe laser ont leur rangée', () => {
-  const keys = buildKeyboard(held(60, 0).map((n, i) => ({ ...n, midi: 60 + (i % 8) })), { player: 'balls', press: 0.04 });
+  const keys = buildKeyboard(held(60, 0).map((n, i) => ({ ...n, midi: 60 + (i % 8) })), { press: 0.04 });
   assert.equal(keys.row.kind, 'keys');
   assert.equal(keys.row.stations.length, keys.played.length);
   // La touche est encore relevée quand la bille arrive, enfoncée juste après.
   const k = keys.played[0];
   assert.equal(keyDepth(keys, k, k.hits[0].time), 0);
   assert.ok(keyDepth(keys, k, k.hits[0].time + 0.05) > 0.99);
-  assert.ok(keyDepth(buildKeyboard(held(60, 0)), buildKeyboard(held(60, 0)).played[0], 1) > 0.99, 'sans billes : enfoncée à l\'instant de la note');
 
-  const pipes = buildPipes(held(48, 1), { player: 'balls' });
+  const pipes = buildPipes(held(48, 1));
   assert.equal(pipes.row.kind, 'cups');
   // La valve ne s'ouvre plus d'avance : seulement quand la bille est là.
   assert.equal(pipeState(pipes, pipes.pipes[0], pipes.pipes[0].notes[0].start - 0.1).valve, 0);
-  assert.equal(buildPipes(held(48, 1)).row, undefined);
 
   // Vents : le circuit est derrière, et les billes se posent toutes à la même hauteur, au-dessus
   // des pavillons et des tuyaux ; de face, rien ne les cache.
   for (const style of ['brass', 'reed', 'flute']) {
-    const w = buildWinds(held(60, 2).map((n, i) => ({ ...n, midi: 60 + (i % 9) })), { player: 'balls', style });
+    const w = buildWinds(held(60, 2).map((n, i) => ({ ...n, midi: 60 + (i % 9) })), { style });
     assert.equal(w.row.sign, -1);
     for (const [i, st] of w.row.stations.entries()) {
       const p = w.pipes[i];
@@ -102,13 +100,13 @@ test('instruments à billes : clavier, orgue, vents et harpe laser ont leur rang
       assert.ok(st.hit[1] - w.row.ballRadius > top + 0.04, `${style} : bille cachée par le tuyau ${i}`);
     }
   }
-  const laser = buildLaserHarp(held(72, 3), { player: 'balls' });
+  const laser = buildLaserHarp(held(72, 3));
   assert.ok(laser.row.stations[0].hit[2] > Math.max(...laser.emitters.map((e) => e.position[2])));
 });
 
-test('style « billes » : estrades à la mesure des rangées, passes vers les coupelles', () => {
+test('estrades à la mesure des rangées, passes vers les coupelles', () => {
   const marimba = Array.from({ length: 100 }, (_, i) => ({ midi: 60 + (i % 5), time: 1 + i * 0.4, duration: 0.2, velocity: 0.8, track: 0 }));
-  const e = buildEnsemble({ balls: marimba, pads: held(48, 1), winds: held(60, 2), keys: held(64, 3), laser: held(72, 4) }, [], [], { style: 'balls' });
+  const e = buildEnsemble({ balls: marimba, pads: held(48, 1), winds: held(60, 2), keys: held(64, 3), laser: held(72, 4) });
   for (const inst of e.instruments) {
     if (inst.kind === 'balls') continue;
     const row = inst.model.row;
@@ -119,7 +117,7 @@ test('style « billes » : estrades à la mesure des rangées, passes vers les c
   // Une note = une bille : celle de la rampe ou celle d'un canon, et la coupelle s'enfonce dans les deux cas.
   // (avec des notes assez espacées pour un vol)
   const sparse = (midi0, track) => Array.from({ length: 12 }, (_, i) => ({ midi: midi0 + (i % 4), time: 1 + i * 1.5, duration: 1, velocity: 0.8, track }));
-  const far = buildEnsemble({ pads: sparse(48, 1), winds: sparse(60, 2), keys: sparse(64, 3), laser: sparse(72, 4) }, [], [], { style: 'balls' });
+  const far = buildEnsemble({ pads: sparse(48, 1), winds: sparse(60, 2), keys: sparse(64, 3), laser: sparse(72, 4) });
   const toCups = far.passes.cannons.filter((c) => far.instruments[c.receiver].model.row.kind === 'cups');
   assert.ok(toCups.length >= 1, 'au moins un canon vise des coupelles');
   assert.ok(!far.passes.cannons.some((c) => far.instruments[c.receiver].kind === 'keys'), 'le clavier ne reçoit pas de passes');
@@ -139,7 +137,7 @@ test('cordes : trois formes (harpe, éventail, lyre), même frappe de face à la
   const { buildBassStrings, STRING_FORMS } = await import('../src/models/strings.js');
   const notes = Array.from({ length: 60 }, (_, i) => ({ midi: 40 + (i % 9), time: i * 0.3, duration: 0.2, velocity: 0.8, track: 0 }));
   for (const form of STRING_FORMS) {
-    const m = buildBassStrings(notes, { player: 'balls', form });
+    const m = buildBassStrings(notes, { form });
     assert.equal(m.form, form);
     const y = m.row.stations[0].hit[1];
     m.row.stations.forEach((st, i) => {
@@ -170,8 +168,8 @@ test('claviers : piano à queue (cornets) ou piano droit (gouttière commune, un
   const { stationBall } = await import('../src/models/ballistics.js');
   const notes = Array.from({ length: 80 }, (_, i) => ({ midi: 60 + (i % 13), time: i * 0.25, duration: 0.2, velocity: 0.8, track: 0 }));
   assert.deepEqual(KEY_FORMS, ['grand', 'upright']);
-  const grand = buildKeyboard(notes, { player: 'balls', form: 'grand' });
-  const upright = buildKeyboard(notes, { player: 'balls', form: 'upright' });
+  const grand = buildKeyboard(notes, { form: 'grand' });
+  const upright = buildKeyboard(notes, { form: 'upright' });
   assert.equal(grand.row.catchStyle, 'horns');
   assert.equal(upright.row.catchStyle, 'trough');
   const y = upright.row.stations[0].catch[1];
@@ -198,7 +196,7 @@ test('instruments mêlés : harpe-carillon (cloches dans l\'aigu, même frappe),
   // Un seul son, ou deux pistes du même timbre : pas d'instrument mêlé.
   assert.equal(trackSplit(notes.map((n) => ({ ...n, track: 0 })), [33]), null);
   assert.equal(trackSplit(notes, [33, 33]), null);
-  const m = buildBassStrings(notes, { player: 'balls', form: 'harp', hybrid });
+  const m = buildBassStrings(notes, { form: 'harp', hybrid });
   const bells = m.strings.filter((s) => s.type === 'bell');
   assert.ok(bells.length >= 2 && bells.length < m.strings.length, 'des cordes et des cloches');
   assert.ok(m.strings.findIndex((s) => s.type === 'bell') > m.strings.findLastIndex((s) => s.type !== 'bell'), 'les cloches dans l\'aigu');
@@ -212,10 +210,10 @@ test('instruments mêlés : harpe-carillon (cloches dans l\'aigu, même frappe),
   }
   assert.ok(bells.every((s) => s.midi >= 46) && m.strings.every((s) => s.type === 'bell' || s.midi < 46), 'la coupure suit les pistes');
   // Lyre : la coupure suit les hauteurs, pas la place dans la rangée.
-  const lyre = buildBassStrings(notes, { player: 'balls', form: 'lyre', hybrid });
+  const lyre = buildBassStrings(notes, { form: 'lyre', hybrid });
   assert.ok(lyre.strings.every((s) => (s.type === 'bell') === (s.midi >= 46)));
-  assert.ok(!buildBassStrings(notes, { player: 'balls', form: 'fan', hybrid }).strings.some((s) => s.type === 'bell'), 'pas pour l\'éventail');
-  const w = buildWinds(notes, { player: 'balls', style: 'brass', hybrid });
+  assert.ok(!buildBassStrings(notes, { form: 'fan', hybrid }).strings.some((s) => s.type === 'bell'), 'pas pour l\'éventail');
+  const w = buildWinds(notes, { style: 'brass', hybrid });
   assert.deepEqual([...new Set(w.pipes.map((p) => p.style))], ['brass', 'reed']);
 });
 
@@ -245,7 +243,7 @@ test('machine fusionnée : sections de familles différentes sur une seule rang�
 test('cordes : une ou deux cordes seulement → forme harpe (pas d éventail ni de lyre)', async () => {
   const { buildBassStrings } = await import('../src/models/strings.js');
   const one = [{ midi: 40, time: 1, duration: 0.3, velocity: 0.8, track: 0 }];
-  for (const form of ['fan', 'lyre']) assert.equal(buildBassStrings(one, { player: 'balls', form }).form, 'harp');
+  for (const form of ['fan', 'lyre']) assert.equal(buildBassStrings(one, { form }).form, 'harp');
 });
 
 test('machine fusionnée : une section couchée, frappée chacune à sa hauteur depuis la rampe commune', async () => {
@@ -306,7 +304,7 @@ test('cordes : la longueur réelle suit la note, quelle que soit la forme', asyn
   const { buildBassStrings } = await import('../src/models/strings.js');
   const notes = Array.from({ length: 24 }, (_, i) => ({ midi: 40 + (i % 12) * 2, time: 1 + i * 0.5, duration: 0.3, velocity: 0.8, track: 0 }));
   for (const form of ['harp', 'fan', 'lyre']) {
-    const m = buildBassStrings(notes, { player: 'balls', form });
+    const m = buildBassStrings(notes, { form });
     const by = [...m.strings].sort((a, b) => a.midi - b.midi);
     const L = by.map((s) => Math.hypot(s.ends[1][0] - s.ends[0][0], s.ends[1][1] - s.ends[0][1]));
     for (let i = 1; i < L.length; i++) assert.ok(L[i] < L[i - 1], `${form} : corde ${i}`);
@@ -317,8 +315,8 @@ test('cordes debout : frappées vers 40 % de leur longueur, pieds en biais sur l
   const { buildBassStrings, buildStringMix, STRIKE_AT } = await import('../src/models/strings.js');
   const notes = (base, n, track = 0) => Array.from({ length: n }, (_, i) => ({ midi: base + i * 2, time: i * 0.5, duration: 0.3, velocity: 0.8, track }));
   const models = [
-    buildBassStrings(notes(36, 10), { player: 'balls', form: 'harp' }),
-    buildBassStrings(notes(50, 12), { player: 'balls', form: 'lyre', lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, bottom: 0.55 }),
+    buildBassStrings(notes(36, 10), { form: 'harp' }),
+    buildBassStrings(notes(50, 12), { form: 'lyre', lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, bottom: 0.55 }),
     buildStringMix([{ family: 'bass', notes: notes(36, 8) }, { family: 'plucked', notes: notes(55, 8, 1) }], { orient: ['upright', 'upright'] }),
   ];
   for (const m of models) {

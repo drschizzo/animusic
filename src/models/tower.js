@@ -80,8 +80,8 @@ export const TOWER = {
 /** Ce qui déborde de la rampe et du collecteur, de chaque côté (bâti des lasers, châssis des cloches…). */
 const EAVES = { laser: 0.4, bells: 0.4, glass: 0.4 };
 
-/** Presque tout entre dans la machine : ce qui joue avec des billes (rangée, batterie, manège des archets). */
-export const fitsTower = (others, most = TOWER.most) => others.length > 1 && others.length <= most && others.every((it) => it.kind === 'drums' || it.model?.row || it.model?.ride);
+/** Presque tout entre dans la machine : ce qui joue avec des billes (rangée, batterie). */
+export const fitsTower = (others, most = TOWER.most) => others.length > 1 && others.length <= most && others.every((it) => it.kind === 'drums' || it.model?.row);
 
 /** Volume plein de chaque instrument vu de profil : z du dos, z du devant, et ce qui manque à son corps pour atteindre sa goulotte. */
 const BODY = {
@@ -123,12 +123,6 @@ function stack(list, o, y0, back) {
   const put = [];
   let top = y0;
   for (const r of list) {
-    if (r.deep) {
-      put.push({ r, y: top + 0.2, z: back - 0.25 + r.reach });
-      top += 0.2 + r.height;
-      put.boxes = [...(put.boxes ?? []), [-9, 9, top]];
-      continue;
-    }
     const rear = Math.min(...r.boxes.map((b) => b[0]));
     let best = null;
     for (const shift of put.length ? [0, 0.25, 0.5, 0.75, 1] : [0]) {
@@ -154,7 +148,7 @@ function bestStack(list, o, y0, back) {
       return;
     }
     rest.forEach((r, i) => {
-      if (r.deep ? done.some((q) => !q.deep) : rest.some((q) => q.deep || q.half > r.half + 0.8)) return;
+      if (rest.some((q) => q.half > r.half + 0.8)) return;
       visit([...done, r], rest.filter((_, k) => k !== i));
     });
   };
@@ -168,7 +162,7 @@ function bestStack(list, o, y0, back) {
  */
 function compose(rows, o, floor) {
   let best = null;
-  const small = rows.filter((r) => !r.deep && r.half <= o.heartHalf).sort((a, b) => b.half - a.half);
+  const small = rows.filter((r) => r.half <= o.heartHalf).sort((a, b) => b.half - a.half);
   for (let n = 0; n <= Math.min(3, small.length, Math.max(0, rows.length - 2)); n++) {
     // (Les plus larges d'entre eux : le cœur se remplit d'un bord à l'autre.)
     const heart = small.slice(0, n);
@@ -195,11 +189,8 @@ const wide = (list, o) => Math.max(o.narrow, 2 * Math.max(...list.map((r) => r.h
 function fillColumns(rows, o, rings) {
   const tall = (c) => c.reduce((s, r) => s + r.height, 0);
   const target = tall(rows) / (2 * rings);
-  // Manèges des archets : profonds, un par colonne tant qu'il y en a, et toujours en bas.
-  const deep = rows.filter((r) => r.deep);
-  const flat = rows.filter((r) => !r.deep).sort((a, b) => b.half - a.half);
+  const flat = [...rows].sort((a, b) => b.half - a.half);
   const cols = Array.from({ length: 2 * rings }, () => []);
-  deep.forEach((r, i) => cols[i % cols.length].push(r));
   for (let ring = 0; ring < rings; ring++) {
     const pair = [cols[2 * ring], cols[2 * ring + 1]];
     const last = ring === rings - 1;
@@ -209,7 +200,7 @@ function fillColumns(rows, o, rings) {
       c.push(flat.shift());
     }
   }
-  for (const c of cols) c.sort((a, b) => (b.deep ? 100 : b.half) - (a.deep ? 100 : a.half));
+  for (const c of cols) c.sort((a, b) => b.half - a.half);
   return [cols.filter((_, i) => i % 2 === 0), cols.filter((_, i) => i % 2 === 1)].map((side) => side.filter((c) => c.length));
 }
 
@@ -223,8 +214,7 @@ export function placeOnTower(others, seatOf, options = {}) {
   const drums = others.find((it) => it.kind === 'drums');
   const rows = others.filter((it) => it !== drums).map((it) => {
     it.model.mounted = true; // ni pieds ni socle à soi : le châssis le porte
-    const { row, ride } = it.model;
-    if (!row) return { it, deep: true, reach: ride.reach, half: ride.reach + 0.12, height: ride.zone.top + 0.45 };
+    const { row } = it.model;
     const half = Math.max(...[row.loop[0][0], row.backAt].map(Math.abs)) + 0.15 + (EAVES[it.kind] ?? 0);
     bareRow(row, -1);
     // (Une machine à étages garde ses rampes : ses tablettes barreraient la chute.)
@@ -245,7 +235,7 @@ export function placeOnTower(others, seatOf, options = {}) {
       const cx = side * (ring < 0 ? 0 : col.inner + 2 * r.half < mid + 0.35 ? mid : col.inner + r.half);
       if (r.it.model.row) turnRow(r.it.model.row, -side);
       Object.assign(r.it, { origin: [cx, 0, z], yaw: 0, riser: y });
-      const bay = { it: r.it, side, ring, level, y, x0: cx - r.half, x1: cx + r.half, z, height: r.height, deep: !!r.deep, boxes: r.boxes?.map(([a, b, h]) => [a + z, b + z, y + h]) ?? [[z - r.reach, z + r.reach, y + r.height]] };
+      const bay = { it: r.it, side, ring, level, y, x0: cx - r.half, x1: cx + r.half, z, height: r.height, boxes: r.boxes.map(([a, b, h]) => [a + z, b + z, y + h]) };
       col.bays.push(bay);
       bays.push(bay);
     });
@@ -320,9 +310,9 @@ export function planTower(ensemble, plan) {
       const ins = inst[bay.instrument];
       const { row, ride } = ins.model;
       const f = frameOf(ins);
-      const pace = paceOf(row ? row.shots.map((q) => q.time - q.station.before) : ins.onsets, base, row);
+      const pace = paceOf(row.shots.map((q) => q.time - q.station.before), base, row);
       const o = swift(base, pace);
-      const r = row ? row.ballRadius : inst[bay.instrument].model.ride.ball;
+      const r = row.ballRadius;
       const j = c.bays.indexOf(bay);
       const z = o.front - j * o.plane;
       // (Les voies du cœur traversent d'un côté à l'autre : elles passent sous toutes les autres.)
@@ -392,12 +382,11 @@ export function planTower(ensemble, plan) {
         chain: { x: t, top: H, kind, stars },
         ballRadius: r,
         tube: row ? row.options.pipeRadius : 0.058,
-        ride: !row,
         slings: [...T.slings, ...B.slings],
         feed,
         back: ret,
         row,
-        ...(row ? rowBalls(row, f, o) : rideBalls(ensemble, ins)),
+        ...rowBalls(row, f, o),
       });
     });
   });
@@ -574,13 +563,6 @@ function rowBalls(row, f, o) {
   };
 }
 
-/** Billes d'un manège d'archets : elles tournent autour de la cage et en sortent au coup d'archet. */
-function rideBalls(ensemble, ins) {
-  const well = wellsOf(ensemble).find((w) => ensemble.instruments[w.instrument] === ins);
-  const shots = () => well.shots().sort((a, b) => a.time - b.time);
-  return { feeds: () => shots().map((s) => ({ track: s.track, strike: s.strike, time: s.time - 0.05 })), backs: () => shots().map((s) => ({ track: s.track, strike: s.strike, time: s.time })) };
-}
-
 /** La machine monte la bille : la colonne soufflée d'un grand huit n'a plus lieu d'être. */
 function dropColumn(ride) {
   ride.pieces = ride.pieces.slice(1);
@@ -722,8 +704,8 @@ function frameOfTower(tower, inst) {
     const ins = inst[bay.instrument];
     const kit = ins.kind === 'drums';
     if (!kit) {
-      const e = ins.model.row?.extent;
-      bay.deck = { x0: bay.x0, x1: bay.x1, z0: w, z1: bay.z + (e ? Math.max(0.5, Math.min(1, e.frontZ - 0.1)) : ins.model.ride.reach), y: bay.y, kit: false };
+      const e = ins.model.row.extent;
+      bay.deck = { x0: bay.x0, x1: bay.x1, z0: w, z1: bay.z + Math.max(0.5, Math.min(1, e.frontZ - 0.1)), y: bay.y, kit: false };
       continue;
     }
     const zone = ins.model.ride.zone;
@@ -747,15 +729,7 @@ function frameOfTower(tower, inst) {
       }
     }
     for (const b of c.bays) {
-      const { row, ride } = inst[b.instrument].model;
-      if (b.deep) {
-        // Un manège est posé sur ses propres pieds, devant le socle.
-        for (const z of [o.rail + 0.35, b.z + ride.reach * 0.62]) {
-          board(b.x0 + 0.35, b.x1 - 0.35, b.y - 0.12, b.y - 0.012, z - 0.05, z + 0.05);
-          for (const x of [b.x0 + 0.5, b.x1 - 0.5]) board(x - 0.05, x + 0.05, 0, b.y - 0.12, z - 0.05, z + 0.05);
-        }
-        continue;
-      }
+      const { row } = inst[b.instrument].model;
       const e = row.extent;
       const deepest = b.z + Math.min(0.5, e.frontZ - 0.15);
       // Consoles sous l'instrument, du châssis vers l'avant, là où ni une voie ni un voisin ne passe.
@@ -1374,7 +1348,7 @@ export function scheduleTower(tower) {
     const by = (a, b) => a.time - b.time;
     // (Au retour, chacune débouche dans le flot des autres à un coude, où la corde est plus courte que le chemin.)
     const h = Math.max(headway(l.back, l.ballRadius), (3.1 * l.ballRadius) / run);
-    const near = Math.max(headway(l.feed, l.ballRadius), (2.3 * l.ballRadius) / run, l.ride ? h : 0);
+    const near = Math.max(headway(l.feed, l.ballRadius), (2.3 * l.ballRadius) / run);
     // Un trajet où deux billes d'un godet à l'autre se toucheraient a des godets plus espacés : une bille sur deux
     // godets, et l'élévateur ne suivrait plus. (Les étoiles ont leurs crans, la vis son filet.)
     const lift = o.lift * l.pace;
@@ -1393,9 +1367,7 @@ export function scheduleTower(tower) {
       if (!l.row || !dropBlocked(l, run)) break;
     }
     l.returning = l.backs().sort(by);
-    // (Un manège rend ses billes comme il les a reçues.)
-    if (l.ride) l.returning.forEach((b, i) => (b.time = l.feeding[i].time));
-    else for (let i = 1; i < l.returning.length; i++) l.returning[i].time = Math.max(l.returning[i].time, l.returning[i - 1].time + h);
+    for (let i = 1; i < l.returning.length; i++) l.returning[i].time = Math.max(l.returning[i].time, l.returning[i - 1].time + h);
     l.late = Math.max(0, ...l.feeding.map((b) => (b.fired ?? b.time) - b.time));
     l.early = Math.max(0, ...l.returning.map((b) => (b.run ? b.time - b.freed : 0)));
   }

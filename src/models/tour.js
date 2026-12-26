@@ -23,14 +23,14 @@ export const TOUR = {
   gift: 10, // (s) retard accepté pour prendre une voie à obstacles plutôt qu'un tir de mortier
 };
 
-/** Sorties sous l'estrade des instruments sans parcours de retour (batterie, cordes frottées). */
+/** Sorties sous l'estrade des instruments sans parcours de retour (la batterie). */
 export function wellsOf(ensemble) {
   const out = [];
   ensemble.instruments.forEach((ins, k) => {
     const g = ins.footprint;
     if (!g) return;
     const base = { kind: 'well', instrument: k, rect: g, riserSpan: 0, balls: [] };
-    if (ins.kind === 'drums' && ins.model.player === 'balls') {
+    if (ins.kind === 'drums') {
       const kit = ins.model;
       const rolls = new Map(); // tour du kit de chaque bille, après sa frappe
       for (const lane of kit.lanes) for (const b of lane.balls) rolls.set(b.shot, { lane, b, end: b.out + (lane.path.length - b.s) / lane.options.speed });
@@ -42,9 +42,6 @@ export function wellsOf(ensemble) {
         exit: kit.lanes.length ? frameOf(ins).toWorld(kit.lanes[0].path.points.at(-1).map((v, i) => (i === 1 ? -0.07 : v))) : null,
         shots: () => [...byTime].map(([h, station]) => ({ time: rolls.get(h)?.end ?? h.time + (h.hold ?? 0) + station.after, track: h.track, strike: h.time, station, roll: rolls.get(h) })),
       });
-    } else if (ins.model.ride && ins.model.bows) {
-      const e = ins.model.ride.points.at(-1);
-      out.push({ ...base, exit: frameOf(ins).toWorld([e[0], -0.07, e[2]]), ballRadius: ins.model.ride.ball, shots: () => ins.model.bows.flatMap((b) => b.strokes.map((s) => ({ time: s.start + 0.05, track: s.track, strike: s.start }))) });
     }
   });
   return out;

@@ -33,8 +33,7 @@ export const CHOIR_DEFAULTS = {
   lipGap: 0.016, // jeu entre le bord du pavillon et les lèvres fermées
   attack: 0.12,
   release: 0.35,
-  anticipation: 0.15,
-  player: 'valves', // 'valves' = la soupape s'ouvre seule, 'balls' = une bille dans une coupelle tient la note
+  anticipation: 0.03, // c'est le poids de la bille qui ouvre la soupape
   cupY: 1.0,
   cupZ: -1.0, // coupelles derrière le sommier : les bouches occupent l'avant
 };
@@ -86,11 +85,7 @@ export function buildChoir(notes, options = {}) {
     controls: o.controls ?? {},
     onsets: sorted.map((x) => x.time),
   };
-  if (o.player === 'balls') {
-    // La soupape ne s'ouvre plus d'avance : c'est le poids de la bille qui l'ouvre.
-    o.anticipation = 0.03;
-    model.row = buildCupRow(voices, { y: o.cupY, z: o.cupZ }, spacing, { sign: -1, recipe: recipeFor('choir', model.variant) });
-  }
+  model.row = buildCupRow(voices, { y: o.cupY, z: o.cupZ }, spacing, { sign: -1, recipe: recipeFor('choir', model.variant) });
   return model;
 }
 

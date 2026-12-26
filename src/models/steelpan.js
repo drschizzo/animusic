@@ -4,15 +4,14 @@
 // Une ligne de pans de steelband, suspendus face au public à un portique. Chaque pan est
 // une lentille de deux coques d'acier, comme un handpan ; il porte quelques zones de note (des méplats ovales martelés), du grave à gauche à
 // l'aigu à droite, en zigzag, toutes à des abscisses distinctes : une buse par zone. La bille
-// frappe sa zone, qui s'allume, et rebondit vers son cornet. Sans billes, une mailloche par
-// zone, articulée sous elle, se lève et la frappe.
+// frappe sa zone, qui s'allume, et rebondit vers son cornet.
 //
 // Coordonnées locales : x le long de la rangée (grave à gauche), y vers le haut, z vers le
 // public. Les sommets des zones sont tous dans le plan z = 0 (la face frappée) ; la coque
 // du pan se bombe derrière elles.
 
 import { recipeFor } from './circuits.js';
-import { lerp, byPitch, strikeLift, lastHitPulse } from '../core/util.js';
+import { lerp, byPitch, lastHitPulse } from '../core/util.js';
 import { buildBallRow } from './ballRow.js';
 
 export const PAN_DEFAULTS = {
@@ -24,10 +23,6 @@ export const PAN_DEFAULTS = {
   zigzag: 0.09, // décalage en hauteur d'une zone à la suivante
   dish: 0.1, // recul du bord de la coque derrière ses notes
   pulseDecay: 6,
-  strikeTime: 0.22,
-  restLift: 0.3,
-  hammerLift: 0.9,
-  player: 'mallets', // 'mallets' = une mailloche par zone, 'balls' = billes (voir ballRow.js)
 };
 
 export function buildSteelpans(notes, options = {}) {
@@ -85,13 +80,11 @@ export function buildSteelpans(notes, options = {}) {
     pans,
     onsets: sorted.map((x) => x.time),
   };
-  if (o.player === 'balls') {
-    // Les billes montent frapper les zones par en dessous, comme une mailloche qui remonte :
-    // buses, palettes et cornets restent sous les pans, qui se voient en entier.
-    model.row = buildBallRow(zones.map((z) => ({ x: z.x, hits: z.hits, hitY: z.y })), { y: o.panY, z: 0 }, s, { vIn: [0, 2.0, -2.4], flightIn: 0.32, drop: 0.9, recipe: recipeFor('steelpan', model.variant) });
-    // La zone est là où la bille frappe vraiment (une hauteur hors d'atteinte retombe à celle du pan).
-    model.row.stations.forEach((st, i) => (zones[i].y = st.hit[1]));
-  }
+  // Les billes montent frapper les zones par en dessous : buses, palettes et cornets restent
+  // sous les pans, qui se voient en entier.
+  model.row = buildBallRow(zones.map((z) => ({ x: z.x, hits: z.hits, hitY: z.y })), { y: o.panY, z: 0 }, s, { vIn: [0, 2.0, -2.4], flightIn: 0.32, drop: 0.9, recipe: recipeFor('steelpan', model.variant) });
+  // La zone est là où la bille frappe vraiment (une hauteur hors d'atteinte retombe à celle du pan).
+  model.row.stations.forEach((st, i) => (zones[i].y = st.hit[1]));
   return model;
 }
 
@@ -104,10 +97,4 @@ export function dishZ(model, pan, rho) {
 /** Éclat d'une zone (pulse 0..1, piste) : il s'allume à la frappe et s'éteint en sonnant. */
 export function zoneState(model, zone, t) {
   return lastHitPulse(zone.hits, t, model.options.pulseDecay);
-}
-
-/** Angle de la mailloche d'une zone (rad) : 0 au contact, positif écartée vers le public. */
-export function malletAngle(model, zone, t) {
-  const o = model.options;
-  return o.hammerLift * strikeLift(zone.hits, t, { rest: o.restLift, window: o.strikeTime });
 }

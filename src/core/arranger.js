@@ -28,13 +28,12 @@ import { buildMarimba } from '../models/marimba.js';
 import { planStage, overlaps } from './stagePlans.js';
 import { buildFoley, effectOf } from '../models/foley.js';
 import { buildKeyboard, KEY_FORMS } from '../models/keys.js';
-import { buildBowed } from '../models/bowed.js';
 import { buildConsort } from '../models/consort.js';
 import { buildWindTower } from '../models/windTower.js';
 import { buildStringTower } from '../models/stringTower.js';
 import { doubledGroups } from './doublings.js';
 import { buildWinds, windStyle } from '../models/winds.js';
-import { mergeEvents, clamp, drain, lowerBound } from './util.js';
+import { mergeEvents, drain, lowerBound } from './util.js';
 import { mergeSpans } from './sections.js';
 import { GM_ATTACK } from './gmAttack.js';
 
@@ -306,8 +305,8 @@ export function groupParts(tracks, { maxParts = 16 } = {}) {
  * ensuite), plus ce qu'il faut savoir pour le filmer et le placer.
  *   focusY : hauteur du centre d'intérêt au-dessus de son socle
  */
-/** Avance (s) du geste sur la note : la vie d'une bille avant sa frappe, sinon celle du mécanisme. */
-const leadOf = (model, fallback) => (model.row ? Math.max(fallback, model.row.before + 0.1) : fallback);
+/** Avance (s) du geste sur la note : la vie d'une bille avant sa frappe, et au moins `least`. */
+const leadOf = (model, least) => Math.max(least, model.row.before + 0.1);
 
 /** Hauteur réelle des pièces du haut : consoles d'une harpe et leurs fleurons, corniche des tuyaux. */
 const topOf = (model, kind) => {
@@ -338,36 +337,30 @@ const rideZone = (it) => {
  * Place d'un instrument joué par une rangée de billes : l'estrade doit couvrir la rampe
  * des buses, en avant de l'instrument (l'estrade est centrée, d'où le facteur 2).
  */
-const rowSeat = (model, kind) =>
-  model.row
-    ? {
-        seat: {
-          depth: Math.max(SEATS[kind].depth, 2 * (Math.max(model.row.extent.maxZ, model.row.extent.machineZ ?? 0) + 0.3)),
-          height: Math.max(SEATS[kind].height, model.row.extent.top + 0.1, topOf(model, kind)),
-          // Les colonnes du réseau sont plantées au bout de la rangée, à gauche ou à droite (l'estrade est centrée, d'où le facteur 2).
-          width: Math.max(model.width + (SEATS[kind].extraW ?? 0), 2 * (Math.max(-model.row.extent.minX, model.row.extent.maxX) + 0.15)),
-        },
-      }
-    : { seat: { height: Math.max(SEATS[kind].height, topOf(model, kind)) } };
-
-/** Interprète de l'instrument : les billes dans le style « billes », sinon son mécanisme. */
-const playedBy = (ctx, mechanism) => (ctx.style === 'balls' ? 'balls' : mechanism);
+const rowSeat = (model, kind) => ({
+  seat: {
+    depth: Math.max(SEATS[kind].depth, 2 * (Math.max(model.row.extent.maxZ, model.row.extent.machineZ ?? 0) + 0.3)),
+    height: Math.max(SEATS[kind].height, model.row.extent.top + 0.1, topOf(model, kind)),
+    // Les colonnes du réseau sont plantées au bout de la rangée, à gauche ou à droite (l'estrade est centrée, d'où le facteur 2).
+    width: Math.max(model.width + (SEATS[kind].extraW ?? 0), 2 * (Math.max(-model.row.extent.minX, model.row.extent.maxX) + 0.15)),
+  },
+});
 
 /**
  * Plages d'activité et durée de présence en scène : le geste commence `lead` s avant chaque
- * note (`startLead` pour l'entrée en scène, s'il diffère) et se prolonge `after` s après
+ * note et se prolonge `after` s après
  * elle ; l'instrument reste en scène `tail` s après sa dernière note.
  */
-const timing = (model, notes, { lead, startLead = lead, after, tail = after }) => ({
+const timing = (model, notes, { lead, after, tail = after }) => ({
   busy: spansOf(notes, leadOf(model, lead), after),
-  start: model.onsets[0] - leadOf(model, startLead),
+  start: model.onsets[0] - leadOf(model, lead),
   end: lastEnd(notes) + tail,
 });
 
-/** Voix tenues (tubes, rayons, vents) : la valve s'ouvre d'avance, la note s'éteint ensuite. */
+/** Voix tenues (tubes, rayons, vents) : la note s'éteint après le départ de la bille. */
 const sustained = (model, notes) => {
   const o = model.options;
-  return timing(model, notes, { lead: o.anticipation, after: o.release, tail: o.release + (model.row ? 1 : 0) });
+  return timing(model, notes, { lead: o.anticipation, after: o.release, tail: o.release + 1 });
 };
 
 /**
@@ -416,107 +409,92 @@ const FACTORIES = {
   bass: (notes, ctx) => {
     if (ctx.voices) return stringTower(notes, ctx);
     if (ctx.segments) return fused('bass')(notes, ctx);
-    const model = buildBassStrings(notes, { variant: ctx.variant, form: STRING_FORMS[ctx.form % STRING_FORMS.length], hybrid: ctx.hybrid, player: playedBy(ctx, 'picks') });
+    const model = buildBassStrings(notes, { variant: ctx.variant, form: STRING_FORMS[ctx.form % STRING_FORMS.length], hybrid: ctx.hybrid });
     return { model, focusY: 1.6, ...rowSeat(model, 'bass'), ...timing(model, notes, { lead: 0.3, after: 1 }) };
   },
   plucked: (notes, ctx) => {
     if (ctx.voices) return stringTower(notes, ctx);
     if (ctx.segments) return fused('plucked')(notes, ctx);
-    // Guitare, shamisen, harpe : cordes plus courtes, autant de médiators que d'accords serrés.
-    const carriers = clamp(Math.ceil(trackStats(notes).polyphony) + 1, 2, 4);
-    const model = buildBassStrings(notes, { lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, maxWidth: 4.2, bottom: 0.55, pickY: 0.9, carriers, kind: 'plucked', variant: ctx.variant, form: STRING_FORMS[ctx.form % STRING_FORMS.length], hybrid: ctx.hybrid, player: playedBy(ctx, 'picks') });
+    // Guitare, shamisen, harpe : cordes plus courtes.
+    const model = buildBassStrings(notes, { lenLow: 2.1, lenHigh: 0.9, spacing: 0.24, maxWidth: 4.2, bottom: 0.55, kind: 'plucked', variant: ctx.variant, form: STRING_FORMS[ctx.form % STRING_FORMS.length], hybrid: ctx.hybrid });
     model.style = 'plucked';
     return { model, focusY: 1.3, ...rowSeat(model, 'plucked'), ...timing(model, notes, { lead: 0.3, after: 1 }) };
   },
   pads: (notes, ctx) => {
-    const model = buildPipes(notes, { player: playedBy(ctx, 'valves') });
+    const model = buildPipes(notes);
     return { model, focusY: 1.6, ...rowSeat(model, 'pads'), ...sustained(model, notes) };
   },
   glass: (notes, ctx) => {
-    const model = buildGlassHarmonica(notes, { player: playedBy(ctx, 'fingers') });
+    const model = buildGlassHarmonica(notes);
     return { model, focusY: 1.0, ...rowSeat(model, 'glass'), camera: { distScale: 1.3, minHeight: 0.9, allowLow: false }, ...sustained(model, notes) };
   },
   choir: (notes, ctx) => {
-    const model = buildChoir(notes, { variant: ctx.variant, vowel: vowelOf(ctx.program), controls: ctx.controlsFor(['mod']), player: playedBy(ctx, 'valves') });
+    const model = buildChoir(notes, { variant: ctx.variant, vowel: vowelOf(ctx.program), controls: ctx.controlsFor(['mod']) });
     return { model, focusY: 1.5, ...rowSeat(model, 'choir'), camera: { distScale: 1.35, minHeight: 0.9, allowLow: false }, ...sustained(model, notes) };
   },
   tesla: (notes, ctx) => {
-    const model = buildTesla(notes, { variant: ctx.variant, player: playedBy(ctx, 'switches') });
+    const model = buildTesla(notes, { variant: ctx.variant });
     return { model, focusY: 1.4, ...rowSeat(model, 'tesla'), camera: { distScale: 1.4, minHeight: 0.9, allowLow: false }, ...sustained(model, notes) };
   },
   steelpan: (notes, ctx) => {
-    const model = buildSteelpans(notes, { variant: ctx.variant, player: playedBy(ctx, 'mallets') });
+    const model = buildSteelpans(notes, { variant: ctx.variant });
     return {
       model,
       ...rowSeat(model, 'steelpan'),
       focusY: 1.9,
       camera: { distScale: 1.4, minHeight: 0.8, allowLow: false },
-      ...timing(model, notes, { lead: 0.4, startLead: model.options.strikeTime * 2, after: 1.5 }),
+      ...timing(model, notes, { lead: 0.4, after: 1.5 }),
     };
   },
   kalimba: (notes, ctx) => {
-    const model = buildKalimba(notes, { variant: ctx.variant, player: playedBy(ctx, 'mallets') });
+    const model = buildKalimba(notes, { variant: ctx.variant });
     return {
       model,
       ...rowSeat(model, 'kalimba'),
       focusY: 2.0,
       camera: { distScale: 1.4, minHeight: 0.8, allowLow: false },
-      ...timing(model, notes, { lead: 0.4, startLead: model.options.strikeTime * 2, after: 1.5 }),
+      ...timing(model, notes, { lead: 0.4, after: 1.5 }),
     };
   },
   marimba: (notes, ctx) => {
-    const model = buildMarimba(notes, { variant: ctx.variant, player: playedBy(ctx, 'mallets') });
+    const model = buildMarimba(notes, { variant: ctx.variant });
     return {
       model,
       ...rowSeat(model, 'marimba'),
       focusY: 1.1,
       camera: { distScale: 1.25, minHeight: 1.5, allowLow: false },
-      ...timing(model, notes, { lead: 0.4, startLead: model.options.strikeTime * 2, after: 1.5 }),
+      ...timing(model, notes, { lead: 0.4, after: 1.5 }),
     };
   },
   foley: (notes, ctx) => {
-    const model = buildFoley(notes, { variant: ctx.variant, effect: effectOf(ctx.program), player: playedBy(ctx, 'valves') });
+    const model = buildFoley(notes, { variant: ctx.variant, effect: effectOf(ctx.program) });
     return { model, focusY: 0.9, ...rowSeat(model, 'foley'), camera: { distScale: 1.3, minHeight: 0.9, allowLow: false }, ...sustained(model, notes) };
   },
   bells: (notes, ctx) => {
     if (ctx.segments) return fused('plucked')(notes, ctx);
-    const model = buildBells(notes, { player: playedBy(ctx, 'hammers') });
+    const model = buildBells(notes);
     return {
       model,
       ...rowSeat(model, 'bells'),
       focusY: 2.3,
       camera: { distScale: 1.5, minHeight: 0.6, allowLow: false },
-      ...timing(model, notes, { lead: 0.6, startLead: model.options.strikeTime * 2, after: 3 }),
+      ...timing(model, notes, { lead: 0.6, after: 3 }),
       // Une cloche résonne bien après la fin de sa note.
       end: model.onsets[model.onsets.length - 1] + 3,
     };
   },
   bowed: (notes, ctx) => {
-    if (ctx.presentation === 'machine' && ctx.style === 'balls') {
-      // Machine unique : toute en façades ; un consort de vrais instruments, pas un manège d'archets.
-      const model = buildConsort(notes, { variant: ctx.variant });
-      const { seat } = rowSeat(model, 'bowed');
-      return { model, focusY: 1.7, seat: { ...seat, height: Math.max(model.top + 0.08, model.row.extent.top + 0.1) }, ...sustained(model, notes) };
-    }
-    const model = buildBowed(notes, { player: playedBy(ctx, 'arms'), controls: ctx.controlsFor(['mod']) });
-    const o = model.options;
-    return {
-      model,
-      // Les archets tournent autour des cordes : aussi profond que large.
-      seat: { depth: Math.max(SEATS.bowed.depth, model.width) },
-      focusY: 1.7,
-      camera: { distScale: 1.4, minHeight: 0.8, allowLow: false },
-      busy: spansOf(notes, o.approach + 0.4, o.release + 0.5),
-      start: model.onsets[0] - 1,
-      end: lastEnd(notes) + 1,
-    };
+    // Un consort de vrais instruments : l'archet frotte tant que la bille est dans sa coupelle.
+    const model = buildConsort(notes, { variant: ctx.variant });
+    const { seat } = rowSeat(model, 'bowed');
+    return { model, focusY: 1.7, seat: { ...seat, height: Math.max(model.top + 0.08, model.row.extent.top + 0.1) }, ...sustained(model, notes) };
   },
   laser: (notes, ctx) => {
     if (ctx.voices) {
       const model = buildDoubleLaser(ctx.voices, { controls: ctx.controlsFor(['bends', 'mod']) });
       return { ...towerLook(model, 'laser', {}, { aim: 0.5, air: 1.2 }), camera: { distScale: 1.5, minHeight: 0.6, allowLow: false }, ...sustained(model, notes) };
     }
-    const model = buildLaserHarp(notes, { controls: ctx.controlsFor(['bends', 'mod']), player: playedBy(ctx, 'iris') });
+    const model = buildLaserHarp(notes, { controls: ctx.controlsFor(['bends', 'mod']) });
     return { model, ...rowSeat(model, 'laser'), focusY: 1.9, camera: { distScale: 1.5, minHeight: 0.6, allowLow: false }, ...sustained(model, notes) };
   },
   winds: (notes, ctx) => {
@@ -525,19 +503,19 @@ const FACTORIES = {
       const model = buildWindTower(ctx.voices.map((v) => ({ ...v, style: windStyle(v.program) })), { controls: ctx.controlsFor(['mod']) });
       return { ...towerLook(model, 'winds', { tier: 1, order: 0.5 }), camera: { distScale: 1.5, minHeight: 0.7, allowLow: false, noBack: true }, ...sustained(model, notes) };
     }
-    const model = buildWinds(notes, { variant: ctx.variant, style: windStyle(ctx.program), hybrid: ctx.hybrid, controls: ctx.controlsFor(['mod']), player: playedBy(ctx, 'valves') });
+    const model = buildWinds(notes, { variant: ctx.variant, style: windStyle(ctx.program), hybrid: ctx.hybrid, controls: ctx.controlsFor(['mod']) });
     return { model, ...rowSeat(model, 'winds'), focusY: 1.2, camera: { distScale: 1.4, minHeight: 0.7, allowLow: false }, ...sustained(model, notes) };
   },
   keys: (notes, ctx) => {
     const sustain = mergeEvents(ctx.tracks.map((tr) => ctx.controls[tr]?.sustain));
-    const model = buildKeyboard(notes, ctx.style === 'balls' ? { sustain, variant: ctx.variant, form: KEY_FORMS[ctx.form % KEY_FORMS.length], player: 'balls', press: 0.04 } : { sustain, variant: ctx.variant });
+    const model = buildKeyboard(notes, { sustain, variant: ctx.variant, form: KEY_FORMS[ctx.form % KEY_FORMS.length] });
     return {
       model,
       ...rowSeat(model, 'keys'),
       focusY: 1.1,
       // Caisse pleine : vu de dos, un panneau de bois remplit le cadre (noBack).
       camera: { distScale: 1.2, minHeight: 2.2, allowLow: false, noBack: true },
-      ...timing(model, notes, { lead: 0.4, startLead: model.options.strikeTime * 2, after: 1 }),
+      ...timing(model, notes, { lead: 0.4, after: 1 }),
     };
   },
 };
@@ -662,7 +640,7 @@ export const SEATS = {
   winds: { tier: 0, order: 0, height: 1.9, depth: 2.5, extraW: 0.1 },
   plucked: { tier: 0, order: 1, side: 1, height: 3.0, depth: 2.0, extraW: 0.6 },
   laser: { tier: 0, order: 2, height: 4.0, depth: 3.4, extraW: 1.3 },
-  bowed: { tier: 0, order: 3, side: -1, height: 4.0, depth: 3.8, extraW: 0 },
+  bowed: { tier: 0, order: 3, side: -1, height: 2.4, depth: 1.8, extraW: 0.2 },
   glass: { tier: 0, order: 0.5, height: 1.5, depth: 1.3, extraW: 0.2 },
   drums: { tier: 1, order: 0, height: 2.9, depth: 4.4, width: 6.2 },
   bass: { tier: 1, order: 1, height: 3.8, depth: 2.0, extraW: 0.6 },
@@ -677,7 +655,7 @@ export const SEATS = {
   keys: { tier: -1, order: 0, height: 2.4, depth: 2.1, extraW: 0.5 },
 };
 
-let RISER_PAD = 0.35; // débord de l'estrade autour de l'instrument (voir SPACING)
+const RISER_PAD = 0.3; // débord de l'estrade autour de l'instrument
 
 /** Pseudo-aléatoire déterministe (0..1) : la même scène pour le même morceau. */
 const hash = (k, salt) => {
@@ -685,7 +663,7 @@ const hash = (k, salt) => {
   return x - Math.floor(x);
 };
 /**
- * Placement « à la main » de l'estrade n° k (style billes) : décalage en profondeur (dz), lacet
+ * Placement « à la main » de l'estrade n° k : décalage en profondeur (dz), lacet
  * (yaw, quelques degrés), écart de hauteur (dh) et facture de l'estrade (voir riserBlock).
  */
 const handPlaced = (k) => ({
@@ -700,10 +678,11 @@ const reachOfYaw = (it) => {
   return Math.abs(j.dz) + Math.abs(Math.sin(j.yaw)) * (it.seatW / 2);
 };
 // Allée entre deux gradins (et entre l'arc de lames et le premier) et espace entre deux estrades
-// voisines. Style « billes » : à peine plus que ce qu'il faut au réseau de tuyaux qui y court ;
+// voisines : à peine plus que ce qu'il faut au réseau de tuyaux qui y court ;
 // la machine se lit d'un seul bloc, pas comme des îlots séparés par du plancher.
-const SPACING = { arms: { aisle: 0.7, gap: 0.8, pad: 0.35 }, balls: { aisle: 0.45, gap: 0.3, pad: 0.3 } };
-// Gradins superposés (style « billes ») : part de la profondeur du gradin de devant que
+const AISLE = 0.45;
+const SEAT_GAP = 0.3;
+// Gradins superposés : part de la profondeur du gradin de devant que
 // surplombe un gradin du fond, et garde entre le haut de ses instruments et le plateau.
 const OVERLAP = 0.45;
 const HIGH_SEAT = 1.2; // (m) estrade à partir de laquelle un instrument est joué de loin
@@ -711,64 +690,23 @@ const DECK_CLEAR = 0.6; // de quoi faire passer sous le plateau les tubes des mo
 // Couronne entre l'arc de lames et le premier gradin : un passage pour les tapis du réseau, et
 // la place des batteries de tubes et des cuves d'air (voir passes.js, air.js).
 const FIELD_RING = 1.5;
-let AISLE = SPACING.arms.aisle;
-let SEAT_GAP = SPACING.arms.gap;
 
 /**
- * Hauteur d'estrade de chaque gradin, demi-ouverture maximale. Style « billes » : des gradins
- * nettement plus hauts (`steep`), pour que l'ensemble se lise comme une seule machine en
+ * Hauteur d'estrade de chaque gradin (`riser`) : des gradins nettement étagés, pour que l'ensemble se lise comme une seule machine en
  * terrasses, chaque rangée dépassant franchement de celle de devant, plutôt que comme des
  * îlots posés sur un plancher. Les gradins y forment un fer à cheval autour du marimba (voir
  * fillHorseshoe) ; `wingTo` : jusqu'où ses ailes s'avancent vers le public (z du bord avant).
  * Les salles des machines du réseau sont posées devant les ailes du premier gradin.
  */
 export const TIERS = [
-  { riser: 0.45, steep: 0.45, maxA: (95 * Math.PI) / 180, wingTo: 0.6 },
-  { riser: 1.35, steep: 1.4, maxA: (80 * Math.PI) / 180, wingTo: 2.5 },
-  { riser: 2.25, steep: 2.3, maxA: (70 * Math.PI) / 180, wingTo: 3.5 },
-  { riser: 3.1, steep: 3.2, maxA: (62 * Math.PI) / 180, wingTo: 4.5 },
+  { riser: 0.45, wingTo: 0.6 },
+  { riser: 1.4, wingTo: 2.5 },
+  { riser: 2.3, wingTo: 3.5 },
+  { riser: 3.2, wingTo: 4.5 },
 ];
 
 /**
- * Remplit un gradin depuis le centre : le premier instrument au milieu, les suivants de
- * part et d'autre (du côté préféré s'il y a la place, sinon en alternance). Renvoie
- * ceux qui n'ont pas trouvé de place.
- */
-function fillTier(items, r, maxA, place) {
-  const left = [];
-  let lo = 0;
-  let hi = 0;
-  let first = true;
-  for (const it of items) {
-    const w = (it.seatW + SEAT_GAP) / r; // angle occupé, marge comprise
-    if (first) {
-      if (w / 2 > maxA) {
-        left.push(it);
-        continue;
-      }
-      place(it, 0);
-      lo = -w / 2;
-      hi = w / 2;
-      first = false;
-      continue;
-    }
-    const canR = hi + w <= maxA;
-    const canL = lo - w >= -maxA;
-    const pref = it.side ?? 0;
-    const right = pref > 0 ? canR : pref < 0 ? !canL && canR : canR && (!canL || hi <= -lo);
-    if (right) {
-      place(it, hi + w / 2);
-      hi += w;
-    } else if (canL) {
-      place(it, lo - w / 2);
-      lo -= w;
-    } else left.push(it);
-  }
-  return left;
-}
-
-/**
- * Fer à cheval (style « billes ») : un gradin en U autour du marimba, à angles droits pour que
+ * Fer à cheval : un gradin en U autour du marimba, à angles droits pour que
  * le réseau de tuyaux, tracé sur une grille, y trouve des allées droites. Le fond du U fait
  * face au public ; ses deux ailes se font face, de part et d'autre de l'arc de lames.
  *   fond : du milieu vers les côtés (côté préféré s'il y a la place, sinon en alternance),
@@ -849,7 +787,7 @@ const hallSize = (others) => {
  * place réservée. Modifie `others` en place.
  * @returns { plan, halls } nom du plan, et emprises des salles des machines
  */
-function placeByPlan(others, { style, plan, hall, seatOf }) {
+function placeByPlan(others, { plan, hall, seatOf }) {
   const items = others.map((it) => ({ it, kind: it.kind, seatW: it.seatW, seatD: it.seatD, tier: seatOf(it).tier, height: seatOf(it).height, n: it.n }));
   const staged = planStage(items, { seed: songSeed(others, 5), mirror: songSeed(others, 7) < 0.5, plan, hall });
   for (const p of staged.seats) {
@@ -869,17 +807,17 @@ function placeByPlan(others, { style, plan, hall, seatOf }) {
  * Autour de la grande tourelle (rôle « balls », choisi à la main) : des gradins derrière son arc
  * de lames, les claviers devant elle. Modifie `others` en place.
  */
-function placeAround(others, { R, balls, style, seatOf }) {
+function placeAround(others, { R, balls, seatOf }) {
   let outer = R + balls.options.troughGap + 0.9; // bord extérieur des entonnoirs et de leurs pieds
   let pending = [];
   let lastTier = null;
   let behind = false; // un gradin occupé est déjà posé devant
   let ahead = null; // ce gradin : sa profondeur et le haut de ses instruments (gradins superposés)
   TIERS.forEach((tier, k) => {
-    // Style « billes » : deux niveaux seulement, le premier rang et le gradin haut qui le
+    // Deux niveaux seulement, le premier rang et le gradin haut qui le
     // surplombe (un troisième, perché sur celui-ci, ferait une tour) ; on n'en ouvre un autre
     // que si le gradin haut déborde.
-    const tierOf = (it) => (style === 'balls' ? Math.min(1, seatOf(it).tier) : seatOf(it).tier);
+    const tierOf = (it) => Math.min(1, seatOf(it).tier);
     const items = [...pending, ...others.filter((it) => tierOf(it) === k)].sort(
       // La batterie d'abord : elle prend le milieu de son gradin, même si un instrument du
       // gradin de devant, faute de place, a été reporté dans le sien.
@@ -887,87 +825,73 @@ function placeAround(others, { R, balls, style, seatOf }) {
     );
     if (!items.length) return;
     for (const it of items) it.side = seatOf(it).side;
-    // Style « billes » : le premier gradin laisse devant lui la couronne du champ de lanceurs.
-    const aisle = style === 'balls' && k === 0 ? FIELD_RING : AISLE;
-    const r = outer + aisle + Math.max(...items.map((it) => it.seatD)) / 2;
+    // Le premier gradin laisse devant lui la couronne du champ de lanceurs.
+    const aisle = k === 0 ? FIELD_RING : AISLE;
     const placed = [];
-    if (style === 'balls') {
-      // Style « billes » : un fer à cheval serré autour du marimba (voir fillHorseshoe), chaque
-      // gradin plus haut que le précédent. Chaque estrade est posée « à la main » : un peu
-      // avancée ou reculée, tournée de quelques degrés, un peu plus haute ou plus basse que ses
-      // voisines (voir handPlaced). La batterie reste face au public.
-      // Gradins superposés : derrière un gradin occupé, l'estrade avance de OVERLAP fois la
-      // profondeur de celui-ci, son plateau passe en porte-à-faux au-dessus de l'arrière des
-      // instruments de devant (assez haut pour les surplomber tous) ; seule sa partie arrière,
-      // massive, repose au sol, une allée derrière le gradin de devant.
-      const overhang = ahead ? OVERLAP * ahead.depth : 0;
-      const inner = outer + aisle - overhang;
-      const depth = Math.max(...items.map((it) => it.seatD));
-      // Le plateau ne passe qu'au-dessus de l'arrière des instruments de devant, là où il n'y a
-      // que le plancher de leur estrade (`bodyBack` : profondeur occupée derrière leur axe) :
-      // l'estrade recule s'il le faut. Il peut alors descendre aux deux tiers de ces instruments
-      // (assez haut pour que les lobs des batteries passent encore par-dessus le premier rang),
-      // au lieu de passer par-dessus le plus haut du gradin.
-      const rect = (it) => ({ center: [it.origin[0], it.origin[2]], yaw: it.yaw, halfW: it.seatW / 2, halfD: it.seatD / 2 });
-      const reach = (it, f) => {
-        // Avancée maximale de l'estrade `it` dans celle de `f`, comptée dans l'axe de `f` (z local).
-        const c = Math.cos(it.yaw), s = Math.sin(it.yaw), cf = Math.cos(f.yaw), sf = Math.sin(f.yaw);
-        let best = -Infinity;
-        for (let a = -1; a <= 1; a += 0.1)
-          for (let b = -1; b <= 1; b += 0.1) {
-            const lx = a * it.seatW / 2, lz = b * it.seatD / 2;
-            const x = it.origin[0] + c * lx + s * lz - f.origin[0];
-            const z = it.origin[2] - s * lx + c * lz - f.origin[2];
-            const fx = cf * x - sf * z, fz = sf * x + cf * z;
-            if (Math.abs(fx) <= f.seatW / 2 && Math.abs(fz) <= f.seatD / 2) best = Math.max(best, fz);
-          }
-        return best;
-      };
-      const deckOver = (it) => {
-        let under = [];
-        for (let tries = 0; tries < 4; tries++) {
-          under = ahead ? ahead.items.filter((f) => overlaps(rect(it), rect(f), -0.05)) : [];
-          const push = Math.max(0, ...under.map((f) => reach(it, f) + f.bodyBack + 0.1));
-          if (push <= 0.01 || push > 2) break;
-          it.origin = [it.origin[0] - Math.sin(it.yaw) * push, 0, it.origin[2] - Math.cos(it.yaw) * push];
-          it.pushed = (it.pushed ?? 0) + push;
+    // Un fer à cheval serré autour du marimba (voir fillHorseshoe), chaque
+    // gradin plus haut que le précédent. Chaque estrade est posée « à la main » : un peu
+    // avancée ou reculée, tournée de quelques degrés, un peu plus haute ou plus basse que ses
+    // voisines (voir handPlaced). La batterie reste face au public.
+    // Gradins superposés : derrière un gradin occupé, l'estrade avance de OVERLAP fois la
+    // profondeur de celui-ci, son plateau passe en porte-à-faux au-dessus de l'arrière des
+    // instruments de devant (assez haut pour les surplomber tous) ; seule sa partie arrière,
+    // massive, repose au sol, une allée derrière le gradin de devant.
+    const overhang = ahead ? OVERLAP * ahead.depth : 0;
+    const inner = outer + aisle - overhang;
+    const depth = Math.max(...items.map((it) => it.seatD));
+    // Le plateau ne passe qu'au-dessus de l'arrière des instruments de devant, là où il n'y a
+    // que le plancher de leur estrade (`bodyBack` : profondeur occupée derrière leur axe) :
+    // l'estrade recule s'il le faut. Il peut alors descendre aux deux tiers de ces instruments
+    // (assez haut pour que les lobs des batteries passent encore par-dessus le premier rang),
+    // au lieu de passer par-dessus le plus haut du gradin.
+    const rect = (it) => ({ center: [it.origin[0], it.origin[2]], yaw: it.yaw, halfW: it.seatW / 2, halfD: it.seatD / 2 });
+    const reach = (it, f) => {
+      // Avancée maximale de l'estrade `it` dans celle de `f`, comptée dans l'axe de `f` (z local).
+      const c = Math.cos(it.yaw), s = Math.sin(it.yaw), cf = Math.cos(f.yaw), sf = Math.sin(f.yaw);
+      let best = -Infinity;
+      for (let a = -1; a <= 1; a += 0.1)
+        for (let b = -1; b <= 1; b += 0.1) {
+          const lx = a * it.seatW / 2, lz = b * it.seatD / 2;
+          const x = it.origin[0] + c * lx + s * lz - f.origin[0];
+          const z = it.origin[2] - s * lx + c * lz - f.origin[2];
+          const fx = cf * x - sf * z, fz = sf * x + cf * z;
+          if (Math.abs(fx) <= f.seatW / 2 && Math.abs(fz) <= f.seatD / 2) best = Math.max(best, fz);
         }
-        if (!under.length) return tier.steep;
-        const clear = under.every((f) => reach(it, f) <= -f.bodyBack + 0.02);
-        return Math.max(...under.map((f) => f.riser + (clear ? 0.7 : 1) * (clear ? seatOf(f).height : Math.max(seatOf(f).height, rideTopOf(f))))) + (clear ? 0 : DECK_CLEAR);
-      };
-      pending = fillHorseshoe(items, inner, tier.wingTo, (it, { origin, yaw }) => {
-        const j = handPlaced(it.index);
-        // Le décalage « à la main » se fait dans l'axe de l'estrade (vers le fond ou vers l'extérieur) ;
-        // pas vers l'avant pour une estrade en porte-à-faux (elle surplombe déjà le gradin de devant).
-        const dz = overhang ? Math.abs(j.dz) : j.dz;
-        it.origin = [origin[0] - Math.sin(yaw) * dz, 0, origin[2] - Math.cos(yaw) * dz];
-        it.yaw = it.kind === 'drums' ? 0 : yaw + (overhang ? 0 : j.yaw);
-        it.riser = overhang ? Math.max(tier.steep, deckOver(it)) + Math.abs(j.dh) : tier.steep + j.dh;
-        if (overhang) it.overhang = overhang;
-        // Derrière un gradin occupé, le réseau arrive par l'arrière de l'estrade (voir trunks.js),
-        // et l'instrument est joué de loin, par-dessus ce gradin (voir passes.js).
-        if (behind) it.footSide = -1;
-        it.bodyBack = it.model && !it.model.ride ? Math.max(1.1, 0.05 - (it.model.row?.extent.backZ ?? -1.1)) : it.seatD / 2; // batterie : pleine
-        placed.push(it);
-      });
-      outer = inner + depth + Math.max(0, ...items.map((it) => reachOfYaw(it) + (it.pushed ?? 0)));
-      if (placed.length) {
-        behind = true;
-        ahead = { depth, items: placed };
+      return best;
+    };
+    const deckOver = (it) => {
+      let under = [];
+      for (let tries = 0; tries < 4; tries++) {
+        under = ahead ? ahead.items.filter((f) => overlaps(rect(it), rect(f), -0.05)) : [];
+        const push = Math.max(0, ...under.map((f) => reach(it, f) + f.bodyBack + 0.1));
+        if (push <= 0.01 || push > 2) break;
+        it.origin = [it.origin[0] - Math.sin(it.yaw) * push, 0, it.origin[2] - Math.cos(it.yaw) * push];
+        it.pushed = (it.pushed ?? 0) + push;
       }
-      lastTier = tier;
-      return;
-    }
-    pending = fillTier(items, r, tier.maxA, (it, angle) => {
-      const [x, , z] = side(angle, r);
-      it.origin = [x, 0, z];
-      it.yaw = facing(it.origin, R * 0.8);
-      it.riser = tier.riser;
+      if (!under.length) return tier.riser;
+      const clear = under.every((f) => reach(it, f) <= -f.bodyBack + 0.02);
+      return Math.max(...under.map((f) => f.riser + (clear ? 0.7 : 1) * (clear ? seatOf(f).height : Math.max(seatOf(f).height, rideTopOf(f))))) + (clear ? 0 : DECK_CLEAR);
+    };
+    pending = fillHorseshoe(items, inner, tier.wingTo, (it, { origin, yaw }) => {
+      const j = handPlaced(it.index);
+      // Le décalage « à la main » se fait dans l'axe de l'estrade (vers le fond ou vers l'extérieur) ;
+      // pas vers l'avant pour une estrade en porte-à-faux (elle surplombe déjà le gradin de devant).
+      const dz = overhang ? Math.abs(j.dz) : j.dz;
+      it.origin = [origin[0] - Math.sin(yaw) * dz, 0, origin[2] - Math.cos(yaw) * dz];
+      it.yaw = it.kind === 'drums' ? 0 : yaw + (overhang ? 0 : j.yaw);
+      it.riser = overhang ? Math.max(tier.riser, deckOver(it)) + Math.abs(j.dh) : tier.riser + j.dh;
+      if (overhang) it.overhang = overhang;
+      // Derrière un gradin occupé, le réseau arrive par l'arrière de l'estrade (voir trunks.js),
+      // et l'instrument est joué de loin, par-dessus ce gradin (voir passes.js).
+      if (behind) it.footSide = -1;
+      it.bodyBack = it.model && !it.model.ride ? Math.max(1.1, 0.05 - (it.model.row?.extent.backZ ?? -1.1)) : it.seatD / 2; // batterie : pleine
       placed.push(it);
     });
-    // Bord extérieur du gradin : coins arrière des estrades compris.
-    outer = Math.max(outer, ...placed.map((it) => Math.hypot(r + it.seatD / 2, it.seatW / 2)));
+    outer = inner + depth + Math.max(0, ...items.map((it) => reachOfYaw(it) + (it.pushed ?? 0)));
+    if (placed.length) {
+      behind = true;
+      ahead = { depth, items: placed };
+    }
     lastTier = tier;
   });
   // Dernier recours (ensemble démesuré) : derrière le dernier gradin.
@@ -975,7 +899,7 @@ function placeAround(others, { R, balls, style, seatOf }) {
     const [x, , z] = side((k % 2 ? 1 : -1) * (0.3 + 0.25 * k), outer + AISLE + it.seatD / 2);
     it.origin = [x, 0, z];
     it.yaw = facing(it.origin, R * 0.8);
-    it.riser = (style === 'balls' ? lastTier?.steep : lastTier?.riser) ?? 0;
+    it.riser = lastTier?.riser ?? 0;
     it.overflow = true; // hors des gradins : signalé aux outils de contrôle
   });
   // Claviers : rangée au premier plan, devant la tourelle, au sol.
@@ -983,10 +907,10 @@ function placeAround(others, { R, balls, style, seatOf }) {
   // Débords à gauche et à droite du centre : le meuble, ou les colonnes du réseau s'il y en a.
   const reachOf = (it) => {
     const e = it.model.row?.extent;
-    const w = Math.max(it.width / 2, style === 'balls' ? it.seatW / 2 : 0); // style billes : le socle
+    const w = Math.max(it.width / 2, it.seatW / 2); // le meuble, ou son socle
     return [Math.max(w, e ? -e.minX : 0), Math.max(w, e ? e.maxX : 0)];
   };
-  const frontGap = style === 'balls' ? 0.6 : 0.8;
+  const frontGap = 0.6;
   const totalFront = front.reduce((a, it) => a + reachOf(it)[0] + reachOf(it)[1] + frontGap, -frontGap);
   let x = -totalFront / 2;
   for (const it of front) {
@@ -994,13 +918,13 @@ function placeAround(others, { R, balls, style, seatOf }) {
     // Devant la tourelle, à distance fixe : la place de la tour du réseau, quel que soit le rayon de l'arc.
     // Une estrade plus profonde que celle d'un clavier seul (machines du réseau) recule d'autant,
     // pour que son bord arrière reste à la même distance de la tourelle.
-    // Style « billes » : les machines du réseau débordent à l'arrière du clavier, 1,2 m de plus
+    // Les machines du réseau débordent à l'arrière du clavier, 1,2 m de plus
     // les tient à distance de la tourelle.
-    it.origin = [x + left, 0, Math.max(3.36, R * 0.42) + Math.max(0, it.seatD / 2 - 2.1) + (style === 'balls' ? 1.2 : 0)];
-    // Au sol, sans estrade : seulement tourné de quelques degrés (style billes).
-    it.yaw = style === 'balls' ? handPlaced(it.index).yaw * 0.7 : 0;
-    // Style « billes » : un socle bas, où entre la conduite d'air de la rampe (voir air.js).
-    it.riser = style === 'balls' ? 0.3 : 0;
+    it.origin = [x + left, 0, Math.max(3.36, R * 0.42) + Math.max(0, it.seatD / 2 - 2.1) + 1.2];
+    // Au sol, sans estrade : seulement tourné de quelques degrés.
+    it.yaw = handPlaced(it.index).yaw * 0.7;
+    // Un socle bas, où entre la conduite d'air de la rampe (voir air.js).
+    it.riser = 0.3;
     x += left + right + frontGap;
   }
 }
@@ -1011,8 +935,8 @@ function placeAround(others, { R, balls, style, seatOf }) {
  *   { kind: notes } (une partie par type, forme historique utilisée par les tests)
  * @param controls contrôleurs expressifs par piste : [{ sustain, bends, mod }] (voir midi.js)
  * @param programs programme General MIDI de chaque piste (choix du style des vents)
- * @param options style : 'arms' (bras et mécanismes) ou 'balls' (tout ce qui peut l'être est joué par des billes)
- *   ; plan : plan de scène imposé (voir stagePlans.js), sinon tiré d'après le morceau
+ * @param options presentation : 'orchestra' (instruments séparés) ou 'machine' (tous sur un même bâti, voir tower.js) ;
+ *   plan : plan de scène imposé (voir stagePlans.js), sinon tiré d'après le morceau
  * @returns { instruments: [{kind, model, tracks, onsets, busy, focus:{center,radius}, front, start, end}], start, end, radius }
  */
 export function buildEnsemble(parts, controls, programs, options) {
@@ -1020,8 +944,7 @@ export function buildEnsemble(parts, controls, programs, options) {
 }
 
 /** La même construction, par étapes (voir `sliced` dans util.js) : un instrument, une ligne du réseau à la fois. */
-export function* ensembleSteps(parts, controls = [], programs = [], { style = 'arms', plan = null, bench = false, presentation = 'orchestra', meter = [], passes: passOptions = {} } = {}) {
-  ({ aisle: AISLE, gap: SEAT_GAP, pad: RISER_PAD } = SPACING[style === 'balls' ? 'balls' : 'arms']);
+export function* ensembleSteps(parts, controls = [], programs = [], { plan = null, bench = false, presentation = 'orchestra', meter = [], passes: passOptions = {} } = {}) {
   // Une copie : la fusion des instruments mêlés ne touche pas aux parties de l'appelant (le son).
   const list = Array.isArray(parts)
     ? [...parts]
@@ -1056,13 +979,11 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   const others = [];
   // Variante de chaque instance d'un même type : la plus fournie garde le modèle de base, les
   // suivantes ont leur facture et leur circuit de billes (voir les tables *_VARIANTS).
-  // Instruments mêlés (style « billes ») : deux parties frappées (basse, cordes pincées,
+  // Instruments mêlés : deux parties frappées (basse, cordes pincées,
   // cloches) peuvent fusionner en une seule machine, une rangée commune à deux sections (voir
   // buildStringMix). Tiré d'après le morceau : chaque musique a sa scène.
-  if (style === 'balls') {
-    stackParts(list, programs);
-    fuseParts(list);
-  }
+  stackParts(list, programs);
+  fuseParts(list);
   const variants = {};
   const family = (kind) => (kind === 'bass' || kind === 'plucked' ? 'strings' : kind);
   for (const p of list.filter((p) => FACTORIES[p.kind] && p.notes.length).sort((a, b) => b.notes.length - a.notes.length)) {
@@ -1070,7 +991,6 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       const tracks = p.tracks ?? tracksOf(p.notes);
       const main = mainTrack(p.notes);
       const ctx = {
-        style,
         presentation,
         variant: (variants[p.kind] = (variants[p.kind] ?? -1) + 1),
         // Basses et cordes pincées sont un même instrument (cordes frappées) : leurs formes
@@ -1081,7 +1001,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
         segments: p.segments,
         voices: p.voices,
         layout: p.layout,
-        hybrid: style === 'balls' && !p.segments ? trackSplit(p.notes, programs) : null,
+        hybrid: !p.segments ? trackSplit(p.notes, programs) : null,
         tracks,
         controls,
         program: programs[main] ?? -1,
@@ -1093,17 +1013,15 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     yield;
   }
   if (drumNotes.length) {
-    const drums = { kind: 'drums', notes: drumNotes, width: SEATS.drums.width, n: drumNotes.length, loud: loudnessOf(drumNotes, controls) };
-    if (style === 'balls') {
-      // Les tuyaux débordent du kit : l'estrade se règle sur leur encombrement réel, et le
-      // kit est décalé pour s'y trouver centré.
-      const plan = buildDrumKit(drumNotes, { player: 'balls' });
-      const e = plan.extent;
-      drums.rideTop = plan.ride.zone.top;
-      drums.width = e.maxX - e.minX;
-      drums.seat = { width: drums.width, depth: e.maxZ - e.minZ + 0.12, height: e.top };
-      drums.shift = [-(e.minX + e.maxX) / 2, -(e.minZ + e.maxZ) / 2];
-    }
+    const drums = { kind: 'drums', notes: drumNotes, n: drumNotes.length, loud: loudnessOf(drumNotes, controls) };
+    // Les tuyaux débordent du kit : l'estrade se règle sur leur encombrement réel, et le
+    // kit est décalé pour s'y trouver centré.
+    const draft = buildDrumKit(drumNotes);
+    const e = draft.extent;
+    drums.rideTop = draft.ride.zone.top;
+    drums.width = e.maxX - e.minX;
+    drums.seat = { width: drums.width, depth: e.maxZ - e.minZ + 0.12, height: e.top };
+    drums.shift = [-(e.minX + e.maxX) / 2, -(e.minZ + e.maxZ) / 2];
     others.unshift(drums);
   }
 
@@ -1112,18 +1030,17 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   others.forEach((it, k) => (it.index = k));
   for (const it of others) {
     const seat = seatOf(it);
-    // (Avec les bras, l'estrade d'un petit clavier déborde de quelques centimètres sa largeur.)
-    it.seatW = (seat.width ?? it.width + seat.extraW) + 2 * RISER_PAD + (it.kind === 'keys' && RISER_PAD === SPACING.arms.pad ? 0.1 : 0);
+    it.seatW = (seat.width ?? it.width + seat.extraW) + 2 * RISER_PAD;
     it.seatD = seat.depth + 2 * RISER_PAD;
   }
-  const hall = style === 'balls' ? hallSize(others) : null;
+  const hall = hallSize(others);
   let stagePlan = null;
   let facade = null;
-  if (balls.balls.length) placeAround(others, { R, balls, style, seatOf });
+  if (balls.balls.length) placeAround(others, { R, balls, seatOf });
   else if (others.length) {
     // Machine unique (voir tower.js) : tous sur un même bâti, si le morceau s'y prête ; sinon, l'orchestre.
-    if (style === 'balls' && presentation === 'machine') facade = placeOnTower(others, seatOf);
-    if (!facade) stagePlan = placeByPlan(others, { style, plan, hall, seatOf });
+    if (presentation === 'machine') facade = placeOnTower(others, seatOf);
+    if (!facade) stagePlan = placeByPlan(others, { plan, hall, seatOf });
   }
 
   for (const it of others) {
@@ -1131,8 +1048,8 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
     const seat = seatOf(it);
     if (it.kind === 'drums') {
       // La batterie, face au public, au centre de son gradin.
-      const [sx, sz] = it.shift ?? [0, 0];
-      const kit = buildDrumKit(drumNotes, { center: [o[0] + sx, 0, o[2] + sz], player: style === 'balls' ? 'balls' : 'arms' });
+      const [sx, sz] = it.shift;
+      const kit = buildDrumKit(drumNotes, { center: [o[0] + sx, 0, o[2] + sz] });
       const times = kit.pieces.flatMap((p) => p.hits.map((h) => h.time)).sort((a, b) => a - b);
       Object.assign(it, {
         model: kit,
@@ -1162,7 +1079,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
       busy: it.busy,
       riser: it.riser,
       // Haute, une estrade pleine ferait un gros cube : une charpente ajourée.
-      estrade: stagePlan && it.riser > 1.6 ? 1 : style === 'balls' ? handPlaced(it.index).estrade : 0,
+      estrade: stagePlan && it.riser > 1.6 ? 1 : handPlaced(it.index).estrade,
       focus: { center: [o[0], it.riser + it.focusY, o[2]], radius: Math.max(2, it.width * 0.6, it.focusR ?? 0), ...(it.tall ? { tall: it.tall } : {}) },
       footprint: { center: [o[0], o[2]], yaw: it.yaw, halfW: it.seatW / 2, halfD: it.seatD / 2, top: it.riser + seat.height, ride: rideZone(it) },
       footSide: it.footSide,
@@ -1178,9 +1095,9 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   const start = instruments.length ? Math.min(...instruments.map((i) => i.start)) : 0;
   const end = instruments.length ? Math.max(...instruments.map((i) => i.end)) : 0;
   // Rayon de la scène : jusqu'au bord de l'instrument (ou de l'objet) le plus éloigné.
-  // Style « billes » : le réseau fait le tour du dernier gradin pour servir par l'arrière ce
+  // Le réseau fait le tour du dernier gradin pour servir par l'arrière ce
   // qui n'est pas joué par une batterie ; juste la place de quelques tapis derrière lui.
-  const margin = style === 'balls' ? 1.2 : 0.8;
+  const margin = 1.2;
   // Avec un plan de scène : jusqu'au coin le plus éloigné, la scène est centrée sur l'ensemble.
   const cornerOf = (f) => Math.max(...[-1, 1].flatMap((a) => [-1, 1].map((b) => Math.hypot(f.center[0] + Math.cos(f.yaw) * a * f.halfW + Math.sin(f.yaw) * b * f.halfD, f.center[1] - Math.sin(f.yaw) * a * f.halfW + Math.cos(f.yaw) * b * f.halfD))));
   const radiusOf = (seats) =>
@@ -1196,7 +1113,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { style = 'a
   }
   // Batteries de tubes qui jouent les rangs du fond (voir passes.js), puis le réseau de tapis
   // qui relie les salles des machines aux instruments et aux batteries (voir trunks.js).
-  if (style === 'balls' && !bench) {
+  if (!bench) {
     yield;
     ensemble.passes = yield* planPassSteps(ensemble, passOptions);
     yield;

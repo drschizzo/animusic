@@ -5,8 +5,8 @@
 // grave) à gauche : un enroulement primaire de tube de cuivre à la base, le secondaire, long
 // cylindre bobiné de fil fin, et le tore de décharge au sommet. Au-dessus de la rangée court
 // une barre de terre. Tant que la note dure, l'interrupteur de la bobine est fermé et un arc
-// jaillit de la pointe du tore jusqu'à la barre ; il se coupe net à la fin de la note. Avec
-// les billes, c'est la bille posée dans sa coupelle qui tire, par une vergette, le levier de
+// jaillit de la pointe du tore jusqu'à la barre ; il se coupe net à la fin de la note.
+// C'est la bille posée dans sa coupelle qui tire, par une vergette, le levier de
 // l'interrupteur au dos du banc.
 //
 // Coordonnées locales : x le long de la rangée (grave à gauche), y vers le haut, z vers le public.
@@ -33,8 +33,7 @@ export const TESLA_DEFAULTS = {
   barR: 0.022, // rayon de la barre de terre
   attack: 0.015, // l'arc s'allume et se coupe net
   release: 0.05,
-  anticipation: 0.12, // l'interrupteur se ferme juste avant la note
-  player: 'switches', // 'switches' = les interrupteurs se ferment seuls, 'balls' = une bille par note
+  anticipation: 0.03, // l'interrupteur se ferme sous le poids de la bille
   cupY: 1.0,
   cupZ: -0.95, // coupelles derrière le banc : les arcs occupent l'avant et le haut
 };
@@ -74,10 +73,7 @@ export function buildTesla(notes, options = {}) {
     groundY,
     onsets: sorted.map((x) => x.time),
   };
-  if (o.player === 'balls') {
-    o.anticipation = 0.03;
-    model.row = buildCupRow(coils, { y: o.cupY, z: o.cupZ }, spacing, { sign: -1, recipe: recipeFor('tesla', model.variant) });
-  }
+  model.row = buildCupRow(coils, { y: o.cupY, z: o.cupZ }, spacing, { sign: -1, recipe: recipeFor('tesla', model.variant) });
   return model;
 }
 

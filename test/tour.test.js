@@ -35,7 +35,7 @@ test('voies directes : posées sur leur tracé, elles tournent sans se couper', 
 });
 
 const seq = (m0, track, step, dur) => Array.from({ length: Math.floor(120 / step) }, (_, i) => ({ midi: m0 + ((i * 5) % 12), time: i * step, duration: dur, velocity: 0.8, track }));
-const e = buildEnsemble({ bass: seq(36, 0, 0.4, 0.3), keys: seq(64, 1, 0.3, 0.2), bells: seq(72, 2, 0.4, 0.3), winds: seq(60, 3, 0.6, 0.5), pads: seq(48, 4, 1, 0.9) }, [], [], { style: 'balls' });
+const e = buildEnsemble({ bass: seq(36, 0, 0.4, 0.3), keys: seq(64, 1, 0.3, 0.2), bells: seq(72, 2, 0.4, 0.3), winds: seq(60, 3, 0.6, 0.5), pads: seq(48, 4, 1, 0.9) });
 
 test('tournée : une seule bille joue une vraie note chez chaque instrument, dans l\'ordre du temps', () => {
   const { tour } = e.trunks;

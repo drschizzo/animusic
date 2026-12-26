@@ -11,7 +11,7 @@ const line = (midi0, track, step = 0.8, dur = 0.6) => Array.from({ length: 50 },
 // Accords : trois notes ensemble, pour vérifier que leurs billes se suivent dans le tuyau.
 const chords = Array.from({ length: 30 }, (_, i) => [48, 52, 55].map((midi) => ({ midi, time: 2 + i, duration: 0.7, velocity: 0.8, track: 1 }))).flat();
 const drums = [36, 38, 42, 45, 49].flatMap((midi, k) => Array.from({ length: 20 }, (_, i) => ({ midi, time: 1 + i * 0.5 + k * 0.1, duration: 0.1, velocity: 0.8, track: 5 })));
-const e = buildEnsemble({ balls: marimba, pads: chords, bass: line(36, 2, 0.25, 0.2), keys: line(64, 3, 0.2, 0.15), bells: line(72, 4), drums }, [], [], { style: 'balls' });
+const e = buildEnsemble({ balls: marimba, pads: chords, bass: line(36, 2, 0.25, 0.2), keys: line(64, 3, 0.2, 0.15), bells: line(72, 4), drums });
 const tr = e.trunks;
 const o = tr.options;
 
@@ -189,11 +189,11 @@ test('passes au large des colonnes ; tous les instruments en place dès le débu
       }
   // La basse n'entre qu'à 60 s : sans réseau elle sortirait du sol à ce moment-là.
   const late = line(36, 2).map((n) => ({ ...n, time: n.time + 60 }));
-  const withNet = buildEnsemble({ balls: marimba, bass: late }, [], [], { style: 'balls' });
+  const withNet = buildEnsemble({ balls: marimba, bass: late });
   const song = analyzeSong(withNet);
   withNet.instruments.forEach((_, k) => assert.equal(deployAt(song, k, withNet.start), 1));
-  const without = buildEnsemble({ balls: marimba, bass: late });
-  assert.equal(without.trunks, undefined, 'pas de réseau hors du style « billes »');
+  const without = buildEnsemble({ balls: marimba, bass: late }, [], [], { bench: true });
+  assert.equal(without.trunks, undefined);
   assert.equal(deployAt(analyzeSong(without), without.instruments.findIndex((i) => i.kind === 'bass'), without.start), 0);
 });
 

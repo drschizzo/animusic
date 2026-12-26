@@ -122,17 +122,15 @@ export class TeslaView extends InstrumentView {
       g.add(plate, jaw, hinge, blade);
       return blade;
     });
-    if (model.row) {
-      this.attachRow();
-      const z1 = o.benchBack - 0.08;
-      // La vergette s'accroche à l'équerre sous la charnière : tirée vers le bas, elle fait
-      // pivoter la lame jusque dans sa mâchoire.
-      const paths = coils.map((c, i) => {
-        const [x, gy, gz] = this.rowView.cupGrip(model.row.stations[i]);
-        return [[x, gy, gz], [x, gy, z1], [x, swY - 0.04, z1], [x, swY - 0.04, zb - 0.02]];
-      });
-      this.rowView.linkCups(g, paths);
-    }
+    this.attachRow();
+    const z1 = o.benchBack - 0.08;
+    // La vergette s'accroche à l'équerre sous la charnière : tirée vers le bas, elle fait
+    // pivoter la lame jusque dans sa mâchoire.
+    const paths = coils.map((c, i) => {
+      const [x, gy, gz] = this.rowView.cupGrip(model.row.stations[i]);
+      return [[x, gy, gz], [x, gy, z1], [x, swY - 0.04, z1], [x, swY - 0.04, zb - 0.02]];
+    });
+    this.rowView.linkCups(g, paths);
 
     // Arcs : deux nappes croisées par couche, sommets colorés, un seul maillage additif.
     const perCoil = LAYERS.length * 2 * (SEG + 1) * 2;

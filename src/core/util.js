@@ -138,7 +138,7 @@ export function lastHitPulse(hits, t, decay) {
  * Oscillateur amorti excité par une suite d'impulsions (triées par `time`) : somme
  * des réponses x(s) = a·e^(−ζωs)·sin(ω_d·s). Nulle à l'instant de chaque impulsion,
  * donc sans à-coup ; sert à tous les « mouvements secondaires » (tremblement d'un
- * canon après le tir, baguette qui fouette, chariot qui se balance en s'arrêtant).
+ * canon après le tir, objet qui se balance en s'arrêtant).
  * `amp(e)` donne l'amplitude signée de chaque impulsion.
  */
 export function springSum(events, t, { omega = 14, zeta = 0.2, amp = (e) => e.velocity ?? 1 } = {}) {

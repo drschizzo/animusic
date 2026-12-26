@@ -26,9 +26,8 @@ class PathCurve extends THREE.Curve {
   }
 }
 
-/** Monte la rangée de billes d'un modèle (s'il en a une) sur sa vue : `view.rowView`, mis à jour par la vue. */
+/** Monte la rangée de billes d'un modèle sur sa vue : `view.rowView`, mis à jour par la vue. */
 export function attachRow(view, model, trackColors, group, look) {
-  if (!model.row) return;
   view.rowView = new BallRowView(model.row, trackColors, group, look);
   view.balls = view.rowView.balls;
   view.trails = view.rowView.trails;

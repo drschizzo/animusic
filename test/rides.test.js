@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildChoreography, ballPosition } from '../src/models/choreography.js';
-import { planRide, planCrown, planKitRide, RIDES } from '../src/models/ride.js';
+import { planRide, planKitRide, RIDES } from '../src/models/ride.js';
 import { vortex } from '../src/models/vortex.js';
 import { planCircuit, CIRCUIT_RECIPES } from '../src/models/circuits.js';
 import { sizeSpread, smoothLine } from '../src/core/util.js';
@@ -91,10 +91,9 @@ test('parcours de retour : tous les styles, continus, sans demi-tour brutal, le 
     }
 });
 
-test('parcours de la batterie et couronne des cordes : du plancher au plancher, sans saut', () => {
+test('parcours de la batterie : du plancher au plancher, sans saut', () => {
   const kit = planKitRide({ minX: -1.6, maxX: 1.6, minZ: -1, maxZ: 1 }, [0, 0, 0], 0.06);
-  const crown = planCrown({ inner: 1.2, ball: 0.05 });
-  for (const [name, r] of [['batterie', kit], ['couronne', crown]]) {
+  for (const [name, r] of [['batterie', kit]]) {
     assert.ok(r.points[0][1] < 0.05 && r.points.at(-1)[1] < 0.3, `${name} : ${r.points[0][1].toFixed(2)} → ${r.points.at(-1)[1].toFixed(2)}`);
     for (let i = 1; i < r.points.length; i++) assert.ok((i <= r.crest || dist(r.points[i], r.points[i - 1]) < 0.5) && r.times[i] > 0, `${name}, pas ${i}`);
   }

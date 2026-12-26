@@ -37,21 +37,20 @@ test('chœur : la bouche s\'ouvre pour la note, selon la voyelle, et se referme'
   const ooh = buildChoir(notes, { vowel: 'ooh' });
   const v = aah.voices[0];
   assert.equal(lipAngle(aah, v, 1), 0);
-  assert.ok(lipAngle(aah, v, 1.95) > 0, 'l\'air arrive avant la note');
+  assert.equal(lipAngle(aah, v, 1.95), 0, 'c\'est la bille qui ouvre la bouche');
+  assert.ok(lipAngle(aah, v, 2.15) > 0);
   assert.ok(Math.abs(lipAngle(aah, v, 2.8) - aah.open) < 1e-6);
   assert.ok(lipAngle(ooh, ooh.voices[0], 2.8) < 0.6 * lipAngle(aah, v, 2.8));
   assert.equal(lipAngle(aah, v, 3.5 + aah.options.release + 0.01), 0);
   assert.ok(voiceState(aah, v, 2.8).level > 0.9);
 });
 
-test('chœur : placé dans l\'ensemble, coupelles derrière le sommier dans le style billes', () => {
-  for (const style of ['arms', 'balls']) {
-    const e = buildEnsemble({ choir: held(9, 1), balls: held(30, 0).map((n) => ({ ...n, midi: n.midi + 20, duration: 0.2 })) }, [], [], { style });
-    const c = e.instruments.find((i) => i.kind === 'choir');
-    assert.ok(c);
-    assert.equal(Boolean(c.model.row), style === 'balls');
-    if (c.model.row) assert.ok(c.model.row.stations.every((st) => st.hit[2] < c.model.options.chestBack));
-  }
+test('chœur : placé dans l\'ensemble, coupelles derrière le sommier', () => {
+  const e = buildEnsemble({ choir: held(9, 1), balls: held(30, 0).map((n) => ({ ...n, midi: n.midi + 20, duration: 0.2 })) });
+  const c = e.instruments.find((i) => i.kind === 'choir');
+  assert.ok(c);
+  assert.ok(c.model.row);
+  assert.ok(c.model.row.stations.every((st) => st.hit[2] < c.model.options.chestBack));
 });
 
 test('trop de parties : une petite voix tenue (chœur, harmonica) rejoint l\'orgue plutôt que de déborder', () => {

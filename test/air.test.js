@@ -5,7 +5,7 @@ import { tankPressure, airWaves, along, AIR_DEFAULTS } from '../src/models/air.j
 import { stationBall } from '../src/models/ballistics.js';
 
 const line = (midi0, track, n = 120, step = 0.5) => Array.from({ length: n }, (_, i) => ({ midi: midi0 + (i % 7), time: 1 + i * step, duration: 0.3, velocity: 0.8, track }));
-const e = buildEnsemble({ balls: line(60, 0), plucked: line(55, 1), bass: line(36, 2), keys: line(64, 3, 100, 0.4) }, [], [], { style: 'balls' });
+const e = buildEnsemble({ balls: line(60, 0), plucked: line(55, 1), bass: line(36, 2), keys: line(64, 3, 100, 0.4) });
 const air = e.air;
 
 test('air : trois cuves de zone hors du plateau, chaque consommateur relié à la sienne par le plancher', () => {

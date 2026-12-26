@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { armAngles, hitPulse } from '../models/drums.js';
+import { hitPulse } from '../models/drums.js';
 import { creatures } from './creatureSkin.js';
 import { BallPool, VELOCITY_STEP } from './ballPool.js';
 import { mat, twoSided } from '../render/materials.js';
@@ -15,7 +15,6 @@ import { laneBall, laneBalls } from '../models/kitLane.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
-/** Boulon d'ancrage des colonnes. */
 /**
  * Coquille de tirant (x vers le dehors, y le long du fût) : un corps tourné, et par bout `reaches`
  * (m, signé) un tirant fileté qui finit par une griffe et un carré de serrage sur le cercle.
@@ -34,19 +33,6 @@ function lugGeometry(reaches) {
     if (!c.attributes.uv) c.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(c.attributes.position.count * 2), 2)); // (freeze.js fusionne à attributs égaux)
     return c;
   }));
-}
-
-const anchorGeo = softCylinder(0.014, 0.014, 0.01, 6);
-
-/** Tête de vis des flasques d'articulation. */
-const boltGeo = softCylinder(0.006, 0.006, 0.006, 6);
-
-/** Segment de bras caréné le long de +x, de 0 à length. */
-function linkGeometry(length, r0, r1) {
-  const g = softCylinder(r1, r0, length, 20);
-  g.rotateZ(-Math.PI / 2);
-  g.translate(length / 2, 0, 0);
-  return g;
 }
 
 /** Peau de fût : disque subdivisé en anneaux (pour pouvoir onduler). */
@@ -266,7 +252,7 @@ function woodBlock(p, m) {
   return { group, wood, slot, standTop: -(clampTop - 0.05) };
 }
 
-/** Rendu de la batterie robotisée ; posée à l'instant t par update(t). */
+/** Rendu de la batterie, jouée par des billes (voir drums.js) ; posée à l'instant t par update(t). */
 export class DrumKitView {
   constructor(kit, trackColors, parent) {
     this.kit = kit;
@@ -283,15 +269,13 @@ export class DrumKitView {
       maple: mat.wood(LUTHIER_WOODS.honey),
       stave: mat.wood(LUTHIER_WOODS.mahogany),
       chrome: mat.chrome(),
-      robot: mat.shell(),
       // Pavillons et cuvettes : vus des deux faces (voir twoSided dans materials.js).
       horn: twoSided(mat.brass()),
       bore: mat.bore(),
       joint: mat.gunmetal(),
       rubber: mat.rubber(),
-      felt: mat.felt(0xe6dccb),
-      stick: mat.paleWood(),
       collar: mat.steel(),
+      felt: mat.felt(0xe6dccb),
     });
 
     if (kit.jets) this.buildChest(kit.jets);
@@ -305,7 +289,7 @@ export class DrumKitView {
       if (p.kind === 'drum' || p.kind === 'kick') {
         const R = p.radius;
         const kettle = p.kind === 'drum' && p.name !== 'snare';
-        const headMat = membrane(mat.skin(), R * 0.985, p.armDir ? Math.atan2(p.armDir[1], p.armDir[0]) : 0);
+        const headMat = membrane(mat.skin(), R * 0.985, p.jetDir ? Math.atan2(p.jetDir[1], p.jetDir[0]) : 0);
         const head = new THREE.Mesh(headGeometry(R * 0.985), headMat);
         const hoopGeo = softTorus(R + 0.004, 0.016, 10, 56);
         const hoop = new THREE.Mesh(hoopGeo, m.chrome);
@@ -360,9 +344,9 @@ export class DrumKitView {
           const bottom = new THREE.Mesh(new THREE.CircleGeometry(R * 0.985, 40), m.rubber);
           bottom.rotation.x = Math.PI / 2;
           bottom.position.y = -p.depth;
-          // Déclencheur : boîtier posé contre le fût, entre deux tirants, côté opposé au bras.
+          // Déclencheur : boîtier posé contre le fût, entre deux tirants, côté opposé au jet.
           const step = Math.PI / 4; // un tirant tous les 45° : le boîtier se cale à mi-chemin
-          const away = (Math.round((Math.atan2(p.armDir[1], p.armDir[0]) + Math.PI) / step - 0.5) + 0.5) * step;
+          const away = (Math.round((Math.atan2(p.jetDir[1], p.jetDir[0]) + Math.PI) / step - 0.5) + 0.5) * step;
           const strainer = new THREE.Mesh(softBox(0.03, 0.09, 0.05), m.chrome);
           strainer.position.set(Math.cos(away) * (R + 0.015), -p.depth / 2, Math.sin(away) * (R + 0.015));
           strainer.rotation.y = -away;
@@ -383,7 +367,7 @@ export class DrumKitView {
           const woodHoop = softTorus(R + 0.006, 0.022, 10, 56);
           hoop.geometry = hoop2.geometry = woodHoop;
           hoop.material = hoop2.material = m.maple;
-          // Grosse caisse couchée, peaux vers ±z ; la peau arrière reçoit le batteur.
+          // Grosse caisse couchée, peaux vers ±z ; la bille frappe la peau avant.
           shell.rotation.x = Math.PI / 2;
           lugs.rotation.x = Math.PI / 2;
           head.position.z = -p.depth / 2;
@@ -413,7 +397,6 @@ export class DrumKitView {
           drum.add(shell, head, hoop, hoop2, lugs, front, portRing, liner, baffle);
           drum.position.set(x, y, z);
           v.frontMat = frontMat;
-          v.frontStruck = kit.player === 'balls';
           // Béquilles.
           for (const sx of [-1, 1]) {
             this.group.add(rod(V(x + sx * p.radius * 0.75, y - p.radius * 0.6, z + p.depth * 0.3), V(x + sx * (p.radius + 0.12), 0.01, z + p.depth * 0.3 + 0.2), 0.014, m.chrome, 8));
@@ -425,17 +408,17 @@ export class DrumKitView {
         // haut du pied (sous le fût) ; la grosse caisse, posée au sol, frémit d'avant en arrière.
         v.base = new THREE.Vector3(x, y, z);
         v.pivotDrop = kettle ? p.depth : p.kind === 'drum' ? p.depth : 0;
-        const a = p.armDir ? Math.atan2(p.armDir[1], p.armDir[0]) : 0;
+        const a = p.jetDir ? Math.atan2(p.jetDir[1], p.jetDir[0]) : 0;
         v.rockAxis = [Math.cos(a), Math.sin(a)];
         v.headMat = headMat;
-        // Micro pincé sur le cercle (caisse claire, toms), à 90° du bras ou du vol des billes,
+        // Micro pincé sur le cercle (caisse claire, toms), à 90° du vol des billes,
         // du côté de la caméra, entre deux tirants ; son câble descend le long du pied, entre
         // deux jambes du trépied (voir stand).
-        if (p.kind === 'drum' && p.armDir) {
-          const arm = Math.atan2(p.armDir[1], p.armDir[0]);
+        if (p.kind === 'drum' && p.jetDir) {
+          const jet = Math.atan2(p.jetDir[1], p.jetDir[0]);
           const lugs = kettle ? 6 : 8;
           const step = (Math.PI * 2) / lugs;
-          let side = arm + Math.PI / 2;
+          let side = jet + Math.PI / 2;
           if (Math.sin(side) < 0) side += Math.PI;
           side = (Math.round(side / step - 0.5) + 0.5) * step;
           const legs = [0, 1, 2].map((i) => (i / 3) * Math.PI * 2 + 0.5 + Math.PI / 3);
@@ -495,15 +478,12 @@ export class DrumKitView {
         v.slotMat = block.slot;
       }
 
-      if (p.station) Object.assign(v, this.buildStation(p));
-      else v.arm = this.buildArm(p);
+      Object.assign(v, this.buildStation(p));
       return v;
     });
-    if (kit.player === 'balls') {
-      const pool = (this.pool = new BallPool(this.group, kit.options.ballRadius, kit.maxBalls));
-      this.balls = pool.balls;
-      this.trails = pool.trails;
-    }
+    const pool = (this.pool = new BallPool(this.group, kit.options.ballRadius, kit.maxBalls));
+    this.balls = pool.balls;
+    this.trails = pool.trails;
     // Matériaux de construction : jamais modifiés ensuite (les pièces fixes peuvent être fusionnées).
     delete this.mats;
   }
@@ -756,118 +736,6 @@ export class DrumKitView {
     }
   }
 
-  buildArm(p) {
-    const m = this.mats;
-    const { root, dir, links } = p.arm;
-    const rootGroup = new THREE.Group();
-    rootGroup.position.set(...root);
-    rootGroup.rotation.y = Math.atan2(-dir[1], dir[0]);
-    this.group.add(rootGroup);
-
-    if (links.length === 1) {
-      // Pédale de grosse caisse : tige + mailloche.
-      const beater = new THREE.Group();
-      const rodMesh = new THREE.Mesh(linkGeometry(links[0].length - 0.06, 0.012, 0.012), m.chrome);
-      const felt = new THREE.Mesh(new THREE.SphereGeometry(0.065, 20, 14), m.felt);
-      felt.position.x = links[0].length - 0.06;
-      felt.castShadow = true;
-      beater.add(rodMesh, felt);
-      rootGroup.add(beater);
-      const plate = new THREE.Mesh(softBox(0.2, 0.035, 0.46), m.joint);
-      plate.position.set(root[0], 0.018, root[2] + 0.02);
-      plate.castShadow = plate.receiveShadow = true;
-      const axle = new THREE.Mesh(softCylinder(0.03, 0.03, 0.24, 12), m.chrome);
-      axle.rotation.z = Math.PI / 2;
-      axle.position.set(root[0], root[1], root[2]);
-      // Deux montants vissés sur la platine portent l'axe, de part et d'autre de la mailloche.
-      for (const s of [-1, 1]) {
-        const cheek = new THREE.Mesh(
-          mergeGeometries([
-            softBox(0.024, root[1] - 0.02, 0.05).translate(0, (root[1] + 0.02) / 2, 0),
-            softBox(0.034, 0.02, 0.09).translate(0, 0.042, 0),
-            softCylinder(0.042, 0.042, 0.026, 24).rotateZ(Math.PI / 2).translate(0, root[1], 0),
-          ].map((q) => (q.index ? q.toNonIndexed() : q))),
-          m.joint,
-        );
-        cheek.position.set(root[0] + s * 0.082, 0, root[2]);
-        cheek.castShadow = cheek.receiveShadow = true;
-        this.group.add(cheek);
-      }
-      this.group.add(plate, axle);
-      return { segments: [beater] };
-    }
-
-    // Colonne + bras à deux segments ; articulations : moyeu serré entre deux colliers
-    // d'acier, flasques boulonnés.
-    const base = p.arm.base;
-    const pillar = lathe(
-      [
-        [0.26, 0],
-        [0.26, 0.035],
-        [0.19, 0.035],
-        [0.14, 0.09],
-        [0.1, 0.16],
-        [0.08, root[1] - 0.08],
-        [0.1, root[1] - 0.04],
-      ],
-      24,
-      m.joint,
-    );
-    pillar.position.set(base[0], 0, base[2]);
-    this.group.add(pillar);
-    // Bride de la colonne boulonnée au plateau : six têtes posées sur son rebord plat.
-    const anchors = ringOf(6, 0.225, anchorGeo, m.chrome, 0.035 + 0.005);
-    anchors.position.set(base[0], 0, base[2]);
-    this.group.add(anchors);
-
-    const jointRing = (radius) => {
-      const ring = new THREE.Mesh(softTorus(radius, 0.012, 8, 28), m.collar);
-      // Moyeu et ses deux flasques, d'un seul bloc : les colliers d'acier les cerclent.
-      const flange = (s) => softCylinder(radius * 1.02, radius * 1.02, 0.016, 28).translate(0, s * (radius * 1.15 - 0.008), 0);
-      const hubCap = new THREE.Mesh(mergeGeometries([softCylinder(radius * 0.8, radius * 0.8, radius * 2.3, 20), flange(-1), flange(1)]), m.joint);
-      hubCap.rotation.x = Math.PI / 2;
-      const group = new THREE.Group();
-      const ring2 = ring.clone();
-      ring.position.z = radius * 1.15 - 0.008;
-      ring2.position.z = -radius * 1.15 + 0.008;
-      hubCap.castShadow = true;
-      group.add(hubCap, ring, ring2);
-      // Six têtes de vis posées sur chaque flasque du moyeu.
-      for (const side of [-1, 1]) {
-        const bolts = ringOf(6, radius * 0.52, boltGeo, m.chrome);
-        bolts.rotation.x = Math.PI / 2;
-        bolts.position.z = side * (radius * 1.15 + 0.003);
-        group.add(bolts);
-      }
-      return group;
-    };
-    rootGroup.add(jointRing(0.1));
-
-    const upper = new THREE.Group();
-    const upperMesh = new THREE.Mesh(linkGeometry(links[0].length, 0.075, 0.055), m.robot);
-    upperMesh.castShadow = upperMesh.receiveShadow = true;
-    upper.add(upperMesh);
-    rootGroup.add(upper);
-
-    const fore = new THREE.Group();
-    fore.position.x = links[0].length;
-    const metal = 0.4;
-    const foreMesh = new THREE.Mesh(linkGeometry(metal, 0.052, 0.036), m.robot);
-    const stick = new THREE.Mesh(linkGeometry(links[1].length - metal - 0.012, 0.014, 0.008), m.stick);
-    stick.position.x = metal;
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 8), m.stick);
-    tip.scale.x = 1.5;
-    tip.position.x = links[1].length - 0.014;
-    const grip = new THREE.Mesh(softCylinder(0.04, 0.045, 0.09, 16), m.joint);
-    grip.rotation.z = Math.PI / 2;
-    grip.position.x = metal;
-    foreMesh.castShadow = stick.castShadow = true;
-    fore.add(jointRing(0.07), foreMesh, grip, stick, tip);
-    upper.add(fore);
-
-    return { segments: [upper, fore] };
-  }
-
   /**
    * Tangage d'un fût après ses frappes (ressort amorti, déterministe) : environ 3° pour une
    * frappe forte, penché du côté frappé. Le pivot est le haut du pied ; le fût garde sa place
@@ -881,7 +749,7 @@ export class DrumKitView {
       return;
     }
     const tilt = springSum(p.hits, t, { omega: 19, zeta: 0.16, amp: (e) => 0.06 * e.velocity });
-    // Penche du côté frappé : rotation autour de l'horizontale perpendiculaire au bras / au vol.
+    // Penche du côté frappé : rotation autour de l'horizontale perpendiculaire au vol.
     const [cx, cz] = v.rockAxis;
     const rx = tilt * cx;
     const rz = -tilt * cz;
@@ -892,16 +760,9 @@ export class DrumKitView {
   }
 
   update(t) {
-    if (this.pool) this.updateBalls(t);
+    this.updateBalls(t);
     for (const v of this.views) {
       const p = v.piece;
-      if (v.arm) {
-        const a = armAngles(this.kit, p, t);
-        const [s0, s1] = v.arm.segments;
-        s0.rotation.z = a[0];
-        if (s1) s1.rotation.z = a[1] - a[0];
-      }
-
       if (v.rockAxis && p.hits.length) this.rock(v, p, t);
       const { pulse, since, track } = hitPulse(this.kit, p, t);
       const color = track >= 0 ? this.trackColors[track] : null;
@@ -921,17 +782,16 @@ export class DrumKitView {
           const front = v.frontMat?.userData.membrane;
           if (front) {
             // La peau qui n'est pas frappée répond à l'air du fût : plus faiblement, un peu
-            // après. Jouée par des billes, la grosse caisse est frappée sur la peau avant
-            // (côté caméra, voir withStation dans drums.js) : les rôles s'échangent.
-            const [hitMem, airMem, hitMat, airMat] = v.frontStruck ? [front, mem, v.frontMat, v.headMat] : [mem, front, v.headMat, v.frontMat];
-            hitMem.uSince.value = s;
-            hitMem.uAmp.value = amp;
-            airMem.uSince.value = Math.max(0, s - 0.012);
-            airMem.uAmp.value = s > 0.012 ? amp * 0.35 : 0;
+            // après. La grosse caisse est frappée sur la peau avant (côté caméra, voir
+            // withStation dans drums.js).
+            front.uSince.value = s;
+            front.uAmp.value = amp;
+            mem.uSince.value = Math.max(0, s - 0.012);
+            mem.uAmp.value = s > 0.012 ? amp * 0.35 : 0;
             if (color) v.frontMat.emissive.copy(color);
             // Peau avant sombre et large, face caméra : un éclat plus retenu suffit.
-            hitMat.emissiveIntensity = pulse * (v.frontStruck ? 0.3 : 0.45);
-            airMat.emissiveIntensity = pulse * 0.2;
+            v.frontMat.emissiveIntensity = pulse * 0.3;
+            v.headMat.emissiveIntensity = pulse * 0.2;
           }
         }
       }

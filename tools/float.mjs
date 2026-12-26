@@ -6,7 +6,7 @@
 // plancher ni à la machinerie des cintres est flottant.
 //
 //   node tools/float.mjs [fichier.mid ...]     (sans argument : morceau de démonstration du site)
-//   STYLE=balls|arms : un seul des deux styles ; DETAIL=1 : pièces du premier groupe de chaque
+//   DETAIL=1 : pièces du premier groupe de chaque
 //   sorte (repère de l'instrument) et pièces portées les plus proches, avec leur distance.
 //
 // Les billes ne tiennent à rien, par nature : leurs maillages portent userData.pool et sont écartés.
@@ -170,14 +170,14 @@ function detail(list, box, held, roots) {
   for (const [d, h] of near.slice(0, 4)) console.log(`      ↔ ${(d * 100).toFixed(1)} cm : ${h.owner} ${h.name} ${where(h)}`);
 }
 
-async function check(name, song, style) {
+async function check(name, song) {
   const { assignRoles, buildEnsemble, groupParts } = await import('../src/core/arranger.js');
   const { mountInstruments } = await import('../src/stage/scene.js');
   const { riggingFor } = await import('../src/core/rigging.js');
   const { spreadOf } = await import('../src/core/util.js');
   const roles = assignRoles(song.tracks);
   song.tracks.forEach((t, i) => (t.role = roles[i]));
-  const ens = buildEnsemble(groupParts(song.tracks), song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod })), song.tracks.map((t) => t.program ?? -1), { style });
+  const ens = buildEnsemble(groupParts(song.tracks), song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod })), song.tracks.map((t) => t.program ?? -1));
   const layout = riggingFor({ R: ens.radius, stage: Math.max(ens.radius + 6.2, ens.stageRadius), spread: spreadOf(ens), airTop: ens.air ? ens.air.headerY + ens.air.options.headerR : 0, wallGap: ens.air?.options.wallGap ?? 5 });
   const scene = new THREE.Group();
   const mounted = mountInstruments(ens, song.tracks.map(() => new THREE.Color(1, 1, 1)), scene, { freeze: false, ceiling: layout.grilY });
@@ -247,7 +247,7 @@ async function check(name, song, style) {
     g.list.push(p);
     g.box.union(p.box);
   });
-  console.log(`\n== ${name} [${style === 'balls' ? 'billes' : 'bras'}] : ${pieces.length} pièces, ${loose.size} groupes flottants`);
+  console.log(`\n== ${name} : ${pieces.length} pièces, ${loose.size} groupes flottants`);
   const seen = new Map();
   for (const { list, box } of loose.values()) {
     const c = box.getCenter(new THREE.Vector3());
@@ -266,21 +266,20 @@ async function check(name, song, style) {
 
 const args = process.argv.slice(2);
 if (args[0] === '--job') {
-  const [, file, style] = args;
+  const [, file] = args;
   const { parseMidi } = await import('../src/core/midi.js');
   const buf = readFileSync(file);
   const song = parseMidi(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), basename(file));
-  process.exitCode = (await check(basename(file), song, style)) ? 1 : 0;
+  process.exitCode = (await check(basename(file), song)) ? 1 : 0;
 } else {
   const files = args.length ? args : [fileURLToPath(new URL('../public/demo/chameleon.mid', import.meta.url))];
-  const jobs = files.flatMap((f) => (process.env.STYLE ?? 'balls,arms').split(',').map((s) => [f, s]));
   let next = 0;
   let failed = 0;
   const run = async () => {
-    while (next < jobs.length) {
-      const job = jobs[next++];
+    while (next < files.length) {
+      const file = files[next++];
       await new Promise((done) => {
-        const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--job', ...job], { stdio: ['ignore', 'pipe', 'inherit'] });
+        const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--job', file], { stdio: ['ignore', 'pipe', 'inherit'] });
         let out = '';
         child.stdout.on('data', (d) => (out += d));
         child.on('close', (code) => {
@@ -291,6 +290,6 @@ if (args[0] === '--job') {
       });
     }
   };
-  await Promise.all(Array.from({ length: Math.min(4, jobs.length, availableParallelism() - 2) }, run));
+  await Promise.all(Array.from({ length: Math.min(4, files.length, availableParallelism() - 2) }, run));
   process.exitCode = failed ? 1 : 0;
 }

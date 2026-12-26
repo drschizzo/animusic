@@ -42,12 +42,10 @@ test('bobines Tesla : l\'arc dure autant que la note, de la pointe à la barre, 
   assert.notDeepEqual(arcPath(m, c, 1.4), arcPath(m, c, 1.44));
 });
 
-test('bobines Tesla : placées dans l\'ensemble, coupelles derrière le banc avec les billes', () => {
-  for (const style of ['arms', 'balls']) {
-    const e = buildEnsemble({ tesla: held(8, 1), balls: held(30, 0).map((n) => ({ ...n, midi: n.midi + 20, duration: 0.2 })) }, [], [], { style });
-    const c = e.instruments.find((i) => i.kind === 'tesla');
-    assert.ok(c);
-    assert.equal(Boolean(c.model.row), style === 'balls');
-    if (c.model.row) assert.ok(c.model.row.stations.every((st) => st.hit[2] < c.model.options.benchBack));
-  }
+test('bobines Tesla : placées dans l\'ensemble, coupelles derrière le banc', () => {
+  const e = buildEnsemble({ tesla: held(8, 1), balls: held(30, 0).map((n) => ({ ...n, midi: n.midi + 20, duration: 0.2 })) });
+  const c = e.instruments.find((i) => i.kind === 'tesla');
+  assert.ok(c);
+  assert.ok(c.model.row);
+  assert.ok(c.model.row.stations.every((st) => st.hit[2] < c.model.options.benchBack));
 });

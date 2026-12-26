@@ -47,9 +47,7 @@ test('plans de scène : le morceau choisit le plan, toujours le même, et tous s
 test('ensemble : pas de marimba imposée ; le plan demandé est suivi', () => {
   const part = (base, track) => Array.from({ length: 24 }, (_, i) => ({ midi: base + ((i * 5) % 12), time: 1 + i * 0.25, duration: 0.2, velocity: 0.8, track }));
   const parts = { keys: part(60, 0), plucked: part(55, 1), bass: part(34, 2), bells: part(76, 3), winds: part(65, 4), laser: part(70, 5), glass: part(72, 6), drums: part(36, 7) };
-  for (const style of ['arms', 'balls']) {
-    const e = buildEnsemble(parts, [], [], { style, plan: 'ziggurat' });
-    assert.equal(e.plan, 'ziggurat');
-    assert.ok(!e.instruments.some((i) => i.kind === 'balls' || i.kind === 'marimba'));
-  }
+  const e = buildEnsemble(parts, [], [], { plan: 'ziggurat' });
+  assert.equal(e.plan, 'ziggurat');
+  assert.ok(!e.instruments.some((i) => i.kind === 'balls' || i.kind === 'marimba'));
 });

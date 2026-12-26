@@ -152,14 +152,14 @@ async function construct() {
     await breathe();
     // Expression (pédale de sustain, pitch bend, modulation) de chaque piste.
     const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
-    const built = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style: $('style').value, plan: $('plan').value || null, presentation: $('presentation').value, meter: song.meter, passes: { trunkOptions: { memo: trunkMemo, pool: trunkPool } } }));
+    const built = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { plan: $('plan').value || null, presentation: $('presentation').value, meter: song.meter, passes: { trunkOptions: { memo: trunkMemo, pool: trunkPool } } }));
     performance.mark('charge:ensemble');
     loader.progress(0.15, 'machines');
     // Plans du réalisateur, et les robots qui les tournent (montés avec la scène).
     const plan = built.tower ? planTowerShots(built) : planShots(built);
     await breathe();
     const crew = built.tower ? null : planCrew(built, plan); // (les robots-caméras roulent entre les estrades : la machine unique n'en a pas)
-    if ($('presentation').value === 'machine' && $('style').value === 'balls' && !built.tower) toast('povInfo', 'Ce morceau ne tient pas dans la machine unique (il lui faut de 2 à 24 instruments) : le voici en orchestre.', 6000);
+    if ($('presentation').value === 'machine' && !built.tower) toast('povInfo', 'Ce morceau ne tient pas dans la machine unique (il lui faut de 2 à 24 instruments) : le voici en orchestre.', 6000);
     performance.mark('charge:plans');
     await stage.build(built, trackColors(), (f, step) => loader.progress(0.15 + 0.85 * f, step), { crew });
     performance.mark('charge:fin');
@@ -201,8 +201,7 @@ function prepareSound(parts) {
   const kit = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
   const drumHits = kit ? kit.pieces.flatMap((p) => p.hits.map((h) => ({ ...h, piece: p.name }))) : [];
   duration = ensemble.end;
-  // Pré-roll : laisse le temps à la première bille de voler / au premier bras de se lever, et
-  // à la salle de s'allumer (voir show.js).
+  // Pré-roll : laisse le temps à la première bille de voler, et à la salle de s'allumer (voir show.js).
   player.load(notes, drumHits, showLead(ensemble), song.audio ?? null, song.tracks);
   if (song.audio) player.setListenOriginal($('listen').value === 'original');
   $('seek').max = duration.toFixed(2);
@@ -598,14 +597,7 @@ $('theme').addEventListener('change', (e) => {
   $('tracks').querySelectorAll('.swatch').forEach((el, i) => (el.style.background = noteColor(i)));
 });
 
-// Style de jeu : billes ou bras et mécanismes. La scène est reconstruite au changement.
-$('style').value = load('style') === 'arms' ? 'arms' : 'balls';
-$('style').addEventListener('change', (e) => {
-  save('style', e.target.value);
-  if (ensemble) rebuild();
-});
-
-// Orchestre d'instruments séparés, ou tous sur le même bâti (voir models/tower.js ; style « billes » seulement).
+// Orchestre d'instruments séparés, ou tous sur le même bâti (voir models/tower.js).
 $('presentation').value = load('presentation') === 'orchestra' ? 'orchestra' : 'machine';
 $('presentation').addEventListener('change', (e) => {
   save('presentation', e.target.value);

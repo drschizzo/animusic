@@ -43,28 +43,23 @@ test('harmonica de verre : le feutre se pose sur la lèvre, sans jamais traverse
   }
 });
 
-test('harmonica de verre : sans billes le doigt descend avant la note ; avec, la bille le pose', () => {
+test('harmonica de verre : la bille pose le doigt de feutre, qui se relève après la note', () => {
   const notes = [{ midi: 60, time: 2, duration: 1.5, velocity: 0.8, track: 0 }, { midi: 64, time: 2, duration: 1.5, velocity: 0.8, track: 0 }];
   const m = buildGlassHarmonica(notes);
-  assert.ok(leverLift(m, 0, 2) < -0.99 * m.options.travel);
-  assert.ok(Math.abs(leverLift(m, 0, 1)) < 1e-12);
   assert.ok(glassState(m, m.bowls[0], 2.5).level > 0.9);
   assert.ok(glassState(m, m.bowls[0], 3.5 + m.options.release + 0.01).level === 0);
-  const b = buildGlassHarmonica(notes, { player: 'balls' });
-  assert.equal(b.row.stations.length, 2);
-  assert.ok(Math.abs(leverLift(b, 0, 1.9)) < 1e-12);
-  assert.ok(fingerPose(b, b.bowls[0], leverLift(b, 0, 2.6)).angle <= 1e-9, 'feutre posé pendant la note');
-  assert.ok(fingerPose(b, b.bowls[0], leverLift(b, 0, 4)).angle > 0, 'relevé après');
+  assert.equal(m.row.stations.length, 2);
+  assert.ok(Math.abs(leverLift(m, 0, 1.9)) < 1e-12);
+  assert.ok(fingerPose(m, m.bowls[0], leverLift(m, 0, 2.6)).angle <= 1e-9, 'feutre posé pendant la note');
+  assert.ok(fingerPose(m, m.bowls[0], leverLift(m, 0, 4)).angle > 0, 'relevé après');
   // Les coupelles sont derrière l'instrument (il est bas : elles le cacheraient), derrière les vergettes.
-  assert.equal(b.row.sign, -1);
-  assert.ok(b.row.stations[0].hit[2] < b.tailZ - 0.2 && b.tailZ < -b.options.rLow);
+  assert.equal(m.row.sign, -1);
+  assert.ok(m.row.stations[0].hit[2] < m.tailZ - 0.2 && m.tailZ < -m.options.rLow);
 });
 
-test('harmonica de verre : placé dans l\'ensemble, dans les deux styles', () => {
-  for (const style of ['arms', 'balls']) {
-    const e = buildEnsemble({ glass: chord(10, 1), balls: chord(30, 0).map((n) => ({ ...n, midi: n.midi + 20, duration: 0.2 })) }, [], [], { style });
-    const g = e.instruments.find((i) => i.kind === 'glass');
-    assert.ok(g && g.footprint.halfW * 2 >= g.model.width);
-    assert.equal(Boolean(g.model.row), style === 'balls');
-  }
+test('harmonica de verre : placé dans l\'ensemble', () => {
+  const e = buildEnsemble({ glass: chord(10, 1), balls: chord(30, 0).map((n) => ({ ...n, midi: n.midi + 20, duration: 0.2 })) });
+  const g = e.instruments.find((i) => i.kind === 'glass');
+  assert.ok(g && g.footprint.halfW * 2 >= g.model.width);
+  assert.ok(g.model.row);
 });

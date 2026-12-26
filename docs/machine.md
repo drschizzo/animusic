@@ -1,4 +1,4 @@
-# La machine : conception d'ensemble (style « billes »)
+# La machine : conception d'ensemble
 
 Ce document fixe ce que la machine *fait*, avant ce à quoi elle ressemble. Règle de base :
 **chaque pièce visible a une fonction, et chaque fonction n'est assurée que par une seule
@@ -283,7 +283,7 @@ Derrière un gradin occupé, l'estrade avance de 45 % de la profondeur de celui-
 console au-dessus de l'arrière du gradin de devant. La console ne passe qu'au-dessus du
 plancher vide derrière les instruments qu'elle surplombe (l'estrade recule d'autant s'il le
 faut) : le plateau descend alors aux deux tiers de leur hauteur, juste assez pour que les
-lobs des batteries passent encore par-dessus le premier rang (environ 2,5 m au lieu de 5). Deux niveaux en style billes. Les batteries qui jouent le gradin haut sont en
+lobs des batteries passent encore par-dessus le premier rang (environ 2,5 m au lieu de 5). Deux niveaux. Les batteries qui jouent le gradin haut sont en
 quinconce : chaque tube reste dans l'axe de sa cible, mais peut avancer ou reculer d'un pas.
 
 ### Variété des instruments
@@ -306,9 +306,7 @@ quinconce : chaque tube reste dans l'axe de sa cible, mais peut avancer ou recul
 - **Cadres** : la console d'une harpe et la crête d'un orgue suivent une courbe lissée sans
   dépassement (`smoothLine`, `harpFrame`, `pipeCrest`), au-dessus de toutes les têtes. Les
   cadres des cordes ne sont pas des tubes mais des lames moulurées à filets dorés, terminées en
-  volute, sur des colonnes cannelées (`luthier.js`) ; la même lame, enroulée, fait l'hélice des
-  cordes frottées.
-- **Archets** : l'instrument est circulaire, son estrade est aussi profonde que large.
+  volute, sur des colonnes cannelées (`luthier.js`).
 
 ### Grand huit du marimba
 
@@ -582,7 +580,7 @@ intermédiaire visible :
   public à un portique, quatre zones de note au plus par pan, en zigzag, à des abscisses toutes
   distinctes (une buse par zone). Table d'acier en cuvette, bosses polies cerclées d'une
   rainure, sommets dans le plan frappé. Les billes montent frapper les zones par en dessous :
-  buses, palettes et cornets restent sous les pans. Sans billes, une mailloche par zone.
+  buses, palettes et cornets restent sous les pans.
 - **Kalimba** (programme 108, `kalimba.js`) : un lamellophone dressé face au public, caisse de
   résonance cintrée (son arche suit le V des lames, panneau de façade incrusté) sur un pied à
   traverse et jambes de force, rosace, barre de pression boulonnée devant les lames, chevalet
@@ -590,7 +588,7 @@ intermédiaire visible :
   sous la rosace, des grelots de mbira (anneaux sur une tige) frémissent à chaque note. Lames en V comme sur un vrai kalimba (la plus grave, la plus longue, au centre).
   Toutes sont frappées par en dessous à la même hauteur, sous le bout de la plus courte : à des
   hauteurs différentes, rebonds et cornets voisins se croisaient. La partie libre de la lame
-  vibre ensuite, amortie. Sans billes, une mailloche par lame.
+  vibre ensuite, amortie.
 - **Cabinet de bruitage** (bruitages 120–127, `foley.js`) : un meuble de théâtre à casiers
   ouverts, une ampoule au plafond de chacun (allumée tant que la machine joue), une soupape par
   casier au dos. Dans chaque casier, la machine du programme : corde et bottleneck (120),
@@ -603,7 +601,7 @@ intermédiaire visible :
   la plus grosse de même type, ou une petite voix tenue une autre voix tenue (l'orgue d'abord).
 - **Cloches** : couronnes bombées et crochets, bague de frappe, double traverse à balustres et
   fronton doré.
-- **Cordes debout** (billes) : table d'harmonie à ouïes cerclées sous le pied des cordes,
+- **Cordes debout** : table d'harmonie à ouïes cerclées sous le pied des cordes,
   œillets, chevilles d'accord à travers la console ; cordes pincées marquées comme sur une
   harpe (Do rouges, Fa bleu nuit). Derrière les cordes, une barre d'étouffoirs : le feutre de
   chaque levier appuie au dos de sa corde, se lève juste avant la frappe et retombe à la fin

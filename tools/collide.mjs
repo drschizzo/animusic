@@ -4,13 +4,12 @@
 //      vers la gouttière, gouttière, entonnoir, tube de retour) ;
 //   2. qu'aucun instrument n'en chevauche un autre (boîtes englobantes de leurs pièces) ;
 //   3. que deux billes ne se touchent jamais (marimba et stations de la batterie).
-// Chaque morceau est vérifié dans les deux styles : bras et mécanismes, puis billes.
 //
 //   node tools/collide.mjs [fichier.mid ...]     (sans argument : morceau de démonstration)
 //
 // PLAN=canyon impose un plan de scène (voir src/core/stagePlans.js).
-// PRESENTATION=machine contrôle la machine unique (voir src/models/tower.js), en style « billes ».
-// Chaque morceau, dans chaque style, est contrôlé dans son propre processus, plusieurs à la fois.
+// PRESENTATION=machine contrôle la machine unique (voir src/models/tower.js).
+// Chaque morceau est contrôlé dans son propre processus, plusieurs à la fois.
 //
 // Code de sortie 1 s'il reste une collision. Les constats sur les robots-caméras, qu'on ne voit
 // presque jamais, sont affichés (⚠) sans faire échouer le contrôle.
@@ -152,12 +151,12 @@ const appRouting = {
   },
 };
 
-async function check(name, song, style) {
+async function check(name, song) {
   const roles = assignRoles(song.tracks);
   song.tracks.forEach((t, i) => (t.role = roles[i]));
   const parts = groupParts(song.tracks);
   const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
-  const ens = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { style, plan: process.env.PLAN ?? null, presentation: process.env.PRESENTATION ?? 'orchestra', meter: song.meter, passes: { trunkOptions: { pool: appRouting }, ...(process.env.KINDS ? { kinds: process.env.KINDS.split(',') } : {}) } }));
+  const ens = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { plan: process.env.PLAN ?? null, presentation: process.env.PRESENTATION ?? 'orchestra', meter: song.meter, passes: { trunkOptions: { pool: appRouting }, ...(process.env.KINDS ? { kinds: process.env.KINDS.split(',') } : {}) } }));
   const colors = song.tracks.map(() => new THREE.Color(1, 1, 1));
   const scene = new THREE.Group();
   const mounted = mountInstruments(ens, colors, scene, { freeze: !process.env.NO_FREEZE });
@@ -211,7 +210,7 @@ async function check(name, song, style) {
   const sources = views.flatMap((v) => {
     const m = v.inst.model;
     const matrix = (v.view.group ?? v.view.content).matrixWorld; // l'instrument est posé sur son estrade
-    if (v.inst.kind === 'drums' && m.player === 'balls')
+    if (v.inst.kind === 'drums')
       return [{ name: 'batterie', matrix, shots: m.shots, before: m.before, after: m.after, stations: m.pieces.map((p) => [p.name, p.station]), under: true, lanes: m.lanes }];
     // Rangée jouée de loin (remoteRow) : ses buses ne tirent plus, leurs trajectoires ne sont suivies par aucune bille.
     if (m.row) return [{ name: `${v.inst.kind}#${views.indexOf(v)}`, matrix, shots: m.row.shots, before: m.row.before, after: m.row.after, stations: m.row.remote ? [] : m.row.stations.map((st, i) => [`${v.inst.kind} n° ${i + 1}`, st]) }];
@@ -866,7 +865,7 @@ async function check(name, song, style) {
       problems.push(`${v.inst.kind} dépasse son encombrement déclaré : largeur +${e.w.toFixed(2)}, profondeur +${e.d.toFixed(2)}, hauteur +${e.h.toFixed(2)} m`);
   });
 
-  console.log(`\n== ${name} [${style === 'balls' ? 'billes' : 'bras'}] : ${ens.instruments.map((i) => i.kind).join(', ')}`);
+  console.log(`\n== ${name} : ${ens.instruments.map((i) => i.kind).join(', ')}`);
   if (!problems.length) console.log('  aucune interpénétration');
   for (const p of problems) console.log(`  ✗ ${p}`);
   for (const w of warnings) console.log(`  ⚠ ${w}`);
@@ -891,28 +890,27 @@ const loadSong = (file) => {
 
 const args = process.argv.slice(2);
 if (args[0] === '--job') {
-  // Un seul contrôle (morceau, style), lancé par le processus principal ci-dessous.
-  const [, file, style] = args;
+  // Un seul morceau, lancé par le processus principal ci-dessous.
+  const [, file] = args;
   const [name, song] = loadSong(file || null);
-  process.exitCode = (await check(name, song, style)) ? 1 : 0;
+  process.exitCode = (await check(name, song)) ? 1 : 0;
 } else {
-  // Chaque (morceau, style) dans son propre processus, plusieurs à la fois ; les rapports
+  // Chaque morceau dans son propre processus, plusieurs à la fois ; les rapports
   // s'affichent dans l'ordre de la ligne de commande.
   const files = args.length ? args : [''];
-  const jobs = files.flatMap((file) => (process.env.STYLE ? [process.env.STYLE] : ['arms', 'balls']).map((style) => [file, style]));
-  const width = Math.max(1, Math.min(jobs.length, availableParallelism() - 1));
-  const outputs = jobs.map(() => null);
+  const width = Math.max(1, Math.min(files.length, availableParallelism() - 1));
+  const outputs = files.map(() => null);
   let next = 0;
   let shown = 0;
   let failed = 0;
   const flush = () => {
-    while (shown < jobs.length && outputs[shown] !== null) process.stdout.write(outputs[shown++]);
+    while (shown < files.length && outputs[shown] !== null) process.stdout.write(outputs[shown++]);
   };
   const run = () =>
     new Promise((done) => {
       const k = next++;
-      if (k >= jobs.length) return done();
-      const child = spawn(process.execPath, ['--max-old-space-size=8192', fileURLToPath(import.meta.url), '--job', ...jobs[k]], { stdio: ['ignore', 'pipe', 'inherit'] });
+      if (k >= files.length) return done();
+      const child = spawn(process.execPath, ['--max-old-space-size=8192', fileURLToPath(import.meta.url), '--job', files[k]], { stdio: ['ignore', 'pipe', 'inherit'] });
       let out = '';
       child.stdout.on('data', (d) => (out += d));
       child.on('close', (code) => {

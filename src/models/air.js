@@ -58,7 +58,7 @@ function consumersOf(ensemble) {
     }
     const g = ins.footprint;
     if (!g) return;
-    if (ins.kind === 'drums' && ins.model.player === 'balls') {
+    if (ins.kind === 'drums') {
       out.push({ kind: 'kit', instrument: k, track, rect: g, shots: sorted(ins.model.shots.map((s) => s.time - s.station.flightIn)) });
       return;
     }

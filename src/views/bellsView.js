@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
-import { hammerAngle, bellState } from '../models/bells.js';
+import { bellState } from '../models/bells.js';
 import { mat, glassy } from '../render/materials.js';
 import { LUTHIER_WOODS, rod, plinth, lathe, V } from './parts.js';
 import { Kit, softCylinder, softTorus } from './machineKit.js';
@@ -15,7 +15,6 @@ export class BellsView extends InstrumentView {
     const g = this.group;
 
     const chrome = mat.chrome();
-    const dark = mat.gunmetal();
     const post = mat.wood(LUTHIER_WOODS.mahogany); // un portique d'acajou
     const felt = mat.felt(0x4a2c26);
     const gold = mat.gold();
@@ -23,9 +22,8 @@ export class BellsView extends InstrumentView {
     const top = o.top;
 
     // Estrade (jusqu'au sol) et portique.
-    // Avec les billes, l'estrade s'avance jusque sous la rampe des buses.
-    const row = model.row;
-    const front = row ? row.extent.maxZ + 0.25 : 1.1;
+    // L'estrade s'avance jusque sous la rampe des buses.
+    const front = model.row.extent.maxZ + 0.25;
     const base = plinth(model.width + (model.mounted ? 0.3 : 1.2), front + 1.1, model.origin[1] + 0.001, { bottom: -model.origin[1], color: 0xffc46b, mounted: model.mounted });
     base.group.position.z = (front - 1.1) / 2;
     this.led = base.led;
@@ -54,11 +52,6 @@ export class BellsView extends InstrumentView {
       const y = arch.getPoint(0.5 + x / (2 * half)).y;
       if (y > top + 0.25) g.add(rod(V(x, top + 0.2, 0), V(x, y, 0), 0.008, gold, 6));
     }
-    // Rail des marteaux, derrière les cloches.
-    const railZ = -0.36;
-    const railY = top - o.cord - 0.1;
-    if (!row) g.add(rod(V(-half, railY, railZ - 0.06), V(half, railY, railZ - 0.06), 0.03, dark));
-
     this.bellViews = model.bells.map((b) => {
       const r = model.radius;
       const tubeMat = glassy(mat.gold(), 'bells'); // cristal sous certains thèmes (Verre et cristal)
@@ -84,7 +77,7 @@ export class BellsView extends InstrumentView {
       const hook = new THREE.Mesh(softTorus(0.03, 0.007, 6, 14, Math.PI * 1.3), mat.gunmetal());
       hook.position.y = -0.03;
       hook.rotation.z = -Math.PI * 0.15;
-      // Bague de frappe : là où la bille (ou le marteau) touche le tube.
+      // Bague de frappe : là où la bille touche le tube.
       const band = new THREE.Mesh(softCylinder(r + 0.003, r + 0.003, 0.03, 28, 1, true), chrome);
       band.position.y = -o.cord - 0.175; // juste sous le point de frappe (y = −cord − 0.1)
       // Bagues gravées : trois filets sous la frappe, trois au-dessus de la bouche, un renflement au bord.
@@ -101,24 +94,7 @@ export class BellsView extends InstrumentView {
       }
       trim.build(pivot, 'bagues');
       g.add(pivot);
-      if (row) return { b, pivot, tubeMat };
-
-      // Marteau : bras horizontal au contact, tête en feutre contre le haut du tube.
-      const hammer = new THREE.Group();
-      hammer.position.set(b.x, railY, railZ);
-      const headR = Math.min(0.04, r * 0.7);
-      const armLen = -railZ - r - headR;
-      const arm = new THREE.Mesh(softCylinder(0.008, 0.008, armLen, 8), chrome);
-      arm.rotation.x = Math.PI / 2;
-      arm.position.z = armLen / 2;
-      const head = new THREE.Mesh(new THREE.SphereGeometry(headR, 14, 10), felt);
-      head.position.z = armLen;
-      const hinge = new THREE.Mesh(softCylinder(0.022, 0.022, Math.min(0.1, model.spacing * 0.6), 12), dark);
-      hinge.rotation.z = Math.PI / 2;
-      head.castShadow = true;
-      hammer.add(arm, head, hinge);
-      g.add(hammer);
-      return { b, pivot, hammer, tubeMat };
+      return { b, pivot, tubeMat };
     });
   }
 
@@ -126,10 +102,9 @@ export class BellsView extends InstrumentView {
     const m = this.model;
     let glow = 0;
     for (const v of this.bellViews) {
-      if (v.hammer) v.hammer.rotation.x = -hammerAngle(m, v.b, t);
       const { angle, pulse, track } = bellState(m, v.b, t);
-      // Le marteau frappe par l'arrière, la bille par l'avant : la cloche part à l'opposé.
-      v.pivot.rotation.x = v.hammer ? -angle : angle;
+      // La bille frappe par l'avant : la cloche part vers l'arrière.
+      v.pivot.rotation.x = angle;
       if (track >= 0) v.tubeMat.emissive.copy(this.trackColors[track]);
       v.tubeMat.emissiveIntensity = pulse * 0.55;
       glow = Math.max(glow, pulse);

@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBassStrings, carrierPose, stringVibration } from '../src/models/strings.js';
+import { buildBassStrings, stringVibration } from '../src/models/strings.js';
 import { buildPipes, pipeState } from '../src/models/pipes.js';
 import { classifyTrack, assignRoles, buildEnsemble, groupParts } from '../src/core/arranger.js';
 import { buildWinds, windState, bellClearance, pistonLift } from '../src/models/winds.js';
-import { buildBells, hammerAngle, bellState } from '../src/models/bells.js';
+import { buildBells, bellState } from '../src/models/bells.js';
 import { buildLaserHarp, laserState, crystalState } from '../src/models/laser.js';
 import { buildKeyboard, keyDepth, keyHammerAngle, tineVibration } from '../src/models/keys.js';
 
@@ -18,34 +18,6 @@ test('basse : une corde par hauteur', () => {
   assert.deepEqual(m.strings.map((s) => s.midi), [40, 43, 45, 47]);
 });
 
-test('basse : le médiator traverse la bonne corde pile à l\'instant de la note', () => {
-  const m = buildBassStrings(bassNotes);
-  for (const c of m.carriers) {
-    for (const shot of c.shots) {
-      const p = carrierPose(m, c, shot.time);
-      assert.ok(Math.abs(p.x - shot.x) < 1e-9, 'chariot devant la corde');
-      assert.ok(Math.abs(p.z) < 1e-9, 'médiator dans le plan des cordes');
-      // Juste avant : du côté « dir », juste après : de l'autre côté.
-      assert.ok(carrierPose(m, c, shot.time - 0.01).z * shot.dir > 0);
-      assert.ok(carrierPose(m, c, shot.time + 0.01).z * shot.dir < 0);
-    }
-  }
-});
-
-test('basse : le médiator ne croise jamais le plan des cordes en se déplaçant', () => {
-  const m = buildBassStrings(bassNotes);
-  for (const c of m.carriers) {
-    let prev = carrierPose(m, c, 0);
-    for (let t = 0; t < 4; t += 0.002) {
-      const p = carrierPose(m, c, t);
-      // Si x bouge, z doit être à distance de repos.
-      if (Math.abs(p.x - prev.x) > 1e-6) assert.ok(Math.abs(p.z) > m.options.pickOffset * 0.99, `t=${t}`);
-      assert.ok(Math.abs(p.z - prev.z) < 0.02, `saut de z à t=${t}`);
-      prev = p;
-    }
-  }
-});
-
 test('basse : la corde vibre puis s\'amortit', () => {
   const m = buildBassStrings(bassNotes);
   const s = m.strings[3]; // 47, jouée une seule fois à t=2
@@ -54,11 +26,12 @@ test('basse : la corde vibre puis s\'amortit', () => {
   assert.ok(stringVibration(m, s, 3).amp < 0.01);
 });
 
-test('orgue : la lumière suit la durée de la note, la valve anticipe', () => {
+test('orgue : la lumière suit la durée de la note, la bille ouvre la valve', () => {
   const m = buildPipes([{ midi: 60, time: 2, duration: 1.5, velocity: 1, track: 2 }]);
   const p = m.pipes[0];
   assert.equal(pipeState(m, p, 1.7).valve, 0);
-  assert.ok(pipeState(m, p, 1.95).valve > 0);
+  assert.equal(pipeState(m, p, 1.95).valve, 0);
+  assert.ok(pipeState(m, p, 2.15).valve > 0);
   assert.equal(pipeState(m, p, 1.95).level, 0);
   assert.ok(pipeState(m, p, 2.5).level > 0.99);
   assert.ok(pipeState(m, p, 3.4).level > 0.99);
@@ -125,7 +98,8 @@ test('ensemble : instruments présents, début et fin globaux', () => {
     laser: [{ midi: 67, time: 2, duration: 1, velocity: 1, track: 5 }],
     keys: [{ midi: 60, time: 3, duration: 0.5, velocity: 1, track: 6 }],
   });
-  assert.deepEqual(e.instruments.map((i) => i.kind), ['balls', 'drums', 'bass', 'pads', 'bells', 'laser', 'keys']);
+  // La basse et le carillon partagent une même machine (voir fuseParts dans arranger.js).
+  assert.deepEqual(e.instruments.map((i) => i.kind), ['balls', 'drums', 'bass', 'pads', 'laser', 'keys']);
   // Aucun instrument ne chevauche un autre au sol.
   for (const a of e.instruments) {
     for (const b of e.instruments) {
@@ -141,24 +115,10 @@ test('ensemble : instruments présents, début et fin globaux', () => {
 
 const bellNotes = [72, 76, 79, 72, 72].map((midi, i) => ({ midi, time: 1 + i * 0.5, duration: 0.4, velocity: 0.9, track: 0 }));
 
-test('carillon : le marteau touche la cloche pile à la note, puis elle se balance', () => {
+test('carillon : la cloche se balance à partir de la note', () => {
   const m = buildBells(bellNotes);
   assert.deepEqual(m.bells.map((b) => b.midi), [72, 76, 79]);
   assert.ok(m.bells[0].length > m.bells[2].length, 'grave = tube long');
-  for (const b of m.bells) {
-    for (const h of b.hits) {
-      assert.ok(Math.abs(hammerAngle(m, b, h.time)) < 1e-9);
-      assert.ok(hammerAngle(m, b, h.time - 0.1) > 0.2, 'levée avant le coup');
-    }
-    // Jamais à travers la cloche, mouvement continu.
-    let prev = hammerAngle(m, b, 0);
-    for (let t = 0; t < 6; t += 0.002) {
-      const a = hammerAngle(m, b, t);
-      assert.ok(a >= -1e-9);
-      assert.ok(Math.abs(a - prev) < 0.06, `saut du marteau à t=${t}`);
-      prev = a;
-    }
-  }
   const b = m.bells[0]; // frappée à 1, 2,5 et 3
   assert.equal(bellState(m, b, 0.9).angle, 0);
   assert.equal(bellState(m, b, 0.9).pulse, 0);
@@ -180,7 +140,7 @@ test('harpe laser : le rayon dure autant que la note, le cristal reçoit l\'éne
   ]);
   const [a, b] = m.emitters;
   assert.equal(laserState(m, a, 0.5).level, 0);
-  assert.ok(laserState(m, a, 0.9).valve > 0, 'iris ouvert avant la note');
+  assert.equal(laserState(m, a, 0.9).valve, 0, 'l\'iris attend la bille');
   assert.ok(laserState(m, a, 1.5).level > 0.99);
   assert.equal(laserState(m, b, 1.2).level, 0);
   assert.equal(laserState(m, a, 2.5).level, 0);
@@ -190,7 +150,7 @@ test('harpe laser : le rayon dure autant que la note, le cristal reçoit l\'éne
   assert.equal(crystalState(m, 1.7).energy, 1);
 });
 
-test('clavier : touches noires et blanches, enfoncement tenu, marteau à l\'heure', () => {
+test('clavier : touches noires et blanches, enfoncement tenu, la touche cède sous la bille', () => {
   const notes = [
     { midi: 61, time: 1, duration: 0.5, velocity: 0.8, track: 0 },
     { midi: 64, time: 1, duration: 0.1, velocity: 0.8, track: 0 },
@@ -207,12 +167,13 @@ test('clavier : touches noires et blanches, enfoncement tenu, marteau à l\'heur
   const d = m.keys.find((k) => k.midi === 62);
   assert.ok(Math.abs(cs.x - (c.x + d.x) / 2) < 1e-9, 'do# entre do et ré');
   assert.equal(keyDepth(m, cs, 0.5), 0);
-  assert.equal(keyDepth(m, cs, 1), 1);
+  assert.equal(keyDepth(m, cs, 1), 0, 'encore relevée quand la bille arrive');
+  assert.equal(keyDepth(m, cs, 1.05), 1);
   assert.equal(keyDepth(m, cs, 1.4), 1);
   assert.equal(keyDepth(m, cs, 1.7), 0);
   assert.equal(keyDepth(m, c, 1.2), 0, 'touche non jouée immobile');
   // Notes répétées : enfoncée à chaque attaque, mouvement continu.
-  for (const t of [1, 1.12, 1.24]) assert.equal(keyDepth(m, e, t), 1);
+  for (const t of [1, 1.12, 1.24]) assert.equal(keyDepth(m, e, t + 0.05), 1);
   let prev = keyDepth(m, e, 0);
   let dips = 0;
   for (let t = 0; t < 3; t += 0.001) {
@@ -270,7 +231,9 @@ test('placement : chaque instance a sa place, sans chevauchement', () => {
   ];
   tracks.forEach((t, i) => t.notes.forEach((n) => (n.track = i)));
   const e = buildEnsemble(groupParts(tracks), [], tracks.map((t) => t.program));
-  assert.equal(e.instruments.length, 10);
+  // Les parties qui se doublent et deux parties frappées partagent leur machine ; aucune note ne manque.
+  assert.equal(e.instruments.length, 8);
+  assert.equal(e.instruments.reduce((n, i) => n + i.onsets.length, 0), tracks.reduce((n, t) => n + t.notes.length, 0));
   const placed = e.instruments.filter((i) => i.model.origin);
   for (const a of placed) {
     for (const b of placed) {
@@ -280,7 +243,7 @@ test('placement : chaque instance a sa place, sans chevauchement', () => {
     }
   }
   // Style des vents d'après le timbre.
-  assert.deepEqual(e.instruments.filter((i) => i.kind === 'winds').map((i) => i.model.style).sort(), ['brass', 'brass', 'flute']);
+  assert.deepEqual(e.instruments.filter((i) => i.kind === 'winds').flatMap((i) => i.model.tiers?.map((t) => t.style) ?? [i.model.style]).sort(), ['brass', 'brass', 'flute']);
   assert.ok(e.instruments.every((i) => i.mainTrack >= 0 || i.kind === 'balls'));
 });
 
@@ -289,7 +252,7 @@ test('vents : deux pavillons voisins ne se touchent jamais, même quand la rang�
     for (const variant of [0, 1, 2])
       for (const hybrid of [undefined, { cut: 48 + Math.floor(n / 2) }]) {
         const notes = Array.from({ length: n }, (_, i) => ({ midi: 48 + i, time: i, duration: 0.5, velocity: 0.7, track: 0 }));
-        const m = buildWinds(notes, { variant, style: 'brass', player: 'balls', hybrid });
+        const m = buildWinds(notes, { variant, style: 'brass', hybrid });
         assert.ok(bellClearance(m) > 0.01, `${n} cors, variante ${variant}${hybrid ? ', mêlés' : ''} : jeu ${bellClearance(m)}`);
         // Les pavillons ne rétrécissent qu'au besoin : pleine taille tant que la rangée est large.
         if (n <= 12) assert.ok(m.pipes.every((p) => Math.abs(p.horn.rb - (0.17 - 0.07 * p.u)) < 1e-9));
@@ -299,7 +262,7 @@ test('vents : deux pavillons voisins ne se touchent jamais, même quand la rang�
 test('vents aux billes : la palette renvoie la bille sur le piston du cor, qui s\'enfonce pendant la note', () => {
   for (const [n, variant] of [[6, 0], [20, 1], [32, 2]]) {
     const notes = Array.from({ length: n }, (_, i) => ({ midi: 48 + i, time: 1 + i * 0.5, duration: 0.8, velocity: 0.7, track: 0 }));
-    const m = buildWinds(notes, { variant, style: 'brass', player: 'balls' });
+    const m = buildWinds(notes, { variant, style: 'brass' });
     assert.ok(m.row.ownCups, 'pas de coupelles : les pistons les remplacent');
     m.row.stations.forEach((st, i) => {
       const p = m.pipes[i];
@@ -320,18 +283,24 @@ test('vents aux billes : la palette renvoie la bille sur le piston du cor, qui s
   }
   // Notes répétées rapides sur une même hauteur : aucune perdue.
   const rep = Array.from({ length: 12 }, (_, i) => ({ midi: 60 + (i % 2) * 3, time: 1 + i * 0.15, duration: 0.25, velocity: 0.7, track: 0 }));
-  const r = buildWinds(rep, { style: 'brass', player: 'balls' });
+  const r = buildWinds(rep, { style: 'brass' });
   assert.equal(r.row.shots.length, 12);
 });
 
-test('vents : la soupape anticipe, le souffle dure autant que la note', () => {
+test('vents : la bille ouvre la soupape, le souffle dure autant que la note', () => {
   const m = buildWinds([{ midi: 67, time: 2, duration: 1, velocity: 0.8, track: 0 }]);
   const p = m.pipes[0];
   assert.equal(windState(m, p, 1.7).valve, 0);
-  assert.ok(windState(m, p, 1.95).valve > 0);
+  assert.equal(windState(m, p, 1.95).valve, 0);
+  assert.ok(windState(m, p, 2.15).valve > 0);
   assert.equal(windState(m, p, 1.95).level, 0);
   assert.ok(windState(m, p, 2.5).level > 0.8);
   assert.ok(windState(m, p, 3.5).level < 0.01);
+});
+
+test('un violon joué tenu va aux cordes frottées', () => {
+  const notes = [67, 72, 64, 76].map((midi, i) => ({ midi, time: 1 + i, duration: 0.9, velocity: 0.8, track: 0 }));
+  assert.equal(classifyTrack({ program: 40, notes }), 'bowed');
 });
 
 test('passe globale : une partie fournie reste à son instrument', () => {

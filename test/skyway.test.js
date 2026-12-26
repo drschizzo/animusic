@@ -52,7 +52,7 @@ test('voies aériennes : plaquée en haut des loopings, en vraie parabole dans l
 });
 
 const seq = (m0, track, step, dur) => Array.from({ length: Math.floor(40 / step) }, (_, i) => ({ midi: m0 + ((i * 5) % 12), time: i * step, duration: dur, velocity: 0.8, track }));
-const e = buildEnsemble({ balls: seq(60, 0, 0.4, 0.2), bass: seq(36, 1, 0.25, 0.2), keys: seq(64, 2, 0.15, 0.1), bells: seq(72, 3, 0.4, 0.3), pads: seq(48, 4, 1, 0.9) }, [], [], { style: 'balls' });
+const e = buildEnsemble({ balls: seq(60, 0, 0.4, 0.2), bass: seq(36, 1, 0.25, 0.2), keys: seq(64, 2, 0.15, 0.1), bells: seq(72, 3, 0.4, 0.3), pads: seq(48, 4, 1, 0.9) });
 
 test('voies aériennes : le réseau décolle, et ses billes ne se touchent jamais, d\'une voie à l\'autre comme à la file', () => {
   const tr = e.trunks;

@@ -19,7 +19,7 @@ const parts = (extra = []) => [
   { kind: 'bass', notes: scale(5, 32, 30, 0.5) },
   ...extra,
 ];
-const build = (list, options = {}) => buildEnsemble(list, [], [], { style: 'balls', presentation: 'machine', ...options });
+const build = (list, options = {}) => buildEnsemble(list, [], [], { presentation: 'machine', ...options });
 const ensemble = build(parts());
 const { tower } = ensemble;
 
@@ -126,8 +126,8 @@ test('les cordes frottées y sont un consort : l’archet frotte la corde tant q
     const c = buildConsort(Array.from({ length: n }, (_, i) => ({ time: i, duration: 0.5, midi: 30 + i, velocity: 0.7, track: 0 })));
     c.bodies.slice(1).forEach((b, i) => assert.ok(b.x - c.bodies[i].x > BODY.half * (b.L + c.bodies[i].L) + 0.04, `${n} hauteurs`));
   }
-  // L'orchestre garde son manège d'archets.
-  assert.ok(buildEnsemble([{ kind: 'bowed', notes: scale(0, 60, 20, 0.6) }], [], [], { style: 'balls' }).instruments[0].model.bows);
+  // Le même dans l'orchestre.
+  assert.ok(buildEnsemble([{ kind: 'bowed', notes: scale(0, 60, 20, 0.6) }]).instruments[0].model.archets.length);
 });
 
 test('chaque note a sa bille, même répétée très vite : la même ressaute sur sa cible', () => {

@@ -15,7 +15,7 @@ export class InstrumentView {
     parent.add(g);
   }
 
-  /** Rangée de billes (style billes, voir ballRowView.js) ; `look` : métaux du circuit. */
+  /** Rangée de billes (voir ballRowView.js) ; `look` : métaux du circuit. */
   attachRow(look) {
     attachRow(this, this.model, this.trackColors, this.group, look);
   }

@@ -6,7 +6,7 @@ import { analyzeSong, deployAt, sectionAt, mergeSpans } from '../src/core/sectio
 // 0–20 s : billes seules ; 20–40 s : billes + batterie ; 40–60 s : billes seules.
 const balls = Array.from({ length: 120 }, (_, i) => ({ midi: 60 + (i % 7), time: i * 0.5, duration: 0.2, velocity: 0.7, track: 0 }));
 const drums = Array.from({ length: 80 }, (_, i) => ({ midi: 36, time: 20 + i * 0.25, duration: 0.1, velocity: 0.9, track: 1 }));
-const ensemble = buildEnsemble({ balls, drums });
+const ensemble = buildEnsemble({ balls, drums }, [], [], { bench: true }); // sans réseau : les instruments sortent du sol
 const song = analyzeSong(ensemble);
 const drumIndex = ensemble.instruments.findIndex((i) => i.kind === 'drums');
 

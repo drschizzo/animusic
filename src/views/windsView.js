@@ -67,15 +67,13 @@ export class WindsView extends InstrumentView {
     const manifoldY = deck + 0.12;
     g.add(rod(V(-half, manifoldY, -0.38), V(half, manifoldY, -0.38), 0.05, dark, 16));
     this.buildManifoldStands(g, { half, y: manifoldY, z: -0.38, dark, chrome, inlet: !tier });
-    // Avec les billes : la palette renvoie la bille droit sur le piston du tuyau
+    // La palette renvoie la bille droit sur le piston du tuyau
     // (voir pistonPose, winds.js), en haut de sa colonne ; ni coupelle ni vergette.
-    if (model.row && !tier) this.attachRow({ pipe: 'gunmetal', horn: 'gunmetal' }); // sombre : le métal vif est aux pavillons
-    const ballR = model.row?.ballRadius ?? 0;
+    if (!tier) this.attachRow({ pipe: 'gunmetal', horn: 'gunmetal' }); // sombre : le métal vif est aux pavillons
+    const ballR = model.row.ballRadius;
     // Cuvette du piston : même profil que les coupelles (la bille repose au fond).
     const Rc = 1.6 * ballR;
-    const dishGeo = ballR
-      ? new THREE.LatheGeometry(Array.from({ length: 9 }, (_, i) => new THREE.Vector2(Math.max(1e-4, Rc * Math.sin((i / 8) * 0.87)), Rc * (1 - Math.cos((i / 8) * 0.87)))), 24)
-      : null;
+    const dishGeo = new THREE.LatheGeometry(Array.from({ length: 9 }, (_, i) => new THREE.Vector2(Math.max(1e-4, Rc * Math.sin((i / 8) * 0.87)), Rc * (1 - Math.cos((i / 8) * 0.87)))), 24);
 
     const plumeGeo = softCylinder(1, 1.9, 1, 28, 1, true); // de la bouche (bas) vers le large (haut)
     plumeGeo.translate(0, 0.5, 0);
@@ -258,18 +256,7 @@ export class WindsView extends InstrumentView {
         parts.add(trim, new THREE.SphereGeometry(0.0065, 12, 9).translate(0, (y0 + y1) / 2, (r0 + drop - rs) / 2));
       }
       for (const m of parts.build(horn, 'garnitures')) m.userData.mergeable = true;
-      if (p.key) keyColumn(v, p.key, r0, own?.bell ?? bellMat);
-      else {
-        // Sans billes : piston sur le dessus du tube (côté −z local, le cor est couché vers le
-        // public), enfoncé pendant la note (l'air est dirigé vers ce tuyau).
-        const { piston, pistonMat, shaft, cap } = pistonParts();
-        shaft.geometry = softCylinder(r0 * 0.9, r0 * 0.9, 0.16, 12);
-        cap.geometry = softCylinder(r0 * 1.5, r0 * 1.5, 0.025, 16);
-        piston.position.set(0, tubeLen * 0.35, -(r0 + 0.05));
-        piston.rotation.x = -Math.PI / 2;
-        horn.add(piston);
-        Object.assign(v, { piston, pistonMat, rest: piston.position.z });
-      }
+      keyColumn(v, p.key, r0, own?.bell ?? bellMat);
       // La note éclaire l'intérieur du pavillon depuis la gorge ; un souffle en sort.
       horn.updateMatrix();
       this.shine.setMatrixAt(p.index, horn.matrix.clone().multiply(new THREE.Matrix4().makeScale(rb * 0.985, L - tubeLen, rb * 0.985).setPosition(0, tubeLen, 0)));
@@ -379,8 +366,7 @@ export class WindsView extends InstrumentView {
         v.glow.visible = level > 0.003;
       }
       if (v.piston) {
-        if (v.p.key) v.piston.position.y = v.rest + pistonLift(m, v.p.index, t);
-        else v.piston.position.z = v.rest + 0.05 * valve;
+        v.piston.position.y = v.rest + pistonLift(m, v.p.index, t);
         if (v.air) {
           v.air.visible = valve > 0.02;
           v.air.scale.y = Math.max(0.001, v.airH * Math.min(1, valve * 1.4));

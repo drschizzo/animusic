@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
-import { carrierPose, stringVibration, damperLift, DAMPER, harpFrame } from '../models/strings.js';
+import { stringVibration, damperLift, DAMPER, harpFrame } from '../models/strings.js';
 import { mat, fx } from '../render/materials.js';
 import { LUTHIER_WOODS, rod, plinth, roundedBox, lathe, V } from './parts.js';
 import { CHUNK, Kit, rod as bar, softCylinder, softBox, softTorus, toZ, turn } from './machineKit.js';
@@ -27,7 +27,7 @@ function fanBridge(strings) {
 /** Rayon d'une corde : fine, plus forte dans le grave. */
 const stringRadius = (s) => 0.0115 - 0.0055 * s.u;
 
-/** Rendu de la basse à cordes pincées (voir strings.js). */
+/** Rendu des cordes frappées ou pincées (voir strings.js). */
 export class StringsView extends InstrumentView {
   constructor(model, trackColors, parent) {
     super(model, trackColors, parent);
@@ -48,16 +48,15 @@ export class StringsView extends InstrumentView {
     const x0 = strings[0].x - 0.3;
     const x1 = strings[strings.length - 1].x + 0.3;
 
-    // Avec les billes, le socle s'avance jusque sous la rampe des buses.
-    const row = model.row;
-    const front = row?.extent ? row.extent.maxZ + 0.25 : 0.95;
-    // Avec les billes, le socle s'arrête aux montants : les machines de bout de rangée sont à côté.
-    const baseW = row ? x1 - x0 + 0.1 : model.width + 0.5;
+    // Le socle s'avance jusque sous la rampe des buses.
+    const front = (model.row.extent?.maxZ ?? 0) + 0.25;
+    // Le socle s'arrête aux montants : les machines de bout de rangée sont à côté.
+    const baseW = x1 - x0 + 0.1;
     // (Gradin d'une machine à étages : le bâti porte le socle et le circuit, voir stringTowerView.js.)
     const tier = o.tier !== undefined;
     if (!tier) {
       const base = plinth(baseW, front + 0.55, 0.12, { color: [0x3dc6ff, 0x8f7bff, 0x49d8ff][finish], mounted: model.mounted });
-      base.group.position.x = row ? (x0 + x1) / 2 : 0;
+      base.group.position.x = (x0 + x1) / 2;
       base.group.position.z = (front - 0.55) / 2;
       this.led = base.led;
       g.add(base.group);
@@ -78,13 +77,13 @@ export class StringsView extends InstrumentView {
     const eyeletGeo = softTorus(0.03, 0.008, 6, 14);
     const pinGeo = softCylinder(0.008, 0.008, 0.13, 8);
     const keyGeo = softBox(0.05, 0.022, 0.02);
-    // Cordes debout jouées par des billes (pied sur la table d'harmonie, voir strings.js).
-    const upright = (s) => row && s.span !== undefined && !s.fan && !s.flat && s.type !== 'bell';
+    // Cordes debout (pied sur la table d'harmonie, voir strings.js).
+    const upright = (s) => s.span !== undefined && !s.fan && !s.flat && s.type !== 'bell';
     this.stringViews = strings.map((s) => {
       const r = stringRadius(s);
       // Cordes pincées (boyau, nylon) : comme sur une harpe, les Do en rouge et les Fa en bleu nuit,
       // repères de l'octave ; les autres, et les cordes filées de la basse, en métal.
-      const gut = (model.mixed ? s.family === 'plucked' : plucked) && row;
+      const gut = model.mixed ? s.family === 'plucked' : plucked;
       const mark = gut ? { 0: 0xb3241c, 5: 0x1d2c66 }[s.midi % 12] : undefined;
       const coreMat = mark !== undefined ? mat.plastic(mark, 0.38) : gut ? mat.ivory() : stringMat();
       coreMat.emissive = new THREE.Color(0x000000);
@@ -130,45 +129,9 @@ export class StringsView extends InstrumentView {
       return { s, coreMat, blur, blurMat };
     });
     for (const m of fittings.build(g, 'chevilles')) m.userData.mergeable = true;
-    if (row) {
-      this.buildSoundboxes(g, strings.filter(upright), { frame, gold, spacing: model.spacing });
-      this.buildDampers(g, strings.filter(upright), model, { dark, spacing: model.spacing });
-    }
-
-    this._c = new THREE.Color();
-    if (row) {
-      this.carrierViews = [];
-      if (!tier) this.attachRow([{}, { pipe: 'gunmetal', horn: 'chrome' }, { pipe: 'copper', horn: 'brass' }][finish]);
-      return;
-    }
-
-    // Rail des chariots, devant les cordes (côté +z).
-    const railZ = 0.45;
-    g.add(rod(V(x0, o.pickY, railZ), V(x1, o.pickY, railZ), 0.035, mat.steel()));
-    g.add(rod(V(x0, 0.1, railZ), V(x0, o.pickY, railZ), 0.03, dark));
-    g.add(rod(V(x1, 0.1, railZ), V(x1, o.pickY, railZ), 0.03, dark));
-
-    this.carrierViews = model.carriers.map(() => {
-      const c = new THREE.Group();
-      const body = roundedBox(0.22, 0.17, 0.17, 0.035, mat.shell());
-      body.position.z = railZ;
-      const eyeMat = mat.glow(0x3dc6ff, 2);
-      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, 0.012), eyeMat);
-      eye.position.set(0, 0.03, railZ + 0.085);
-      const armLen = railZ - 0.05;
-      const arm = new THREE.Mesh(softCylinder(0.015, 0.015, armLen, 8), chrome);
-      arm.rotation.x = Math.PI / 2;
-      arm.position.z = railZ - armLen / 2;
-      const pickMat = mat.glow(0xffffff, 0.2);
-      const pick = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.1, 3), pickMat);
-      pick.rotation.x = -Math.PI / 2; // pointe vers les cordes
-      pick.scale.z = 0.3;
-      c.add(body, eye, arm, pick);
-      c.position.y = o.pickY;
-      g.add(c);
-      return { c, pickMat, eyeMat };
-    });
-    this._c = new THREE.Color();
+    this.buildSoundboxes(g, strings.filter(upright), { frame, gold, spacing: model.spacing });
+    this.buildDampers(g, strings.filter(upright), model, { dark, spacing: model.spacing });
+    if (!tier) this.attachRow([{}, { pipe: 'gunmetal', horn: 'chrome' }, { pipe: 'copper', horn: 'brass' }][finish]);
   }
 
   /**
@@ -454,18 +417,5 @@ export class StringsView extends InstrumentView {
     this.rowView?.update(t);
     // Étouffoirs : levés (bascule vers l'arrière, le feutre quitte la corde) pendant la note.
     for (const d of this.dampers ?? []) d.pivot.rotation.x = -0.8 * damperLift(d.s, t);
-    m.carriers.forEach((c, i) => {
-      const { x, z, sway, tilt } = carrierPose(m, c, t);
-      const view = this.carrierViews[i];
-      view.c.position.x = x;
-      view.c.position.z = z;
-      // Balancement en s'arrêtant, à-coup du médiator au pincement.
-      view.c.rotation.z = -sway;
-      view.c.rotation.x = tilt;
-      // Le médiator s'illumine au moment du pincement.
-      const strike = Math.max(0, 1 - Math.abs(z) / m.options.pickOffset) ** 4;
-      view.pickMat.emissiveIntensity = 0.2 + 4 * strike;
-      view.eyeMat.emissiveIntensity = 0.3 + 4 * strike;
-    });
   }
 }

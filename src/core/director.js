@@ -131,7 +131,7 @@ export const DIRECTOR_DEFAULTS = {
   lowLift: 0.5,
   cutSnap: 0.7, // une coupe se cale sur le temps fort le plus proche à ± cutSnap s
 
-  // Inserts sur les machines du réseau (style « billes ») : de courts plans, rares ; les
+  // Inserts sur les machines du réseau : de courts plans, rares ; les
   // instruments restent les vedettes, ce sont eux qui font suivre la musique.
   machineChance: 0.25, // probabilité d'un insert quand il est permis
   machineEvery: 8, // plans d'instruments au moins entre deux inserts
@@ -731,7 +731,7 @@ export function planShots(ensemble, options = {}) {
   // Rythme moyen de chaque instrument, pour repérer ses moments forts.
   const rate = inst.map((i) => i.onsets.length / Math.max(1, t1 - t0));
   // Un instrument joué par des billes se regarde, quel qu'il soit (batterie, basse, orgue compris).
-  const showy = inst.map((i) => Boolean(i.model.row || i.model.player === 'balls' || i.kind === 'balls'));
+  const showy = inst.map((i) => Boolean(i.model.row || i.kind === 'drums' || i.kind === 'balls'));
   /** Part du temps où l'instrument joue dans [a, b) : fenêtres de 2 s qui contiennent une attaque. */
   const playing = (k, a, b) => {
     let n = 0;
@@ -760,7 +760,7 @@ export function planShots(ensemble, options = {}) {
   };
   // Temps d'écran dû à chacun, en parts : ce qu'il joue sur tout le morceau (racine : le plus
   // bavard n'écrase pas les autres), un peu plus pour les voix mélodiques.
-  // Un mécanisme discret (basse, orgue, batterie à bras) a droit à moitié moins.
+  // Un instrument sans billes à suivre (cordes frottées de l'orchestre) a droit à moitié moins.
   const weight = inst.map((ins, k) => Math.sqrt(playing(k, t0, t1)) * (MELODIC.has(ins.kind) ? 1.25 : showy[k] ? 1 : 0.5));
   const weights = weight.reduce((a, b) => a + b, 0) || 1;
   const due = inst.map((_, k) => weight[k] / weights);

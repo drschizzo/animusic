@@ -275,7 +275,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
   // Coulisses sur le plateau : étagères, flight cases, palettes, établis (fixes, déjà fusionnés).
   const stageProps = ensemble.props?.length ? buildProps(ensemble.props) : null;
   if (stageProps) content.add(stageProps);
-  // Repères de scotch au sol, aux coins des estrades et des grands objets (style billes).
+  // Repères de scotch au sol, aux coins des estrades et des grands objets.
   if (ensemble.trunks) content.add(buildTape([...ensemble.instruments.map((i) => i.footprint).filter(Boolean), ...(ensemble.props ?? [])]));
   yield;
   if (freeze && airView) {

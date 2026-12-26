@@ -8,7 +8,7 @@ import { GRAVITY } from '../src/models/ballistics.js';
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const seq = (m0, track, step, dur) => Array.from({ length: Math.floor(60 / step) }, (_, i) => ({ midi: m0 + ((i * 5) % 12), time: i * step, duration: dur, velocity: 0.8, track }));
-const e = buildEnsemble({ balls: seq(60, 0, 0.4, 0.2), bass: seq(36, 1, 0.25, 0.2), keys: seq(64, 2, 0.15, 0.1), bells: seq(72, 3, 0.4, 0.3), pads: seq(48, 4, 1, 0.9) }, [], [], { style: 'balls' });
+const e = buildEnsemble({ balls: seq(60, 0, 0.4, 0.2), bass: seq(36, 1, 0.25, 0.2), keys: seq(64, 2, 0.15, 0.1), bells: seq(72, 3, 0.4, 0.3), pads: seq(48, 4, 1, 0.9) });
 const list = e.trunks.exchanges.filter((x) => x.balls.length);
 
 test('échanges : la même bille joue chez A, puis chez B, à l\'heure de sa note', () => {

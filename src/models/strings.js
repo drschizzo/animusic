@@ -1,15 +1,13 @@
-// Basse à cordes pincées : module pur (sans Three.js).
+// Cordes frappées ou pincées (basse, guitare, harpe) : module pur (sans Three.js).
 //
-// Une corde verticale par hauteur jouée. Des chariots coulissent sur un rail
-// devant les cordes ; chacun porte un médiator qui se place devant la corde
-// suivante puis la traverse pile à l'instant de la note (aller, puis retour au
-// coup suivant). La corde vibre ensuite, amortie après la fin de la note.
+// Une corde par hauteur jouée. Une bille la frappe de face pile à l'instant de la note
+// (voir ballRow.js) ; la corde vibre ensuite, amortie après la fin de la note.
 //
 // Coordonnées locales : x le long du rail, y vers le haut, z vers le centre de
-// la scène (côté médiator). Le placement dans la scène est donné par origin + yaw.
+// la scène (côté billes). Le placement dans la scène est donné par origin + yaw.
 
 import { recipeFor } from './circuits.js';
-import { upperBound, smoothstep, lerp, springSum, byPitch, pitchRow, smoothLine, extendLine } from '../core/util.js';
+import { upperBound, smoothstep, lerp, byPitch, pitchRow, smoothLine, extendLine } from '../core/util.js';
 import { buildBallRow } from './ballRow.js';
 
 export const STRING_DEFAULTS = {
@@ -18,14 +16,8 @@ export const STRING_DEFAULTS = {
   lenLow: 3.0, // longueur de la corde la plus grave
   lenHigh: 1.6,
   bottom: 0.45, // hauteur du chevalet bas
-  pickY: 0.95, // hauteur du rail des chariots
-  pickOffset: 0.14, // distance de repos du médiator au plan des cordes
-  pluckTime: 0.06, // demi-durée du geste de pincement
-  carriers: 2,
-  minGap: 0.12, // délai minimal entre deux pincements d'un même chariot
   damp: 1.6, // amortissement pendant la note
   release: 8, // amortissement après la fin de la note
-  player: 'picks', // 'picks' = médiators sur chariots, 'balls' = billes (voir ballRow.js)
   ballHeight: 0.72, // hauteur de frappe des billes, en fraction de la corde la plus courte
 };
 
@@ -44,7 +36,7 @@ export const STRING_VARIANTS = [
 ];
 
 /**
- * Formes de l'instrument joué par des billes (la frappe, de face et à la même hauteur pour
+ * Formes de l'instrument (la frappe, de face et à la même hauteur pour
  * toutes les cordes, ne change pas) :
  *   harp : cordes verticales, de la plus longue (grave) à la plus courte, sous une poutre ;
  *   fan  : éventail : les cordes partent d'un chevalet juste sous le point de frappe et
@@ -58,7 +50,7 @@ export const STRING_FORMS = ['harp', 'fan', 'lyre'];
 const FORM_ARCH = { harp: 0.62, fan: 0.55, lyre: 1.7 };
 const FAN_TOP = 0.5; // éventail : resserrement des têtes de cordes vers le milieu
 const FAN_BRIDGE = 0.55; // … et hauteur du chevalet sous le point de frappe
-// Cordes debout jouées par des billes : la frappe est commune (une rangée de buses), mais
+// Cordes debout : la frappe est commune (une rangée de buses), mais
 // chaque corde est placée pour être frappée à cette part de sa longueur, comptée du bas
 // (une harpe : les pieds des cordes suivent la table d'harmonie, en biais). Pincée trop
 // près du chevalet, une corde a l'air frappée par en dessous.
@@ -89,7 +81,7 @@ export function buildBassStrings(notes, options = {}) {
   const { spacing, slots } = o.slots ? o : pitchRow(pitches, o);
   const n = slots.length;
   // Éventail et lyre n'ont de sens qu'avec assez de cordes (une couronne demande trois têtes).
-  let form = o.player === 'balls' ? (o.form ?? 'harp') : 'harp';
+  let form = o.form ?? 'harp';
   if (form !== 'harp' && slots.length < 3) form = 'harp';
   // Lyre : la plus grave au milieu, puis alternativement à gauche et à droite.
   if (form === 'lyre') {
@@ -100,14 +92,12 @@ export function buildBassStrings(notes, options = {}) {
   }
   const strings = slots.map((slot) => ({ ...slot, length: lerp(o.lenLow, o.lenHigh, slot.u ** FORM_ARCH[form]), hits: [] }));
   // Les deux bouts de chaque corde (repère local, z = 0) : verticale, ou inclinée pour l'éventail.
-  // Billes : la frappe à STRIKE_AT de la plus longue corde (son pied sur le chevalet bas) ;
-  // éventail : assez haut au-dessus de son chevalet. Médiators : au rail des chariots.
-  const balls = o.player === 'balls';
+  // La frappe est à STRIKE_AT de la plus longue corde (son pied sur le chevalet bas) ;
+  // éventail : assez haut au-dessus de son chevalet.
   const longest = Math.max(...strings.map((s) => s.length));
-  const strikeY = !balls ? o.bottom + o.lenHigh * o.ballHeight : form === 'fan' ? Math.max(o.bottom + o.lenHigh * o.ballHeight, o.bottom + FAN_BRIDGE + 0.2) : o.bottom + STRIKE_AT * longest;
+  const strikeY = form === 'fan' ? Math.max(o.bottom + o.lenHigh * o.ballHeight, o.bottom + FAN_BRIDGE + 0.2) : o.bottom + STRIKE_AT * longest;
   if (form === 'fan') fanStrings(strings, 0, strikeY, o.bottom);
-  else if (balls) uprightStrings(strings, strikeY, o.bottom);
-  else for (const s of strings) s.ends = [[s.x, o.bottom], [s.x, o.bottom + s.length]];
+  else uprightStrings(strings, strikeY, o.bottom);
   // Harpe-carillon (instrument mêlé, voir trackSplit dans l'arrangeur) : les hauteurs de la
   // seconde piste (l'aiguë) sont des cloches tubulaires suspendues au joug, frappées par les
   // mêmes billes au même endroit (leur face avant est dans le plan des cordes). La coupure suit
@@ -128,41 +118,7 @@ export function buildBassStrings(notes, options = {}) {
   }
   const byMidi = new Map(strings.map((s) => [s.midi, s]));
 
-  const carriers = Array.from({ length: Math.min(o.carriers, n) }, (_, i) => ({ index: i, shots: [], last: -Infinity }));
-  for (const note of sorted) {
-    const s = byMidi.get(note.midi);
-    let best = null;
-    let bestScore = Infinity;
-    for (const c of carriers) {
-      const lastX = c.shots.length ? c.shots[c.shots.length - 1].x : s.x;
-      const free = c.last <= note.time - o.minGap;
-      const score = free ? Math.abs(lastX - s.x) : 1000 + c.last;
-      if (score < bestScore) {
-        bestScore = score;
-        best = c;
-      }
-    }
-    // Le médiator alterne aller / retour à chaque pincement.
-    const dir = best.shots.length % 2 === 0 ? 1 : -1;
-    best.shots.push({ time: note.time, x: s.x, dir });
-    best.last = note.time;
-    s.hits.push({ time: note.time, duration: note.duration, velocity: note.velocity, track: note.track });
-  }
-
-  // Coups de ressort du chariot : il se balance en s'arrêtant devant une corde
-  // (dans le sens du déplacement), et le médiator encaisse chaque pincement.
-  for (const c of carriers) {
-    c.stops = [];
-    c.shots.forEach((shot, i) => {
-      const prev = c.shots[i - 1];
-      if (!prev) return;
-      const dx = shot.x - prev.x;
-      if (Math.abs(dx) < 1e-6) return;
-      const w = Math.min(o.pluckTime, (shot.time - prev.time) * 0.3);
-      c.stops.push({ time: shot.time - w, velocity: Math.sign(dx) * Math.min(1, Math.abs(dx) / 0.6) * 0.22 });
-    });
-    c.plucks = c.shots.map((s) => ({ time: s.time, velocity: s.dir * 0.12 }));
-  }
+  for (const note of sorted) byMidi.get(note.midi).hits.push({ time: note.time, duration: note.duration, velocity: note.velocity, track: note.track });
 
   const width = n * spacing + 0.6;
   const model = {
@@ -174,47 +130,12 @@ export function buildBassStrings(notes, options = {}) {
     spacing,
     width,
     strings,
-    carriers,
+    strikeY,
     onsets: sorted.map((n) => n.time),
   };
-  // Billes : pas de chariots ; chaque corde est frappée de face, toutes à la même hauteur.
-  if (o.player === 'balls') {
-    model.carriers = [];
-    model.strikeY = strikeY;
-    if (o.tier === undefined) model.row = buildBallRow(strings, { y: strikeY, z: 0.022 }, spacing, { drop: 0.5, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'bass', variant), ...(o.vIn ? { vIn: o.vIn } : {}), ...(o.flightIn ? { flightIn: o.flightIn } : {}) });
-  }
+  // Chaque corde est frappée de face, toutes à la même hauteur. (Un gradin n'a pas de circuit à lui.)
+  if (o.tier === undefined) model.row = buildBallRow(strings, { y: strikeY, z: 0.022 }, spacing, { drop: 0.5, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'bass', variant), ...(o.vIn ? { vIn: o.vIn } : {}), ...(o.flightIn ? { flightIn: o.flightIn } : {}) });
   return model;
-}
-
-/** Position du chariot (x) et du médiator (z) à l'instant t. */
-export function carrierPose(model, carrier, t) {
-  const o = model.options;
-  const shots = carrier.shots;
-  const i = upperBound(shots, t, (s) => s.time) - 1;
-  const prev = shots[i];
-  const next = shots[i + 1];
-  const a = o.pickOffset;
-  const gap = prev && next ? next.time - prev.time : Infinity;
-  const w = Math.min(o.pluckTime, gap * 0.3);
-  const sweep = (shot) => -shot.dir * a * Math.sin((Math.PI / 2) * ((t - shot.time) / w));
-
-  let x;
-  if (!prev) x = next ? next.x : 0;
-  else if (!next) x = prev.x;
-  else {
-    const moveStart = prev.time + Math.min(0.08, gap * 0.3);
-    const moveEnd = next.time - w;
-    x = lerp(prev.x, next.x, smoothstep((t - moveStart) / Math.max(1e-6, moveEnd - moveStart)));
-  }
-
-  let z;
-  if (next && t >= next.time - w) z = sweep(next);
-  else if (prev && t <= prev.time + w) z = sweep(prev);
-  else if (prev) z = -prev.dir * a;
-  else z = next ? next.dir * a : a;
-  const sway = springSum(carrier.stops, t, { omega: 16, zeta: 0.18 });
-  const tilt = springSum(carrier.plucks, t, { omega: 26, zeta: 0.25 });
-  return { x, z, sway, tilt };
 }
 
 /** Amplitude de vibration d'une corde à l'instant t. */
@@ -230,7 +151,7 @@ export function stringVibration(model, string, t) {
   return { amp, since, track: h.track };
 }
 
-/** Étouffoirs (cordes debout jouées par des billes, voir stringsView.js). */
+/** Étouffoirs (cordes debout, voir stringsView.js). */
 export const DAMPER = {
   above: 0.3, // (m) au-dessus de la frappe commune : le feutre appuie derrière la corde
   lead: 0.1, // (s) l'étouffoir se lève avant l'arrivée de la bille…
@@ -376,7 +297,7 @@ const FLAT = { above: 0.42, span: 0.78, maxStep: 0.11, minStep: 0.072 };
  */
 export function buildStringMix(segments, options = {}) {
   const variant = options.variant ?? 0;
-  const o = { ...STRING_DEFAULTS, ...STRING_VARIANTS[variant % STRING_VARIANTS.length], ...options, player: 'balls', form: 'harp' };
+  const o = { ...STRING_DEFAULTS, ...STRING_VARIANTS[variant % STRING_VARIANTS.length], ...options, form: 'harp' };
   const bottom = o.bottom;
   const shortest = Math.min(...segments.filter((s) => !SEGMENTS[s.family].bell).map((s) => SEGMENTS[s.family].lenHigh), 1.6);
   // Orientation des sections : une seule sort de l'ordinaire, tirée d'après le morceau
@@ -480,7 +401,6 @@ export function buildStringMix(segments, options = {}) {
     spacing: minSpacing,
     width: strings[strings.length - 1].x - strings[0].x + 0.9,
     strings,
-    carriers: [],
     onsets: notes.map((n) => n.time),
     strikeY,
   };

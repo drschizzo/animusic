@@ -1,7 +1,7 @@
 // Tubes d'orgue lumineux pour les notes tenues (nappes, accords, cordes) :
 // module pur. Un tube par hauteur ; une colonne de lumière y monte pendant
-// toute la durée de la note. Une valve à la base s'ouvre juste avant la note
-// (anticipation), puis la lumière retombe après la fin de la note.
+// toute la durée de la note. Une bille posée dans sa coupelle ouvre la valve à la base
+// et tient la note, puis la lumière retombe après la fin de la note.
 //
 // Coordonnées locales : x le long de la rangée, z vers le centre de la scène.
 
@@ -18,8 +18,7 @@ export const PIPE_DEFAULTS = {
   hHigh: 1.3,
   attack: 0.08,
   release: 0.45,
-  anticipation: 0.18,
-  player: 'valves', // 'valves' = la valve s'ouvre seule, 'balls' = une bille dans une coupelle tient la note
+  anticipation: 0.03, // c'est le poids de la bille qui ouvre la valve
   cupY: 1.0, // hauteur des billes posées dans les coupelles
   cupZ: 0.85, // … et leur distance devant les tubes
 };
@@ -46,11 +45,7 @@ export function buildPipes(notes, options = {}) {
     pipes,
     onsets: sorted.map((n) => n.time),
   };
-  if (o.player === 'balls') {
-    // La valve ne s'ouvre plus d'avance : c'est le poids de la bille qui l'ouvre.
-    o.anticipation = 0.03;
-    model.row = buildCupRow(pipes, { y: o.cupY, z: o.cupZ }, spacing, { recipe: recipeFor('pads') });
-  }
+  model.row = buildCupRow(pipes, { y: o.cupY, z: o.cupZ }, spacing, { recipe: recipeFor('pads') });
   return model;
 }
 

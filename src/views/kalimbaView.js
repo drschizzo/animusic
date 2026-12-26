@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
-import { tineAngle, tineState, malletAngle } from '../models/kalimba.js';
+import { tineAngle, tineState } from '../models/kalimba.js';
 import { mat } from '../render/materials.js';
 import { LUTHIER_WOODS, plinth, lamp, rod, roundedBox, V } from './parts.js';
 import { Kit, nut, ring, softBox, softCylinder, toX, toZ } from './machineKit.js';
@@ -11,8 +11,7 @@ import { springSum } from '../core/util.js';
  * Rendu du kalimba (voir kalimba.js) : une table de bois dressée sur deux pieds, percée d'une
  * rosace et doublée d'une calebasse ventrue ; devant elle, les lames d'acier forgé, tenues par une barre de pression
  * boulonnée (devant) et un chevalet de laiton (derrière). Seule la partie libre d'une lame,
- * au-dessus de la barre, vibre. Les lames et leurs lueurs sont instanciées (deux maillages). Sans
- * billes, une mailloche par lame, sur une barre sous la caisse.
+ * au-dessus de la barre, vibre. Les lames et leurs lueurs sont instanciées (deux maillages).
  */
 export class KalimbaView extends InstrumentView {
   constructor(model, trackColors, parent) {
@@ -234,32 +233,7 @@ export class KalimbaView extends InstrumentView {
     heat.setAttribute('color', new THREE.BufferAttribute(hc, 3));
     const glow = (this.glow = glowInstances(g, heat, n));
 
-    // Sans billes : mailloches sur une barre sous la caisse, tête décalée vers la lame.
-    this.mallets = [];
-    if (model.row) this.attachRow();
-    else {
-      const pivotY = o.barY - o.tail - 0.06;
-      const zc = 0.042;
-      g.add(rod(V(xa, pivotY, zc), V(xb, pivotY, zc), 0.012, dark, 10));
-      for (const x of [xa, xb]) g.add(rod(V(x, pivotY, zc), V(x, pivotY, zFront), 0.01, dark, 8));
-      const head = new THREE.SphereGeometry(0.026, 18, 12);
-      const shaftMat = mat.paleWood();
-      const rubber = mat.rubber();
-      for (const t of tines) {
-        const arm = new THREE.Group();
-        arm.position.set(t.x, pivotY, zc);
-        const L = t.tip - 0.05 - pivotY;
-        const shaft = new THREE.Mesh(softCylinder(0.005, 0.005, L, 8), shaftMat);
-        shaft.position.y = L / 2;
-        const neck = new THREE.Mesh(softCylinder(0.005, 0.005, 0.02, 8).rotateX(Math.PI / 2), shaftMat);
-        neck.position.set(0, L, -0.008);
-        const ball = new THREE.Mesh(head, rubber);
-        ball.position.set(0, L, 0.0275 - zc); // la tête vient au contact de la face avant de la lame
-        arm.add(shaft, neck, ball);
-        g.add(arm);
-        this.mallets.push(arm);
-      }
-    }
+    this.attachRow();
 
     this.lamp = lamp(0xffffff, 0, 9, 1.6);
     this.lamp.position.set(0, o.barY + 0.3, 1.3);
@@ -297,7 +271,6 @@ export class KalimbaView extends InstrumentView {
       } else this._c.setRGB(0, 0, 0);
       this.glow.setColorAt(i, this._c);
       energy += pulse;
-      if (this.mallets[i]) this.mallets[i].rotation.x = malletAngle(m, tine, t);
     });
     this.free.instanceMatrix.needsUpdate = true;
     this.caps.instanceMatrix.needsUpdate = true;

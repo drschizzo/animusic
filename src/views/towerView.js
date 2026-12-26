@@ -198,7 +198,7 @@ export class TowerView {
       }
     }
     // Raccord de laiton là où le retour quitte le collecteur, à travers son coude.
-    if (!lane.kit && !lane.ride) {
+    if (!lane.kit) {
       const [p, q] = lane.back.points;
       const d = Math.sign(q[0] - p[0]);
       kit.add(look.brace, ring(R + 0.014, R + 0.001, 0.12, 0.005, 24).rotateZ(-Math.PI / 2).translate(p[0] - 0.02 * d, p[1], p[2]));

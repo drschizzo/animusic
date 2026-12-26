@@ -43,7 +43,7 @@ for (const file of process.argv.slice(2)) {
   const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
 
   t0 = performance.now();
-  const ens = buildEnsemble(parts, controls, song.tracks.map((t) => t.program ?? -1));
+  const ens = buildEnsemble(parts, controls, song.tracks.map((t) => t.program ?? -1), { bench: true });
   const buildMs = performance.now() - t0;
   t0 = performance.now();
   const plan = planShots(ens);

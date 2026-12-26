@@ -1,5 +1,5 @@
 // Clavier mécanique : module pur. Un clavier de piano couvre l'étendue jouée ;
-// la touche s'enfonce juste avant la note et reste tenue pendant sa durée.
+// une bille tombe sur chaque touche jouée, qui s'enfonce sous elle et reste tenue pendant la note.
 // Derrière le clavier, chaque touche jouée a son marteau qui frappe une lame
 // vibrante (comme un piano électrique) pile à l'instant de la note.
 //
@@ -13,7 +13,7 @@ import { buildKeyRow } from './ballRow.js';
 export const KEY_DEFAULTS = {
   whiteWidth: 0.118,
   maxWidth: 6.4,
-  press: 0.07, // durée de l'enfoncement, avant la note
+  press: 0.04, // durée de l'enfoncement, à l'impact de la bille
   releaseTime: 0.09,
   minHold: 0.05,
   strikeTime: 0.2,
@@ -23,7 +23,6 @@ export const KEY_DEFAULTS = {
   tineHigh: 0.45,
   damp: 2.2, // amortissement de la lame pendant la note
   release: 9, // amortissement après la fin de la note
-  player: 'self', // 'self' = les touches s'enfoncent seules, 'balls' = une bille tombe sur chaque touche jouée
   keyTop: 0.92, // hauteur du dessus des touches blanches
   blackTop: 0.0425, // surépaisseur des touches noires
   whiteHit: 0.25, // profondeur (z) du point de frappe sur une touche blanche (partie avant, dégagée)
@@ -46,7 +45,7 @@ export const KEY_VARIANTS = [
 ];
 
 /**
- * Formes d'un clavier joué par des billes : piano à queue (cornets sous chaque touche, en deux
+ * Formes d'un clavier : piano à queue (cornets sous chaque touche, en deux
  * rangées), ou piano droit (une caisse haute derrière les lames, et une gouttière commune où
  * les billes tombent, puis filent par un trou vers le collecteur). Elles se succèdent d'un
  * clavier à l'autre (voir l'arrangeur).
@@ -101,7 +100,7 @@ export function buildKeyboard(notes, options = {}) {
     origin: o.origin ?? [0, 0, 0],
     yaw: o.yaw ?? 0,
     variant,
-    form: o.player === 'balls' ? (o.form ?? 'grand') : 'grand',
+    form: o.form ?? 'grand',
     keyWidth,
     width: whites * keyWidth + 0.5,
     low: lo,
@@ -110,17 +109,15 @@ export function buildKeyboard(notes, options = {}) {
     played: keys.filter((k) => k.hits.length),
     onsets: sorted.map((n) => n.time),
   };
-  if (o.player === 'balls') {
-    const half = model.width / 2;
-    model.row = buildKeyRow(
-      [
-        { targets: model.played.filter((k) => !k.black), y: o.keyTop, z: o.whiteHit, axis: { y: o.keyTop + o.rampAbove, z: o.rampZ } },
-        { targets: model.played.filter((k) => k.black), y: o.keyTop + o.blackTop, z: o.blackHit, axis: { y: o.keyTop + o.blackRampAbove, z: o.rampZ } },
-      ],
-      keyWidth,
-      { span: [-half - 0.12, half + 0.12], mirror: o.mirror, recipe: recipeFor('keys', variant), ride: { z: -1.45, lane: 0.95, top: 2.7, loopR: 0.38, helixR: 0.25, bowlR: 0.28 }, catchStyle: o.form === 'upright' ? 'trough' : 'horns', ...(o.flightIn ? { flightIn: o.flightIn } : {}) },
-    );
-  }
+  const half = model.width / 2;
+  model.row = buildKeyRow(
+    [
+      { targets: model.played.filter((k) => !k.black), y: o.keyTop, z: o.whiteHit, axis: { y: o.keyTop + o.rampAbove, z: o.rampZ } },
+      { targets: model.played.filter((k) => k.black), y: o.keyTop + o.blackTop, z: o.blackHit, axis: { y: o.keyTop + o.blackRampAbove, z: o.rampZ } },
+    ],
+    keyWidth,
+    { span: [-half - 0.12, half + 0.12], mirror: o.mirror, recipe: recipeFor('keys', variant), ride: { z: -1.45, lane: 0.95, top: 2.7, loopR: 0.38, helixR: 0.25, bowlR: 0.28 }, catchStyle: o.form === 'upright' ? 'trough' : 'horns', ...(o.flightIn ? { flightIn: o.flightIn } : {}) },
+  );
   return model;
 }
 
@@ -128,8 +125,8 @@ export function buildKeyboard(notes, options = {}) {
 export function keyDepth(model, key, t) {
   const o = model.options;
   const notes = key.notes;
-  // Avec les billes, la touche ne s'enfonce qu'à l'impact : tout le geste est retardé d'autant.
-  if (model.row) t -= o.press;
+  // La touche ne s'enfonce qu'à l'impact de la bille : tout le geste est retardé d'autant.
+  t -= o.press;
   let depth = 0;
   const last = upperBound(notes, t + o.press, (n) => n.start) - 1;
   for (let i = last; i >= 0 && i >= last - 1; i--) {

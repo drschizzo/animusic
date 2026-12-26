@@ -1,7 +1,7 @@
 // Vents (cuivres, anches, flûtes) : module pur.
 //
-// Un tuyau par hauteur jouée. Le son naît du souffle : une soupape s'ouvre juste
-// avant la note (anticipation), l'air passe pendant toute sa durée et sort par le
+// Un tuyau par hauteur jouée. Le son naît du souffle : une bille se pose sur
+// le piston, qui s'enfonce ; l'air passe tant qu'elle y reste et sort par le
 // pavillon (cuivres, anches) ou par le haut du tuyau (flûtes de Pan), puis la soupape
 // se referme. Le style dépend du timbre de la piste :
 //   brass : cors dorés à pavillon évasé, piston enfoncé pendant la note ;
@@ -23,8 +23,7 @@ export const WIND_DEFAULTS = {
   lenHigh: 0.55,
   attack: 0.05,
   release: 0.16,
-  anticipation: 0.15,
-  player: 'valves', // 'valves' = la soupape s'ouvre seule, 'balls' = une bille dans une coupelle tient la note
+  anticipation: 0.03,
   cupY: 1.0,
   cupBack: -0.8, // buses et cornets derrière : le devant reste dégagé
   keyZ: -0.16, // cuvettes sur une même ligne : au-dessus des tubes des cors…
@@ -91,25 +90,22 @@ export function buildWinds(notes, options = {}) {
     onsets: sorted.map((x) => x.time),
   };
   if (style !== 'flute') fitBells(model);
-  if (o.player === 'balls') {
-    o.anticipation = 0.03;
-    const flute = model.style === 'flute';
-    // Cors et anches : la palette renvoie la bille droit sur le piston du cor, qui porte une
-    // cuvette ; son poids l'enfonce et le cor sonne tant qu'elle y reste. Flûtes : de même, sur
-    // une colonne dressée devant chaque tuyau.
-    const ballRadius = Math.min(CUP_DEFAULTS.maxBall, spacing * 0.34);
-    // Toutes les cuvettes sur une même ligne, plus haut que tous les pavillons : de face, rien
-    // ne passe devant la bille qui se pose, et l'on suit la note le long de la rangée.
-    const hitY = KEY_CLEAR + ballRadius + Math.max(...pipes.map((p) => (flute ? WIND_DECK + p.length + FLUTE.nozzle : bellTop(p.horn))));
-    o.cupY = Math.max(o.cupY, hitY - 0.12);
-    const targets = pipes.map((p) => {
-      p.key = flute ? columnPose([p.x, WIND_DECK + 0.01, o.fluteKeyZ], ballRadius, hitY) : pistonPose(p.horn, ballRadius, hitY, o.keyZ);
-      return { x: p.x, notes: p.notes, hit: p.key.hit };
-    });
-    // Un étage n'a pas de circuit à lui : le bâti fait celui de tous les étages.
-    if (o.tier !== undefined) model.targets = targets;
-    else model.row = buildCupRow(targets, { y: o.cupY, z: o.cupBack }, spacing, { sign: -1, mirror: o.mirror, recipe: recipeFor('winds', variant) });
-  }
+  const flute = model.style === 'flute';
+  // Cors et anches : la palette renvoie la bille droit sur le piston du cor, qui porte une
+  // cuvette ; son poids l'enfonce et le cor sonne tant qu'elle y reste. Flûtes : de même, sur
+  // une colonne dressée devant chaque tuyau.
+  const ballRadius = Math.min(CUP_DEFAULTS.maxBall, spacing * 0.34);
+  // Toutes les cuvettes sur une même ligne, plus haut que tous les pavillons : de face, rien
+  // ne passe devant la bille qui se pose, et l'on suit la note le long de la rangée.
+  const hitY = KEY_CLEAR + ballRadius + Math.max(...pipes.map((p) => (flute ? WIND_DECK + p.length + FLUTE.nozzle : bellTop(p.horn))));
+  o.cupY = Math.max(o.cupY, hitY - 0.12);
+  const targets = pipes.map((p) => {
+    p.key = flute ? columnPose([p.x, WIND_DECK + 0.01, o.fluteKeyZ], ballRadius, hitY) : pistonPose(p.horn, ballRadius, hitY, o.keyZ);
+    return { x: p.x, notes: p.notes, hit: p.key.hit };
+  });
+  // Un étage n'a pas de circuit à lui : le bâti fait celui de tous les étages.
+  if (o.tier !== undefined) model.targets = targets;
+  else model.row = buildCupRow(targets, { y: o.cupY, z: o.cupBack }, spacing, { sign: -1, mirror: o.mirror, recipe: recipeFor('winds', variant) });
   return model;
 }
 
@@ -243,11 +239,12 @@ const norm = (a) => {
 };
 
 /**
- * Enfoncement du piston n° i à l'instant t (négatif : enfoncé), avec les billes : il suit la
+ * Enfoncement du piston n° i à l'instant t (négatif : enfoncé) : il suit la
  * cuvette sous le poids de la bille (voir cupLift).
  */
 export function pistonLift(model, i, t) {
-  const st = model.row?.stations[i];
+  // (Étage d'une tour : ses colonnes sont communes, une station peut lui manquer.)
+  const st = model.row.stations[i];
   if (!st?.target.hit) return 0;
   const shot = st.shots[upperBound(st.shots, t, (s) => s.time) - 1];
   return shot ? cupLift(st, t - shot.time, shot.hold, shot.hops) : 0;

@@ -11,7 +11,7 @@
 //   125 hélicoptère        → une machine à vent (tambour de lattes sous une toile) ;
 //   126 applaudissements   → des claquoirs ;
 //   127 coup de feu        → une planche à claquer.
-// La machine fonctionne tant que dure la note. Avec les billes, la bille posée dans sa
+// La machine fonctionne tant que dure la note : la bille posée dans sa
 // coupelle (derrière le meuble) ouvre, par une vergette, la soupape au dos de son casier.
 //
 // Les mouvements dépendent du temps de jeu cumulé (somme des durées jouées jusqu'à t) : la même
@@ -33,8 +33,7 @@ export const FOLEY_DEFAULTS = {
   wall: 0.025,
   attack: 0.04,
   release: 0.25,
-  anticipation: 0.12,
-  player: 'valves',
+  anticipation: 0.03,
   cupY: 1.0,
   cupZ: -0.95,
 };
@@ -71,10 +70,7 @@ export function buildFoley(notes, options = {}) {
     boxes,
     onsets: sorted.map((x) => x.time),
   };
-  if (o.player === 'balls') {
-    o.anticipation = 0.03;
-    model.row = buildCupRow(boxes, { y: o.cupY, z: o.cupZ }, spacing, { sign: -1, recipe: recipeFor('foley', model.variant) });
-  }
+  model.row = buildCupRow(boxes, { y: o.cupY, z: o.cupZ }, spacing, { sign: -1, recipe: recipeFor('foley', model.variant) });
   return model;
 }
 

@@ -732,7 +732,7 @@ export class Environment {
     // Pont des projecteurs : une ellipse au-dessus de tout l'ensemble, têtes un peu en retrait
     // de son bord, de sorte que chaque instrument a des projecteurs au-dessus de lui ou devant.
     // Plus le pont est grand, plus il monte : les têtes du bord atteignent le milieu sans raser.
-    // Au-dessus des conduites d'air suspendues (style « billes », voir air.js). Conque à 5 m du
+    // Au-dessus des conduites d'air suspendues (voir air.js). Conque à 5 m du
     // bord du plateau ; gril au-dessus du pont et des plus hautes grues de la caméra. Les
     // dimensions sont calculées par rigging.js (les robots-caméras en ont besoin hors rendu).
     const layout = (this.layout = riggingFor({ R, stage: stageR, spread, airTop: this.airTop ?? 0, wallGap: this.wallGap ?? 5 }));

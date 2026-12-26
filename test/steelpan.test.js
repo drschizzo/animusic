@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSteelpans, zoneState, malletAngle, dishZ } from '../src/models/steelpan.js';
+import { buildSteelpans, zoneState, dishZ } from '../src/models/steelpan.js';
 import { classifyTrack, buildEnsemble } from '../src/core/arranger.js';
 import { stationBall } from '../src/models/ballistics.js';
 
@@ -31,7 +31,7 @@ test('steelpans : grave à gauche, zones à des abscisses distinctes, chacune da
 });
 
 test('steelpans : la bille frappe le sommet de sa zone à l\'instant de la note', () => {
-  const m = buildSteelpans(tune(9), { player: 'balls' });
+  const m = buildSteelpans(tune(9));
   const p = [0, 0, 0];
   m.row.stations.forEach((st, i) => {
     const z = m.zones[i];
@@ -46,19 +46,9 @@ test('steelpans : la bille frappe le sommet de sa zone à l\'instant de la note'
   assert.ok(zoneState(m, z, t + 0.01).pulse > 0.7);
 });
 
-test('steelpans : sans billes, la mailloche touche la zone à l\'instant de la note', () => {
-  const m = buildSteelpans(tune(5));
-  const z = m.zones[1];
-  const t = z.hits[0].time;
-  assert.ok(malletAngle(m, z, t) < 1e-6);
-  assert.ok(malletAngle(m, z, t - 0.1) > 0.1);
-});
-
-test('steelpans : placés dans l\'ensemble, dans les deux styles', () => {
-  for (const style of ['arms', 'balls']) {
-    const e = buildEnsemble({ steelpan: tune(10, 1), balls: tune(20, 0).map((n) => ({ ...n, midi: n.midi + 20 })) }, [], [], { style });
-    const s = e.instruments.find((i) => i.kind === 'steelpan');
-    assert.ok(s);
-    assert.equal(Boolean(s.model.row), style === 'balls');
-  }
+test('steelpans : placés dans l\'ensemble', () => {
+  const e = buildEnsemble({ steelpan: tune(10, 1), balls: tune(20, 0).map((n) => ({ ...n, midi: n.midi + 20 })) });
+  const s = e.instruments.find((i) => i.kind === 'steelpan');
+  assert.ok(s);
+  assert.ok(s.model.row);
 });

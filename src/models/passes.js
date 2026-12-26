@@ -1666,7 +1666,7 @@ export function* planPassSteps(ensemble, options = {}) {
       zL: found.zL,
       ...layout,
       launchTimes: launchers.flatMap((i) => cannons[i].launches.map((l) => l.time)).sort((a, b) => a - b),
-      // En place dès le début, comme tout l'ensemble en style « billes » (voir sections.js) :
+      // En place dès le début, comme tout l'ensemble (voir sections.js) :
       // un instrument encore sous le sol laisserait ses tuyaux aboutir dans le vide.
       spans: [],
       rise: song.options.rise,

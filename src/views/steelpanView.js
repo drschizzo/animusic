@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
-import { zoneState, malletAngle, dishZ } from '../models/steelpan.js';
+import { zoneState, dishZ } from '../models/steelpan.js';
 import { mat } from '../render/materials.js';
 import { LUTHIER_WOODS, plinth, lamp, rod, V } from './parts.js';
 import { blade, BLADE_V, curve, harpColumn } from './luthier.js';
@@ -13,8 +13,7 @@ const SKIRTS = [0xb02a2a, 0x1f4f8f, 0xd09a1a, 0x24704a]; // jupes émaillées, d
  * Rendu des steelpans (voir steelpan.js) : un portique d'où pendent les pans, chacun par deux
  * tiges. Un pan : deux coques d'acier serrées par une ceinture roulée, l'arrière émaillée,
  * l'avant martelée de ses notes, méplats ovales dont le sommet affleure la face frappée.
- * Une zone frappée s'allume (un seul maillage instancié pour toutes). Sans billes, une
- * mailloche par zone, articulée sur une barre sous les pans.
+ * Une zone frappée s'allume (un seul maillage instancié pour toutes).
  */
 export class SteelpanView extends InstrumentView {
   constructor(model, trackColors, parent) {
@@ -87,31 +86,7 @@ export class SteelpanView extends InstrumentView {
     const m4 = new THREE.Matrix4();
     model.zones.forEach((z, i) => glow.setMatrixAt(i, m4.compose(V(z.x, z.y, 0), new THREE.Quaternion(), V(z.rx * 1.04, z.ry * 1.04, 1))));
 
-    // Sans billes : mailloches sur une barre commune sous les pans.
-    this.mallets = [];
-    if (model.row) this.attachRow();
-    else {
-      const pivotY = o.panY - o.zigzag - 0.34;
-      const zc = 0.03;
-      g.add(rod(V(xa + 0.05, pivotY, zc), V(xb - 0.05, pivotY, zc), 0.014, dark, 10));
-      for (const x of [xa + 0.05, xb - 0.05]) g.add(rod(V(x, pivotY, zc), V(x, pivotY, zBar), 0.012, dark, 8));
-      const head = new THREE.SphereGeometry(0.028, 18, 12);
-      const wood = mat.paleWood();
-      const rubber = mat.rubber();
-      for (const z of model.zones) {
-        const arm = new THREE.Group();
-        arm.position.set(z.x, pivotY, zc);
-        const L = z.y - pivotY;
-        const shaft = new THREE.Mesh(softCylinder(0.006, 0.006, L, 8), wood);
-        shaft.position.y = L / 2;
-        const ball = new THREE.Mesh(head, rubber);
-        ball.position.y = L;
-        const hub = new THREE.Mesh(softCylinder(0.016, 0.016, 0.03, 12).rotateZ(Math.PI / 2), dark);
-        arm.add(shaft, ball, hub);
-        g.add(arm);
-        this.mallets.push(arm);
-      }
-    }
+    this.attachRow();
 
     this.lamp = lamp(0xffffff, 0, 9, 1.6);
     this.lamp.position.set(0, o.panY + 0.3, 1.4);
@@ -171,8 +146,6 @@ export class SteelpanView extends InstrumentView {
       } else this._c.setRGB(0, 0, 0);
       this.glow.setColorAt(i, this._c);
       energy += pulse;
-      // La mailloche s'écarte vers le public (rotation autour de x), revient frapper.
-      if (this.mallets[i]) this.mallets[i].rotation.x = malletAngle(m, z, t);
     });
     this.glow.instanceColor.needsUpdate = true;
     if (this._lit) {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMarimba, barDip, barState, malletAngle } from '../src/models/marimba.js';
+import { buildMarimba, barDip, barState } from '../src/models/marimba.js';
 import { classifyTrack, buildEnsemble } from '../src/core/arranger.js';
 import { stationBall } from '../src/models/ballistics.js';
 
@@ -26,7 +26,7 @@ test('marimba : grave à gauche, lames plus courtes vers l’aigu, aucune ne tou
 });
 
 test('marimba : la bille touche le dessus de la lame à l’instant de la note', () => {
-  const m = buildMarimba(tune(13), { player: 'balls' });
+  const m = buildMarimba(tune(13));
   const p = [0, 0, 0];
   assert.equal(m.row.stations.length, 13);
   for (const st of m.row.stations) {
@@ -38,19 +38,16 @@ test('marimba : la bille touche le dessus de la lame à l’instant de la note',
   }
 });
 
-test('marimba : la mailloche touche à la note, la lame s’éclaire et s’enfonce', () => {
+test('marimba : à la note, la lame s’éclaire et s’enfonce', () => {
   const m = buildMarimba(tune(5));
   const b = m.bars.find((x) => x.hits.length);
   const t = b.hits[0].time;
-  assert.ok(Math.abs(malletAngle(m, b, t)) < 1e-6 && malletAngle(m, b, t - 0.1) > 0.1);
   assert.equal(barState(m, b, t - 0.01).pulse, 0);
   assert.ok(barState(m, b, t + 0.01).pulse > 0.7);
   assert.ok(Math.abs(barDip(m, b, t + 0.02)) > 0);
 });
 
-test('marimba : placée dans l’ensemble, dans les deux styles', () => {
-  for (const style of ['arms', 'balls']) {
-    const e = buildEnsemble({ marimba: tune(12) }, [], [], { style });
-    assert.equal(Boolean(e.instruments.find((i) => i.kind === 'marimba').model.row), style === 'balls');
-  }
+test('marimba : placée dans l’ensemble', () => {
+  const e = buildEnsemble({ marimba: tune(12) });
+  assert.ok(e.instruments.find((i) => i.kind === 'marimba').model.row);
 });

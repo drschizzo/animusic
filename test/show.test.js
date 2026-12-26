@@ -9,7 +9,7 @@ import { planShots } from '../src/core/director.js';
 const balls = Array.from({ length: 160 }, (_, i) => ({ midi: 60 + (i % 12), time: i * 0.3, duration: 0.2, velocity: 0.8, track: 0 }));
 const drums = Array.from({ length: 200 }, (_, i) => ({ midi: [36, 38, 42, 42][i % 4], time: 24 + i * 0.12, duration: 0.1, velocity: 0.9, track: 1 }));
 const bass = Array.from({ length: 60 }, (_, i) => ({ midi: 36 + (i % 5), time: 24 + i * 0.4, duration: 0.3, velocity: 0.9, track: 2 }));
-const ensemble = buildEnsemble({ balls, drums, bass });
+const ensemble = buildEnsemble({ balls, drums, bass }, [], [], { bench: true });
 const plan = planShow(ensemble, analyzeSong(ensemble));
 
 test('allumage : la salle est noire au début de la lecture, tout est allumé à la première note', () => {

@@ -202,26 +202,24 @@ export class LaserView extends InstrumentView {
       sheath.scale.set(0.045, len, 0.045);
       return { e, irisMat, core, sheath, coreMat, sheathMat, len, p, s };
     });
-    // Avec les billes : la tige de chaque coupelle tire une vergette jusqu'au déclencheur de son
+    // La tige de chaque coupelle tire une vergette jusqu'au déclencheur de son
     // émetteur (un boîtier sur la tourelle) ; la bille posée, l'iris s'ouvre.
-    if (this.rowView) {
-      const trig = softBox(0.05, 0.07, 0.04);
-      const paths = this.emitterViews.map((v, i) => {
-        const st = model.row.stations[i];
-        const [x, gy, gz] = this.rowView.cupGrip(st);
-        const side = v.e.rank ?? 1; // rang du fond : tout est tourné vers l'arrière
-        const zt = v.p.z + side * (0.12 * v.s + 0.02);
-        const box = new THREE.Mesh(trig, dark);
-        box.position.set(v.p.x, 0.4, zt - side * 0.02);
-        // Console : du fût incliné de la tourelle au boîtier.
-        const ty = v.p.y - 0.4;
-        const slope = (this.focusAt.z - v.p.z) / (this.focusAt.y - v.p.y);
-        const lean = (this.focusAt.x - v.p.x) / (this.focusAt.y - v.p.y);
-        g.add(box, rod(V(v.p.x - lean * ty, 0.4, v.p.z - slope * ty), V(v.p.x, 0.4, zt - side * 0.03), 0.009, dark, 10));
-        return [[x, gy, gz], [x, gy, zt + side * 0.05], [x, 0.43, zt + side * 0.05], [x, 0.43, zt]];
-      });
-      this.rowView.linkCups(g, paths);
-    }
+    const trig = softBox(0.05, 0.07, 0.04);
+    const paths = this.emitterViews.map((v, i) => {
+      const st = model.row.stations[i];
+      const [x, gy, gz] = this.rowView.cupGrip(st);
+      const side = v.e.rank ?? 1; // rang du fond : tout est tourné vers l'arrière
+      const zt = v.p.z + side * (0.12 * v.s + 0.02);
+      const box = new THREE.Mesh(trig, dark);
+      box.position.set(v.p.x, 0.4, zt - side * 0.02);
+      // Console : du fût incliné de la tourelle au boîtier.
+      const ty = v.p.y - 0.4;
+      const slope = (this.focusAt.z - v.p.z) / (this.focusAt.y - v.p.y);
+      const lean = (this.focusAt.x - v.p.x) / (this.focusAt.y - v.p.y);
+      g.add(box, rod(V(v.p.x - lean * ty, 0.4, v.p.z - slope * ty), V(v.p.x, 0.4, zt - side * 0.03), 0.009, dark, 10));
+      return [[x, gy, gz], [x, gy, zt + side * 0.05], [x, 0.43, zt + side * 0.05], [x, 0.43, zt]];
+    });
+    this.rowView.linkCups(g, paths);
     this._c = new THREE.Color();
   }
 

@@ -76,7 +76,7 @@ test('plan déterministe', () => {
 
 // Orchestre : une mélodie aiguë (vents), des accords tenus (orgue), une basse, une
 // batterie, et un clavier qui répond à la mélodie entre ses phrases.
-const orchestra = (() => {
+const { full: orchestra, trio } = (() => {
   const melody = [];
   const answer = [];
   for (let bar = 0; bar < 12; bar++) {
@@ -88,7 +88,7 @@ const orchestra = (() => {
   const pads = Array.from({ length: 12 }, (_, b) => [48, 55, 64].map((m) => ({ midi: m, time: b * 4, duration: 3.9, velocity: 0.5, track: 1 }))).flat();
   const bass = Array.from({ length: 96 }, (_, i) => ({ midi: 36 + (i % 4 === 3 ? 7 : 0), time: i * 0.5, duration: 0.4, velocity: 0.7, track: 2 }));
   const drums = Array.from({ length: 192 }, (_, i) => ({ midi: [36, 42, 38, 42][i % 4], time: i * 0.25, duration: 0.1, velocity: 0.7, track: 3 }));
-  return buildEnsemble({ winds: melody, pads, bass, drums, plucked: answer });
+  return { full: buildEnsemble({ winds: melody, pads, bass, drums, keys: answer }), trio: buildEnsemble({ winds: melody, bass, keys: answer }) };
 })();
 
 test('le réalisateur suit la mélodie plutôt que la densité', () => {
@@ -98,7 +98,7 @@ test('le réalisateur suit la mélodie plutôt que la densité', () => {
     const kinds = [s.subject, s.partner].filter((k) => k >= 0).map((k) => orchestra.instruments[k].kind);
     for (const kind of kinds) time.set(kind, (time.get(kind) ?? 0) + (s.end - s.start) / kinds.length);
   }
-  const melodic = (time.get('winds') ?? 0) + (time.get('plucked') ?? 0);
+  const melodic = (time.get('winds') ?? 0) + (time.get('keys') ?? 0);
   // La batterie joue 4 fois plus de notes que les vents, mais on écoute la mélodie.
   assert.ok(melodic > (time.get('drums') ?? 0) * 2, JSON.stringify([...time]));
   assert.ok(melodic > (time.get('pads') ?? 0) * 2 && melodic > (time.get('bass') ?? 0) * 2, JSON.stringify([...time]));
@@ -106,10 +106,11 @@ test('le réalisateur suit la mélodie plutôt que la densité', () => {
 
 test('deux instruments qui se répondent sont cadrés ensemble', () => {
   // Sur plusieurs prises : le tirage décide du moment, pas de l'existence des dialogues.
-  const duos = [0, 1, 2, 3, 4].flatMap((seed) => planShots(orchestra, { duoChance: 1, seed }).shots.filter((s) => s.type === 'duo'));
+  // (En trio, le clavier et les vents sont assez proches pour tenir dans un même plan.)
+  const duos = Array.from({ length: 12 }, (_, seed) => seed).flatMap((seed) => planShots(trio, { duoChance: 1, seed }).shots.filter((s) => s.type === 'duo'));
   assert.ok(duos.length > 0);
-  const kinds = (s) => [s.subject, s.partner].map((k) => orchestra.instruments[k].kind).sort().join('+');
-  assert.ok(duos.every((s) => kinds(s) === 'plucked+winds'), duos.map(kinds).join(', '));
+  const kinds = (s) => [s.subject, s.partner].map((k) => trio.instruments[k].kind).sort().join('+');
+  assert.ok(duos.every((s) => kinds(s) === 'keys+winds'), duos.map(kinds).join(', '));
 });
 
 test('la caméra ne traverse jamais un instrument', () => {
@@ -158,14 +159,14 @@ test('la caméra ne traverse pas la scène en volant : glissement vers un cadrag
   }
 });
 
-test('style « billes » : l\'écran se partage entre tous les instruments qui jouent', () => {
+test('l\'écran se partage entre tous les instruments qui jouent', () => {
   // Mélodie, basse et batterie jouent d'un bout à l'autre, deux minutes durant.
   const n = 240;
   const tune = Array.from({ length: n }, (_, i) => ({ midi: 72 + [0, 2, 4, 7, 9, 7, 4, 2][i % 8], time: i * 0.5, duration: 0.4, velocity: 0.85, track: 0 }));
   const low = Array.from({ length: n }, (_, i) => ({ midi: 36 + (i % 4 === 3 ? 7 : 0), time: i * 0.5, duration: 0.4, velocity: 0.7, track: 1 }));
   const kit = Array.from({ length: n * 2 }, (_, i) => ({ midi: [36, 42, 38, 42][i % 4], time: i * 0.25, duration: 0.1, velocity: 0.7, track: 2 }));
   const chords = Array.from({ length: 30 }, (_, b) => [48, 55, 64].map((m) => ({ midi: m, time: b * 4, duration: 3.9, velocity: 0.5, track: 3 }))).flat();
-  const ens = buildEnsemble({ marimba: tune, bass: low, drums: kit, pads: chords }, [], [], { style: 'balls' });
+  const ens = buildEnsemble({ marimba: tune, bass: low, drums: kit, pads: chords });
   const plan = planShots(ens);
   const time = ens.instruments.map(() => 0);
   let framed = 0;
@@ -187,15 +188,12 @@ test('style « billes » : l\'écran se partage entre tous les instruments qui j
   });
 });
 
-test('style « billes » : de rares inserts sur les machines, les instruments restent les vedettes', () => {
+test('de rares inserts sur les machines, les instruments restent les vedettes', () => {
   const D = 180;
   const seq = (m0, track, step, dur, from = 0, to = D) =>
     Array.from({ length: Math.floor((to - from) / step) }, (_, i) => ({ midi: m0 + ((i * 5) % 12), time: from + i * step, duration: dur, velocity: 0.7 + 0.3 * (i % 4 === 0), track }));
   const e = buildEnsemble(
     { balls: seq(60, 0, 0.4, 0.2), bass: seq(36, 1, 0.5, 0.3), keys: seq(64, 2, 0.3, 0.2, 20, 160), bells: seq(72, 3, 0.8, 0.5, 40), pads: seq(48, 4, 2, 1.8) },
-    [],
-    [],
-    { style: 'balls' },
   );
   const { shots } = planShots(e);
   const inserts = shots.filter((s) => s.type === 'machine');
@@ -215,8 +213,6 @@ test('style « billes » : de rares inserts sur les machines, les instruments re
     if (next) assert.ok(next.type !== 'machine' && next.cut, 'puis on coupe vers un instrument');
   }
   for (let i = 1; i < inserts.length; i++) assert.ok(inserts[i].start - inserts[i - 1].start >= 18, 'des inserts espacés');
-  // Hors du style « billes », pas de machines à montrer.
-  assert.ok(planShots(ensemble).shots.every((s) => s.type !== 'machine'));
 });
 
 test('le réalisateur privilégie la piste la plus forte, sans s’y fixer', () => {
@@ -264,7 +260,7 @@ test('un solo est repéré et le soliste filmé pendant son solo', () => {
   assert.ok(on > 0.6 * (so.end - so.start), `soliste filmé ${on.toFixed(1)} s sur ${(so.end - so.start).toFixed(1)}`);
   // Les plans successifs sur le soliste changent d'axe ou de grosseur : pas de saut à l'image.
   for (const s of plan.shots.slice(1)) {
-    if (!s.cut) continue;
+    if (!s.cut || s.subject !== sax) continue;
     const [a, b] = [cameraAt(plan, s.start - 0.02), cameraAt(plan, s.start + 0.02)];
     const va = a.position.map((v, k) => v - a.target[k]);
     const vb = b.position.map((v, k) => v - b.target[k]);
@@ -278,7 +274,7 @@ test('un solo est repéré et le soliste filmé pendant son solo', () => {
 
 test('la caméra ne se colle jamais à un tuyau vertical (descentes d\'air, colonnes)', () => {
   const line = (base, track, n = 60, step = 0.3) => Array.from({ length: n }, (_, i) => ({ midi: base + (i % 7), time: i * step, duration: 0.25, velocity: 0.8, track }));
-  const e = buildEnsemble({ balls: line(60, 0), plucked: line(55, 1), bass: line(36, 2), keys: line(64, 3, 60, 0.4) }, [], [], { style: 'balls' });
+  const e = buildEnsemble({ balls: line(60, 0), plucked: line(55, 1), bass: line(36, 2), keys: line(64, 3, 60, 0.4) });
   const pillars = pillarsOf(e);
   assert.ok(pillars.length > 3, 'tuyaux recensés');
   const plan = planShots(e);
@@ -296,7 +292,7 @@ test('la caméra ne se colle jamais à un tuyau vertical (descentes d\'air, colo
 test('la caméra ne se colle jamais à une conduite horizontale (branches d\'air au-dessus de la scène)', () => {
   // Un travelling haut passait à 0,9 m d'une branche : elle barrait toute l'image.
   const line = (base, track, n = 60, step = 0.3) => Array.from({ length: n }, (_, i) => ({ midi: base + (i % 7), time: i * step, duration: 0.25, velocity: 0.8, track }));
-  const e = buildEnsemble({ balls: line(60, 0), plucked: line(55, 1), bass: line(36, 2), keys: line(64, 3, 60, 0.4), winds: line(70, 4, 50, 0.45) }, [], [], { style: 'balls' });
+  const e = buildEnsemble({ balls: line(60, 0), plucked: line(55, 1), bass: line(36, 2), keys: line(64, 3, 60, 0.4), winds: line(70, 4, 50, 0.45) });
   const pipes = pipesOf(e);
   assert.ok(pipes.length > 3, 'conduites recensées');
   for (const seed of [0, 1, 2]) {
@@ -334,10 +330,10 @@ test('un instrument qui joue pour la première fois est à l\'image', () => {
   }
 });
 
-test('style « billes » : on suit des billes jusqu\'à leur note, et chaque instrument se montre en entier', () => {
+test('on suit des billes jusqu\'à leur note, et chaque instrument se montre en entier', () => {
   const D = 150;
   const seq = (m0, track, step, dur) => Array.from({ length: Math.floor(D / step) }, (_, i) => ({ midi: m0 + ((i * 5) % 12), time: i * step, duration: dur, velocity: 0.8, track }));
-  const e = buildEnsemble({ balls: seq(60, 0, 0.8, 0.4), bass: seq(36, 1, 1.5, 1), plucked: seq(64, 2, 1.2, 0.5), keys: seq(67, 3, 0.6, 0.3) }, [], [], { style: 'balls' });
+  const e = buildEnsemble({ balls: seq(60, 0, 0.8, 0.4), bass: seq(36, 1, 1.5, 1), plucked: seq(64, 2, 1.2, 0.5), keys: seq(67, 3, 0.6, 0.3) });
   const plan = planShots(e);
   const flights = plan.shots.filter((s) => s.type === 'flight');
   assert.ok(flights.length >= 2, `${flights.length} vols`);

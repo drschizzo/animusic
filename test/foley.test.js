@@ -38,12 +38,10 @@ test('cabinet de bruitage : la planche à claquer tombe au début de la note', (
   assert.ok(devicePose(m, b, t + 1).open > 0.5);
 });
 
-test('cabinet de bruitage : placé dans l\'ensemble, coupelles derrière le meuble avec les billes', () => {
-  for (const style of ['arms', 'balls']) {
-    const e = buildEnsemble({ foley: fx(4, 1), balls: fx(20, 0).map((n) => ({ ...n, midi: n.midi + 12, duration: 0.2 })) }, [], [], { style });
-    const f = e.instruments.find((i) => i.kind === 'foley');
-    assert.ok(f);
-    assert.equal(Boolean(f.model.row), style === 'balls');
-    if (f.model.row) assert.equal(f.model.row.sign, -1);
-  }
+test('cabinet de bruitage : placé dans l\'ensemble, coupelles derrière le meuble', () => {
+  const e = buildEnsemble({ foley: fx(4, 1), balls: fx(20, 0).map((n) => ({ ...n, midi: n.midi + 12, duration: 0.2 })) });
+  const f = e.instruments.find((i) => i.kind === 'foley');
+  assert.ok(f);
+  assert.ok(f.model.row);
+  assert.equal(f.model.row.sign, -1);
 });

@@ -14,7 +14,7 @@ const MOTOR_PULLEY = 0.04;
  * bols de verre emboîtés à lèvre dorée, qui tournent entraînés par un moteur et une courroie
  * au bout grave ; au-dessus, un levier par bol, articulé sur une barre à l'avant, porte un
  * doigt de feutre au-dessus de la lèvre. Le levier est tiré vers le bas par l'arrière, par la
- * vergette de la coupelle (billes, rangée derrière l'instrument) ou par un petit vérin (sans billes) : le feutre se pose
+ * vergette de la coupelle (rangée derrière l'instrument) : le feutre se pose
  * sur le verre qui tourne, et le bol s'allume tant qu'il chante.
  */
 export class GlassView extends InstrumentView {
@@ -209,35 +209,15 @@ export class GlassView extends InstrumentView {
       return { b, arm, pad };
     });
 
-    // Avec les billes : la vergette de chaque coupelle monte jusqu'au bout avant de son levier.
-    // Sans billes : un petit vérin par levier, sur le socle, tire ce bout vers le bas.
+    // La vergette de chaque coupelle monte jusqu'au bout avant de son levier.
     const tailY = (b) => b.armY + model.rest * model.lever - 0.014;
-    this.pistons = [];
-    if (model.row) {
-      this.attachRow();
-      const paths = bowls.map((b, i) => {
-        const [x, gy, gz] = this.rowView.cupGrip(model.row.stations[i]);
-        // En éventail : de la coupelle (écart des coupelles) au bout du levier (écart des lèvres).
-        return [[x, gy, gz], [x, gy, model.tailZ], [b.x, tailY(b), model.tailZ]];
-      });
-      this.rowView.linkCups(g, paths);
-    } else {
-      const bodyGeo = softCylinder(0.022, 0.022, 0.2, 14);
-      const rodGeo = softCylinder(0.006, 0.006, 1, 8);
-      for (const b of bowls) {
-        const body = new THREE.Mesh(bodyGeo, brass);
-        body.position.set(b.x, floor + 0.1, model.tailZ);
-        g.add(body);
-        const top = tailY(b);
-        const piston = new THREE.Group();
-        const r = new THREE.Mesh(rodGeo, steel);
-        r.scale.y = top - (floor + 0.15);
-        r.position.set(b.x, (top + floor + 0.15) / 2, model.tailZ);
-        piston.add(r);
-        g.add(piston);
-        this.pistons.push(piston);
-      }
-    }
+    this.attachRow();
+    const paths = bowls.map((b, i) => {
+      const [x, gy, gz] = this.rowView.cupGrip(model.row.stations[i]);
+      // En éventail : de la coupelle (écart des coupelles) au bout du levier (écart des lèvres).
+      return [[x, gy, gz], [x, gy, model.tailZ], [b.x, tailY(b), model.tailZ]];
+    });
+    this.rowView.linkCups(g, paths);
 
     this.lamp = lamp(0xffffff, 0, 10, 1.6);
     this.lamp.position.set(0, axisY + 0.5, 0.6);
@@ -259,7 +239,6 @@ export class GlassView extends InstrumentView {
       const a = this.arms[i];
       a.arm.rotation.x = angle;
       a.pad.scale.y = 1 - press / m.options.felt;
-      if (this.pistons[i]) this.pistons[i].position.y = lift;
       const { level, track } = glassState(m, b, t);
       const [start, count] = this.glowRanges[i];
       const color = track >= 0 ? this.trackColors[track] : null;

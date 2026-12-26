@@ -8,7 +8,6 @@ import { PipesView } from './pipesView.js';
 import { BellsView } from './bellsView.js';
 import { LaserView } from './laserView.js';
 import { KeysView } from './keysView.js';
-import { BowedView } from './bowedView.js';
 import { ConsortView } from './consortView.js';
 import { WindsView } from './windsView.js';
 import { WindTowerView } from './windTowerView.js';
@@ -28,6 +27,4 @@ const tiered = (Row, Tower) =>
 const Winds = tiered(WindsView, WindTowerView);
 const Strings = tiered(StringsView, StringTowerView);
 
-export const VIEWS = { balls: BallsView, drums: DrumKitView, bass: Strings, plucked: Strings, pads: PipesView, bells: BellsView, laser: LaserView, bowed: function (model, ...rest) {
-  return new (model.bows ? BowedView : ConsortView)(model, ...rest); // (consort de la machine unique)
-}, winds: Winds, keys: KeysView, glass: GlassView, choir: ChoirView, tesla: TeslaView, steelpan: SteelpanView, kalimba: KalimbaView, marimba: MarimbaView, foley: FoleyView };
+export const VIEWS = { balls: BallsView, drums: DrumKitView, bass: Strings, plucked: Strings, pads: PipesView, bells: BellsView, laser: LaserView, bowed: ConsortView, winds: Winds, keys: KeysView, glass: GlassView, choir: ChoirView, tesla: TeslaView, steelpan: SteelpanView, kalimba: KalimbaView, marimba: MarimbaView, foley: FoleyView };

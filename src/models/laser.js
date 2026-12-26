@@ -1,7 +1,7 @@
 // Harpe laser pour les lignes mélodiques tenues (solistes, cuivres, bois, leads) :
 // module pur. Un émetteur par hauteur, disposés en éventail ; chacun tire un
 // rayon vers un cristal suspendu pendant toute la durée de la note. L'iris de
-// l'émetteur s'ouvre juste avant (anticipation), le cristal brille de la somme
+// l'émetteur s'ouvre sous le poids d'une bille, le cristal brille de la somme
 // des rayons qu'il reçoit.
 //
 // Coordonnées locales : x le long de la console, y vers le haut, z vers le public.
@@ -19,8 +19,7 @@ export const LASER_DEFAULTS = {
   focusHeight: 3.3, // hauteur du cristal
   attack: 0.035,
   release: 0.16,
-  anticipation: 0.22,
-  player: 'iris', // 'iris' = l'iris s'ouvre seul, 'balls' = une bille dans une coupelle tient la note
+  anticipation: 0.03,
   cupY: 1.0,
   cupAhead: 0.75, // distance des coupelles devant l'émetteur le plus avancé
 };
@@ -50,11 +49,8 @@ export function buildLaserHarp(notes, options = {}) {
     emitters,
     onsets: sorted.map((n) => n.time),
   };
-  if (o.player === 'balls') {
-    o.anticipation = 0.03;
-    const ahead = Math.max(...emitters.map((e) => e.position[2]));
-    model.row = buildCupRow(emitters.map((e) => ({ x: e.position[0], notes: e.notes })), { y: o.cupY, z: ahead + o.cupAhead }, spacing, { recipe: recipeFor('laser') });
-  }
+  const ahead = Math.max(...emitters.map((e) => e.position[2]));
+  model.row = buildCupRow(emitters.map((e) => ({ x: e.position[0], notes: e.notes })), { y: o.cupY, z: ahead + o.cupAhead }, spacing, { recipe: recipeFor('laser') });
   return model;
 }
 
@@ -65,7 +61,7 @@ export function buildLaserHarp(notes, options = {}) {
  * @param voices [{ notes, gap }] deux voix, de la plus grave à la plus aiguë
  */
 export function buildDoubleLaser(voices, options = {}) {
-  const o = { ...LASER_DEFAULTS, anticipation: 0.03, player: 'balls', ...options };
+  const o = { ...LASER_DEFAULTS, ...options };
   const columns = [...new Set(voices.flatMap((v) => v.notes.map((n) => n.midi - v.gap)))].sort((a, b) => a - b);
   const { spacing, slots } = pitchRow(columns, o);
   const span = [slots[0].x - 0.35, slots.at(-1).x + 0.35];

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildKalimba, vOrder, tineAngle, tineState, malletAngle } from '../src/models/kalimba.js';
+import { buildKalimba, vOrder, tineAngle, tineState } from '../src/models/kalimba.js';
 import { classifyTrack, buildEnsemble } from '../src/core/arranger.js';
 import { stationBall } from '../src/models/ballistics.js';
 
@@ -27,7 +27,7 @@ test('kalimba : lames en V, la plus grave et la plus longue au centre, chaque pl
 });
 
 test('kalimba : la bille frappe sa lame entre la barre et le bout, à l\'instant de la note ; la lame vibre ensuite', () => {
-  const m = buildKalimba(tune(9), { player: 'balls' });
+  const m = buildKalimba(tune(9));
   const p = [0, 0, 0];
   const byX = [...m.tines].sort((a, b) => a.x - b.x);
   m.row.stations.forEach((st, i) => {
@@ -44,18 +44,9 @@ test('kalimba : la bille frappe sa lame entre la barre et le bout, à l\'instant
   assert.ok(Math.abs(tineAngle(m, t, h + 0.25)) < 0.5 * m.options.vibration.amp);
 });
 
-test('kalimba : sans billes, la mailloche touche la lame à l\'instant de la note', () => {
-  const m = buildKalimba(tune(5));
-  const t = m.tines[1];
-  assert.ok(malletAngle(m, t, t.hits[0].time) < 1e-6);
-  assert.ok(malletAngle(m, t, t.hits[0].time - 0.1) > 0.1);
-});
-
-test('kalimba : placé dans l\'ensemble, dans les deux styles', () => {
-  for (const style of ['arms', 'balls']) {
-    const e = buildEnsemble({ kalimba: tune(10, 1), balls: tune(20, 0).map((n) => ({ ...n, midi: n.midi + 12 })) }, [], [], { style });
-    const k = e.instruments.find((i) => i.kind === 'kalimba');
-    assert.ok(k);
-    assert.equal(Boolean(k.model.row), style === 'balls');
-  }
+test('kalimba : placé dans l\'ensemble', () => {
+  const e = buildEnsemble({ kalimba: tune(10, 1), balls: tune(20, 0).map((n) => ({ ...n, midi: n.midi + 12 })) });
+  const k = e.instruments.find((i) => i.kind === 'kalimba');
+  assert.ok(k);
+  assert.ok(k.model.row);
 });

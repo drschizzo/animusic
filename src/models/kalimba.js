@@ -6,13 +6,13 @@
 // alternent à droite et à gauche, de plus en plus courtes : leurs extrémités dessinent un V
 // renversé. La bille monte frapper sa lame par en dessous (toutes à la même hauteur, sous le
 // bout de la plus courte), la repousse, et la lame vibre en
-// s'amortissant. Sans billes, une mailloche par lame.
+// s'amortissant.
 //
 // Coordonnées locales : x le long de la caisse, y vers le haut, z vers le public. La face avant
 // des lames est dans le plan z = 0 (la face frappée).
 
 import { recipeFor } from './circuits.js';
-import { lerp, byPitch, strikeLift, lastHitPulse, springSum } from '../core/util.js';
+import { lerp, byPitch, lastHitPulse, springSum } from '../core/util.js';
 import { buildBallRow } from './ballRow.js';
 
 export const KALIMBA_DEFAULTS = {
@@ -25,10 +25,6 @@ export const KALIMBA_DEFAULTS = {
   thick: 0.006,
   pulseDecay: 4,
   vibration: { omega: 42, zeta: 0.07, amp: 0.035 }, // rad : quelques centimètres au bout de la lame
-  strikeTime: 0.22,
-  restLift: 0.3,
-  hammerLift: 0.9,
-  player: 'mallets', // 'mallets' = une mailloche par lame, 'balls' = billes (voir ballRow.js)
 };
 
 /** Places en V : la première au centre, puis alternativement à droite et à gauche. */
@@ -71,16 +67,14 @@ export function buildKalimba(notes, options = {}) {
     top: Math.max(...tines.map((t) => t.tip)),
     onsets: sorted.map((x) => x.time),
   };
-  if (o.player === 'balls') {
-    // Toutes les lames sont frappées à la même hauteur, juste sous le bout de la plus courte :
-    // une lame se pince n'importe où au-dessus de la barre, et des stations toutes pareilles
-    // ont des rebonds et des cornets parallèles (à des hauteurs différentes, ceux des lames
-    // voisines se croisaient).
-    const ordered = [...tines].sort((a, b) => a.x - b.x);
-    const common = Math.min(...tines.map((t) => t.tip)) - 0.04;
-    model.row = buildBallRow(ordered.map((t) => ({ x: t.x, hits: t.hits })), { y: common, z: 0 }, s, { vIn: [0, 2.0, -2.4], flightIn: 0.32, drop: 0.9, recipe: recipeFor('kalimba', model.variant) });
-    for (const t of tines) t.hitY = common;
-  }
+  // Toutes les lames sont frappées à la même hauteur, juste sous le bout de la plus courte :
+  // une lame se pince n'importe où au-dessus de la barre, et des stations toutes pareilles
+  // ont des rebonds et des cornets parallèles (à des hauteurs différentes, ceux des lames
+  // voisines se croisaient).
+  const ordered = [...tines].sort((a, b) => a.x - b.x);
+  const common = Math.min(...tines.map((t) => t.tip)) - 0.04;
+  model.row = buildBallRow(ordered.map((t) => ({ x: t.x, hits: t.hits })), { y: common, z: 0 }, s, { vIn: [0, 2.0, -2.4], flightIn: 0.32, drop: 0.9, recipe: recipeFor('kalimba', model.variant) });
+  for (const t of tines) t.hitY = common;
   return model;
 }
 
@@ -93,10 +87,4 @@ export function tineAngle(model, tine, t) {
 /** Éclat de la lame (pulse 0..1, piste). */
 export function tineState(model, tine, t) {
   return lastHitPulse(tine.hits, t, model.options.pulseDecay);
-}
-
-/** Angle de la mailloche d'une lame (rad) : 0 au contact, positif écartée vers le public. */
-export function malletAngle(model, tine, t) {
-  const o = model.options;
-  return o.hammerLift * strikeLift(tine.hits, t, { rest: o.restLift, window: o.strikeTime });
 }

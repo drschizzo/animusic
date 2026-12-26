@@ -7,7 +7,7 @@
 // On joue en posant un doigt de feutre sur la lèvre d'un bol qui tourne : le verre chante
 // tant que le doigt y reste. Chaque bol a son doigt, au bout d'un levier articulé sur une
 // barre à l'arrière ; l'autre bout du levier, à l'avant, est tiré vers le bas par une
-// vergette. Avec les billes, c'est la bille posée dans sa coupelle qui tire la vergette :
+// vergette. C'est la bille posée dans sa coupelle qui tire la vergette :
 // tant qu'elle y reste, le feutre frotte le verre.
 //
 // Coordonnées locales : x le long de l'axe (grave à gauche), y vers le haut, z vers le public.
@@ -35,8 +35,7 @@ export const GLASS_DEFAULTS = {
   travel: CUP_DEFAULTS.cupTravel, // course de la vergette
   attack: 0.12,
   release: 0.7, // le verre chante encore un peu après que le doigt s'est levé
-  anticipation: 0.2,
-  player: 'fingers', // 'fingers' = les leviers s'abaissent seuls, 'balls' = une bille par note dans une coupelle
+  anticipation: 0.03, // c'est le poids de la bille qui pose le doigt
   cupY: 0.98,
   // Coupelles : plus écartées que les lèvres (la rampe de buses, les palettes et les cornets
   // ont besoin de place) ; les vergettes montent en éventail jusqu'aux leviers, comme les
@@ -117,17 +116,13 @@ export function buildGlassHarmonica(notes, options = {}) {
     width: right - left + DRIVE,
     onsets: sorted.map((n) => n.time),
   };
-  if (o.player === 'balls') {
-    // Le doigt ne descend plus d'avance : c'est le poids de la bille qui le pose.
-    o.anticipation = 0.03;
-    const n = bowls.length;
-    const cs = Math.max(spacing, Math.min(o.cupSpacing, o.cupMaxWidth / n));
-    const mid = (bowls[0].x + bowls[n - 1].x) / 2;
-    bowls.forEach((b, i) => (b.cupX = mid + (i - (n - 1) / 2) * cs));
-    // Bille assez petite pour passer entre les fourches des palettes voisines.
-    const maxBall = Math.min(CUP_DEFAULTS.maxBall, (cs - 0.04) / 2.05);
-    model.row = buildCupRow(bowls.map((b) => ({ x: b.cupX, notes: b.notes })), { y: o.cupY, z: tailZ - 0.32 }, cs, { sign: -1, recipe: recipeFor('glass'), maxBall });
-  }
+  const n = bowls.length;
+  const cs = Math.max(spacing, Math.min(o.cupSpacing, o.cupMaxWidth / n));
+  const mid = (bowls[0].x + bowls[n - 1].x) / 2;
+  bowls.forEach((b, i) => (b.cupX = mid + (i - (n - 1) / 2) * cs));
+  // Bille assez petite pour passer entre les fourches des palettes voisines.
+  const maxBall = Math.min(CUP_DEFAULTS.maxBall, (cs - 0.04) / 2.05);
+  model.row = buildCupRow(bowls.map((b) => ({ x: b.cupX, notes: b.notes })), { y: o.cupY, z: tailZ - 0.32 }, cs, { sign: -1, recipe: recipeFor('glass'), maxBall });
   return model;
 }
 
@@ -159,12 +154,10 @@ export function fingerPose(model, bowl, lift) {
 
 /**
  * Déplacement vertical du bout arrière du levier du bol n° i à l'instant t (négatif : tiré vers
- * le bas). Avec les billes, la vergette suit le poussoir de la coupelle ; sinon, le levier
- * suit l'ouverture anticipée de la note.
+ * le bas) : la vergette suit le poussoir de la coupelle.
  */
 export function leverLift(model, i, t) {
-  const st = model.row?.stations[i];
-  if (!st) return -model.options.travel * glassState(model, model.bowls[i], t).valve;
+  const st = model.row.stations[i];
   const shot = st.shots[upperBound(st.shots, t, (s) => s.time) - 1];
   return shot ? cupLift(st, t - shot.time, shot.hold, shot.hops) : 0;
 }

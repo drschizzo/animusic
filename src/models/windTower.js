@@ -50,7 +50,6 @@ export function buildWindTower(voices, options = {}) {
       spacing,
       slots: slots.map((s) => ({ ...s, midi: s.midi + v.gap })).filter((s) => used.has(s.midi)),
       controls: o.controls,
-      player: 'balls',
       tier: k,
       cupBack: o.cupBack,
       halfWidth: half,

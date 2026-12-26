@@ -44,7 +44,7 @@ function petalGeometry(dome) {
  * montent les gorges des voix sur deux rangs. Chaque gorge naît d'une boîte d'anche tournée,
  * monte, se coude vers le public et s'évase en corolle à six côtes ; six pétales, dorés
  * dehors, émaillés dedans, articulés sur l'ourlet, ferment la bouche en un bouton. Quand la voix chante, sa soupape s'ouvre au dos
- * du sommier (tirée par la vergette de la coupelle, avec les billes), la fleur s'ouvre
+ * du sommier (tirée par la vergette de la coupelle), la fleur s'ouvre
  * et le fond de la corolle s'allume dans la couleur de la piste.
  */
 export class ChoirView extends InstrumentView {
@@ -167,21 +167,19 @@ export class ChoirView extends InstrumentView {
     this._r = new THREE.Matrix4();
     this._f = new THREE.Color();
 
-    // Avec les billes : la vergette de chaque coupelle monte jusqu'à l'équerre de sa soupape.
-    if (model.row) {
-      this.attachRow();
-      const z1 = o.chestBack - 0.06;
-      const paths = model.voices.map((v, i) => {
-        const [x, gy, gz] = this.rowView.cupGrip(model.row.stations[i]);
-        return [[x, gy, gz], [x, gy, z1], [x, palletY + 0.02, z1], [x, palletY + 0.02, o.chestBack - 0.03]];
-      });
-      this.rowView.linkCups(g, paths);
-      for (const v of model.voices) {
-        const pivot = new THREE.Mesh(softCylinder(0.01, 0.01, palletW * 0.6, 8), chrome);
-        pivot.rotation.z = Math.PI / 2;
-        pivot.position.set(v.x, palletY + 0.02, o.chestBack - 0.02);
-        g.add(pivot);
-      }
+    // La vergette de chaque coupelle monte jusqu'à l'équerre de sa soupape.
+    this.attachRow();
+    const z1 = o.chestBack - 0.06;
+    const paths = model.voices.map((v, i) => {
+      const [x, gy, gz] = this.rowView.cupGrip(model.row.stations[i]);
+      return [[x, gy, gz], [x, gy, z1], [x, palletY + 0.02, z1], [x, palletY + 0.02, o.chestBack - 0.03]];
+    });
+    this.rowView.linkCups(g, paths);
+    for (const v of model.voices) {
+      const pivot = new THREE.Mesh(softCylinder(0.01, 0.01, palletW * 0.6, 8), chrome);
+      pivot.rotation.z = Math.PI / 2;
+      pivot.position.set(v.x, palletY + 0.02, o.chestBack - 0.02);
+      g.add(pivot);
     }
 
     this.lamp = lamp(0xffffff, 0, 9, 1.6);

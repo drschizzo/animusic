@@ -142,30 +142,26 @@ export class PipesView extends InstrumentView {
     this.flames = glowInstances(g, flameGeometry(), n);
     this._m = new THREE.Matrix4();
 
-    // Avec les billes : de chaque coupelle à la clé de son robinet, une vergette que le poids de
+    // De chaque coupelle à la clé de son robinet, une vergette que le poids de
     // la bille tire vers le bas.
     const row = model.row;
-    if (row) {
-      this.attachRow();
-      const b = row.ballRadius;
-      this.trackers = row.stations.map((st, i) => {
-        const v = this.pipeViews[i];
-        const tapY = this.tapY;
-        const [x, cy, cz] = st.hit;
-        const grip = cy - b - 0.24; // bas de la tige du poussoir (voir buildCups)
-        const tracker = new THREE.Group();
-        const z1 = chestD / 2 + 0.06;
-        const xk = x + 0.026; // au bout de l'aile de la clé
-        const parts = [bar([x, grip, cz], [x, grip, z1], 0.0045, 8), bar([x, grip, z1], [xk, tapY, z1], 0.0045, 8), bar([xk, tapY, z1], [xk, tapY, chestD / 2 + 0.034], 0.004, 8)];
-        const link = new Kit();
-        for (const part of [...parts, new THREE.SphereGeometry(0.012, 10, 8).translate(x, grip, cz)]) link.add(dark, part);
-        for (const q of link.build(tracker, 'vergette')) q.castShadow = false; // 4 mm : son ombre ne se voit pas, elle coûterait un appel par lumière
-        g.add(tracker);
-        return { st, tracker, v };
-      });
-    } else {
-      this.trackers = [];
-    }
+    this.attachRow();
+    const b = row.ballRadius;
+    this.trackers = row.stations.map((st, i) => {
+      const v = this.pipeViews[i];
+      const tapY = this.tapY;
+      const [x, cy, cz] = st.hit;
+      const grip = cy - b - 0.24; // bas de la tige du poussoir (voir buildCups)
+      const tracker = new THREE.Group();
+      const z1 = chestD / 2 + 0.06;
+      const xk = x + 0.026; // au bout de l'aile de la clé
+      const parts = [bar([x, grip, cz], [x, grip, z1], 0.0045, 8), bar([x, grip, z1], [xk, tapY, z1], 0.0045, 8), bar([xk, tapY, z1], [xk, tapY, chestD / 2 + 0.034], 0.004, 8)];
+      const link = new Kit();
+      for (const part of [...parts, new THREE.SphereGeometry(0.012, 10, 8).translate(x, grip, cz)]) link.add(dark, part);
+      for (const q of link.build(tracker, 'vergette')) q.castShadow = false; // 4 mm : son ombre ne se voit pas, elle coûterait un appel par lumière
+      g.add(tracker);
+      return { st, tracker, v };
+    });
 
     // La lumière des tuyaux éclaire réellement les alentours.
     this.lamp = lamp(0xffffff, 0, 12, 1.6);

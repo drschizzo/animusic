@@ -16,7 +16,7 @@ const buf = readFileSync(file);
 const song = parseMidi(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), basename(file));
 const assigned = assignRoles(song.tracks);
 song.tracks.forEach((tr, i) => (tr.role = assigned[i]));
-const ens = buildEnsemble(groupParts(song.tracks), song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs })), song.tracks.map((t) => t.program ?? -1), { style: 'balls' });
+const ens = buildEnsemble(groupParts(song.tracks), song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs })), song.tracks.map((t) => t.program ?? -1));
 const plan = planShots(ens, { seed });
 const pillars = pillarsOf(ens);
 console.log(`${pillars.length} tuyaux verticaux, ${plan.shots.length} plans`);
