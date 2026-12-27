@@ -23,7 +23,8 @@ l'application (bouton **?**), explique le fonctionnement avec des schémas inter
 
 ## Utilisation
 
-- Au démarrage, la démo (*Chameleon*, Herbie Hancock) se charge. **Morceaux** permet d'ouvrir un ou
+- Au démarrage, l'accueil propose onze classiques, l'ambiance et l'organisation des instruments (machine
+  unique, ou orchestre et sa disposition), puis **Jouer**. **Morceaux** redonne la liste et permet d'ouvrir un ou
   plusieurs fichiers `.mid` (ou de les glisser sur la page) ; plusieurs fichiers forment une playlist.
 - **Pistes et instruments** : chaque piste reçoit automatiquement un instrument, qu'on peut changer. Une
   piste peut aussi être *Masquée* ou en *Son seul* (entendue, sans instrument à l'écran) ; c'est le

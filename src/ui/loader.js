@@ -61,13 +61,13 @@ export class Loader {
     return !this.root.classList.contains('done');
   }
 
-  /** Accueil : tout est prêt, l'écran propose de lancer la démo ou d'ouvrir un fichier. */
+  /** Accueil : tout est prêt, l'écran propose de choisir un morceau (voir library.js). */
   welcome() {
     this.title.textContent = 'Animusic';
     this.bar.style.transform = 'scaleX(1)';
     this.root.classList.add('welcome');
     this.root.setAttribute('aria-busy', 'false');
-    this.welcomeBox.querySelector('button')?.focus({ preventScroll: true });
+    this.welcomeBox.querySelector('input:checked')?.focus({ preventScroll: true });
   }
 
   hide() {

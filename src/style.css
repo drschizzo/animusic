@@ -771,6 +771,217 @@ body.busy #play {
   opacity: 0.5;
 }
 
+/* ---- Morceaux fournis : la même ligne à l'accueil et dans le panneau ---- */
+#library {
+  margin: 0 -8px 14px;
+  padding: 0;
+  list-style: none;
+}
+.pick,
+#library button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-2);
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.2s, background 0.2s;
+}
+.pick .name,
+#library .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.by,
+.len {
+  color: rgba(236, 238, 244, 0.5);
+  font-size: 12px;
+}
+.len {
+  min-width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#library .by {
+  display: none;
+}
+.pick:hover,
+#library button:hover {
+  color: var(--ink);
+}
+#library button:hover {
+  background: var(--hover);
+}
+#library [aria-current] {
+  color: var(--accent);
+}
+
+/* ---- Accueil ---- */
+#loader.welcome {
+  overflow-y: auto;
+  padding: 24px 0;
+}
+.loader-welcome {
+  display: none;
+}
+#loader.welcome .loader-text,
+#loader.welcome .loader-bar {
+  display: none;
+}
+#loader.welcome .loader-box {
+  width: min(780px, calc(100vw - 2 * var(--gutter)));
+}
+#loader.welcome .loader-keys {
+  margin-bottom: 18px;
+}
+#loader.welcome .loader-welcome {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 0 48px;
+  width: 100%;
+  margin-top: 28px;
+  text-align: left;
+  animation: rise 0.5s var(--ease) both;
+}
+.loader-welcome fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.loader-welcome legend {
+  margin-bottom: 8px;
+  padding: 0 10px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.loader-welcome input[type='radio'],
+#welcomeFile {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.pick,
+.welcome-switch label,
+#welcomePick {
+  position: relative;
+}
+.pick:has(:checked) {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ink);
+}
+.pick:has(:focus-visible),
+.welcome-switch label:has(:focus-visible),
+#welcomePick:has(:focus-visible) {
+  outline: 1.5px solid rgba(255, 255, 255, 0.4);
+  outline-offset: -1px;
+}
+.welcome-side {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.tints {
+  display: flex;
+}
+.tints i {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+}
+.tints i + i {
+  margin-left: -4px;
+}
+.welcome-switch {
+  display: flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.welcome-switch label {
+  flex: 1;
+  padding: 6px 8px;
+  border-radius: 7px;
+  color: var(--ink-2);
+  text-align: center;
+  cursor: pointer;
+  transition: color 0.2s, background 0.2s;
+}
+.welcome-switch label:hover {
+  color: var(--ink);
+}
+.welcome-switch label:has(:checked) {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--ink);
+}
+.welcome-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+#welcomePlanRow {
+  margin-top: 10px;
+  padding-left: 10px;
+  color: var(--ink-2);
+  transition: opacity 0.2s, visibility 0.2s;
+}
+#welcomePlanRow.off {
+  opacity: 0;
+  visibility: hidden;
+}
+#welcomePlay {
+  margin-top: auto;
+  padding: 11px 14px;
+  font-size: 13.5px;
+}
+.welcome-foot {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 24px;
+  padding: 14px 0 0 10px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: 12px;
+}
+#welcomePick {
+  color: var(--ink);
+}
+#welcomePick:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#welcomeFile {
+  left: 0;
+  width: 100%;
+}
+/* Fenêtre basse : les billes de l'écran de chargement laissent la place à la liste. */
+@media (max-height: 720px), (max-width: 720px) {
+  #loader.welcome .loader-keys {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  #loader.welcome .loader-welcome {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  .welcome-foot {
+    margin-top: 0;
+  }
+}
+
 /* ---- Petits écrans ---- */
 @media (max-width: 720px) {
   :root {

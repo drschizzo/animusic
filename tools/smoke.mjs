@@ -106,10 +106,13 @@ try {
   page.on('response', (r) => r.status() >= 400 && missing.push(`${r.status()} ${r.url()}`));
 
   await page.goto(url);
-  await page.waitForFunction(() => window.animusic?.ensemble, null, { timeout: 120000 });
+  // Accueil : le premier morceau de la liste est présélectionné.
+  await page.waitForSelector('#loader.welcome', { timeout: 120000 });
+  await page.click('#welcomePlay');
+  await page.waitForFunction(() => window.animusic?.ensemble && window.animusic.player.playing, null, { timeout: 120000 });
   const kinds = await page.evaluate(() => window.animusic.ensemble.instruments.map((i) => i.kind));
   const demoName = await page.evaluate(() => document.getElementById('songName').textContent);
-  check(demoName.startsWith('Chameleon') && kinds.length >= 6, `démo « ${demoName} » construite avec ${kinds.join(', ')}`);
+  check(demoName.startsWith('Dans l’antre') && kinds.length >= 6, `morceau « ${demoName} » construit avec ${kinds.join(', ')}`);
 
   await page.waitForFunction(() => document.getElementById('sound').textContent === '', null, { timeout: 120000 });
   const sf = await page.evaluate(() => window.animusic.player.soundfontOn);
@@ -127,7 +130,6 @@ try {
       for (const v of buf) window.__peak = Math.max(window.__peak, Math.abs(v));
     }, 20);
   });
-  await page.click('#play');
   await page.waitForTimeout(2500);
   const playing = await page.evaluate(() => {
     clearInterval(window.__meter);
@@ -168,12 +170,13 @@ try {
   const refused = await page.evaluate(() => document.getElementById('error').textContent);
   check(refused.includes('désactivé'), `import audio refusé : ${refused}`);
 
-  // Bouton Démo : recharge le morceau de démonstration et lance la lecture.
-  await page.click('#demo');
-  await page.waitForFunction(() => document.getElementById('songName').textContent.startsWith('Chameleon') && window.animusic.player.playing, null, {
+  // Panneau Morceaux : un morceau de la liste se charge et se lance.
+  await page.click('[data-sheet="playlistSheet"]');
+  await page.click('[data-piece="05-aquarium"]');
+  await page.waitForFunction(() => document.getElementById('songName').textContent.startsWith('Aquarium') && window.animusic.player.playing, null, {
     timeout: 120000,
   });
-  check(true, 'bouton Démo : morceau rechargé et lu');
+  check(true, 'panneau Morceaux : morceau chargé et lu');
 
   check(missing.length === 0, `aucune ressource manquante ${missing.slice(0, 3).join(' ')}`);
   check(errors.length === 0, `aucune erreur JavaScript ${errors.slice(0, 3).join(' | ')}`);

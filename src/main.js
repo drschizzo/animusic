@@ -14,7 +14,7 @@ import { planTowerShots } from './core/towerShots.js';
 import { planPov } from './core/pov.js';
 import { showLead } from './core/show.js';
 import { THEMES, DEFAULT_THEME, setTheme, noteColor } from './core/theme.js';
-import { parseMidi, demoSong } from './core/midi.js';
+import { parseMidi } from './core/midi.js';
 import { isAudioFile, importAudio } from './transcription/audioImport.js';
 import { Player } from './audio/audio.js';
 import { Stage } from './stage/scene.js';
@@ -24,6 +24,7 @@ import { $, toast, fillRange, toggleFullscreen, Shell } from './ui/shell.js';
 import { creatures } from './views/creatureSkin.js';
 import { load, save, persistCheckbox } from './ui/settings.js';
 import { Playlist, isMidi } from './ui/playlist.js';
+import { Library, fetchPiece } from './ui/library.js';
 import { VideoRecorder, exportScene, safeName } from './ui/capture.js';
 import { Quality } from './ui/quality.js';
 import { HDR_CANVAS, setCanvasHDR, watchHDRScreen } from './render/gpu.js';
@@ -31,9 +32,6 @@ import { HDR_CANVAS, setCanvasHDR, watchHDRScreen } from './render/gpu.js';
 // Import d'enregistrements (mp3, wav…) : désactivé pour l'instant (trop lent, résultat
 // pas encore satisfaisant). Le code reste en place : passer à true pour le réactiver.
 const AUDIO_IMPORT = false;
-// Morceau de démonstration (servi depuis public/) ; la démo générée sert de secours.
-const DEMO_URL = `${import.meta.env?.BASE_URL ?? './'}demo/chameleon.mid`;
-const DEMO_NAME = 'Chameleon (Herbie Hancock)';
 
 // Couleur de chaque piste : la palette des notes du thème du morceau (core/theme.js).
 const colorFor = (i) => new THREE.Color(noteColor(i));
@@ -50,6 +48,7 @@ const stage = new Stage($('stage'));
 const player = new Player();
 const recorder = new VideoRecorder(stage.renderer.domElement, player);
 const playlist = new Playlist({ onPlay: (i, autoplay) => playFromPlaylist(i, autoplay), loop: () => $('loop')?.checked });
+const library = new Library({ onPlay: (piece) => playPiece(piece) });
 const shell = new Shell({ isPlaying: () => player.playing, onFiles: (files) => openFiles(files) });
 
 let song = null;
@@ -70,7 +69,7 @@ const fileName = () => safeName(song?.name);
 let buildQueue = Promise.resolve();
 let buildCount = 0;
 let pending = 0;
-// Accueil (premier lancement) : tout est chargé, l'écran propose la démo ou un fichier.
+// Accueil (premier lancement) : tout est chargé, l'écran propose un morceau ou un fichier.
 let welcoming = false;
 // Morceau choisi depuis l'accueil : il démarre dès qu'il est construit (le clic a débloqué l'audio).
 let playWhenBuilt = false;
@@ -217,7 +216,7 @@ async function loadSounds() {
   toast('sound', ok ? '' : 'Les sons réalistes n’ont pas pu être chargés : synthèse utilisée.', 6000);
 }
 
-// ---- Morceaux : démo, fichiers, playlist ----
+// ---- Morceaux : bibliothèque, fichiers, playlist ----
 
 function loadSong(s) {
   song = s;
@@ -267,6 +266,7 @@ function loadSong(s) {
 let importing = false;
 async function loadFile(file) {
   if (importing) return;
+  library.select(null);
   try {
     if (!AUDIO_IMPORT && isAudioFile(file)) {
       showError('L’import d’enregistrements audio est désactivé pour le moment : utilise un fichier MIDI.');
@@ -301,27 +301,35 @@ async function loadFile(file) {
 }
 
 /**
- * Chaque demande de morceau (démo, fichier, playlist) reçoit un numéro. Une demande
+ * Chaque demande de morceau (bibliothèque, fichier, playlist) reçoit un numéro. Une demande
  * dépassée par une plus récente ne lance pas la lecture : sinon l'ancien morceau
  * repartirait sous l'écran de chargement du suivant, son sans image.
  */
 let loadRequest = 0;
 const canAutoplay = (req) => req === loadRequest && ensemble && !building;
 
-/** Charge le MIDI de démonstration ; à défaut (hors ligne…), la démo générée. */
-let demoBuffer = null;
-async function loadDemo() {
+/** Charge un morceau fourni avec l'application, et le lance (le clic a débloqué l'audio). */
+async function playPiece(piece) {
+  if (building) return;
+  player.unlock(); // pendant le clic : la lecture démarrera une fois la scène construite
+  showError('');
+  const req = ++loadRequest;
   try {
-    if (!demoBuffer) {
-      const res = await fetch(DEMO_URL);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      demoBuffer = await res.arrayBuffer();
-    }
-    return await loadSong(parseMidi(demoBuffer, DEMO_NAME));
+    const buf = await fetchPiece(piece);
+    if (req !== loadRequest) return; // un autre morceau a été choisi entre-temps
+    playlist.select(-1);
+    library.select(piece);
+    player.stop();
+    updatePlayButton();
+    // Le titre de la liste, pas celui écrit dans le fichier (souvent « untitled »).
+    await loadSong({ ...parseMidi(buf), name: `${piece.title} (${piece.composer})` });
   } catch (err) {
-    console.warn('Démo MIDI indisponible, démo générée à la place :', err);
-    return loadSong(demoSong());
+    console.error(err);
+    showError(`« ${piece.title} » n’a pas pu être chargé : ${err.message}`);
+    return;
   }
+  if (canAutoplay(req)) await player.play();
+  updatePlayButton();
 }
 
 /**
@@ -355,19 +363,6 @@ $('file').addEventListener('change', (e) => {
   e.target.value = '';
 });
 if (AUDIO_IMPORT) $('file').accept += ',audio/*,.mp3,.wav,.ogg,.flac,.m4a';
-
-$('demo').addEventListener('click', async () => {
-  if (building) return;
-  player.unlock(); // pendant le clic : la lecture démarrera une fois la scène construite
-  showError('');
-  playlist.select(-1);
-  player.stop();
-  updatePlayButton();
-  const req = ++loadRequest;
-  await loadDemo();
-  if (canAutoplay(req)) await player.play();
-  updatePlayButton();
-});
 
 // ---- Lecture ----
 
@@ -610,6 +605,7 @@ $('balls').addEventListener('change', (e) => {
 
 const quality = new Quality({ stage, refresh });
 quality.init();
+library.initWelcome();
 
 // ---- Boucle de rendu ----
 
@@ -684,7 +680,8 @@ function frame(now = performance.now()) {
 // ---- Raccourcis et panneaux ----
 
 // Choisir un morceau referme le panneau : l'écran de chargement prend le relais.
-for (const id of ['demo', 'file', 'addFiles']) $(id).addEventListener(id === 'demo' ? 'click' : 'change', () => shell.toggleSheet(null));
+for (const id of ['file', 'addFiles']) $(id).addEventListener('change', () => shell.toggleSheet(null));
+$('library').addEventListener('click', (e) => e.target.closest('[data-piece]') && shell.toggleSheet(null));
 $('playlistItems').addEventListener('click', (e) => e.target.closest('.remove') || shell.toggleSheet(null));
 
 window.addEventListener('keydown', (e) => {
@@ -706,7 +703,7 @@ window.addEventListener('keydown', (e) => {
 /**
  * Premier lancement : banque de sons (téléchargée ou lue dans le cache), pendant ce temps
  * rodage du décor (ses matières et la chaîne d'effets, que tout morceau réutilisera).
- * Puis l'accueil : démo ou fichier, au choix.
+ * Puis l'accueil : morceau, ambiance et organisation, au choix.
  */
 function boot() {
   return enqueue(async () => {
@@ -734,8 +731,7 @@ function boot() {
   });
 }
 
-$('welcomeDemo').addEventListener('click', () => $('demo').click());
-// Le clic sur « Choisir » débloque l'audio : le morceau partira une fois construit.
+// Le clic sur « Ouvrir » débloque l'audio : le morceau partira une fois construit.
 $('welcomePick').addEventListener('click', () => player.unlock());
 $('welcomeFile').addEventListener('change', (e) => {
   const files = [...e.target.files];

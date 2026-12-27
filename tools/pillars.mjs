@@ -10,7 +10,7 @@ import { assignRoles, buildEnsemble, groupParts } from '../src/core/arranger.js'
 import { planShots, cameraAt, pillarsOf } from '../src/core/director.js';
 
 const args = process.argv.slice(2);
-const file = args.find((a) => a.endsWith('.mid')) ?? 'public/demo/chameleon.mid';
+const file = args.find((a) => a.endsWith('.mid')) ?? 'public/morceaux/01-grieg-roi-de-la-montagne.mid';
 const seed = args.includes('--seed') ? Number(args[args.indexOf('--seed') + 1]) : 0;
 const buf = readFileSync(file);
 const song = parseMidi(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), basename(file));

@@ -288,7 +288,7 @@ if (args[0] === '--job') {
   const song = parseMidi(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), basename(file));
   process.exitCode = (await check(basename(file), song)) ? 1 : 0;
 } else {
-  const files = args.length ? args : [fileURLToPath(new URL('../public/demo/chameleon.mid', import.meta.url))];
+  const files = args.length ? args : [fileURLToPath(new URL('../public/morceaux/01-grieg-roi-de-la-montagne.mid', import.meta.url))];
   let next = 0;
   let failed = 0;
   const run = async () => {
