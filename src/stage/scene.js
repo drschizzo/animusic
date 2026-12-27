@@ -24,6 +24,7 @@ import { lowerBound, lerp, drain, sliced, spreadOf } from '../core/util.js';
 import { grainAll } from '../views/grain.js';
 import { freezeStatic, batchStage, dropUnusedUV, GHOST_LAYER } from './freeze.js';
 import { weldSteps } from '../views/weld.js';
+import { StageEdit } from './editPose.js';
 import { ClippingGroup } from 'three/webgpu';
 import { RAW, gpuRenderer, NodePostFX, nodes } from '../render/gpu.js';
 import { elastic } from '../views/squash.js';
@@ -40,6 +41,8 @@ const OUTPUT = { cap: 2, budget: 4.3e6 };
 const SCENE_BUDGET = { high: 2048 * 1152, medium: 1.35e6, low: 0.65e6 };
 
 const LAMP_POOL = 4;
+/** (m) Profondeur, sous le plancher, où la scène suivante est rodée (voir Stage.relay). */
+const UNDER = 60;
 
 /** Temps de pose du flou de mouvement : 1/48 s, l'obturateur à 180° d'une caméra à 24 images/s. */
 const SHUTTER = 1 / 48; // (la moitié sert : les billes volent vite, et il faut les voir)
@@ -309,6 +312,14 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
   // Machine unique (voir tower.js) : son bâti est déjà fusionné, seules ses billes et ses lisières bougent.
   const towerView = ensemble.tower ? new TowerView(ensemble, trackColors, content, lifts) : null;
   yield;
+  // Tout ce qui relie les instruments, sous une seule racine : le mode éditeur l'escamote sous le plancher.
+  const net = new THREE.Group();
+  net.name = 'réseau';
+  if (!ensemble.tower) {
+    const own = new Set([...lifts, ...hatches.map((h) => h.halo)]);
+    net.add(...content.children.filter((o) => !own.has(o)));
+  }
+  content.add(net);
   // Puis tout le plateau d'un coup : pièces fixes et mobiles de même apparence, d'un
   // instrument à l'autre, en un seul maillage chacune (voir batchStage).
   let batch = null;
@@ -326,7 +337,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     batch = batchStage(content, entries);
     yield;
   }
-  return { lifts, views, hatches, frozen, passView, trunkView, airView, towerView, batch };
+  return { lifts, views, hatches, frozen, passView, trunkView, airView, towerView, batch, net };
 }
 
 /** Couleur `c` telle qu'une laque peut la rendre : plus dense, moins claire qu'un écran. */
@@ -396,6 +407,7 @@ export class Stage {
       return light;
     });
 
+    this.edit = new StageEdit(this); // instruments déplacés à la main (voir editPose.js)
     this.compiling = []; // pipelines demandés, pas encore prêts (voir compileAll)
     this.quality = 'high'; // (réglage mémorisé : ui/quality.js)
     // Le conteneur peut changer de taille sans que la fenêtre ne bouge (mise en page).
@@ -422,11 +434,21 @@ export class Stage {
   }
 
   clear() {
-    this.content.traverse((o) => {
-      o.geometry?.dispose();
-      if (o.material) [].concat(o.material).forEach((m) => m.dispose());
-    });
+    this.discard(this.content);
     this.content.clear();
+  }
+
+  /** Libère ce qu'un plateau tient du processeur graphique, sauf ce que `kept` (un autre plateau) partage avec lui. */
+  discard(content, kept = null) {
+    const shared = new Set();
+    kept?.traverse((o) => {
+      if (o.geometry) shared.add(o.geometry);
+      if (o.material) for (const m of [].concat(o.material)) shared.add(m);
+    });
+    content.traverse((o) => {
+      if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose();
+      if (o.material) for (const m of [].concat(o.material)) if (!shared.has(m)) m.dispose();
+    });
   }
 
   /**
@@ -439,7 +461,19 @@ export class Stage {
    */
   async build(ensemble, trackColors, onProgress = () => {}, check = () => {}) {
     this.clear();
-    this.ensemble = ensemble;
+    this.edit.reset();
+    this.setHouse(ensemble);
+    onProgress(0, 'machines');
+    const part = await this.mount(ensemble, trackColors, this.content, { check });
+    performance.mark('charge:montage');
+    this.adopt(part);
+    this.resetView();
+    this.controls.update();
+    await this.warmUp(onProgress, check);
+  }
+
+  /** Le lieu et la chaîne d'effets, réglés sur cet ensemble. */
+  setHouse(ensemble) {
     this.environment.setTheme(theme());
     // Style « billes » : le mur du fond porte le réseau d'air, juste derrière le dernier gradin.
     this.environment.wallGap = ensemble.air ? ensemble.air.options.wallGap : 5;
@@ -452,41 +486,50 @@ export class Stage {
     this.post.setFrame?.(tower, look);
     this.stop = look?.exposure ?? 1; // diaphragme du monde
     nodes.voiceGlow.value = voice?.glow ?? 0.22;
+    this.environment.facade = tower ? { half: tower.half, height: tower.crest, front: Math.max(...tower.bays.map((b) => b.deck.z1)), feet: tower.frame.boards.filter((b) => b.c[1] - b.size[1] / 2 < 0.05).map(({ c, size }) => [c[0] - size[0] / 2, c[0] + size[0] / 2, c[2] - size[2] / 2, c[2] + size[2] / 2]) } : null;
+    this.environment.setRadius(ensemble.radius, ensemble.stageRadius, spreadOf(ensemble));
+  }
+
+  /**
+   * Monte un ensemble dans `content`, sans toucher à ce qui est à l'écran.
+   * @returns tout ce que `adopt` donne au plateau
+   */
+  async mount(ensemble, trackColors, content, { check = () => {}, budget = 8 } = {}) {
+    const { voice } = theme();
+    const { tower } = ensemble;
     const paints = trackColors.map((c) => c.clone());
     // (Un monde dont les billes sont des lampes garde les couleurs de lumière.)
     if (!voice?.lights) paints.forEach((p, i) => pigment(p, trackColors[i]));
-    this.environment.facade = tower ? { half: tower.half, height: tower.crest, front: Math.max(...tower.bays.map((b) => b.deck.z1)), feet: tower.frame.boards.filter((b) => b.c[1] - b.size[1] / 2 < 0.05).map(({ c, size }) => [c[0] - size[0] / 2, c[0] + size[0] / 2, c[2] - size[2] / 2, c[2] + size[2] / 2]) } : null;
-    this.environment.setRadius(ensemble.radius, ensemble.stageRadius, spreadOf(ensemble));
-    this.kick = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
-    this.kickPiece = this.kick?.pieces.find((p) => p.name === 'kick');
-    this.song = analyzeSong(ensemble);
-    this.voices = voiceOnsets(ensemble.instruments);
+    const kick = ensemble.instruments.find((i) => i.kind === 'drums')?.model;
+    const song = analyzeSong(ensemble);
     // Conduite lumière : allumage, montées, coups de lumière, extinction (voir show.js).
-    this.showPlan = planShow(ensemble, this.song);
-    this.lights = showAt(this.showPlan, ensemble.start, {});
-    onProgress(0, 'machines');
-    Object.assign(this, await sliced(mountSteps(ensemble, paints, this.content, { ceiling: this.environment.grilY, battens: this.environment.rigging.battens, rig: { at: this.environment.rigging.at, cz: this.environment.rig.position.z } }), { check }));
+    const showPlan = planShow(ensemble, song);
+    const { grilY, rigging, rig } = this.environment;
+    const part = await sliced(mountSteps(ensemble, paints, content, { ceiling: grilY, battens: rigging.battens, rig: { at: rigging.at, cz: rig.position.z } }), { check, budget });
     // Tranchées du plancher (voir trench.js) : le plancher est vraiment percé.
-    const pit = ensemble.trunks && piercedFloor(floorDitches(ensemble.trunks));
-    this.environment.floor.pierce(pit?.floor);
-    // Les machines montent de sous le plancher, coupées à son niveau ; avec des tranchées, à leur fond.
-    const deep = Math.min(0, ...(pit?.cut.rects ?? []).map((r) => r.y));
-    this.clipGroup.clippingPlanes[0].constant = deep < 0 ? 0.01 - deep : 0.001;
-    if (pit) this.content.add(ditchMeshes(pit, ditchMats()));
-    dropUnusedUV(this.scene);
-    await sliced(weldSteps(this.scene, (o) => !o.layers.isEnabled(GHOST_LAYER)), { check });
-    performance.mark('charge:montage');
-    this.lamps = [];
-    this.lifts.forEach((lift, k) => lift.traverse((o) => o.userData.lamp && this.lamps.push({ o, k })));
-    this.mood = sectionAt(this.song, 0);
-    this.spots = ensemble.instruments.map((inst) => ({ center: new THREE.Vector3(...inst.focus.center), level: 0 }));
+    const pit = (ensemble.trunks && piercedFloor(floorDitches(ensemble.trunks))) || null;
+    if (pit) part.net.add(ditchMeshes(pit, ditchMats()));
+    dropUnusedUV(content);
+    await sliced(weldSteps(content, (o) => !o.layers.isEnabled(GHOST_LAYER)), { check, budget });
+    const lamps = [];
+    part.lifts.forEach((lift, k) => lift.traverse((o) => o.userData.lamp && lamps.push({ o, k })));
+    const spots = ensemble.instruments.map((inst) => ({ center: new THREE.Vector3(...inst.focus.center), level: 0 }));
     // Machine unique : chacun à son étage, avec sa taille.
     for (const { instrument, deck, y, height, x0, x1 } of tower?.bays ?? []) {
       const high = deck.kit ? 2.4 : height; // (la batterie : ses fûts, pas le grand huit qui la surplombe)
-      this.spots[instrument].center.set((x0 + x1) / 2, y + high * 0.5, lerp(deck.z0, deck.z1, 0.6));
-      this.spots[instrument].z = this.spots[instrument].center.z;
-      this.spots[instrument].size = Math.hypot(x1 - x0, high) / 2 + 0.6;
+      spots[instrument].center.set((x0 + x1) / 2, y + high * 0.5, lerp(deck.z0, deck.z1, 0.6));
+      spots[instrument].z = spots[instrument].center.z;
+      spots[instrument].size = Math.hypot(x1 - x0, high) / 2 + 0.6;
     }
+    return { ...part, ensemble, content, pit, lamps, spots, song, showPlan, kick, kickPiece: kick?.pieces.find((p) => p.name === 'kick'), voices: voiceOnsets(ensemble.instruments) };
+  }
+
+  /** Donne le plateau à un ensemble monté (voir mount). */
+  adopt(part) {
+    Object.assign(this, part);
+    this.lights = showAt(this.showPlan, this.ensemble.start, {});
+    this.mood = sectionAt(this.song, 0);
+    this.openPits(true);
     this.showTrails();
     // La colonne de lumière de la harpe laser s'arrête sous le gril (elle mesure 16 m).
     const base = new THREE.Vector3();
@@ -495,10 +538,89 @@ export class Stage {
       view.sky.getWorldPosition(base);
       view.sky.scale.y = Math.min(1, Math.max(0.1, (this.environment.grilY - 0.6 - base.y) / 16));
     }
+  }
 
-    this.resetView();
-    this.controls.update();
-    await this.warmUp(onProgress, check);
+  /** Ouvre les tranchées du plancher, ou le rend d'un seul tenant (réseau escamoté). */
+  openPits(open) {
+    const { pit } = this;
+    this.environment.floor.pierce(open && pit ? pit.floor.clone() : null);
+    // Les machines montent de sous le plancher, coupées à son niveau ; avec des tranchées, à leur fond.
+    const deep = open ? Math.min(0, ...(pit?.cut.rects ?? []).map((r) => r.y)) : 0;
+    this.clipGroup.clippingPlanes[0].constant = deep < 0 ? 0.01 - deep : 0.001;
+  }
+
+  /**
+   * Prépare la scène suivante pendant que l'actuelle reste à l'écran, puis la met à sa place (mode
+   * éditeur). Elle est montée et rodée sous le plancher, où tout est coupé : ses programmes, ses géométries
+   * et ses ombres sont prêts quand elle paraît. La boucle de rendu doit tourner pendant ce temps.
+   * @param check() lève une erreur pour abandonner ; rest() attend un moment calme (pas de geste en cours)
+   */
+  async relay(ensemble, trackColors, { onProgress = () => {}, check = () => {}, rest = async () => {}, budget = 8 } = {}) {
+    const content = new THREE.Group();
+    this.setHouse(ensemble);
+    let part = null;
+    try {
+      part = await this.mount(ensemble, trackColors, content, { check, budget });
+      onProgress(0.5);
+      await rest();
+      check();
+      await this.rehearse(part, { onProgress: (f) => onProgress(0.5 + 0.5 * f), check, rest });
+    } catch (err) {
+      content.removeFromParent();
+      this.discard(content, this.content);
+      throw err;
+    }
+    const old = this.content;
+    const shown = this.edit.shown();
+    old.removeFromParent();
+    content.position.y = 0;
+    this.adopt(part);
+    this.edit.swapped(shown);
+    this.discard(old, content);
+    this._last.wall = 0; // ni flou ni traînée d'une scène à l'autre
+  }
+
+  /** Rodage sous le plancher, une pièce à la fois, au fil des images ordinaires. */
+  async rehearse({ content, lifts, net, batch, views }, { onProgress, check, rest }) {
+    const hidden = [];
+    const culled = [];
+    content.traverse((o) => {
+      if (!o.visible) hidden.push(o);
+      if (o.frustumCulled) culled.push(o);
+    });
+    for (const o of hidden) o.visible = true;
+    for (const o of culled) o.frustumCulled = false;
+    const t = this.time;
+    views.forEach((v) => v.update(t));
+    content.position.y = -UNDER;
+    const steps = [...lifts, net, ...(batch?.meshes ?? [])];
+    for (const o of steps) o.visible = false;
+    this.clipGroup.add(content);
+    const pending = this.compiling;
+    // (Un onglet masqué ne dessine pas : on n'y attend pas d'image.)
+    const nextFrame = () => new Promise((resolve) => (requestAnimationFrame(() => resolve()), setTimeout(resolve, 200)));
+    try {
+      await withAsyncPipelines(this.renderer, pending, async () => {
+        for (const [k, o] of steps.entries()) {
+          await rest();
+          check();
+          o.visible = true;
+          // Trois images : les trois cartes d'ombres se relaient.
+          for (let i = 0; i < 3; i++) await nextFrame();
+          this.environment.renderProbe(1);
+          o.visible = false;
+          onProgress((k + 1) / steps.length);
+        }
+        while (pending.length) await pending.shift();
+      });
+      check();
+    } finally {
+      content.removeFromParent();
+      for (const o of steps) o.visible = true;
+      for (const o of hidden) o.visible = false;
+      for (const o of culled) o.frustumCulled = true;
+    }
+    this.clipGroup.add(content);
   }
 
   /**
@@ -661,13 +783,15 @@ export class Stage {
     this.featured = null;
     const instruments = this.ensemble?.instruments ?? [];
     if (this.voices) updateVoices(this.voices, t);
+    this.edit.advance();
     spill.begin(this.camera);
     (this.views ?? []).forEach((v, k) => {
-      const d = deployAt(this.song, k, t);
+      const d = this.edit.on ? 1 : deployAt(this.song, k, t);
       const lift = this.lifts[k];
       const { height, halo } = this.hatches[k];
       lift.visible = d > 0;
       lift.position.y = d < 1 ? -height * (1 - d) : Math.min(0.08, (d - 1) * 0.6);
+      this.edit.pose(k, lift, halo);
       if (d > 0) {
         v.update(t);
         // Lueurs des pièces fusionnées (freeze.js) : recopiées de leurs matériaux animés.
@@ -701,6 +825,7 @@ export class Stage {
     this.assignLamps();
     if (this.song) this.mood = sectionAt(this.song, t);
     if (this.showPlan) showAt(this.showPlan, t, this.lights);
+    this.edit.light(this.lights);
     // Battue du morceau (grosse caisse) : le décor respire avec elle.
     this.pulse = this.kickPiece ? hitPulse(this.kick, this.kickPiece, t).pulse : 0;
   }
@@ -765,8 +890,8 @@ export class Stage {
 
   render() {
     this.controls.update();
-    // La caméra reste dans le lieu : ni derrière la conque, ni au-dessus du gril.
-    this.environment.confine(this.camera.position);
+    // La caméra reste dans le lieu : ni derrière la conque, ni au-dessus du gril (sauf pour composer la scène, vue d'en haut).
+    if (!this.edit.roofless()) this.environment.confine(this.camera.position);
     const wall = performance.now() / 1000;
     // Flou de mouvement : mesuré d'une image à la suivante, donc coupé quand elles ne se
     // suivent pas (première image, saut dans le morceau, coupe franche de la caméra).

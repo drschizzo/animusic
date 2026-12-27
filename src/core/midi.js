@@ -6,7 +6,8 @@ const Midi = midiPkg.Midi ?? midiPkg.default?.Midi;
 
 /**
  * Convertit un fichier MIDI en structure interne :
- * { name, tracks: [{ name, percussion, enabled, notes: [{midi,time,duration,velocity}] }], meter: [{time, bar}] }
+ * { name, tracks: [{ name, percussion, enabled, notes: [{midi,time,duration,velocity}] }], meter: [{time, bar}],
+ *   timing: { ppq, tempos, timeSignatures, keySignatures } }
  */
 export function parseMidi(arrayBuffer, fileName = 'MIDI') {
   const midi = new Midi(arrayBuffer);
@@ -27,7 +28,9 @@ export function parseMidi(arrayBuffer, fileName = 'MIDI') {
         ...controlsOf(t),
       };
     });
-  return { name: midi.name || fileName, tracks, meter: meterOf(midi.header, midi.duration) };
+  // (Les tempos et les mesures d'origine : la grille de l'éditeur, et l'export.)
+  const { ppq, tempos, timeSignatures, keySignatures } = midi.header.toJSON();
+  return { name: midi.name || fileName, tracks, meter: meterOf(midi.header, midi.duration), timing: { ppq, tempos, timeSignatures, keySignatures } };
 }
 
 /**

@@ -267,6 +267,7 @@ const HELD = new Set(['pads', 'glass', 'choir', 'tesla']);
  * voix tenue, une autre voix tenue). 16, comme les canaux d'un fichier MIDI : chaque famille
  * General MIDI d'un morceau a sa machine (les gradins en tiennent 16 sans en reporter derrière).
  * @param tracks pistes avec `role`, `program`, `notes` ; `apart` : la piste garde son instrument à elle
+ *   (les pistes de même `apart` le partagent)
  * @returns [{ kind, tracks: [indices], notes: [{…, track}] }]
  */
 export function groupParts(tracks, { maxParts = 16 } = {}) {
@@ -275,7 +276,7 @@ export function groupParts(tracks, { maxParts = 16 } = {}) {
   tracks.forEach((t, i) => {
     const kind = t.role;
     if (!kind || kind === 'off' || kind === 'sound' || !t.notes?.length) return;
-    const key = kind === 'drums' || kind === 'balls' ? kind : `${kind}:${t.program ?? -1}${t.apart ? `:${i}` : ''}`;
+    const key = kind === 'drums' || kind === 'balls' ? kind : `${kind}:${t.program ?? -1}${t.apart ? `:${t.apart}` : ''}`;
     let part = byKey.get(key);
     if (!part) {
       part = { kind, tracks: [], notes: [], ...(t.apart ? { apart: true } : {}) };

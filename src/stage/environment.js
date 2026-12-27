@@ -814,6 +814,7 @@ export class Environment {
   /** Le lieu : l'atelier de la machine unique, ou la salle de concert. Suit `facade` (voir setRadius). */
   setPlace() {
     const film = (this.filmed = Boolean(this.facade));
+    this.roofed = true;
     const g = this.rigging;
     const elsewhere = Boolean(this.place); // un autre monde : ni salle, ni gril, ni halle
     for (const o of [this.shell.group, this.backdrop, this.edge, this.curb, this.rig, g.pipes, g.cables, g.hoists, g.links, g.bags]) o.visible = !film && !elsewhere;
@@ -1145,6 +1146,15 @@ export class Environment {
     this.air = (this.filmed ? this.shot : this.salle).air ?? this.shot.air ?? null; // voir postfxNodes.setAir
     this.scene.fog.color.lerp(this._tmpColor, 0.07).multiplyScalar(day);
     this.place.update({ wall, day, accent: this._tmpColor, pulse, energy });
+  }
+
+  /** Montre ou efface ce qui surplombe le plateau (mode éditeur, vu d'en haut) : pont, gril, conque. */
+  setRoof(shown) {
+    if (shown === (this.roofed ?? true)) return;
+    this.roofed = shown;
+    const g = this.rigging;
+    const house = !this.filmed && !this.place;
+    for (const o of [this.shell.group, this.backdrop, this.rig, g.pipes, g.cables, g.hoists, g.links, g.bags]) o.visible = shown && house;
   }
 
   /**
