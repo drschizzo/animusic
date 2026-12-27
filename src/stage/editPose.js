@@ -30,10 +30,20 @@ export class StageEdit {
     this.wall = 0;
   }
 
-  /** Place construite d'un instrument : { x, z, yaw, y }. */
+  /** Place construite d'un instrument : { x, z, yaw, y } ; dans la machine unique, celle de son étage. */
   home(ins) {
+    const { tower, instruments } = this.stage.ensemble;
+    if (tower) {
+      const bay = tower.bays.find((b) => instruments[b.instrument] === ins);
+      return bay ? { x: (bay.x0 + bay.x1) / 2, z: 0, yaw: 0, y: bay.y } : { x: 0, z: 0, yaw: 0, y: 0 };
+    }
     const f = ins.footprint;
     return f ? { x: f.center[0], z: f.center[1], yaw: f.yaw, y: ins.riser ?? 0 } : { x: 0, z: 0, yaw: 0, y: 0 };
+  }
+
+  homeOf(key) {
+    const ins = this.stage.ensemble?.instruments.find((i) => i.key === key);
+    return ins ? this.home(ins) : null;
   }
 
   /** Pose un instrument : il y glisse (`now` : tout de suite). */

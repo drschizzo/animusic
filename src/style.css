@@ -1017,3 +1017,328 @@ body.busy #play {
     animation: none;
   }
 }
+
+/* ---- Mode éditeur (ui/editor.js) ---- */
+.glass {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--glass);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+#edit.on {
+  color: #0d0e13;
+  background: var(--accent);
+}
+#editBar {
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 6px 6px 8px;
+  transform: translateX(-50%);
+  animation: bar-in 0.35s var(--ease) both;
+}
+@keyframes bar-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -14px);
+  }
+}
+#editBar .btn {
+  margin-left: 8px;
+  padding: 6px 14px;
+}
+#editStatus {
+  position: relative;
+  min-width: 150px;
+  padding: 2px 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+#editStatus::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -4px;
+  height: 2px;
+  border-radius: 1px;
+  background: linear-gradient(to right, var(--accent) var(--done, 0%), rgba(255, 255, 255, 0.12) var(--done, 0%));
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+#editStatus.busy {
+  color: var(--ink);
+}
+#editStatus.busy::after {
+  opacity: 1;
+}
+#editPanel {
+  top: 76px;
+  bottom: auto;
+  width: min(300px, calc(100vw - 2 * var(--gutter)));
+  max-height: calc(100vh - 190px);
+  z-index: 9;
+}
+#editPanel > header {
+  justify-content: flex-start;
+  gap: 4px;
+  padding-bottom: 6px;
+}
+#editPanel .icon[data-do='back'] {
+  margin-left: -10px;
+}
+body.noting #editPanel {
+  max-height: calc(100vh - 128px - min(42vh, 380px));
+}
+.edit-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.edit-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.edit-list li.open {
+  border-bottom: 0;
+}
+.edit-list li.split {
+  min-height: 28px;
+  padding: 0 0 8px 16px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.edit-list li.split output {
+  min-width: 66px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.edit-list .row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.edit-list .row:hover .name {
+  color: #fff;
+}
+.edit-list .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.edit-list input.name {
+  padding: 4px 6px;
+  margin-left: -6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+}
+.edit-list input.name:hover,
+.edit-list input.name:focus {
+  border-color: var(--line);
+}
+.edit-list .muted {
+  color: var(--ink-2);
+  font-size: 11.5px;
+}
+#editPanel .hint .link {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+#editPanel .hint.warn {
+  color: var(--danger);
+}
+.btn.danger {
+  color: var(--danger);
+}
+#noteEditor {
+  position: fixed;
+  left: var(--gutter);
+  right: var(--gutter);
+  bottom: 104px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  height: min(42vh, 380px);
+  overflow: hidden;
+  background: var(--glass-strong);
+  animation: sheet-in 0.28s var(--ease) both;
+}
+#noteTools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 12px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+#noteTools select {
+  max-width: 180px;
+}
+#noteTools label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+#noteTools input {
+  width: 80px;
+}
+#noteTools .spread {
+  flex: 1;
+}
+#noteGrid {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  touch-action: none;
+}
+body.editing #ballCount,
+body.editing #bigPlay {
+  display: none;
+}
+#editOverlay {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+  fill: none;
+}
+#editOverlay .foot {
+  stroke: rgba(255, 255, 255, 0.55);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+#editOverlay .foot.mine {
+  stroke: var(--accent);
+  stroke-width: 2;
+  fill: rgba(255, 210, 122, 0.08);
+}
+#editOverlay .foot.frame.mine {
+  fill: none;
+}
+#editOverlay .bad {
+  stroke: #ff5a52 !important;
+  fill: rgba(255, 90, 82, 0.2);
+}
+#editOverlay .hall {
+  stroke: rgba(255, 255, 255, 0.35);
+  stroke-dasharray: 5 5;
+}
+#editOverlay .guide {
+  stroke: var(--accent);
+  stroke-dasharray: 3 4;
+}
+#editOverlay .arc {
+  stroke: rgba(255, 210, 122, 0.75);
+  stroke-width: 1.6;
+}
+#editOverlay .target {
+  stroke: var(--accent);
+  stroke-width: 2;
+  fill: rgba(255, 210, 122, 0.16);
+}
+#editOverlay .route {
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+  opacity: 0.45;
+}
+#editOverlay .route.mine {
+  stroke-width: 2.6;
+  opacity: 1;
+  filter: drop-shadow(0 0 5px currentColor) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.8));
+}
+#editOverlay .route.flow {
+  stroke-dasharray: 10 8;
+  animation: route-flow 0.7s linear infinite;
+}
+@keyframes route-flow {
+  to {
+    stroke-dashoffset: -18;
+  }
+}
+#editOverlay .grab {
+  stroke: transparent;
+  stroke-width: 18;
+  pointer-events: stroke;
+  cursor: copy;
+}
+#editOverlay .grip {
+  fill: #14151c;
+  stroke: var(--accent);
+  stroke-width: 2;
+  pointer-events: all;
+  cursor: grab;
+}
+#editOverlay .grip:hover {
+  fill: var(--accent);
+}
+#editOverlay .grip.lift {
+  cursor: ns-resize;
+}
+#editOverlay .grip.via {
+  fill: #fff;
+  stroke-width: 3;
+}
+#editOverlay .grip.hallgrip {
+  stroke: rgba(255, 255, 255, 0.6);
+  stroke-width: 1.2;
+  cursor: move;
+}
+#editOverlay .glyph {
+  stroke: #fff;
+  stroke-width: 1.1;
+}
+#editOverlay .tag {
+  fill: #fff;
+  font: 600 12px system-ui, sans-serif;
+  paint-order: stroke;
+  stroke: rgba(7, 8, 13, 0.75);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+#editOverlay .tag.mid {
+  text-anchor: middle;
+}
+@media (max-width: 720px) {
+  #editStatus {
+    min-width: 100px;
+  }
+  #editPanel {
+    top: auto;
+    bottom: 110px;
+    max-height: 34vh;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #editOverlay .route.flow {
+    animation: none;
+  }
+}
+
+#editOverlay .foot.base {
+  stroke: rgba(255, 255, 255, 0.28);
+  stroke-dasharray: 4 5;
+}

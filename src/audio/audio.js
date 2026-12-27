@@ -298,6 +298,19 @@ export class Player {
     this.soundfont.send(msgs, Math.max(at, Tone.now(), this.rawContext.currentTime, (this.soundfont.queuedUntil ?? 0) + 0.002) + 0.003);
   }
 
+  /** Fait entendre une note, hors de la lecture (éditeur de notes). */
+  async audition(track, t, midi, velocity = 0.7) {
+    if (this.playing) return;
+    await Tone.start();
+    if (this.soundfont.ready && this.useSamples) {
+      const channel = t.percussion ? 9 : this.sf?.channels.find((c) => c.track === track)?.channel;
+      if (channel === undefined) return;
+      const v = Math.max(1, Math.round(velocity * 127));
+      this.soundfont.send([['on', channel, midi, v, track]]);
+      setTimeout(() => this.soundfont.send([['off', channel, midi]]), 350);
+    } else if (!t.percussion) this.synth.triggerAttackRelease(Tone.Frequency(midi, 'midi').toFrequency(), 0.3, undefined, velocity * 0.7);
+  }
+
   /** Débloque le contexte audio : à appeler pendant le geste de l'utilisateur. */
   unlock() {
     return Tone.start();

@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import './style.css';
 import { ensembleSteps, assignRoles, groupParts } from './core/arranger.js';
 import { STAGE_PLANS } from './core/stagePlans.js';
+import { isEmpty } from './core/edits.js';
 import { INSTRUMENTS, ROLES } from './core/instruments.js';
 import { planShots, cameraAt } from './core/director.js';
 import { TrunkPool } from './core/trunkPool.js';
@@ -25,6 +26,8 @@ import { load, save, persistCheckbox } from './ui/settings.js';
 import { Playlist, isMidi } from './ui/playlist.js';
 import { Library, fetchPiece } from './ui/library.js';
 import { VideoRecorder, exportScene, safeName } from './ui/capture.js';
+import { Editor } from './ui/editor.js';
+import { writeMidi } from './core/midiExport.js';
 import { Preparation } from './ui/preparation.js';
 import { Quality } from './ui/quality.js';
 import { HDR_CANVAS, setCanvasHDR, watchHDRScreen } from './render/gpu.js';
@@ -116,12 +119,15 @@ const trunkMemo = {
   set: (key, value) => save(`trunks.${key}`, JSON.stringify(value)),
 };
 
-/** Compose la chorégraphie d'un morceau, ses plans, et monte la scène. */
-async function raise(song, report, check) {
-  const parts = groupParts(song.tracks);
+/** Une partie musicale = un instrument ; des pistes ajoutées à la main, et l'on accepte plus de monde. */
+const partsOf = (song) => groupParts(song.tracks, song.tracks.some((t) => t.apart) ? { maxParts: 24 } : {});
+
+/** Compose la chorégraphie d'un morceau et ses plans. */
+async function compose(song, report, check) {
+  const parts = partsOf(song);
   // Expression (pédale de sustain, pitch bend, modulation) de chaque piste.
   const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
-  const steps = ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { plan: $('plan').value || null, presentation: $('presentation').value, meter: song.meter, passes: { trunkOptions: { memo: trunkMemo, pool: trunkPool } } });
+  const steps = ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { plan: $('plan').value || null, presentation: $('presentation').value, meter: song.meter, edits: isEmpty(song.edits) ? null : song.edits, passes: { trunkOptions: { memo: trunkMemo, pool: trunkPool } } });
   const built = await sliced(steps, { check });
   performance.mark('charge:ensemble');
   report(0.15, 'machines');
@@ -129,8 +135,40 @@ async function raise(song, report, check) {
   const plan = built.tower ? planTowerShots(built) : planShots(built);
   await breathe();
   performance.mark('charge:plans');
+  return { built, plan };
+}
+
+/** Compose un morceau et monte sa scène, derrière l'écran de chargement. */
+async function raise(song, report, check) {
+  const { built, plan } = await compose(song, report, check);
   await stage.build(built, trackColors(song), (f, step) => report(0.15 + 0.85 * f, step), check);
   return { built, plan };
+}
+
+/**
+ * Refait la scène du morceau retouché sans écran de chargement : la nouvelle se prépare sous le plancher,
+ * pendant qu'on continue d'éditer l'ancienne, puis prend sa place (voir Stage.relay).
+ */
+async function revise({ report, check, rest }) {
+  if (!partsOf(song).length) return;
+  const { built, plan } = await compose(song, (f) => report(3 * f), check);
+  check();
+  await stage.relay(built, trackColors(song), { onProgress: (f) => report(0.45 + 0.55 * f), check, rest });
+  ensemble = built;
+  shotPlan = plan;
+  pov = null;
+  const at = player.currentTime();
+  prepareSound(partsOf(song));
+  player.seek(Math.min(at, duration));
+  summarize();
+}
+
+/** Nombre de pistes et d'instruments, durée. */
+function summarize() {
+  const n = song.tracks.filter((t) => !t.gone).length;
+  const m = ensemble.instruments.length;
+  $('trackSummary').textContent = `${n} piste${n > 1 ? 's' : ''} · ${m} instrument${m > 1 ? 's' : ''}`;
+  $('duration').textContent = fmt(duration);
 }
 
 const preparation = new Preparation({ onAbandon: () => trunkPool?.cancel() });
@@ -147,8 +185,7 @@ function prepareConsidered() {
     const piece = library.considered;
     if (!welcoming || !piece) return;
     preparation.soon(sceneKey(piece.id), async (report, check) => {
-      const s = await pieceSong(piece);
-      assignRoles(s.tracks).forEach((role, i) => (s.tracks[i].role = role));
+      const s = opened(await pieceSong(piece));
       check();
       return raise(s, report, check);
     });
@@ -156,8 +193,8 @@ function prepareConsidered() {
 }
 
 async function construct() {
-  // Une partie musicale = un instrument (voir groupParts).
-  const parts = groupParts(song.tracks);
+  await editor.halt(); // une scène retouchée se préparait peut-être
+  const parts = partsOf(song);
   player.stop();
   updatePlayButton();
   if (!parts.length) {
@@ -181,10 +218,8 @@ async function construct() {
     pov = null;
     if (camMode === 'ball') setCamMode('director'); // (la bille d'un autre morceau)
     prepareSound(parts);
-    const n = song.tracks.length;
-    const m = ensemble.instruments.length;
-    $('trackSummary').textContent = `${n} piste${n > 1 ? 's' : ''} · ${m} instrument${m > 1 ? 's' : ''}`;
-    $('duration').textContent = fmt(duration);
+    summarize();
+    editor.raised();
   } catch (err) {
     console.error(err);
     ensemble = null;
@@ -232,16 +267,29 @@ async function loadSounds() {
 
 // ---- Morceaux : bibliothèque, fichiers, playlist ----
 
-function loadSong(s) {
-  song = s;
+/** Morceau lu, ses rôles décidés, avec les retouches de l'utilisateur s'il en a gardé. */
+function opened(s) {
   // Un import audio arrive avec des rôles déjà décidés ; un MIDI passe par l'arrangeur.
   if (!s.tracks.every((t) => t.role)) assignRoles(s.tracks).forEach((role, i) => (s.tracks[i].role = role));
+  return editor.adopt(s);
+}
+
+function loadSong(s) {
+  song = opened(s);
+  editor.opened(song);
   $('listenRow').hidden = !s.audio;
   $('song').hidden = false;
   $('songName').textContent = s.name;
+  showTracks();
+  return rebuild();
+}
+
+/** Panneau des pistes. */
+function showTracks() {
   const list = $('tracks');
   list.innerHTML = '';
-  s.tracks.forEach((t, i) => {
+  song.tracks.forEach((t, i) => {
+    if (t.gone) return;
     const li = document.createElement('li');
     li.innerHTML = `<span class="swatch" style="background:${noteColor(i)}"></span>
       <div class="track"><span class="name"></span>
@@ -260,6 +308,7 @@ function loadSong(s) {
     showGain();
     gain.addEventListener('input', () => {
       player.setTrackGain(i, gain.value / 100);
+      editor.quietly(i, { gain: gain.value / 100 });
       showGain();
     });
     gain.addEventListener('dblclick', () => {
@@ -269,12 +318,11 @@ function loadSong(s) {
     const select = li.querySelector('select');
     for (const [value, label] of Object.entries(ROLES)) select.add(new Option(label, value, false, value === t.role));
     select.addEventListener('change', (e) => {
-      t.role = e.target.value;
+      editor.quietly(i, { role: e.target.value });
       rebuild();
     });
     list.appendChild(li);
   });
-  return rebuild();
 }
 
 let importing = false;
@@ -394,12 +442,18 @@ function updatePlayButton() {
 $('play').addEventListener('click', async () => {
   if (!ensemble || building) return;
   if (player.playing) player.pause();
-  else await player.play();
+  else {
+    player.unlock();
+    if (editor.playSoon()) return; // des trajets se calculent encore : la lecture suivra
+    await player.play();
+  }
   updatePlayButton();
 });
 $('restart').addEventListener('click', async () => {
   if (!ensemble || building) return;
   player.stop();
+  player.unlock();
+  if (editor.playSoon()) return updatePlayButton();
   await player.play();
   updatePlayButton();
 });
@@ -538,13 +592,17 @@ function povPose(t) {
   return pose;
 }
 $('camMode').addEventListener('change', (e) => setCamMode(e.target.value));
-for (const b of document.querySelectorAll('[data-cam]')) b.addEventListener('click', () => setCamMode(b.dataset.cam));
+for (const b of document.querySelectorAll('[data-cam]'))
+  b.addEventListener('click', () => {
+    editor.leave();
+    setCamMode(b.dataset.cam);
+  });
 // Sur la scène, un clic met en pause ou relance ; glisser ou zoomer prend la caméra
 // (au-delà de quelques pixels : un clic qui tremble reste un clic).
 {
   const view = stage.controls.domElement;
   let press = null;
-  const takeCamera = () => (camMode === 'director' || camMode === 'ball') && setCamMode('free');
+  const takeCamera = () => !editor.on && (camMode === 'director' || camMode === 'ball') && setCamMode('free');
   view.addEventListener('pointerdown', (e) => {
     // Deuxième doigt : pincement ou rotation, la caméra est à l'utilisateur.
     if (!e.isPrimary) {
@@ -560,7 +618,7 @@ for (const b of document.querySelectorAll('[data-cam]')) b.addEventListener('cli
     takeCamera();
   });
   view.addEventListener('pointerup', () => {
-    if (press?.click && performance.now() - press.t < 500) $('play').click();
+    if (!editor.on && press?.click && performance.now() - press.t < 500) $('play').click();
     press = null;
   });
   view.addEventListener('pointercancel', () => (press = null));
@@ -604,6 +662,7 @@ $('plan').innerHTML = '<option value="">Selon le morceau</option>' + Object.entr
 $('plan').value = load('plan') in STAGE_PLANS ? load('plan') : '';
 $('plan').addEventListener('change', (e) => {
   save('plan', e.target.value);
+  if (song?.edits?.stage) editor.unplace(); // un plan choisi remplace les places posées à la main
   if (ensemble) rebuild();
 });
 
@@ -614,6 +673,37 @@ $('balls').addEventListener('change', (e) => {
   save('balls', e.target.value);
   creatures.on = e.target.value === 'creatures';
   if (ensemble) rebuild();
+});
+
+// Mode éditeur : la scène et la musique à la main (voir ui/editor.js).
+let camBefore = 'director';
+const editor = new Editor({
+  stage,
+  player,
+  ensemble: () => ensemble,
+  revise,
+  abandon: () => trunkPool?.cancel(),
+  refresh: showTracks,
+  takeCamera: () => {
+    camBefore = camMode === 'ball' ? 'director' : camMode;
+    setCamMode('free');
+  },
+  releaseCamera: () => setCamMode(camBefore === 'free' ? 'director' : camBefore),
+  time: () => Math.max(0, player.pendingSeek() ?? player.currentTime()),
+  seek: (t) => player.seek(t),
+  playing: () => player.playing,
+  play: () => player.play().then(updatePlayButton),
+  pause: () => {
+    player.pause();
+    updatePlayButton();
+  },
+  sound: (track, midi, velocity) => player.audition(track, song.tracks[track], midi, velocity),
+  exportMidi: () => {
+    const url = URL.createObjectURL(new Blob([writeMidi(song)], { type: 'audio/midi' }));
+    Object.assign(document.createElement('a'), { href: url, download: `${fileName()}.mid` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    status('Fichier MIDI exporté.');
+  },
 });
 
 const quality = new Quality({ stage });
@@ -663,6 +753,8 @@ function frame(now = performance.now()) {
     const pose = camMode === 'director' && shotPlan ? cameraAt(shotPlan, t, stage.camera.aspect) : camMode === 'ball' ? povPose(t) : null;
     stage.update(t);
     if (pose) stage.setCamera(pose);
+    editor.frame();
+    editor.notes.frame();
     // Interface : la cible d'un saut pas encore entendu, sinon l'image ne fait que suivre
     // le son (la barre reviendrait un instant en arrière après chaque clic).
     const ui = player.pendingSeek() ?? t;
@@ -699,6 +791,7 @@ $('playlistItems').addEventListener('click', (e) => e.target.closest('.remove') 
 
 window.addEventListener('keydown', (e) => {
   shell.poke();
+  if (!building && editor.key(e)) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const field = e.target.closest?.('input, select, textarea, button, label');
   if (e.key === 'Escape') shell.toggleSheet(null);
@@ -706,6 +799,7 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     $('play').click();
   } else if ((e.key === 'f' || e.key === 'F') && !field) toggleFullscreen();
+  else if ((e.key === 'e' || e.key === 'E') && !field && !building) editor.toggle();
   else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !field && ensemble && !building) {
     // Depuis la cible du saut précédent s'il n'est pas encore entendu (touche maintenue).
     const t = Math.min(duration, Math.max(0, player.position() + (e.key === 'ArrowLeft' ? -5 : 5)));
@@ -761,6 +855,7 @@ frame();
 window.animusic = {
   stage,
   player,
+  editor,
   get recorder() {
     return recorder.active ? recorder.recorder : null;
   },
