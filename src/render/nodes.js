@@ -715,6 +715,15 @@ function overrideVelocity(material, node) {
 }
 
 /**
+ * Pièce déplacée par son `positionNode` : three calcule sa vitesse depuis la géométrie brute, restée à l'origine, et le flou de
+ * mouvement étale alors le fond autour d'elle, par pavés. `before` : sa position à l'image précédente, dans le repère de l'objet.
+ */
+export function movedFrom(material, before) {
+  if (Object.getOwnPropertyDescriptor(material, 'mrtNode')?.get) return material; // un effet garde la sienne (seeThrough)
+  return overrideVelocity(material, screenVelocity(positionWorld, modelWorldMatrix.mul(vec4(before, 1)).xyz));
+}
+
+/**
  * Effets additifs (halos, faisceaux, poussières, souffles) : ils n'écrivent aucune
  * vitesse. La passe de scène additionne la vitesse avec le mélange du matériau
  * (postfxNodes.js) : un zéro de couverture nulle laisse intacte celle de l'objet vu au

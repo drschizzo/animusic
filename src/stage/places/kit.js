@@ -165,16 +165,20 @@ export const at = (x, y, z, { yaw = 0, pitch = 0, roll = 0, scale = 1 } = {}) =>
 // ---- Mouvements, dans le shader --------------------------------------------------------------
 
 export const time = uniform(0);
+const past = uniform(0); // l'heure à l'image précédente : les vitesses en viennent (nodes.movedFrom)
 
 /** Balancement (courant, vent) : le pied tient, le bout suit. `limp` par sommet, ou la hauteur `tall` de la pièce instanciée. */
 export function sway(material, { reach = 0.4, speed = 0.8, tall = 0, wave = 0.35 } = {}) {
   const w = tall ? positionGeometry.y.div(tall).clamp(0, 1) : attribute('limp', 'float');
   const p = positionLocal;
   const phase = p.x.mul(wave).add(p.z.mul(wave * 1.3)).sub(p.y.mul(tall ? 0.35 : 0.25));
-  const a = time.mul(speed).add(phase);
-  const push = vec3(sin(a).add(sin(a.mul(2.3).add(1)).mul(0.3)), 0, cos(a.mul(0.83)).mul(0.6)).mul(reach).mul(w.mul(w));
-  material.positionNode = p.add(push);
-  return material;
+  const push = (clock) => {
+    const a = clock.mul(speed).add(phase);
+    return vec3(sin(a).add(sin(a.mul(2.3).add(1)).mul(0.3)), 0, cos(a.mul(0.83)).mul(0.6)).mul(reach).mul(w.mul(w));
+  };
+  material.positionNode = p.add(push(time));
+  // (Ici `p` est déjà la position poussée : on lui retire ce qu'elle a bougé.)
+  return nodes.movedFrom(material, p.sub(push(time).sub(push(past))));
 }
 
 /**
@@ -187,29 +191,34 @@ export function flock(geometry, material, items, { flap = 0, beat = 9, wriggle =
   const c = data(3, (o) => o.center);
   const r = data(3, (o) => o.radius);
   const k = data(3, (o) => [o.speed, o.phase, o.scale]);
-  const a = k.y.add(time.mul(k.x));
-  const at_ = vec3(cos(a).mul(r.x), sin(a.mul(2).add(k.y.mul(3))).mul(r.y), sin(a).mul(r.z)).add(c);
-  const way = normalize(vec3(sin(a).mul(r.x).negate(), cos(a.mul(2).add(k.y.mul(3))).mul(r.y).mul(1.2), cos(a).mul(r.z)).mul(k.x.sign()));
-  const side = normalize(cross(vec3(0, 1, 0), way));
-  const up = cross(way, side);
-  let p = positionGeometry;
-  let n = normalLocal;
-  if (wriggle) {
-    const tail = smoothstep(0.3, -1, p.z);
-    p = p.add(vec3(sin(time.mul(beat).add(k.y.mul(40)).add(p.z.mul(3))).mul(tail).mul(wriggle), 0, 0));
-  }
-  if (flap) {
-    // Ailes : chaque sommet tourne autour de l'axe du corps, d'autant qu'il en est loin ; des battements, puis un vol plané.
-    const rest = glide ? smoothstep(-0.2, 0.5, sin(time.mul(0.7).add(k.y.mul(9)))) : float(1);
-    const w = sin(time.mul(beat).add(k.y.mul(40))).mul(flap).mul(rest).add(glide);
-    const s = p.x.sign();
-    const u = p.x.abs();
-    p = vec3(s.mul(u.mul(cos(w))), p.y.add(u.mul(sin(w))), p.z);
-    n = vec3(n.x.mul(cos(w)).sub(n.y.mul(sin(w)).mul(s)), n.y.mul(cos(w)).add(n.x.mul(sin(w)).mul(s)), n.z);
-  }
-  const turn = (v) => side.mul(v.x).add(up.mul(v.y)).add(way.mul(v.z));
-  material.positionNode = turn(p.mul(k.z)).add(at_);
-  if (material.isMeshStandardMaterial) material.normalNode = transformNormalToView(varying(turn(n)));
+  const pose = (clock) => {
+    const a = k.y.add(clock.mul(k.x));
+    const at_ = vec3(cos(a).mul(r.x), sin(a.mul(2).add(k.y.mul(3))).mul(r.y), sin(a).mul(r.z)).add(c);
+    const way = normalize(vec3(sin(a).mul(r.x).negate(), cos(a.mul(2).add(k.y.mul(3))).mul(r.y).mul(1.2), cos(a).mul(r.z)).mul(k.x.sign()));
+    const side = normalize(cross(vec3(0, 1, 0), way));
+    const up = cross(way, side);
+    let p = positionGeometry;
+    let n = normalLocal;
+    if (wriggle) {
+      const tail = smoothstep(0.3, -1, p.z);
+      p = p.add(vec3(sin(clock.mul(beat).add(k.y.mul(40)).add(p.z.mul(3))).mul(tail).mul(wriggle), 0, 0));
+    }
+    if (flap) {
+      // Ailes : chaque sommet tourne autour de l'axe du corps, d'autant qu'il en est loin ; des battements, puis un vol plané.
+      const rest = glide ? smoothstep(-0.2, 0.5, sin(clock.mul(0.7).add(k.y.mul(9)))) : float(1);
+      const w = sin(clock.mul(beat).add(k.y.mul(40))).mul(flap).mul(rest).add(glide);
+      const s = p.x.sign();
+      const u = p.x.abs();
+      p = vec3(s.mul(u.mul(cos(w))), p.y.add(u.mul(sin(w))), p.z);
+      n = vec3(n.x.mul(cos(w)).sub(n.y.mul(sin(w)).mul(s)), n.y.mul(cos(w)).add(n.x.mul(sin(w)).mul(s)), n.z);
+    }
+    const turn = (v) => side.mul(v.x).add(up.mul(v.y)).add(way.mul(v.z));
+    return { position: turn(p.mul(k.z)).add(at_), normal: turn(n) };
+  };
+  const now = pose(time);
+  material.positionNode = now.position;
+  if (material.isMeshStandardMaterial) material.normalNode = transformNormalToView(varying(now.normal));
+  nodes.movedFrom(material, pose(past).position);
   const mesh = new THREE.InstancedMesh(geometry, material, items.length);
   const one = new THREE.Matrix4();
   for (let i = 0; i < items.length; i++) mesh.setMatrixAt(i, one);
@@ -227,17 +236,22 @@ export function shower(geometry, material, items, { low = 0, high = 20, speed = 
   const s = data((o) => [o.x, o.z, o.size, d.next()]);
   const h = s.w;
   const v = float(speed).mul(h.mul(vary * 2).add(1 - vary));
-  const y = mod(h.mul(977).add(time.mul(v)), high - low).add(low);
-  const t = time.mul(h.add(0.5)).add(h.mul(60));
-  let p = positionGeometry.mul(s.z);
-  if (spin) {
-    const [a, b] = [t.mul(spin), t.mul(spin * 0.37).add(h.mul(20))];
-    p = vec3(p.x.mul(cos(b)).sub(p.z.mul(sin(b))), p.y, p.x.mul(sin(b)).add(p.z.mul(cos(b))));
-    p = vec3(p.x, p.y.mul(cos(a)).sub(p.z.mul(sin(a))), p.y.mul(sin(a)).add(p.z.mul(cos(a))));
-  }
-  // Ni apparition ni disparition brusque : il grandit en entrant, rapetisse en sortant.
-  p = p.mul(smoothstep(low, low + 0.8, y).mul(smoothstep(high, high - 1.5, y)));
-  material.positionNode = p.add(vec3(s.x.add(sin(t).mul(drift)), y, s.y.add(cos(t.mul(0.7)).mul(drift))));
+  const y0 = mod(h.mul(977).add(time.mul(v)), high - low).add(low);
+  const place = (clock) => {
+    const y = y0.add(clock.sub(time).mul(v));
+    const t = clock.mul(h.add(0.5)).add(h.mul(60));
+    let p = positionGeometry.mul(s.z);
+    if (spin) {
+      const [a, b] = [t.mul(spin), t.mul(spin * 0.37).add(h.mul(20))];
+      p = vec3(p.x.mul(cos(b)).sub(p.z.mul(sin(b))), p.y, p.x.mul(sin(b)).add(p.z.mul(cos(b))));
+      p = vec3(p.x, p.y.mul(cos(a)).sub(p.z.mul(sin(a))), p.y.mul(sin(a)).add(p.z.mul(cos(a))));
+    }
+    // Ni apparition ni disparition brusque : il grandit en entrant, rapetisse en sortant.
+    p = p.mul(smoothstep(low, low + 0.8, y).mul(smoothstep(high, high - 1.5, y)));
+    return p.add(vec3(s.x.add(sin(t).mul(drift)), y, s.y.add(cos(t.mul(0.7)).mul(drift))));
+  };
+  material.positionNode = place(time);
+  nodes.movedFrom(material, place(past));
   const mesh = new THREE.InstancedMesh(geometry, material, items.length);
   const one = new THREE.Matrix4();
   for (let i = 0; i < items.length; i++) mesh.setMatrixAt(i, one);
@@ -252,11 +266,16 @@ export function shower(geometry, material, items, { low = 0, high = 20, speed = 
 export function suspended(geometry, material, n, { box = 7, size = [0.003, 0.01], fall = 0.03, drift = 0.1 } = {}) {
   const d = dice(n + 17);
   const s = instancedBufferAttribute(new THREE.InstancedBufferAttribute(new Float32Array(Array.from({ length: n }, () => [d.next(), d.next(), d.next(), size[0] + (size[1] - size[0]) * d.next() ** 2.5]).flat()), 4));
-  const t = time.mul(s.x.mul(0.6).add(0.4)).add(s.y.mul(50));
-  const home = s.xyz.mul(box).add(vec3(sin(t.mul(0.5)).mul(drift), time.mul(-fall).mul(s.z.add(0.5)), cos(t.mul(0.37)).mul(drift)));
+  const wander = (clock) => {
+    const t = clock.mul(s.x.mul(0.6).add(0.4)).add(s.y.mul(50));
+    return vec3(sin(t.mul(0.5)).mul(drift), clock.mul(-fall).mul(s.z.add(0.5)), cos(t.mul(0.37)).mul(drift));
+  };
+  const home = s.xyz.mul(box).add(wander(time));
   const off = mod(home.sub(cameraPosition).add(box / 2), box).sub(box / 2);
   const edge = smoothstep(box / 2, box * 0.36, length(off)).mul(smoothstep(1.6, 3.2, length(off)));
-  material.positionNode = positionGeometry.mul(s.w.mul(edge)).add(off).add(cameraPosition);
+  const p = positionGeometry.mul(s.w.mul(edge)).add(off).add(cameraPosition);
+  material.positionNode = p;
+  nodes.movedFrom(material, p.sub(wander(time).sub(wander(past))));
   const mesh = new THREE.InstancedMesh(geometry, material, n);
   const one = new THREE.Matrix4();
   for (let i = 0; i < n; i++) mesh.setMatrixAt(i, one);
@@ -434,7 +453,10 @@ export class Place {
   }
 
   update({ wall, day, accent, pulse, energy }) {
-    time.value = wall % 7200;
+    const now = wall % 7200;
+    // (Un saut d'horloge n'est pas un mouvement.)
+    past.value = Math.abs(now - time.value) < 0.1 ? time.value : now;
+    time.value = now;
     this.u.day.value = day;
     this.u.accent.value.copy(accent);
     this.u.pulse.value = pulse;

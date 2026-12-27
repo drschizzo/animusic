@@ -39,7 +39,7 @@
 // (copie dans src/vendor/).
 
 import { pauseNodeUpdate } from './threeInternals.js';
-import { RenderPipeline, HalfFloatType, UnsignedByteType, RedFormat, BlendMode, MaterialBlending, Matrix4, Vector2, Vector3, Vector4, DataTexture, DepthTexture, LessEqualCompare, AgXToneMapping, SRGBColorSpace, NearestFilter } from 'three/webgpu';
+import { RenderPipeline, HalfFloatType, UnsignedByteType, RedFormat, BlendMode, MaterialBlending, Matrix4, Vector2, Vector3, Vector4, DataTexture, DepthTexture, LessEqualCompare, AgXToneMapping, SRGBColorSpace, NearestFilter, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping } from 'three/webgpu';
 import {
   Fn,
   If,
@@ -510,6 +510,9 @@ export class PostFX {
     };
     // (La carte des bancs est posée par setAir : cuite d'ici, en plein rendu, elle sortait noire, et le reste avec elle.)
     const mistMap = (this.mistMap = texture(new DataTexture(new Uint8Array([128, 128, 128, 128]), 1, 1)));
+    // (Le filtre est figé dans le shader à la construction, d'après cette carte d'attente : au plus proche, réglage de DataTexture,
+    // la vraie carte se lisait par pavés rectangulaires.)
+    Object.assign(mistMap.value, { magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, wrapS: RepeatWrapping, wrapT: RepeatWrapping });
     mistMap.value.needsUpdate = true;
     const reachAt = (at) => length(viewAt(at, depthAt(at)));
     const marched = rtt(
