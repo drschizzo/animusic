@@ -420,6 +420,7 @@ export function* planTowerSteps(ensemble, plan) {
         side,
         wing: side,
         column: columns.indexOf(c),
+        crest: c === heart ? null : H + 0.3, // d'où se compte la flèche du grand saut (au cœur : une chute droite)
         plane: z,
         pace,
         chain: { x: t, top: H, kind, stars },

@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { captureStage, captureTower, clashes, DESCENTS, emptyEdits, entryFor, FIGURES, footprintsAt, forget, freeSpot, History, isEmpty, LAUNCHERS, moveBay, openColumn, REACH, RISER_MAX, RISER_MIN, snap, swapBays } from '../core/edits.js';
-import { addTrack, changeTrack, duplicateTracks, extractNotes, giveInstrument, middlePitch, packTracks, removeTracks, sameStage, unpackTracks, withOrigin } from '../core/trackEdits.js';
+import { addTrack, changeTrack, duplicateTracks, extractNotes, giveInstrument, middlePitch, packTracks, pinTracks, removeTracks, sameStage, unpackTracks, withOrigin } from '../core/trackEdits.js';
 import { INSTRUMENTS } from '../core/instruments.js';
 import { noteColor } from '../core/theme.js';
 import { clamp, lerp, smoothstep } from '../core/util.js';
@@ -155,7 +155,8 @@ export class Editor {
   }
 
   editTracks(tracks, options) {
-    this.commit({ tracks }, options);
+    const same = sameStage(tracks, this.state.tracks);
+    this.commit({ tracks: same ? tracks : pinTracks(tracks, this.ensemble.instruments) }, options);
   }
 
   editEdits(change, options) {
@@ -635,7 +636,7 @@ export class Editor {
     const [x] = this.apexOf(lane);
     const p = this.wallAt(e, x, lane.plane);
     if (!p) return;
-    g.high = clamp(Math.round((p[1] - this.crestOf(lane)) * 10) / 10, 0.2, 4);
+    g.high = clamp(Math.round((p[1] - lane.crest) * 10) / 10, 0.2, 4);
   }
 
   drag_via(e, g) {
@@ -730,10 +731,33 @@ export class Editor {
     return (lane.peak ??= lane.feed.points.reduce((a, p) => (p[1] > a[1] ? p : a)));
   }
 
-  /** Hauteur d'où part le grand saut. */
-  crestOf(lane) {
-    const high = this.built?.edits.lanes[this.ensemble.instruments[lane.instrument].key]?.high ?? this.tower.options.leap.base;
-    return this.apexOf(lane)[1] - high;
+  /** Flèche du grand saut : celle qu'on demande, sinon celle de la machine. */
+  highOf(lane) {
+    const { key } = this.ensemble.instruments[lane.instrument];
+    const g = this.drag;
+    if (g?.kind === 'leap' && g.key === key && g.high !== undefined) return g.high;
+    return this.state.edits.lanes[key]?.high ?? clamp(Math.round((this.apexOf(lane)[1] - lane.crest) * 10) / 10, 0.2, 4);
+  }
+
+  /** Le trajet tel qu'il sera à peu près : arc à la hauteur demandée, puis d'aplomb sur chaque point de passage. */
+  sketched(points, lane, via, fresh) {
+    if (typeof lane.crest !== 'number') return points;
+    const now = Math.max(0.05, this.apexOf(lane)[1] - lane.crest);
+    const f = this.highOf(lane) / now;
+    let out = Math.abs(f - 1) < 0.08 ? points : points.map((p) => (p[1] > lane.crest ? [p[0], lane.crest + (p[1] - lane.crest) * f, p[2]] : p));
+    if (!fresh) return out;
+    const top = points.reduce((a, p, i) => (p[1] > points[a][1] ? i : a), 0);
+    const cut = points.findIndex((p, i) => i > top && p[1] < lane.crest - 0.35);
+    if (cut < 0) return out;
+    const end = out.at(-1);
+    out = out.slice(0, cut);
+    let y = out.at(-1)[1];
+    for (const v of [...via].sort((a, b) => b[1] - a[1])) {
+      out.push([v[0], y, lane.plane], [v[0], v[1], lane.plane]);
+      y = v[1];
+    }
+    if (via.length) out.push([out.at(-1)[0], end[1], lane.plane]);
+    return [...out, end];
   }
 
   viasOf(line) {
@@ -912,12 +936,12 @@ export class Editor {
       let points = r.points.map(y);
       const hall = this.tower ? 0 : this.nearHall(r.points[0]);
       const swept = !this.tower && this.hallMoved(hall);
-      if (shifted || fresh || swept) {
+      if (this.tower) points = this.sketched(points, this.laneOf(r.key), via, fresh);
+      else if (shifted || fresh || swept) {
         // En attendant le vrai tracé : de la salle des machines à l'instrument, par ses points de passage.
-        const end = this.tower ? r.points.at(-1) : this.carried(r.points.at(-1), h, at);
-        const start = this.tower ? r.points[0] : [r.points[0][0] + (swept?.[0] ?? 0), 0.04, r.points[0][2] + (swept?.[1] ?? 0)];
-        const z = this.tower ? this.laneOf(r.key).plane : 0;
-        points = [start, ...via.map((v) => (this.tower ? [v[0], v[1], z] : [v[0], 0.04, v[1]])), end];
+        const end = this.carried(r.points.at(-1), h, at);
+        const start = [r.points[0][0] + (swept?.[0] ?? 0), 0.04, r.points[0][2] + (swept?.[1] ?? 0)];
+        points = [start, ...via.map((v) => [v[0], 0.04, v[1]]), end];
       }
       const d = o.path(points);
       if (!d) continue;
@@ -925,6 +949,7 @@ export class Editor {
       if (!mine) continue;
       const missedOf = !fresh && !this.dirty ? r.missed : [];
       const kind = this.tower ? 'Trajet des billes' : r.kind === 'feed' ? 'Billes qui arrivent' : 'Billes qui repartent';
+      if (this.tower && typeof this.laneOf(r.key).crest !== 'number') continue;
       o.draw(1, `grab.${r.id}`, 'path', { d, class: 'grab' }, { title: `${kind} : tire ce trajet pour le faire passer ailleurs`, data: { grip: 'route', line: r.id } });
       via.forEach((v, k) => {
         const c = o.project(this.tower ? [v[0], v[1], this.laneOf(r.key).plane] : [v[0], 0.05, v[1]]);
@@ -976,9 +1001,9 @@ export class Editor {
     if (g?.kind === 'bay') return;
     this.drawRoutes(false);
     const lane = this.selected && this.laneOf(this.selected);
-    if (!lane || this.find(this.selected).kind === 'drums') return;
-    const [x, y, z] = this.apexOf(lane);
-    const high = g?.kind === 'leap' && g.high !== undefined ? this.crestOf(lane) + g.high : y;
+    if (!lane || this.find(this.selected).kind === 'drums' || typeof lane.crest !== 'number') return;
+    const [x, , z] = this.apexOf(lane);
+    const high = lane.crest + this.highOf(lane);
     const c = o.project([x, high, z]);
     if (!c) return;
     o.draw(3, 'leap', 'path', { d: 'M0-13L9 0L0 13L-9 0Z', transform: `translate(${c[0].toFixed(1)} ${c[1].toFixed(1)})`, class: 'grip lift' }, { title: 'Hauteur du grand saut', data: { grip: 'leap', key: this.selected } });
@@ -1069,14 +1094,17 @@ export class Editor {
     let html = `${field('Instrument', select('role', KINDS, ins.kind))}`;
     if (ins.kind !== 'drums' && list.length) html += field('Son', select('program', SOUNDS, String(tracks[list[0]].program ?? 0)));
     if (this.tower) {
-      if (ins.kind !== 'drums') {
+      const way = this.laneOf(ins.key);
+      if (ins.kind !== 'drums' && typeof way?.crest !== 'number') html += '<p class="hint">Au cœur de la machine, les billes tombent tout droit. Glisse l’instrument dans une colonne pour choisir leur trajet.</p>';
+      else if (ins.kind !== 'drums') {
         const lane = edits.lanes[ins.key] ?? {};
-        const high = lane.high ?? this.tower.options.leap.base;
+        const high = this.highOf(way);
         html += '<h3>Trajet des billes</h3>';
         html += lane.via ? field('Descente', '<span class="muted">par tes points</span>') : field('Descente', select('run', { '': 'Selon la machine', ...DESCENTS }, lane.run ?? ''));
         html += slider('Grand saut', 'high', 0.2, 4, 0.1, high, this.metres(high));
         html += this.viaHint([`${ins.key}/feed`]);
-      } else html += '<p class="hint">La batterie garde sa place, au pied de la machine.</p>';
+      }
+      else html += '<p class="hint">La batterie garde sa place, au pied de la machine.</p>';
     } else {
       const seat = this.stageEdits().seats[ins.key] ?? [0, 0, 0, ins.riser];
       html += '<h3>Place</h3>';
@@ -1151,7 +1179,7 @@ export class Editor {
       this.editTracks(giveInstrument(tracks, list, v), { delay: 300 });
     } else if (what === 'program') {
       let next = tracks;
-      for (const i of this.tracksOf(key)) next = changeTrack(next, i, { program: Number(v), apart: next[i].apart ?? String(this.tracksOf(key)[0]) });
+      for (const i of this.tracksOf(key)) next = changeTrack(next, i, { program: Number(v) });
       this.editTracks(next, { delay: 300 });
     }
     if (!live && input.type === 'range') input.blur();
@@ -1230,7 +1258,7 @@ export class Editor {
     if (this.ensemble.instruments.length <= (this.tower ? 2 : 1)) return toast('povInfo', 'Il faut bien quelqu’un pour jouer : c’est le dernier.', 4000);
     this.stage.edit.move(key, { y: -9 }); // il redescend sous le plancher
     this.selected = null;
-    this.commit({ tracks: removeTracks(this.state.tracks, list), edits: forget(this.state.edits, key) }, { delay: 300 });
+    this.commit({ tracks: pinTracks(removeTracks(this.state.tracks, list), this.ensemble.instruments), edits: forget(this.state.edits, key) }, { delay: 300 });
     this.stage.edit.move(key, { y: -9 });
   }
 

@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { parseMidi } from '../src/core/midi.js';
 import { TempoMap } from '../src/core/tempo.js';
 import { writeMidi } from '../src/core/midiExport.js';
-import { assignRoles, groupParts } from '../src/core/arranger.js';
-import { addTrack, duplicateTracks, extractNotes, giveInstrument, middlePitch, packTracks, removeTracks, sameStage, setNotes, transposeNotes, unpackTracks, withOrigin } from '../src/core/trackEdits.js';
+import { assignRoles, buildEnsemble, groupParts } from '../src/core/arranger.js';
+import { addTrack, duplicateTracks, extractNotes, giveInstrument, middlePitch, packTracks, pinTracks, removeTracks, sameStage, setNotes, transposeNotes, unpackTracks, withOrigin } from '../src/core/trackEdits.js';
 
 const read = (p) => {
   const b = readFileSync(p);
@@ -79,4 +79,24 @@ test('sauvegarde : seul ce qui change est gardé, et tout revient', () => {
     assert.equal(t.ccs, tracks[k].ccs);
   });
   assert.equal(unpackTracks([{}], s.tracks), s.tracks);
+});
+
+test('retoucher une piste ne regroupe pas les autres instruments', () => {
+  for (const [file, presentation] of [['05-aquarium', 'machine'], ['05-aquarium', 'orchestra'], ['12-danse-des-mirlitons', 'machine'], ['02-fee-dragee', 'machine']]) {
+    const s = read(`public/morceaux/${file}.mid`);
+    assignRoles(s.tracks).forEach((r, i) => (s.tracks[i].role = r));
+    const tracks = withOrigin(s.tracks);
+    const scene = (list) => {
+      const own = list.some((t) => t.apart) ? { maxParts: 24 } : {};
+      return buildEnsemble(groupParts(list, own), list.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs })), list.map((t) => t.program ?? -1), { meter: s.meter, presentation, bench: presentation !== 'machine' });
+    };
+    const names = (e) => e.instruments.map((i) => `${i.key} ${i.kind}`).sort();
+    const before = scene(tracks);
+    assert.deepEqual(names(scene(pinTracks(tracks, before.instruments))), names(before), `${file} : figer ne change rien`);
+    const ins = before.instruments.find((i) => i.kind !== 'drums' && i.tracks.length === 1 && !i.voices && new Set(tracks[i.tracks[0]].notes.map((n) => n.midi)).size > 4);
+    const [i] = ins.tracks;
+    const cut = extractNotes(tracks, i, (n) => n.midi >= middlePitch(tracks[i].notes));
+    const after = scene(pinTracks(giveInstrument(cut.tracks, [cut.index], ins.kind), before.instruments));
+    assert.deepEqual(names(after), [...names(before), `${cut.index} ${ins.kind}`].sort(), `${file} : un de plus, les autres intacts`);
+  }
 });

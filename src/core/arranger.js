@@ -267,7 +267,7 @@ const HELD = new Set(['pads', 'glass', 'choir', 'tesla']);
  * voix tenue, une autre voix tenue). 16, comme les canaux d'un fichier MIDI : chaque famille
  * General MIDI d'un morceau a sa machine (les gradins en tiennent 16 sans en reporter derrière).
  * @param tracks pistes avec `role`, `program`, `notes` ; `apart` : la piste garde son instrument à elle
- *   (les pistes de même `apart` le partagent)
+ *   (les pistes de même `apart` le partagent) ; `mix` : deux parties de même `mix` restent une seule machine
  * @returns [{ kind, tracks: [indices], notes: [{…, track}] }]
  */
 export function groupParts(tracks, { maxParts = 16 } = {}) {
@@ -276,10 +276,10 @@ export function groupParts(tracks, { maxParts = 16 } = {}) {
   tracks.forEach((t, i) => {
     const kind = t.role;
     if (!kind || kind === 'off' || kind === 'sound' || !t.notes?.length) return;
-    const key = kind === 'drums' || kind === 'balls' ? kind : `${kind}:${t.program ?? -1}${t.apart ? `:${t.apart}` : ''}`;
+    const key = kind === 'drums' || kind === 'balls' ? kind : t.apart ? `=${t.apart}` : `${kind}:${t.program ?? -1}`;
     let part = byKey.get(key);
     if (!part) {
-      part = { kind, tracks: [], notes: [], ...(t.apart ? { apart: true } : {}) };
+      part = { kind, tracks: [], notes: [], ...(t.apart ? { apart: true } : {}), ...(t.mix ? { mix: t.mix } : {}) };
       byKey.set(key, part);
       parts.push(part);
     }
@@ -541,11 +541,12 @@ function fuseParts(list) {
   const pairs = [];
   for (let i = 0; i < cand.length; i++) for (let j = i + 1; j < cand.length; j++) pairs.push([cand[i], cand[j]]);
   pairs.sort(([a1, b1], [a2, b2]) => (a1.kind === b1.kind) - (a2.kind === b2.kind));
-  const pair = pairs.find(([p, q]) => pitches(p) + pitches(q) <= 56); // chaque section reste dans sa largeur (voir SEGMENTS)
+  const kept = pairs.find(([p, q]) => p.mix && p.mix === q.mix);
+  const pair = kept ?? pairs.find(([p, q]) => pitches(p) + pitches(q) <= 56); // chaque section reste dans sa largeur (voir SEGMENTS)
   if (!pair) return;
   const [a, b] = pair;
   const seed = a.notes.length * 31 + b.notes.length * 17 + a.notes.slice(0, 16).reduce((s, n) => s + n.midi, 0);
-  if (hash(seed, 9) < 0.34) return;
+  if (!kept && hash(seed, 9) < 0.34) return;
   const mean = (p) => p.notes.reduce((s, n) => s + n.midi, 0) / p.notes.length;
   const [low, high] = mean(a) <= mean(b) ? [a, b] : [b, a];
   // La machine prend le genre de sa partie grave (sa place sur scène, ses machines).
@@ -1037,7 +1038,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { plan = nul
         controlsFor: (keys) => Object.fromEntries(tracks.map((tr) => [tr, Object.fromEntries(keys.map((k) => [k, controls[tr]?.[k]]))])),
       };
       const made = FACTORIES[p.kind](p.notes, ctx);
-      others.push({ kind: p.kind, voices: p.voices?.map((v) => v.notes.map((n) => n.time).sort((a, b) => a - b)), tracks, mainTrack: main, ...made, width: made.model.width, onsets: made.model.onsets, n: p.notes.length, line: lineOf(p.notes), loud: loudnessOf(p.notes, controls) });
+      others.push({ kind: p.kind, mixed: Boolean(p.segments), voices: p.voices?.map((v) => v.notes.map((n) => n.time).sort((a, b) => a - b)), tracks, mainTrack: main, ...made, width: made.model.width, onsets: made.model.onsets, n: p.notes.length, line: lineOf(p.notes), loud: loudnessOf(p.notes, controls) });
     }
     yield;
   }
@@ -1106,6 +1107,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { plan = nul
       model: it.model,
       tracks: it.tracks,
       mainTrack: it.mainTrack,
+      ...(it.mixed ? { mixed: true } : {}), // deux familles de cordes ou de lames sur une même rangée
       ...(it.voices ? { voices: it.voices } : {}), // attaques de chaque voix d'une machine à étages
       onsets: it.onsets,
       line: it.line ?? [],
