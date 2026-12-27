@@ -82,7 +82,7 @@ export class NoteEditor {
       this.view.t0 = Math.max(0, (first && Math.abs(first.time - now) > 8 ? first.time : now) - 1);
       const near = notes.filter((n) => n.time > this.view.t0 && n.time < this.view.t0 + this.view.span);
       const list = near.length ? near : notes;
-      const mid = list.length ? (Math.min(...list.map((n) => n.midi)) + Math.max(...list.map((n) => n.midi))) / 2 : 72;
+      const mid = list.length ? (Math.min(...list.map((n) => n.midi)) + Math.max(...list.map((n) => n.midi))) / 2 : this.drums ? 44 : 72; // (sans notes : le milieu du clavier, ou les fûts)
       const rows = (this.canvas.clientHeight - RULER) / this.view.row;
       this.view.top = clamp(Math.round(mid + rows / 2), 30, 127);
     }

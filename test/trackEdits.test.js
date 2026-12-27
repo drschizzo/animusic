@@ -5,7 +5,7 @@ import { parseMidi } from '../src/core/midi.js';
 import { TempoMap } from '../src/core/tempo.js';
 import { writeMidi } from '../src/core/midiExport.js';
 import { assignRoles, buildEnsemble, groupParts } from '../src/core/arranger.js';
-import { addTrack, duplicateTracks, extractNotes, giveInstrument, middlePitch, packTracks, pinTracks, removeTracks, sameStage, setNotes, transposeNotes, unpackTracks, withOrigin } from '../src/core/trackEdits.js';
+import { addTrack, castInstrument, duplicateTracks, extractNotes, giveInstrument, middlePitch, packTracks, pinTracks, removeTracks, sameStage, setNotes, transposeNotes, unpackTracks, withOrigin } from '../src/core/trackEdits.js';
 
 const read = (p) => {
   const b = readFileSync(p);
@@ -62,6 +62,24 @@ test('pistes : ajouter, doubler, extraire, retirer sans déranger les rangs', ()
   assert.ok(sameStage(s.tracks, s.tracks.map((t) => ({ ...t, name: 'z', gain: 0.5 }))));
   assert.ok(!sameStage(s.tracks, gone));
   assert.deepEqual(transposeNotes([{ midi: 105 }, { midi: 60 }], 7).map((q) => q.midi), [100, 67]);
+});
+
+test('nouvel instrument : en plus, à la place, ou sur une piste vide', () => {
+  const s = load();
+  const list = s.tracks.map((t, i) => i).filter((i) => s.tracks[i].role !== 'drums' && s.tracks[i].notes.length).slice(0, 2);
+  const n = s.tracks.length;
+  const plays = (tracks) => groupParts(tracks).find((p) => p.kind === 'kalimba')?.tracks;
+  const both = castInstrument(s.tracks, { role: 'kalimba', list, program: 108, name: 'Kalimba' });
+  assert.deepEqual(plays(both.tracks), [n, n + 1]);
+  assert.ok(list.every((i) => both.tracks[i] === s.tracks[i]), 'ceux qui jouaient continuent');
+  assert.equal(both.tracks[both.index].program, 108);
+  const taken = castInstrument(s.tracks, { role: 'kalimba', list, both: false });
+  assert.deepEqual(plays(taken.tracks), list);
+  assert.equal(taken.tracks.length, n);
+  assert.equal(taken.tracks[list[0]].program, s.tracks[list[0]].program, 'le son de la piste est gardé');
+  const empty = castInstrument(s.tracks, { role: 'kalimba', program: 108 });
+  assert.equal(plays(empty.tracks), undefined);
+  assert.deepEqual(plays(setNotes(empty.tracks, empty.index, [{ midi: 60, time: 0, duration: 1, velocity: 0.8 }])), [n]);
 });
 
 test('sauvegarde : seul ce qui change est gardé, et tout revient', () => {

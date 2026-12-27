@@ -69,6 +69,23 @@ export function duplicateTracks(tracks, list, change = {}) {
   return { tracks: out, added };
 }
 
+/**
+ * Fait entrer un instrument `role`. Il joue les pistes `list` (aucune : une piste vide, à écrire) ; `both` : ceux qui les
+ * jouaient continuent, sinon il les leur reprend. `program` : son propre son, ou null pour garder celui des pistes.
+ * @returns { tracks, index } index : une piste du nouvel instrument
+ */
+export function castInstrument(tracks, { role, list = [], both = true, program = null, name = 'Nouvelle piste' }) {
+  const percussion = role === 'drums';
+  const sound = program === null || percussion ? {} : { program, percussion: false };
+  if (!list.length) return addTrack(tracks, { name, role, percussion, ...(program === null ? {} : { program }) });
+  if (both) {
+    const { tracks: out, added } = duplicateTracks(tracks, list, { role, ...sound });
+    return { tracks: out, index: added[0] };
+  }
+  const out = giveInstrument(tracks, list, role);
+  return { tracks: list.reduce((all, i) => changeTrack(all, i, sound), out), index: list[0] };
+}
+
 /** Confie les notes choisies par `take(note)` à une piste neuve. @returns { tracks, index } ou null si l'une des deux serait vide */
 export function extractNotes(tracks, i, take, change = {}) {
   const t = tracks[i];

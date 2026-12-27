@@ -9,6 +9,7 @@
 //
 // PLAN=canyon impose un plan de scène (voir src/core/stagePlans.js).
 // THEME=papier contrôle les formes d'un autre monde (voir src/core/theme.js).
+// CAST=kalimba:0,1 ajoute d'abord un instrument, sur ces pistes, comme l'éditeur.
 // EDITS=3 contrôle la scène après des retouches au hasard (voir retouches.mjs) ; le nombre est la graine.
 // PRESENTATION=machine contrôle la machine unique (voir src/models/tower.js).
 // Chaque morceau est contrôlé dans son propre processus, plusieurs à la fois.
@@ -39,6 +40,8 @@ const { ballPosition, ballScale, activeBallRange } = await import('../src/models
 const { laneBall, laneBalls } = await import('../src/models/kitLane.js');
 const { stationBall, springContact, polyline } = await import('../src/models/ballistics.js');
 const { lowerBound, upperBound, sliced, drain } = await import('../src/core/util.js');
+const { castInstrument, pinTracks } = await import('../src/core/trackEdits.js');
+const { captureStage, captureTower, emptyEdits } = await import('../src/core/edits.js');
 const { retouch } = await import('./retouches.mjs');
 const { mountInstruments } = await import('../src/stage/scene.js');
 const { SHEAF_HUB, BRIDGE, REVOLVER, RAMP, RELAY } = await import('../src/models/passes.js');
@@ -160,6 +163,15 @@ async function check(name, song) {
   const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
   const build = (more) => sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { ...more, plan: process.env.PLAN ?? null, presentation: process.env.PRESENTATION ?? 'orchestra', meter: song.meter, passes: { trunkOptions: { pool: appRouting }, ...(process.env.KINDS ? { kinds: process.env.KINDS.split(',') } : {}) } }));
   let ens = await build({});
+  if (process.env.CAST) {
+    // CAST=kalimba:0,1 : un instrument de plus, sur ces pistes, comme l'éditeur l'ajoute.
+    const [role, list] = process.env.CAST.split(':');
+    song.tracks = pinTracks(castInstrument(song.tracks, { role, list: list.split(',').map(Number) }).tracks, ens.instruments);
+    const held = { ...emptyEdits(), ...(ens.tower ? { tower: captureTower(ens) } : { stage: captureStage(ens) }) };
+    parts.splice(0, parts.length, ...groupParts(song.tracks));
+    controls.splice(0, controls.length, ...song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs })));
+    ens = await build({ edits: held });
+  }
   if (process.env.EDITS) {
     const before = ens;
     ens = await build({ edits: retouch(before, Number(process.env.EDITS)) });

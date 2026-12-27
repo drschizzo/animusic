@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { captureStage, captureTower, clashes, DESCENTS, emptyEdits, FIGURES, footprintsAt, forget, freeSpot, heirs, History, isEmpty, LAUNCHERS, moveBay, openColumn, REACH, RISER_MAX, RISER_MIN, snap, swapBays } from '../core/edits.js';
-import { addTrack, changeTrack, duplicateTracks, extractNotes, giveInstrument, middlePitch, packTracks, pinTracks, removeTracks, sameStage, unpackTracks, withOrigin } from '../core/trackEdits.js';
+import { castInstrument, changeTrack, duplicateTracks, extractNotes, giveInstrument, middlePitch, packTracks, pinTracks, removeTracks, sameStage, unpackTracks, withOrigin } from '../core/trackEdits.js';
 import { INSTRUMENTS } from '../core/instruments.js';
 import { noteColor } from '../core/theme.js';
 import { clamp, lerp, smoothstep } from '../core/util.js';
@@ -21,6 +21,9 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const options = (table, value) => Object.entries(table).map(([k, l]) => `<option value="${k}"${k === value ? ' selected' : ''}>${esc(l)}</option>`).join('');
 const KINDS = Object.fromEntries(Object.entries(INSTRUMENTS).filter(([k]) => k !== 'balls').map(([k, i]) => [k, i.label]));
 
+// Son propre à chaque instrument qu'on ajoute (programme General MIDI).
+const OWN = { bells: 14, keys: 0, plucked: 46, bass: 32, bowed: 48, winds: 73, pads: 19, glass: 92, choir: 52, tesla: 99, steelpan: 114, kalimba: 108, marimba: 12, foley: 126, laser: 80 };
+
 class Dropped extends Error {}
 
 export class Editor {
@@ -36,6 +39,7 @@ export class Editor {
     this.history = null;
     this.selected = null;
     this.hover = null;
+    this.adding = null; // fiche « Nouvel instrument » : { kind, list, both, own }
     this.drag = null;
     this.job = null;
     this.timer = 0;
@@ -532,6 +536,12 @@ export class Editor {
       const b = e.target.closest('[data-do]');
       if (b) this.act(b.dataset.do, b.dataset);
     });
+    // Survoler une piste montre l'instrument qui la joue.
+    panel.addEventListener('pointerover', (e) => {
+      const i = Number(e.target.closest('[data-over]')?.dataset.over ?? -1);
+      this.hover = this.ensemble?.instruments.find((q) => q.tracks.includes(i))?.key ?? null;
+    });
+    panel.addEventListener('pointerleave', () => (this.hover = null));
     panel.addEventListener('input', (e) => e.target.dataset.set && e.target.type === 'range' && this.set(e.target, true));
     panel.addEventListener('change', (e) => e.target.dataset.set && this.set(e.target, false));
   }
@@ -1040,7 +1050,8 @@ export class Editor {
   // ---- Fiche ----
 
   select(key) {
-    if (this.selected === key) return;
+    if (this.selected === key && !this.adding) return;
+    this.adding = null;
     this.selected = key;
     if (this.on) this.render();
     if (key && this.notes.open) this.notes.show(this.tracksOf(key)[0]);
@@ -1072,11 +1083,11 @@ export class Editor {
     if (held) return this.showStatus(); // un curseur qu'on tient n'est pas remplacé sous la main
     const at = body.scrollTop;
     const ins = this.selected ? this.find(this.selected) : null;
-    $('editTitle').textContent = ins ? this.nameOf(ins) : this.tower ? 'Machine unique' : 'Orchestre';
-    $('editBack').hidden = !ins;
-    body.innerHTML = ins ? this.sheetOf(ins) : this.sheetOfAll();
+    $('editTitle').textContent = this.adding ? 'Nouvel instrument' : ins ? this.nameOf(ins) : this.tower ? 'Machine unique' : 'Orchestre';
+    $('editBack').hidden = !ins && !this.adding;
+    body.innerHTML = this.adding ? this.sheetOfNew() : ins ? this.sheetOf(ins) : this.sheetOfAll();
     body.querySelectorAll('input[type=range]').forEach(fillRange);
-    body.scrollTop = ins ? 0 : at;
+    body.scrollTop = ins && !this.adding ? 0 : at;
     $('editTop').hidden = Boolean(this.tower);
     this.showStatus();
   }
@@ -1087,14 +1098,79 @@ export class Editor {
       .map((t, i) => {
         if (t.gone) return '';
         const ins = this.ensemble.instruments.find((q) => q.tracks.includes(i));
-        const what = ins ? this.nameOf(ins) : !t.notes.length ? 'vide' : t.role === 'off' ? 'masquée' : t.role === 'sound' ? 'son seul' : 'à venir';
-        return `<li><button class="row" data-do="open" data-track="${i}"><span class="swatch" style="background:${noteColor(i)}"></span><span class="name">${esc(t.name)}</span><span class="muted">${esc(what)}</span></button>
+        const what = this.playerOf(i, ins);
+        return `<li data-over="${i}"><button class="row" data-do="open" data-track="${i}"><span class="swatch" style="background:${noteColor(i)}"></span><span class="name">${esc(t.name)}</span><span class="muted">${esc(what)}</span></button>
           <button class="icon small" data-do="notes" data-track="${i}" title="Modifier les notes" aria-label="Modifier les notes">${icon('notes')}</button></li>`;
       })
       .join('');
     return `<ul class="edit-list">${rows}</ul>
-      <div class="actions"><button class="btn ghost" data-do="add">${icon('plus')} Ajouter une piste</button></div>
+      <div class="actions"><button class="btn ghost" data-do="add">${icon('plus')} Ajouter un instrument</button></div>
       <div class="actions two"><button class="btn ghost" data-do="export">Exporter le MIDI</button><button class="btn ghost" data-do="revert"${this.altered ? '' : ' disabled'}>Tout rétablir</button></div>`;
+  }
+
+  /** Qui joue cette piste, en un mot. */
+  playerOf(i, ins = this.ensemble.instruments.find((q) => q.tracks.includes(i))) {
+    const t = this.state.tracks[i];
+    return !t.notes.length ? 'vide' : t.role === 'off' ? 'masquée' : t.role === 'sound' ? 'son seul' : ins ? this.nameOf(ins) : (KINDS[t.role] ?? 'à venir');
+  }
+
+  /** Nouvel instrument : lequel, quelles pistes il joue, et ce que deviennent ceux qui les jouaient. */
+  sheetOfNew() {
+    const a = this.adding;
+    const { tracks } = this.state;
+    const kit = tracks.some((t) => !t.gone && t.role === 'drums' && t.notes.length);
+    const kinds = Object.entries(KINDS).filter(([k]) => k !== 'drums' || !kit); // (une seule batterie en scène)
+    const picks = kinds.map(([k, l]) => `<button class="pick" data-do="pick" data-kind="${k}" aria-pressed="${k === a.kind}">${esc(l)}</button>`).join('');
+    const rows = tracks
+      .map((t, i) => {
+        if (t.gone || !t.notes.length || (a.kind === 'drums' && !t.percussion)) return '';
+        const on = a.list.includes(i);
+        return `<li data-over="${i}"><button class="row" data-do="cast" data-track="${i}" role="checkbox" aria-checked="${on}"><span class="tick" style="--c:${noteColor(i)}"></span><span class="name">${esc(t.name)}</span><span class="muted">${esc(this.playerOf(i))}</span></button>
+          <button class="icon small" data-do="hear" data-track="${i}" title="Écouter" aria-label="Écouter ${esc(t.name)}">${icon('ear')}</button></li>`;
+      })
+      .join('');
+    let more = '';
+    if (a.list.length) {
+      const seen = a.list.some((i) => this.ensemble.instruments.some((q) => q.tracks.includes(i)));
+      const alone = this.ensemble.instruments.filter((q) => q.tracks.length && q.tracks.every((i) => a.list.includes(i))).map((q) => this.nameOf(q));
+      const choice = (set, value, table) => `<select data-set="${set}" aria-label="${set}">${options(table, value)}</select>`;
+      if (seen) more += `<div class="field"><label>Il joue</label>${choice('both', a.both ? '1' : '0', { 1: 'En plus de l’actuel', 0: 'À la place de l’actuel' })}</div>`;
+      if (a.kind !== 'drums') more += `<div class="field"><label>Son</label>${choice('own', a.own ? '1' : '0', { 1: SOUNDS[OWN[a.kind]], 0: 'Celui de la piste' })}</div>`;
+      if (seen && !a.both && alone.length) more += `<p class="hint">Sans rien d’autre à jouer, ${alone.length > 1 ? 'ces instruments quitteront' : 'l’instrument actuel quittera'} la scène : ${esc(alone.join(', '))}.</p>`;
+    }
+    return `<h3>Instrument</h3><div class="picks">${picks}</div>
+      <h3>Il joue la piste…</h3><ul class="edit-list">
+        <li><button class="row" data-do="cast" data-track="-1" role="checkbox" aria-checked="${!a.list.length}"><span class="tick"></span><span class="name">Piste vide, à écrire</span></button></li>${rows}</ul>
+      <div class="cast-foot">${more}<button class="btn" data-do="enter">${a.list.length ? 'Faire entrer' : 'Écrire sa piste'} : ${esc(KINDS[a.kind])}</button></div>`;
+  }
+
+  /** Fait entendre le début d'une piste. */
+  hear(i) {
+    this.hearing?.forEach(clearTimeout);
+    const { notes } = this.state.tracks[i];
+    const from = notes[0]?.time ?? 0;
+    this.hearing = notes
+      .filter((n) => n.time < from + 4)
+      .slice(0, 40)
+      .map((n) => setTimeout(() => this.host.sound(i, n.midi, n.velocity), (n.time - from) * 1000));
+  }
+
+  /** Fait entrer l'instrument décrit par la fiche. */
+  enterNew() {
+    const { kind, list, both, own } = this.adding;
+    const { tracks } = this.state;
+    const r = castInstrument(tracks, { role: kind, list, both, program: own || !list.length ? (OWN[kind] ?? null) : null, name: KINDS[kind] });
+    this.hearing?.forEach(clearTimeout);
+    this.adding = null;
+    this.hover = null;
+    if (!list.length) {
+      this.editTracks(r.tracks);
+      this.notes.show(r.index);
+      return toast('povInfo', 'Double-clique dans la grille pour poser les premières notes : l’instrument entrera en scène.', 6000);
+    }
+    this.follow = r.index;
+    this.editTracks(r.tracks, { delay: 100 });
+    toast('povInfo', `${KINDS[kind]} : entrée en scène dans quelques secondes…`, 5000);
   }
 
   sheetOf(ins) {
@@ -1141,7 +1217,12 @@ export class Editor {
       }
       if (list.length > 1) html += `<li class="split"><button class="link" data-do="solo" data-track="${i}">Donner son propre instrument</button></li>`;
     }
-    html += `</ul><div class="actions two"><button class="btn ghost" data-do="double" title="Un second instrument joue la même partie (Cmd+D)">Doubler</button><button class="btn ghost danger" data-do="remove">Retirer</button></div>`;
+    html += '</ul>';
+    const free = tracks.map((t, i) => [t, i]).filter(([t, i]) => !t.gone && t.notes.length && !t.percussion && !list.includes(i));
+    if (ins.kind !== 'drums' && !ins.mixed && !ins.voices && free.length) {
+      html += `<div class="field"><select class="wide" data-set="join" aria-label="Lui donner une autre piste"><option value="">Lui donner une autre piste…</option>${free.map(([t, i]) => `<option value="${i}">${esc(t.name)} · ${esc(this.playerOf(i))}</option>`).join('')}</select></div>`;
+    }
+    html += `<div class="actions two"><button class="btn ghost" data-do="double" title="Un second instrument joue la même partie (Cmd+D)">Doubler</button><button class="btn ghost danger" data-do="remove">Retirer</button></div>`;
     return html;
   }
 
@@ -1158,6 +1239,10 @@ export class Editor {
 
   /** Réglage changé dans la fiche ; `live` : le curseur est encore tenu. */
   set(input, live) {
+    if (input.dataset.set === 'both' || input.dataset.set === 'own') {
+      this.adding[input.dataset.set] = input.value === '1';
+      return this.render();
+    }
     const key = this.selected;
     const [what, arg] = [input.dataset.set.split(':')[0], input.dataset.set.split(':').slice(1).join(':')];
     const v = input.value;
@@ -1186,7 +1271,12 @@ export class Editor {
       this.split = { track: i, at: Number(v) };
       out.textContent = `${pitchName(Number(v))} · ${tracks[i].notes.filter((n) => n.midi >= Number(v)).length}`;
     } else if (what === 'name') this.editTracks(changeTrack(tracks, Number(arg), { name: v.trim() || tracks[Number(arg)].name }));
-    else if (what === 'role') {
+    else if (what === 'join') {
+      if (v === '') return;
+      const list = this.tracksOf(key);
+      this.follow = list[0];
+      this.editTracks(giveInstrument(tracks, [...list, Number(v)], this.find(key).kind), { delay: 300 });
+    } else if (what === 'role') {
       const list = this.tracksOf(key);
       this.follow = list[0];
       this.editTracks(giveInstrument(tracks, list, v), { delay: 300 });
@@ -1212,7 +1302,7 @@ export class Editor {
     this.editEdits({ stage: { ...s, seats: { ...s.seats, [key]: seat } } }, { tag: `yaw.${key}` });
   }
 
-  act(what, { track, lines }) {
+  act(what, { track, lines, kind }) {
     const i = Number(track);
     const { tracks, edits } = this.state;
     if (what === 'back') return this.select(null);
@@ -1223,11 +1313,23 @@ export class Editor {
     }
     if (what === 'notes') return this.notes.show(i);
     if (what === 'add') {
-      const r = addTrack(tracks, { name: `Piste ${tracks.filter((t) => !t.gone).length + 1}`, role: 'kalimba', program: 108 });
-      this.editTracks(r.tracks);
-      this.notes.show(r.index);
-      return toast('povInfo', 'Double-clique dans la grille pour poser les premières notes : l’instrument entrera en scène.', 6000);
+      this.notes.close();
+      this.adding = { kind: 'marimba', list: [], both: true, own: true };
+      this.render();
+      return void ($('editBody').scrollTop = 0);
     }
+    if (what === 'pick') {
+      this.adding.kind = kind;
+      if (kind === 'drums') this.adding.list = this.adding.list.filter((q) => tracks[q].percussion);
+      return this.render();
+    }
+    if (what === 'cast') {
+      const { list } = this.adding;
+      this.adding.list = i < 0 ? [] : list.includes(i) ? list.filter((q) => q !== i) : [...list, i].sort((a, b) => a - b);
+      return this.render();
+    }
+    if (what === 'hear') return this.hear(i);
+    if (what === 'enter') return this.enterNew();
     if (what === 'split') {
       const at = this.split?.track === i ? this.split.at : middlePitch(tracks[i].notes);
       const from = tracks[i].role;
@@ -1297,7 +1399,7 @@ export class Editor {
     if (e.key === 'Escape') {
       if (this.drag) this.cancelDrag();
       else if (this.notes.open) this.notes.close();
-      else if (this.selected) this.select(null);
+      else if (this.selected || this.adding) this.select(null);
       else this.leave();
       return true;
     }

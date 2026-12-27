@@ -32,7 +32,7 @@ l'application (bouton **?**), explique le fonctionnement avec des schémas inter
 - **Caméra** : *Réalisateur* (plans choisis automatiquement), *Bille* (à bord d’une bille qui va d’instrument en instrument, sans coupe ; la lecture saute à son départ si elle ne roule pas encore), *Orbite* ou *Libre* (souris). Un clic sur la scène met en pause ou relance ; la faire glisser ou zoomer passe en vue libre.
 - **Éditeur** (crayon, ou touche `E`) : déplacer, tourner et élever les instruments de l'orchestre, ou les changer de place dans la
   machine ; tirer un trajet de billes pour le faire passer ailleurs, choisir ses obstacles ou la hauteur du grand saut ; doubler,
-  séparer, retirer ou ajouter des pistes ; modifier leurs notes dans une grille, ou garder et effacer un passage entier
+  séparer ou retirer un instrument, en ajouter un et choisir les pistes qu'il joue ; modifier leurs notes dans une grille, ou garder et effacer un passage entier
   (bouton « Passage »). Les trajets se recalculent quand on s'arrête,
   sans bloquer l'image. `Cmd+Z` annule ; tout est gardé dans le navigateur, morceau par morceau, et le MIDI s'exporte.
 - **Réglages** : qualité d'image (la résolution de calcul seule, haute d'origine), sons SoundFont ou synthèse, mix équilibré, retard de l'image (pour
