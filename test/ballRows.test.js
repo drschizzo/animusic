@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCupRow, buildKeyRow } from '../src/models/ballRow.js';
-import { stationBall, cupLift } from '../src/models/ballistics.js';
+import { stationBall, cupLift, springContact, springDent, SPRING } from '../src/models/ballistics.js';
 import { buildKeyboard, keyDepth } from '../src/models/keys.js';
 import { buildPipes, pipeState } from '../src/models/pipes.js';
 import { buildWinds } from '../src/models/winds.js';
 import { buildLaserHarp } from '../src/models/laser.js';
+import { STRING_FACE, buildBassStrings } from '../src/models/strings.js';
 import { buildEnsemble } from '../src/core/arranger.js';
 
 const close = (a, b, eps = 1e-6) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < eps, `${a} ≉ ${b}`));
@@ -203,7 +204,7 @@ test('instruments mêlés : harpe-carillon (cloches dans l\'aigu, même frappe),
   for (const s of bells) {
     const st = m.row.stations[m.strings.indexOf(s)];
     // Face avant de la cloche dans le plan de celle des cordes : la bille la touche à sa place.
-    assert.ok(Math.abs(s.bell.z + s.bell.radius - 0.022) < 1e-9);
+    assert.ok(Math.abs(s.bell.z + s.bell.radius - STRING_FACE) < 1e-9);
     assert.ok(st.hit[1] < s.bell.top && st.hit[1] > s.bell.bottom, 'frappée sur le tube');
     assert.ok(s.bell.bottom > m.options.bottom, 'au-dessus du chevalet bas');
     assert.ok(s.bell.hang > s.bell.top, 'suspendue au joug');
@@ -279,7 +280,7 @@ test('machine fusionnée : cloches couchées, ou éventail à côté d une harpe
     const st = bells.row.stations[bells.strings.indexOf(s)];
     assert.ok(Math.abs(st.hit[1] - s.bell.y) < 1e-9, 'frappée sur son tube');
     assert.ok(st.hit[0] > s.bell.x0 && st.hit[0] < s.bell.x1);
-    assert.ok(Math.abs(s.bell.z + s.bell.radius - 0.022) < 1e-9, 'face avant dans le plan de frappe');
+    assert.ok(Math.abs(s.bell.z + s.bell.radius - STRING_FACE) < 1e-9, 'face avant dans le plan de frappe');
   }
   // Les plus graves sont les plus longues, et deux tubes voisins ne se touchent pas.
   for (let i = 1; i < lying.length; i++) {
@@ -339,4 +340,28 @@ test('étouffoir : levé juste avant la frappe, retombé après la fin de la not
   assert.equal(damperLift(s, 1.52), 1, 'reste levé entre deux notes qui se suivent');
   assert.equal(damperLift(s, 1.85 + DAMPER.move + 0.01), 0, 'retombé après la note');
   assert.equal(damperLift(s, 4 + DAMPER.minUp * 0.5), 1, 'une note brève le lève quand même');
+});
+
+test('cordes : la bille touche la corde, la plie, remonte et retombe dans son cornet, sans gêner la suivante', () => {
+  const notes = [0, 1, 1.15, 1.45, 3].map((time) => ({ midi: 48, time: time + 1, duration: 0.2, velocity: 0.8, track: 0 }));
+  const model = buildBassStrings([...notes, { midi: 52, time: 9, duration: 0.2, velocity: 0.8, track: 0 }]);
+  const st = model.row.stations[0];
+  assert.equal(st.shots.length, notes.length);
+  assert.equal(st.shots[0].hold, SPRING.holds[0]);
+  const [p, q] = [[0, 0, 0], [0, 0, 0]];
+  stationBall(st, 0, p, st.shots[0].hold);
+  assert.ok(Math.abs(p[2] - st.ballRadius - STRING_FACE) < 1e-9, 'contact exact à l’instant de la note');
+  assert.ok(springDent(st, 0.02, st.shots[0].hold).depth > 0.01, 'la corde plie');
+  const c = springContact(st, st.shots[0].hold);
+  stationBall(st, c, p, st.shots[0].hold);
+  stationBall(st, c + 0.05, q, st.shots[0].hold);
+  assert.ok(q[1] > p[1] + 0.02, 'elle remonte');
+  for (const { hold } of st.shots) {
+    stationBall(st, hold + st.flightOut - 1e-7, p, hold);
+    close(p, st.catch, 1e-4);
+  }
+  for (let t = 0; t < 5; t += 1 / 240) {
+    const alive = st.shots.map((s) => (stationBall(st, t - s.time, p, s.hold) ? [...p] : null)).filter(Boolean);
+    for (let i = 1; i < alive.length; i++) assert.ok(Math.hypot(...alive[i].map((v, k) => v - alive[i - 1][k])) > 2 * st.ballRadius, `billes en contact à ${t}`);
+  }
 });

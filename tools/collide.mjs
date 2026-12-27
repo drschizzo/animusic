@@ -37,7 +37,7 @@ const { assignRoles, ensembleSteps, groupParts } = await import('../src/core/arr
 const { exploreSteps } = await import('../src/models/trunks.js');
 const { ballPosition, ballScale, activeBallRange } = await import('../src/models/choreography.js');
 const { laneBall, laneBalls } = await import('../src/models/kitLane.js');
-const { stationBall, polyline } = await import('../src/models/ballistics.js');
+const { stationBall, springContact, polyline } = await import('../src/models/ballistics.js');
 const { lowerBound, upperBound, sliced, drain } = await import('../src/core/util.js');
 const { mountInstruments } = await import('../src/stage/scene.js');
 const { SHEAF_HUB, BRIDGE, REVOLVER, RAMP, RELAY } = await import('../src/models/passes.js');
@@ -243,14 +243,17 @@ async function check(name, song) {
         // Toutes les billes d'une station suivent la même trajectoire : une seule suffit.
         const r0 = st.ballRadius;
         const hits = new Map();
-        for (let dt = -st.before; dt < st.after; dt += 1 / 960) {
-          if (!stationBall(st, dt, tmp)) continue;
+        // (Sauf sur une corde, qui la garde plus ou moins longtemps : chaque détour est essayé. Elle plie sous la bille.)
+        const holds = st.spring ? [...new Set([0, ...source.shots.filter((s) => s.station === st).map((s) => s.hold ?? 0)])] : [0];
+        for (const hold of holds) for (let dt = hold ? 0 : -st.before; dt < st.after + hold; dt += 1 / 960) {
+          if (!stationBall(st, dt, tmp, hold)) continue;
           // Cuvettes au ras du plancher (grosse caisse, bloc) : la bille y passe sous l'estrade, par le puits noir.
           if (source.under && st.well && dt >= st.flightOut) continue;
           c.set(...tmp).applyMatrix4(source.matrix);
-          const hit = sphereHit(grid, c, r0 * 0.97, source.skip);
+          const bent = hold && dt <= springContact(st, hold) + 0.004;
+          const hit = sphereHit(grid, c, r0 * 0.97, bent ? (e) => e.mesh.userData.yields || source.skip?.(e) : source.skip);
           if (!hit) continue;
-          const phase = dt < -st.flightIn ? 'dans le tuyau' : dt < 0 ? 'vol' : dt < st.flightOut ? 'rebond' : 'dans le cornet';
+          const phase = dt < -st.flightIn ? 'dans le tuyau' : dt < 0 ? 'vol' : dt < hold + st.flightOut ? 'rebond' : 'dans le cornet';
           const key = `${hit.e.name} [${phase}]`;
           const h = hits.get(key) ?? { depth: 0, at: fmt(c), dt };
           h.depth = Math.max(h.depth, r0 - hit.d);

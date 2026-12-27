@@ -11,6 +11,8 @@ const TRAIL_STEP = 0.012; // écart (s) entre deux fantômes d'une bille
 export const VELOCITY_STEP = 1 / 120; // pas (s) de la différence qui donne la vitesse d'une bille
 
 const TRAIL = 5; // fantômes lumineux derrière chaque bille (qualité moyenne et basse)
+// Une bille qui joue laisse, en toute qualité, un sillage court et continu : d'où elle vient, où elle repart.
+const WAKE = { count: 11, step: 0.0065, gain: 0.13 };
 
 /**
  * Réservoir de billes instanciées : chrome teinté par la couleur de la piste, vitesse
@@ -25,8 +27,9 @@ export class BallPool {
    */
   constructor(parent, radius, count, { comet = false, creature = creatures.on, limbs = true, plays = false } = {}) {
     this.plays = plays && !creature;
-    this.trailStep = comet ? 0.016 : TRAIL_STEP;
-    this.trailGain = comet ? 0.45 : 0.22;
+    this.trailStep = this.plays ? WAKE.step : comet ? 0.016 : TRAIL_STEP;
+    this.trailGain = this.plays ? WAKE.gain : comet ? 0.45 : 0.22;
+    this.trailLength = this.plays ? WAKE.count : TRAIL;
     this.trailSize = comet ? 1.05 : 1;
     const pool = Math.max(1, count);
     this.skin = creature ? new CreatureSkin(radius, pool, { limbs }) : null;
@@ -39,12 +42,12 @@ export class BallPool {
     balls.userData.pool = true; // des billes : rien ne les porte (voir tools/float.mjs)
     balls.frustumCulled = false;
     balls.count = 0;
-    const trails = (this.trails = fx(new THREE.InstancedMesh(new THREE.SphereGeometry(radius * 0.9, 10, 8), mat.light(0xffffff), pool * TRAIL)));
-    trails.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(pool * TRAIL * 3), 3);
+    const trails = (this.trails = fx(new THREE.InstancedMesh(new THREE.SphereGeometry(radius * 0.9, 10, 8), mat.light(0xffffff), pool * this.trailLength)));
+    trails.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(pool * this.trailLength * 3), 3);
     trails.frustumCulled = false;
     trails.count = 0;
     parent.add(balls, trails);
-    this.trailLength = TRAIL;
+    trails.userData.always = this.plays;
     this.radius = radius;
     this._hit = { since: 0, normal: null, dv: 0, max: undefined };
     this._m = new THREE.Matrix4();
@@ -80,8 +83,8 @@ export class BallPool {
       const paint = this.plays ? strikeColor((this._s ??= new THREE.Color()), color, shot, dt) : color;
       this.add(this._p, this._v, paint, 1, deform, this.skin && this.stationMood(shot, st, dt, hold, deform, this._p), t, shot);
       // Pas de fantôme dans les tuyaux : il brillerait à travers le métal.
-      if (dt >= hold + st.flightOut || (dt >= 0 && dt < hold)) continue;
-      for (let j = 1; j <= TRAIL; j++) {
+      if (dt >= hold + st.flightOut || (dt >= 0 && dt < hold && !st.spring)) continue;
+      for (let j = 1; j <= this.trailLength; j++) {
         const dj = dt - j * this.trailStep;
         if (dj < -st.flightIn) break;
         stationBall(st, dj, this._q, hold, shot.hops);
@@ -170,7 +173,7 @@ export class BallPool {
   /** Fantôme n° j (1 = le plus proche de la bille) au point p. */
   ghost(p, color, j) {
     if (this.k >= this.trails.instanceMatrix.count) return;
-    const f = 1 - j / (TRAIL + 1);
+    const f = 1 - j / (this.trailLength + 1);
     const size = f * this.trailSize;
     this.trails.setMatrixAt(this.k, this._m.makeScale(size, size, size).setPosition(p[0], p[1], p[2]));
     this.trails.setColorAt(this.k, this._c.copy(color).multiplyScalar(this.trailGain * f * f));

@@ -10,6 +10,11 @@ import { recipeFor } from './circuits.js';
 import { upperBound, smoothstep, lerp, byPitch, pitchRow, smoothLine, extendLine } from '../core/util.js';
 import { buildBallRow } from './ballRow.js';
 
+/** Rayon d'une corde, de la plus grave à la plus aiguë. */
+export const stringRadius = (s) => 0.0115 - 0.0055 * s.u;
+/** Plan de frappe : la face avant de toutes les cordes, grosses ou fines (leur axe est en retrait d'autant). Plus en avant, la bille rebondissait dans le vide. */
+export const STRING_FACE = 0.0115;
+
 export const STRING_DEFAULTS = {
   spacing: 0.32,
   maxWidth: 5,
@@ -112,7 +117,7 @@ export function buildBassStrings(notes, options = {}) {
       const len = Math.max(0.3, Math.min(lerp(0.9, 0.55, u), (strikeY - o.bottom - 0.12) / 0.7));
       const top = strikeY + 0.3 * len;
       s.type = 'bell';
-      s.bell = { radius: r, top, bottom: top - len, z: 0.022 - r, hang: o.bottom + s.length };
+      s.bell = { radius: r, top, bottom: top - len, z: STRING_FACE - r, hang: o.bottom + s.length };
       s.ends = null;
     });
   }
@@ -134,7 +139,7 @@ export function buildBassStrings(notes, options = {}) {
     onsets: sorted.map((n) => n.time),
   };
   // Chaque corde est frappée de face, toutes à la même hauteur. (Un gradin n'a pas de circuit à lui.)
-  if (o.tier === undefined) model.row = buildBallRow(strings, { y: strikeY, z: 0.022 }, spacing, { drop: 0.5, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'bass', variant), ...(o.vIn ? { vIn: o.vIn } : {}), ...(o.flightIn ? { flightIn: o.flightIn } : {}) });
+  if (o.tier === undefined) model.row = buildBallRow(strings, { y: strikeY, z: STRING_FACE }, spacing, { drop: 0.5, spring: true, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'bass', variant), ...(o.vIn ? { vIn: o.vIn } : {}), ...(o.flightIn ? { flightIn: o.flightIn } : {}) });
   return model;
 }
 
@@ -351,14 +356,14 @@ export function buildStringMix(segments, options = {}) {
           const r = Math.min(0.032, (step - 0.014) / 2, spacing * 0.28);
           s.ends = [[s.x - 0.08, y], [xEnd - 0.04, y]];
           s.type = 'bell';
-          s.bell = { flat: true, radius: r, y, x0: s.ends[0][0], x1: s.ends[1][0], z: 0.022 - r };
+          s.bell = { flat: true, radius: r, y, x0: s.ends[0][0], x1: s.ends[1][0], z: STRING_FACE - r };
         }
       } else if (P.bell) {
         const len = Math.max(0.3, Math.min(lerp(P.lenLow, P.lenHigh, slot.u), (strikeY - bottom - 0.12) / 0.7));
         const r = Math.min(0.05, spacing * 0.28);
         const top = strikeY + 0.3 * len;
         s.type = 'bell';
-        s.bell = { radius: r, top, bottom: top - len, z: 0.022 - r, hang: top + 0.35 };
+        s.bell = { radius: r, top, bottom: top - len, z: STRING_FACE - r, hang: top + 0.35 };
         s.length = s.bell.hang - bottom;
       } else {
         s.length = Math.max(lerp(P.lenLow, P.lenHigh, slot.u ** FORM_ARCH.harp), 0.5 / (1 - STRIKE_AT));
@@ -404,7 +409,7 @@ export function buildStringMix(segments, options = {}) {
     onsets: notes.map((n) => n.time),
     strikeY,
   };
-  model.row = buildBallRow(strings, { y: strikeY, z: 0.022 }, minSpacing, { drop: 0.5, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'plucked', variant), ...(o.vIn ? { vIn: o.vIn } : {}), ...(o.flightIn ? { flightIn: o.flightIn } : {}) });
+  model.row = buildBallRow(strings, { y: strikeY, z: STRING_FACE }, minSpacing, { drop: 0.5, spring: true, mirror: o.mirror, recipe: recipeFor(o.kind ?? 'plucked', variant), ...(o.vIn ? { vIn: o.vIn } : {}), ...(o.flightIn ? { flightIn: o.flightIn } : {}) });
   // Une corde couchée hors de portée des buses (voir offHeight) : sa section se redresse.
   const missed = new Set(model.row.stations.filter((st) => st.target.flat && Math.abs(st.hit[1] - st.target.hitY) > 1e-6).map((st) => st.target.segment));
   if (missed.size) return buildStringMix(segments, { ...options, orient: orient.map((v, i) => (missed.has(i) ? (SEGMENTS[segments[i].family].bell ? 'hang' : 'upright') : v)) });

@@ -273,6 +273,101 @@ function hopLift(station, dt, hold, hops) {
 }
 const cupLift0 = (station, dt, hold, hops) => (station.cup ? cupLift(station, dt, hold, hops) : 0);
 
+/**
+ * Corde qui prend la bille (stations `spring` : direction, unitaire et horizontale, d'où la bille vient). Sur une cible
+ * verticale, la bille gardait toute sa chute : de face, elle passait devant la corde sans rien heurter à l'œil, et
+ * n'en restait qu'un éclair. La corde plie, freine la chute, puis relance la bille devant elle, vers le haut ; elle
+ * retombe dans le même cornet. `hold` : ce que ce détour ajoute au vol direct, d'autant plus court que la note
+ * suivante est proche (voir springShots).
+ */
+export const SPRING = { contact: 0.06, holds: [0.42, 0.34, 0.26, 0.18, 0.1, 0] };
+
+/**
+ * Durée du contact entre la bille et la corde, pour un détour de `hold` s. Elle descend avec la corde : le contact est
+ * plus bref si le pied de celle-ci est proche (`slip` : ce qu'elle peut glisser sans toucher la cheville). `slip` nul :
+ * une cloche, qui ne plie pas, ou une corde couchée au-dessus d'une autre ; la bille en repart aussitôt.
+ */
+export const springContact = (station, hold) => station.slip === 0 ? 0 : Math.min(SPRING.contact, 0.5 * hold, (1.6 * Math.max(0.004, station.slip ?? 1)) / Math.max(0.1, -station.vIn[1]));
+
+/** Élan de la bille quand la corde la relâche, pour qu'elle retombe dans son cornet à hold + flightOut. */
+function springThrow(station, hold, out) {
+  const { hit, vIn, catch: to, spring: n } = station;
+  const c = springContact(station, hold);
+  const tau = hold + station.flightOut - c;
+  const depth = dot(sub(to, hit), n) / tau; // vers le cornet, d'une allure constante
+  const into = dot(vIn, n);
+  for (let k = 0; k < 3; k++) {
+    const g = k === 1 ? 0.5 * GRAVITY * tau * tau : 0;
+    const slide = vIn[k] - into * n[k]; // le long de la corde
+    const way = to[k] - hit[k] - depth * tau * n[k];
+    out[k] = depth * n[k] + (way - 0.5 * c * slide + g) / (tau + 0.5 * c);
+  }
+  return out;
+}
+
+const _w = [0, 0, 0];
+function springBall(station, dt, hold, out) {
+  const { hit, vIn, spring: n } = station;
+  const c = springContact(station, hold);
+  const w = springThrow(station, hold, _w);
+  const away = dot(w, n);
+  const into = dot(vIn, n);
+  const u = c > 0 ? Math.min(1, dt / c) : 1;
+  const free = Math.max(0, dt - c);
+  // En travers, la corde plie puis se redresse ; le long, elle freine la bille puis la renvoie.
+  const bend = c * u * (1 - u) * (into * (1 - u) - away * u) + away * free;
+  for (let k = 0; k < 3; k++) {
+    const [a, b] = [vIn[k] - into * n[k], w[k] - away * n[k]];
+    out[k] = hit[k] + bend * n[k] + c * (a * u + 0.5 * (b - a) * u * u) + b * free;
+  }
+  out[1] -= 0.5 * GRAVITY * free * free;
+  return out;
+}
+
+/** Creux que la bille fait dans sa corde, dt s après la frappe : { depth (m), rise : où, le long de la corde, depuis le point frappé }, ou null. */
+export function springDent(station, dt, hold = 0) {
+  if (!station.spring || station.slip === 0 || !(hold > 0) || dt < 0 || dt > springContact(station, hold)) return null;
+  const p = springBall(station, dt, hold, [0, 0, 0]);
+  return { depth: -dot(sub(p, station.hit), station.spring), rise: p[1] - station.hit[1] };
+}
+
+/** Écart (s) à partir duquel une bille qui fait un détour de `a` s ne gêne plus la suivante, qui en fait un de `b` s. */
+function springGap(st, a, b) {
+  const need = 2 * st.ballRadius * 1.1;
+  const [p, q] = [[0, 0, 0], [0, 0, 0]];
+  const clear = (gap) => {
+    for (let t = gap - st.before; t < a + st.after; t += 1 / 200) {
+      if (!stationBall(st, t, p, a) || !stationBall(st, t - gap, q, b)) continue;
+      if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < need) return false;
+    }
+    return true;
+  };
+  let gap = a + st.before + st.after;
+  while (gap > 0.04 && clear(gap - 0.02)) gap -= 0.02;
+  return gap;
+}
+
+const gaps = new Map(); // forme d'une station → écarts entre deux détours
+/** Donne à chaque bille d'une corde le plus long détour que lui laisse la note suivante. */
+export function springShots(st) {
+  if (!st.spring || !st.shots.length) return st.shots;
+  const rel = (p) => sub(p, st.hit).map((v) => v.toFixed(3));
+  const key = [(st.slip ?? 1).toFixed(2), rel(st.mouth), rel(st.catch), st.vIn.map((v) => v.toFixed(3)), st.flightIn.toFixed(3), st.ballRadius.toFixed(4), st.before.toFixed(3), st.after.toFixed(3)].join();
+  let table = gaps.get(key);
+  if (!table) gaps.set(key, (table = SPRING.holds.map((a) => SPRING.holds.map((b) => (a ? springGap(st, a, b) : 0)))));
+  let next = null;
+  for (let i = st.shots.length - 1; i >= 0; i--) {
+    const s = st.shots[i];
+    const gap = next ? next.time - s.time : Infinity;
+    const j = next ? SPRING.holds.indexOf(next.hold) : 0;
+    // (Elle rejoint aussi le collecteur avant la suivante.)
+    const k = SPRING.holds.findIndex((h, q) => !h || (table[q][j] <= gap && h + st.minGap <= gap + (next?.hold ?? 0)));
+    s.hold = SPRING.holds[k];
+    next = s;
+  }
+  return st.shots;
+}
+
 /** Dernière retombée d'une bille (0 : elle ne saute pas). */
 export const lastHop = (shot) => shot.hops?.[shot.hops.length - 1] ?? 0;
 
@@ -290,6 +385,7 @@ export function stationBall(station, dt, out = [0, 0, 0], hold = 0, hops = null)
     else station.feed.pointAt(station.feed.length - (-station.flightIn - kT - dt) * station.speedIn, out);
   } else if (dt < -station.flightIn) ballistic(station.kick.from, station.kick.v, dt + station.flightIn + kT, out); // vers la palette de renvoi
   else if (dt < 0) ballistic(station.mouth, station.v0, dt + station.flightIn, out);
+  else if (station.spring && hold > 0 && dt < hold + station.flightOut) springBall(station, dt, hold, out);
   else if (dt < hold) {
     out[0] = station.hit[0];
     out[1] = station.hit[1] + (hops ? hopLift(station, dt, hold, hops) : cupLift(station, dt, hold));

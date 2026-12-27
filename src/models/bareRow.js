@@ -1,7 +1,7 @@
 // Rangée sans machines à elle : dans la machine unique (voir tower.js), l'alimentation et le retour de
 // chaque instrument font partie du circuit commun. Module pur (sans Three.js).
 
-import { fillet, polyline, buildStation, maxConcurrent, assignShots, holdShots, rowShots, GRAVITY } from './ballistics.js';
+import { fillet, polyline, buildStation, maxConcurrent, assignShots, holdShots, rowShots, springShots, GRAVITY } from './ballistics.js';
 
 const near = (a, b) => Math.abs(a - b) < 1e-6;
 
@@ -127,7 +127,7 @@ export function gateRow(row) {
         st.shots = holdShots(st.target.notes, { need: leave + 0.05, leave, minHold: 0.05 });
       } else {
         st.minGap = made.minGap;
-        st.shots = assignShots(st, st.target.hits);
+        st.shots = assignShots(st, st.target.hits).map((h) => ({ ...h }));
       }
       const { vIn, v0, mouth, vOut, vCatch, flightIn, flightOut, feed: f, drain, speedIn, speedOut, hideIn, hideOut, before, after } = made;
       Object.assign(st, { vIn, v0, mouth, vOut, vCatch, flightIn, flightOut, feed: f, drain, speedIn, speedOut, hideIn, hideOut, before, after, kick: undefined });
@@ -136,6 +136,7 @@ export function gateRow(row) {
     // pour laisser passer les autres, et assez bas pour que la suivante tienne derrière elle, puis y descend à leur allure.
     st.hideOut = Math.min(st.hideOut, Math.max(0.02, st.drain.length - 5.8 * st.ballRadius - 0.05));
     st.after = st.flightOut + st.hideOut / st.speedOut;
+    springShots(st);
     known(ramps, st.feed.points[0]);
     known(drains, st.drain.points[st.drain.points.length - 1]);
   });

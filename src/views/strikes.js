@@ -16,7 +16,8 @@ export const RAW = new THREE.Color(0x9ba0a8); // une bille qui a joué : de l'ac
 
 // (Au-delà, la bille sature : un disque blanc, sans volume ni couleur. C'est la lampe qui porte le choc autour d'elle.)
 const FLASH = 2.4; // surcroît d'éclat de la bille au contact
-const FADE = 14; // (1/s) il s'éteint
+const CHORD = 2.6; // cet éclat est multiplié pour les notes d'un accord que la lampe, seule par instrument, n'éclaire pas
+const FADE = 20; // (1/s) il s'éteint
 const COOL = 0.3; // (s) la bille perd sa couleur en ce temps, au plus tard quand le cornet l'avale
 const POWER = 3.4; // lampe du contact
 const REACH = 2.2; // (m) sa portée : l'instrument frappé, pas ses voisins
@@ -41,13 +42,26 @@ export function strikeColor(out, color, shot, dt) {
     const u = Math.min(1, (dt - leaves) / Math.min(COOL, shot.station.flightOut));
     out.lerp(RAW, u * u * (3 - 2 * u));
   }
-  return out.multiplyScalar(1 + FLASH * realism.flash * (0.5 + 0.5 * (shot.velocity ?? 1)) * Math.exp(-FADE * sinceContact(dt, shot.hops)));
+  return out.multiplyScalar(1 + FLASH * (shot.unlit ? CHORD : 1) * realism.flash * (0.5 + 0.5 * (shot.velocity ?? 1)) * Math.exp(-FADE * sinceContact(dt, shot.hops)));
+}
+
+/** Marque, dans chaque accord, les frappes que la lampe laisse dans l'ombre : toutes, sauf la plus forte (voir StrikeLamp.update). */
+function markUnlit(shots) {
+  for (let i = 0; i < shots.length; ) {
+    let end = i + 1;
+    while (end < shots.length && shots[end].time - shots[i].time < 0.02) end++;
+    let lit = end - 1;
+    for (let j = end - 2; j >= i; j--) if ((shots[j].velocity ?? 1) > (shots[lit].velocity ?? 1)) lit = j;
+    for (let j = i; j < end; j++) shots[j].unlit = j !== lit;
+    i = end;
+  }
 }
 
 /** Lampe d'un instrument, au point où la dernière bille l'a frappé. */
 export class StrikeLamp {
   constructor(parent, shots, trackColors) {
     this.shots = shots;
+    markUnlit(shots);
     this.trackColors = trackColors;
     this.light = lamp(0xffffff, 0, REACH, 1.4);
     parent.add(this.light);

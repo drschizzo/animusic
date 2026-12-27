@@ -373,9 +373,9 @@ export function voiced(material) {
 /**
  * Prise de vue réaliste (machine unique, voir Environment) : réglages communs à toutes les
  * matières. uGlow : part gardée de ce qui luit (cordes, lames, filets : une vraie machine n'est
- * pas faite de néons) ; struck : ce que regagne la lueur d'une pièce frappée (views/strikes.js) ; flash : éclat de la bille au choc, plus vif en plein jour ; uGlass : verre de laboratoire, aux bords épais ; uDust : poussière posée sur ce qui regarde le ciel.
+ * pas faite de néons) ; struck : ce que regagne la lueur d'une pièce frappée (views/strikes.js) ; flash : éclat de la bille au choc, plus vif en plein jour ; uBall : lumière propre d'une bille qui n'a pas encore joué, pour la suivre des yeux dans chaque décor ; uGlass : verre de laboratoire, aux bords épais ; uDust : poussière posée sur ce qui regarde le ciel.
  */
-export const realism = { uFoot: uniform(new Vector4(0, -1, 1, 0)), uGlow: uniform(1), uDust: uniform(0), uGlass: uniform(0), uPane: uniform(new Color(1, 1, 1)), struck: 1, flash: 1 };
+export const realism = { uFoot: uniform(new Vector4(0, -1, 1, 0)), uGlow: uniform(1), uDust: uniform(0), uGlass: uniform(0), uPane: uniform(new Color(1, 1, 1)), uBall: uniform(0), struck: 1, flash: 1 };
 
 /**
  * Assise de la machine sur son sol (uFoot : demi-largeur, arrière, avant, force). L'occlusion à l'écran ne porte qu'à
@@ -729,15 +729,31 @@ export function seeThrough(material) {
 export const hotCore = () => positionViewDirection.dot(normalView).clamp(0, 1).pow(2.2).mul(1.75).add(0.12);
 
 /**
+ * Lumière d'une bille, dans la couleur de sa voix. Tant qu'elle n'a pas joué, elle en garde un fond (uBall), plus vif au
+ * bord : c'est son contour qui la détache d'un décor de même valeur. Au choc (couleur au-delà de 1), elle rayonne.
+ * La teinte est approfondie : ajoutée telle quelle à une bille éclairée, elle virait au pastel, puis au blanc.
+ */
+export const ballLight = () =>
+  recipe('ballLight', () => {
+    const c = varyingProperty('vec3', 'vInstanceColor');
+    const top = max(max(c.r, max(c.g, c.b)), 1e-4).toVar();
+    const hue = c.div(top).toVar();
+    const alive = smoothstep(0.16, 0.3, float(1).sub(min(hue.r, min(hue.g, hue.b)))); // grise : elle a joué
+    const deep = hue.max(1e-4).pow(2.3);
+    const edge = positionViewDirection.dot(normalView).clamp(0, 1).oneMinus().pow(2);
+    const own = deep.mul(edge.mul(1.1).add(0.55)).mul(alive).mul(realism.uBall);
+    // (Le cœur brûle, le bord garde sa couleur : d'un éclat égal, la sphère se lisait comme un disque découpé.)
+    return own.add(mix(deep, hue, 0.25).mul(max(top.sub(1.2), 0)).mul(0.36).mul(hotCore()));
+  });
+
+/**
  * Billes : chrome teinté légèrement lumineux, dans la couleur de l'instance (matériau
  * blanc). Leur vitesse à l'écran vient de l'attribut `instanceVelocity` (m/s), pas de la
  * comparaison de deux images : elles changent de rang dans leur réservoir.
  */
 export function ballGlow(material) {
   const r = recipe('ballGlow', () => ({
-    // Chauffée à blanc à sa naissance (couleur au-delà de 1), elle rayonne ; ensuite, c'est une bille.
-    // (Le cœur brûle, le bord garde sa couleur : d'un éclat égal, la sphère se lisait comme un disque découpé.)
-    emissive: max(varyingProperty('vec3', 'vInstanceColor').sub(1.2), 0).mul(0.36).mul(hotCore()),
+    emissive: ballLight(),
     velocity: mrt({ velocity: screenVelocity(positionWorld, positionWorld.sub(attribute('instanceVelocity', 'vec3').mul(motion.uDt))) }),
   }));
   material.emissiveNode = r.emissive;

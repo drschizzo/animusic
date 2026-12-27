@@ -784,10 +784,10 @@ export class Stage {
 
   /**
    * Fantômes lumineux derrière les billes : ils tiennent lieu de flou de mouvement en
-   * qualité moyenne et basse ; en haute, le vrai flou les remplace.
+   * qualité moyenne et basse ; en haute, le vrai flou les remplace, sauf derrière les billes qui jouent (WAKE, ballPool.js).
    */
   showTrails() {
-    for (const view of this.views ?? []) if (view.trails) view.trails.visible = this.quality !== 'high';
+    for (const view of this.views ?? []) if (view.trails) view.trails.visible = this.quality !== 'high' || Boolean(view.trails.userData.always);
   }
 
   render() {

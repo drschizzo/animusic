@@ -7,7 +7,7 @@
 // Coordonnées locales : x le long du portique, y vers le haut, z vers le public.
 
 import { recipeFor } from './circuits.js';
-import { lerp, lowerBound, lastHitPulse, byPitch, pitchRow } from '../core/util.js';
+import { lerp, lowerBound, lastHitPulse, byPitch, pitchRow, smoothstep } from '../core/util.js';
 import { buildBallRow } from './ballRow.js';
 
 export const BELL_DEFAULTS = {
@@ -50,23 +50,31 @@ export function buildBells(notes, options = {}) {
     radius: Math.min(o.tubeRadius, spacing * 0.3),
     onsets: sorted.map((n) => n.time),
   };
-  model.row = buildBallRow(bells, { y: o.top - o.cord - 0.13, z: model.radius }, spacing, { recipe: recipeFor('bells') });
+  model.row = buildBallRow(bells, { y: o.top - o.cord - 0.13, z: model.radius }, spacing, { spring: true, recipe: recipeFor('bells') });
   return model;
 }
 
+/** La cloche se pose avant une frappe (`settle` s), et son ancien élan attend, pour reprendre, que la bille soit repartie (`clear` s). */
+const REST = { settle: 0.3, clear: 0.6 };
+
 /**
- * Balancement et éclat d'une cloche à l'instant t. Le balancement est la somme
- * des réponses aux frappes récentes : il reste continu quand les coups se suivent.
+ * Balancement et éclat d'une cloche à l'instant t. Le balancement est la somme des réponses aux frappes récentes,
+ * mais la cloche est au repos à l'instant de chaque frappe : la bille touche le tube, et non le vide derrière lequel il
+ * se serait écarté, et le tube ne revient pas sur la bille qui rebondit devant lui.
  */
 export function bellState(model, bell, t) {
   const o = model.options;
   const hits = bell.hits;
-  let angle = 0;
   const horizon = t - 5 / o.swingDecay;
-  for (let i = lowerBound(hits, t, (h) => h.time) - 1; i >= 0 && hits[i].time >= horizon; i--) {
+  const next = lowerBound(hits, t, (h) => h.time);
+  const last = hits[next - 1];
+  const carry = last ? smoothstep((t - last.time - REST.clear) / REST.settle) : 0;
+  let angle = 0;
+  for (let i = next - 1; i >= 0 && hits[i].time >= horizon; i--) {
     const s = t - hits[i].time;
-    angle += hits[i].velocity * o.swing * Math.exp(-s * o.swingDecay) * Math.sin(bell.omega * s);
+    angle += (hits[i].time === last.time ? 1 : carry) * hits[i].velocity * o.swing * Math.exp(-s * o.swingDecay) * Math.sin(bell.omega * s);
   }
+  if (next < hits.length) angle *= smoothstep((hits[next].time - t) / REST.settle);
   // lowerBound exclut une frappe à l'instant exact t : sa contribution au balancement est nulle.
   return { angle, ...lastHitPulse(hits, t, o.pulseDecay) };
 }

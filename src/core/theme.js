@@ -65,7 +65,7 @@ export const THEMES = {
     studio: { top: 0xc8fff4, sides: 0x2f9ab8, back: 0x1c6a90 },
     film: {
       key: { from: [-0.34, 0.9, 0.42], power: 12.4, spread: 0.13, color: 0xb8f2f4 },
-      env: 0.3, day: 1, tint: 0.2, glow: 0.8, dust: 0, haze: 0x083c55, fog: 0.006, volume: 0.2,
+      env: 0.3, day: 1, tint: 0.2, glow: 0.8, ball: 0.55, dust: 0, haze: 0x083c55, fog: 0.006, volume: 0.2,
       face: { power: 1.3, color: 0xd8e6d0 },
       back: { power: 9, color: 0xa8ecff, angle: 0.5, rise: 2.2 },
       sat: 1.12,
@@ -109,7 +109,7 @@ export const THEMES = {
     studio: { top: 0xffffff, sides: 0xf4e6d0, back: 0xd8e8ec },
     film: {
       key: { from: [-0.84, 0.5, 0.42], power: 6.4, spread: 0.028, color: 0xffe2b8 },
-      env: 0.24, day: 1, tint: 0.3, glow: 0.5, flash: 2.4, dust: 0, haze: 0xbfd2d2, fog: 0.004, volume: 0,
+      env: 0.24, day: 1, tint: 0.3, glow: 0.5, ball: 0.27, flash: 2.4, dust: 0, haze: 0xbfd2d2, fog: 0.004, volume: 0,
       face: { power: 0.12, color: 0xfff4e4 },
       air: { loss: [0.007, 0.005, 0.0035], glow: [0.17, 0.2, 0.22], sun: 0.0001, phase: 0.4, far: 45, pool: 0.4 },
       back: { power: 0.5, color: 0xeaf4ff, angle: 0.6, rise: 2 },
@@ -151,7 +151,7 @@ export const THEMES = {
     studio: { top: 0x8a7cff, sides: 0x2fdcff, back: 0xff3fa0 },
     film: {
       key: { from: [-0.9, 0.55, 0.35], power: 6.4, spread: 0.022, color: 0xc4d6ff },
-      env: 0.78, day: 1, tint: 0.3, glow: 1, dust: 0, haze: 0x070814, fog: 0.005, volume: 0.14,
+      env: 0.78, day: 1, tint: 0.3, glow: 1, ball: 0.6, dust: 0, haze: 0x070814, fog: 0.005, volume: 0.14,
       face: { power: 1.2, color: 0xffd8f0 },
       air: { loss: [0.06, 0.065, 0.048], glow: [0.009, 0.006, 0.02], sun: 0.0004, phase: 0.6, pool: 0.9 },
       back: { power: 12, color: 0xff6ec0, angle: 0.55, rise: 1.8 },
@@ -193,7 +193,7 @@ export const THEMES = {
     studio: { top: 0xfff0c8, sides: 0xb8d088, back: 0xe8d890 },
     film: {
       key: { from: [-0.82, 0.6, 0.12], power: 11, spread: 0.03, color: 0xffecc8 },
-      env: 0.44, day: 1, tint: 0.25, glow: 0.35, dust: 0, haze: 0x3a4a34, fog: 0.003, volume: 0.17,
+      env: 0.44, day: 1, tint: 0.25, glow: 0.35, ball: 0.5, dust: 0, haze: 0x3a4a34, fog: 0.003, volume: 0.17,
       face: { power: 1, color: 0xffecd0 },
       back: { power: 10, color: 0xfff0c0, angle: 0.52, rise: 2.4 },
       sat: 1.1,

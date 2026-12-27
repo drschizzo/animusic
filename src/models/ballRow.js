@@ -8,7 +8,7 @@
 // Les trajectoires sont dans des plans x = constante, donc parallèles : deux billes de
 // cibles voisines ne peuvent pas se croiser.
 
-import { planStrike, buildStation, assignShots, maxConcurrent, fallTime, fillet, stationBall, rowShots, holdShots, lastHop, GRAVITY, withKick } from './ballistics.js';
+import { planStrike, buildStation, assignShots, maxConcurrent, fallTime, fillet, stationBall, rowShots, holdShots, lastHop, GRAVITY, withKick, springShots } from './ballistics.js';
 import { planCircuit, CIRCUIT_RECIPES } from './circuits.js';
 
 export const ROW_DEFAULTS = {
@@ -58,7 +58,14 @@ export function buildBallRow(targets, face, spacing, options = {}) {
   const stations = targets.map((target) => {
     const ref = reference(target.x);
     const station = target.hitY === undefined || Math.abs(target.hitY - face.y) < 1e-9 ? ref : (offHeight(ref, target.hitY, o, ballRadius) ?? ref);
-    station.shots = assignShots(station, target.hits);
+    // (Des frappes à elle : le détour de chaque bille y est noté, pas dans la partition.)
+    if (o.spring) {
+      // (Une cloche ne plie pas ; sous une corde couchée, il y en a une autre : la bille n'y glisse pas.)
+      const rigid = target.type === 'bell' || target.flat || !target.ends;
+      Object.assign(station, { spring: [0, 0, 1], slip: rigid ? 0 : Math.max(0.004, station.hit[1] - (o.floor ?? 0) - target.ends[0][1] - ballRadius - 0.03) });
+    }
+    station.shots = assignShots(station, target.hits).map((h) => ({ ...h }));
+    springShots(station);
     station.target = target;
     return station;
   });

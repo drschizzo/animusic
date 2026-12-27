@@ -832,6 +832,7 @@ export class Environment {
     nodes.realism.uGlow.value = look.glow;
     nodes.realism.struck = Math.max(1, (film ? 0.85 : 0.5) / look.glow);
     nodes.realism.flash = (film ? look.flash : 1.8) ?? 1;
+    nodes.realism.uBall.value = (look.ball ?? 0.4) / look.glow;
     nodes.realism.uGlass.value = 1;
     // Le jour qui se couche sur les verres : verrière, trouée de feuillage, surface de l'eau, tubes de la rue.
     nodes.realism.uPane.value.setHex(PANES[this.theme.world] ?? 0xffffff).multiplyScalar(film ? 1 : 0.5);

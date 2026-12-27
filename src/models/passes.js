@@ -359,6 +359,7 @@ function passStation(pivot, receiver, target, o, obstacles = [], horn = null, lo
     if (q[2] < row.extent.maxZ + 0.9 && q[1] < 0.5) return o.debug?.(`bord ${q[2].toFixed(2)} ${q[1].toFixed(2)}`) ?? null;
   }
   const station = buildStation(strike, { ballRadius: row.ballRadius, feed: [pivot, strike.mouth], drain: drainLocal.map(f.toWorld), hide: o.hide, hideOut: target.hideOut });
+  if (target.spring) Object.assign(station, { spring: unit([n[0], 0, n[2]]), slip: target.slip }); // une corde : elle plie et relance la bille (voir SPRING, ballistics.js)
   station.dir = strike.dir;
   station.hornOk = hornOk;
   return station;
@@ -839,7 +840,7 @@ export function* planPassSteps(ensemble, options = {}) {
           }
           const prev = [...shots].reverse().find((x) => x.index === shot.index);
           if (prev) {
-            while (!apart(st, prev, shot, o) && prev.hold > o.minHold + lastHop(prev)) prev.hold = Math.max(o.minHold + lastHop(prev), prev.hold - 0.04);
+            while (!apart(st, prev, shot, o) && prev.hold > leastHold(prev, o)) prev.hold = Math.max(leastHold(prev, o), prev.hold - 0.04);
             if (!apart(st, prev, shot, o)) continue;
           }
           if (!clearOfOthers(shot)) {
@@ -855,7 +856,7 @@ export function* planPassSteps(ensemble, options = {}) {
           const target = row.stations[i];
           for (const shot of shots.filter((x) => x.index === i)) {
             const h = target.shots.find((x) => x.time === shot.time);
-            if (h && h.hold !== undefined) h.hold = shot.hold;
+            if (h && h.hold !== undefined) Object.assign(h, { hold: shot.hold, by: shot.station });
           }
           for (const h of target.shots) h.pass = true;
         }
@@ -1103,7 +1104,7 @@ export function* planPassSteps(ensemble, options = {}) {
     // Station refaite avec le trajet complet de la bille (ascenseur, rail, piste, lèvre).
     const restation = (st, feed, speeds, hide) => {
       const strike = {};
-      for (const key of ['hit', 'normal', 'vIn', 'v0', 'mouth', 'vOut', 'catch', 'vCatch', 'flightIn', 'flightOut', 'out0']) if (st[key] !== undefined) strike[key] = st[key];
+      for (const key of ['hit', 'normal', 'vIn', 'v0', 'mouth', 'vOut', 'catch', 'vCatch', 'flightIn', 'flightOut', 'out0', 'spring', 'slip']) if (st[key] !== undefined) strike[key] = st[key];
       const ns = buildStation(strike, { ballRadius: st.ballRadius, feed, drain: st.drain.points, hide, hideOut: st.hideOut, feedSpeeds: speeds });
       for (const key of ['cup', 'cupTravel', 'dir', 'pivot', 'horn', 'hornOk']) if (st[key] !== undefined) ns[key] = st[key];
       return ns;
@@ -1127,7 +1128,7 @@ export function* planPassSteps(ensemble, options = {}) {
         }
         const prev = lastOf[shot.index];
         if (prev) {
-          while (!apart(st, prev, shot, o) && prev.hold > o.minHold + lastHop(prev)) prev.hold = Math.max(o.minHold + lastHop(prev), prev.hold - 0.04);
+          while (!apart(st, prev, shot, o) && prev.hold > leastHold(prev, o)) prev.hold = Math.max(leastHold(prev, o), prev.hold - 0.04);
           if (!apart(st, prev, shot, o)) {
             dropped++;
             continue;
@@ -1147,7 +1148,7 @@ export function* planPassSteps(ensemble, options = {}) {
         const shots = kept.filter((x) => x.index === i).sort((a2, b2) => a2.time - b2.time);
         for (const shot of shots) {
           const h = target.shots.find((x) => x.time === shot.time);
-          if (h && h.hold !== undefined) h.hold = shot.hold;
+          if (h && h.hold !== undefined) Object.assign(h, { hold: shot.hold, by: shot.station });
         }
         for (const h of target.shots) h.pass = true;
         const stations = [];
@@ -1284,7 +1285,7 @@ export function* planPassSteps(ensemble, options = {}) {
     // Station complète : la montée (fût → palette) puis le lob de la palette à la cible.
     const relayStation = (st, kick, pivot) => {
       const strike = {};
-      for (const key of ['hit', 'normal', 'vIn', 'v0', 'mouth', 'vOut', 'catch', 'vCatch', 'flightIn', 'flightOut', 'out0']) if (st[key] !== undefined) strike[key] = st[key];
+      for (const key of ['hit', 'normal', 'vIn', 'v0', 'mouth', 'vOut', 'catch', 'vCatch', 'flightIn', 'flightOut', 'out0', 'spring', 'slip']) if (st[key] !== undefined) strike[key] = st[key];
       strike.kick = { from: kick.from, v: kick.v, T: kick.T, at: kick.at, normal: kick.normal };
       const ns = buildStation(strike, { ballRadius: st.ballRadius, feed: [pivot, kick.from], drain: st.drain.points, hide: REVOLVER.barrel / 2, hideOut: st.hideOut });
       for (const key of ['cup', 'cupTravel', 'horn', 'hornOk']) if (st[key] !== undefined) ns[key] = st[key];
@@ -1509,7 +1510,7 @@ export function* planPassSteps(ensemble, options = {}) {
         const st = stations[s2.index];
         const shot = { ...s2, station: st, hold: s2.hold ?? 0 };
         const prev = last[s2.index];
-        if (prev) while (!apart(st, prev, shot, o) && prev.hold > o.minHold + lastHop(prev)) prev.hold = Math.max(o.minHold + lastHop(prev), prev.hold - 0.04);
+        if (prev) while (!apart(st, prev, shot, o) && prev.hold > leastHold(prev, o)) prev.hold = Math.max(leastHold(prev, o), prev.hold - 0.04);
         if ((prev && !apart(st, prev, shot, o)) || !clearOfOthers(shot)) {
           lost++;
           if (lost > MISS * row.shots.length) break;
@@ -1565,7 +1566,7 @@ export function* planPassSteps(ensemble, options = {}) {
         const shot = { time: s.time, track: s.track, velocity: s.velocity, station: st, index: i, hold: s.hold ?? 0, hops: s.hops };
         const prev = shots[shots.length - 1];
         if (prev) {
-          while (!apart(st, prev, shot, o) && prev.hold > o.minHold + lastHop(prev)) prev.hold = Math.max(o.minHold + lastHop(prev), prev.hold - 0.04);
+          while (!apart(st, prev, shot, o) && prev.hold > leastHold(prev, o)) prev.hold = Math.max(leastHold(prev, o), prev.hold - 0.04);
           if (!apart(st, prev, shot, o)) continue;
         }
         // Les lobs de deux batteries voisines peuvent se croiser : une bille ne frôle jamais celle d'une autre.
@@ -1578,7 +1579,7 @@ export function* planPassSteps(ensemble, options = {}) {
       // La coupelle s'enfonce aussi longtemps que la bille y reste.
       for (const shot of shots) {
         const h = target.shots.find((x) => x.time === shot.time);
-        if (h && h.hold !== undefined) h.hold = shot.hold;
+        if (h && h.hold !== undefined) Object.assign(h, { hold: shot.hold, by: shot.station });
       }
       for (const shot of shots) {
         const b = Math.floor(shot.time);
@@ -1872,6 +1873,9 @@ function shotsApart(a, b, o) {
   }
   return true;
 }
+
+/** Temps le plus court qu'une bille passe sur sa cible ; une corde peut la laisser filer aussitôt. */
+const leastHold = (shot, o) => (shot.station.spring ? 0 : o.minHold + lastHop(shot));
 
 /** Vrai si les billes de deux frappes successives `a` puis `b` d'une même station ne se touchent jamais. */
 function apart(st, a, b, o) {

@@ -5,7 +5,7 @@
 // billes d'un gradin (rampe, palettes, vol, cornets) passent derrière les cordes de celui de
 // devant : de face, rien ne masque la frappe. Un seul circuit pour toute la machine.
 
-import { buildBassStrings } from './strings.js';
+import { buildBassStrings, STRING_FACE } from './strings.js';
 import { buildBallRow, joinRows } from './ballRow.js';
 import { recipeFor } from './circuits.js';
 import { pitchRow } from '../core/util.js';
@@ -20,7 +20,7 @@ export const STRING_TOWER = {
 };
 
 const LENGTHS = { bass: { lenLow: 2.3, lenHigh: 1.5 }, plucked: { lenLow: 1.7, lenHigh: 1.05 } };
-const SHOT = { drop: 0.5, vIn: [0, -1.2, -1.8], flightIn: 0.45 };
+const SHOT = { drop: 0.5, spring: true, vIn: [0, -1.2, -1.8], flightIn: 0.45 };
 
 /** @param voices [{ notes, gap, kind: 'bass'|'plucked' }] du plus grave au plus aigu (voir doubledGroups) */
 export function buildStringTower(list, options = {}) {
@@ -54,7 +54,7 @@ export function buildStringTower(list, options = {}) {
     const common = { ...SHOT, span: [-half, half], recipe: recipeFor('bass', 2), rear: false, ride: { z: last - 1.05 } };
     tiers.forEach((t, k) => {
       const z = z0 - k * o.setback;
-      const at = (y) => buildBallRow(t.strings, { y: y + t.strikeY, z: z + 0.022 }, spacing, common);
+      const at = (y) => buildBallRow(t.strings, { y: y + t.strikeY, z: z + STRING_FACE }, spacing, { ...common, floor: y });
       let row = at(0);
       const y = k ? Math.max(0, floor - row.stations[0].feed.points[0][1]) : 0;
       if (y) row = at(y);

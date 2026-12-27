@@ -107,7 +107,7 @@ const free = (m) => ((m.userData.freezable = true), m);
 function ball(material, key, make) {
   nodes.ballGlow(material);
   // La couleur au-delà de 1 rayonne (cœur brûlant, bord teinté) ; éclairée en plus comme une peinture, elle s'écrêtait.
-  const born = recipe('skin:ball:born', () => max(varyingProperty('vec3', 'vInstanceColor').sub(1.2), 0).mul(0.36).mul(nodes.hotCore()));
+  const born = nodes.ballLight();
   const r = recipe(`skin:ball:${key}`, () => {
     // (`diffuseColor` n'est écrite qu'après la couleur : lue ici, elle vaudrait zéro, et toute bille passerait pour jouée.)
     const c = varyingProperty('vec3', 'vInstanceColor');
@@ -358,7 +358,7 @@ const abysses = {
   ball: () =>
     ball(P({ color: 0xffffff, metalness: 0, roughness: 0.24, clearcoat: 1, clearcoatRoughness: 0.06 }), 'pearl', ({ grey }) => {
       const film = cos(facing().mul(0.95).add(vec3(0, 0.33, 0.67)).mul(TAU)).mul(0.5).add(0.5);
-      return { color: materialColor.mul(mix(vec3(1), film.mul(0.7).add(0.65), mix(0.35, 0.8, grey))).mul(mix(float(1), float(0.2), grey)), rough: float(0.24), glow: diffuseColor.rgb.mul(facing().oneMinus().pow(2).mul(0.22)).mul(grey.oneMinus()) }; // jouée : une perle noire
+      return { color: materialColor.mul(mix(vec3(1), film.mul(0.7).add(0.65), mix(0.14, 0.8, grey))).mul(mix(float(1), float(0.2), grey)), rough: float(0.24), glow: diffuseColor.rgb.mul(facing().oneMinus().pow(2).mul(0.22)).mul(grey.oneMinus()) }; // jouée : une perle noire
     }),
 };
 
@@ -648,8 +648,8 @@ const neon = {
       // La lumière du cœur ressort au bas de la bille, en croissant (la caustique d'une boule pleine).
       const under = smoothstep(0.25, 0.9, normalView.y.negate()).mul(smoothstep(0.12, 0.4, f)).mul(smoothstep(0.78, 0.5, f)).mul(0.55);
       const rim = gels().mul(f.oneMinus().pow(3)).mul(0.5);
-      const alive = gas.mul(heart.mul(0.9).add(body).add(under)).add(vec3(heart.mul(heart).mul(0.1)));
-      return { color: materialColor.mul(mix(float(0.16), float(0.3), grey)).mul(swirl.mul(0.5).add(0.7)), rough: float(0.1), glow: alive.mul(grey.oneMinus()).add(c.mul(grey).mul(body)).add(rim) };
+      const alive = gas.mul(heart.mul(0.9).add(body).add(under)).add(vec3(heart.mul(heart).mul(0.04)));
+      return { color: materialColor.mul(mix(float(0.16), float(0.3), grey)).mul(swirl.mul(0.5).add(0.7)), rough: float(0.1), glow: alive.mul(grey.oneMinus()).add(c.mul(grey).mul(body)).add(rim.mul(grey.mul(0.75).add(0.25))) }; // (la rue ne se mire guère dans une bille allumée : elle lui prenait sa couleur)
     }),
 };
 
@@ -857,7 +857,7 @@ const temple = {
   ball: () =>
     ball(P({ color: 0xffffff, metalness: 0, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.05 }), 'gem', ({ grey, at }) => {
       const t = texture(veined().tint, at.mul(0.23)).toVar();
-      const vein = t.r.mul(0.55);
+      const vein = t.r.mul(grey.mul(0.3).add(0.25)); // (plus veinée, elle virait au rose pâle)
       return { color: mix(mix(materialColor.mul(t.g.mul(0.75).add(0.5)), vec3(1.3, 1.2, 1), vein), vec3(0.2, 0.21, 0.2), grey), metal: grey.mul(0.5), rough: mix(float(0.16), float(0.12), grey) };
     }),
 };

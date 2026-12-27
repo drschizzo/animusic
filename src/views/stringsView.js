@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { struck } from './strikes.js';
 import { InstrumentView } from './instrumentView.js';
-import { stringVibration, damperLift, DAMPER, harpFrame } from '../models/strings.js';
+import { stringVibration, damperLift, DAMPER, STRING_FACE, stringRadius, harpFrame } from '../models/strings.js';
+import { upperBound } from '../core/util.js';
+import { springContact, springDent } from '../models/ballistics.js';
 import { mat, fx } from '../render/materials.js';
 import { strung } from '../render/nodes.js';
 import { LUTHIER_WOODS, rod, plinth, roundedBox, lathe, V } from './parts.js';
@@ -10,6 +12,8 @@ import { CHUNK, Kit, rod as bar, softCylinder, softBox, softTorus, toZ, turn } f
 import { blade, harpColumn, swell, curve, BLADE_V, BLADE_Z } from './luthier.js';
 
 const GUT = new THREE.Color(0.8, 0.66, 0.46); // boyau : ambré, jamais blanc
+const UP = new THREE.Vector3(0, 1, 0);
+const _d = new THREE.Vector3();
 const VEIL = new THREE.Color(0xfff0dc); // une corde qui vibre garde sa teinte claire
 
 /**
@@ -35,8 +39,9 @@ export function harpFeet(model) {
   return (fan ? fanFeet(fanBridge(model.strings)) : harpFrame(model).posts.map((p) => p.x)).map((x) => ({ x, z: 0, y: 0.1, half: fan ? 0.075 : 0.13 }));
 }
 
-/** Rayon d'une corde : fine, plus forte dans le grave. */
-const stringRadius = (s) => 0.0115 - 0.0055 * s.u;
+
+// Corde en mouvement : assez lente pour que l'œil la suive (à la hauteur de la note, elle ne serait qu'un voile).
+const SWING = { across: 0.021, deep: 0.014, hz: 13, turn: 0.86 }; // (m) amplitudes de face et en profondeur ; battements par seconde ; la seconde un peu plus lente : le plan tourne
 
 /** Rendu des cordes frappées ou pincées (voir strings.js). */
 export class StringsView extends InstrumentView {
@@ -110,17 +115,25 @@ export class StringsView extends InstrumentView {
       const [a, b] = (s.ends ?? [[s.x, o.bottom], [s.x, o.bottom + s.length]]).map(([x, y]) => V(x, y));
       const len = a.distanceTo(b);
       const tilt = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
-      const core = new THREE.Mesh(softCylinder(r, r, len, 10), coreMat);
-      core.position.copy(a).add(b).multiplyScalar(0.5);
-      core.quaternion.copy(tilt);
+      // En quatre brins bout à bout, dont un joint au point frappé : elle plie sous la bille, puis ondule.
+      const along = b.clone().sub(a).normalize();
+      const hitAt = Math.min(0.94, Math.max(0.06, V(s.x, s.hitY ?? model.strikeY).sub(a).dot(along) / len));
+      const joints = [0, hitAt / 2, hitAt, (1 + hitAt) / 2, 1];
+      const axis = STRING_FACE - r;
+      const core = joints.slice(1).map((u, i) => {
+        const strand = new THREE.Mesh(new THREE.CylinderGeometry(r, r, (u - joints[i]) * len, 10, 1, true), coreMat);
+        strand.userData.yields = true; // elle cède sous la bille (voir tools/collide.mjs)
+        strand.castShadow = true;
+        strand.quaternion.copy(tilt);
+        strand.position.copy(a).addScaledVector(along, ((u + joints[i]) / 2) * len).setZ(axis);
+        return strand;
+      });
       const blurMat = mat.sway();
       const blur = fx(new THREE.Mesh(blurGeo, blurMat));
-      blur.position.copy(core.position);
+      blur.position.copy(a).add(b).multiplyScalar(0.5).setZ(axis);
       blur.quaternion.copy(tilt);
       blur.scale.set(0.001, len, 0.001);
-      core.castShadow = true;
-      g.add(core, blur);
-      const along = b.clone().sub(a).normalize();
+      g.add(...core, blur);
       for (const [p, s1] of [[a, 1], [b, -1]]) {
         const from = p.clone().addScaledVector(along, s1 * 0.045);
         const to = p.clone().addScaledVector(along, s1 * (0.045 + Math.min(0.09, len * 0.08)));
@@ -144,7 +157,7 @@ export class StringsView extends InstrumentView {
           fittings.add(gold, at(toZ(turn([[0, -0.05], [0.011, -0.05], [0.0125, -0.046], [0.0125, 0.034], [0.019, 0.037], [0.021, 0.041], [0.019, 0.046], [0.0095, 0.049], [0.0095, 0.066], [0.0155, 0.069], [0.0165, 0.074], [0.012, 0.081], [0, 0.083]], { segments: 22 }))));
           for (let k = 0; k < 3; k++) fittings.add(dark, at(new THREE.TorusGeometry(0.0115, 0.0022, 6, 20).translate(0, 0, 0.0525 + k * 0.0045)));
         }
-      return { s, coreMat, blur, blurMat };
+      return { s, coreMat, blur, blurMat, core, joints, foot: a, along, len, axis, tilt, station: model.row.stations.find((st) => st.target === s), still: true };
     });
     for (const m of fittings.build(g, 'chevilles')) m.userData.mergeable = true;
     this.buildSoundboxes(g, strings.filter(upright), { frame: under, gold, spacing: model.spacing });
@@ -256,7 +269,7 @@ export class StringsView extends InstrumentView {
       pivot.position.set(s.x, y, zRail);
       // Tête : un bloc de bois, et le feutre clair qui appuie au dos de la corde.
       const pad = new THREE.Mesh(feltGeo, felt);
-      pad.position.z = -zRail - 0.013 - stringRadius(s) - 0.001;
+      pad.position.z = -zRail - 0.013 - 0.001 + STRING_FACE - 2 * stringRadius(s);
       const head = new THREE.Mesh(blockGeo, block);
       head.position.z = pad.position.z - 0.013 - 0.02;
       const long = head.position.z - 0.02;
@@ -418,6 +431,42 @@ export class StringsView extends InstrumentView {
     for (const s of [-1, 1]) g.add(rod(V(mid + s * 0.1, at(mid) - 0.02, foot.z), V(mid + s * 0.1, at(mid + s * 0.1) - 0.02, 0), 0.02, gold, 12));
   }
 
+  /**
+   * Pose des brins d'une corde. Tant que la bille la touche, elle fait un coude au point de contact, qui descend avec
+   * elle ; la bille partie, elle ondule. `amp` : ce qui reste de la vibration.
+   */
+  bendString(v, amp, since, t) {
+    const shots = v.station?.shots;
+    const shot = shots?.[upperBound(shots, t, (q) => q.time) - 1];
+    const st = shot?.by ?? v.station; // (jouée de loin : la bille n'arrive pas comme celle de la buse)
+    const dent = shot ? springDent(st, t - shot.time, shot.hold) : null;
+    const free = shot ? Math.max(0, t - shot.time - (st.spring ? springContact(st, shot.hold ?? 0) : 0)) : since;
+    const swing = dent || amp < 0.004 ? 0 : (0.45 + 0.55 * amp) * Math.min(1, amp * 4);
+    if (!dent && !swing) {
+      if (v.still) return;
+      v.still = true;
+    } else v.still = false;
+    const angle = 2 * Math.PI * SWING.hz * free;
+    const across = swing * SWING.across * Math.sin(angle);
+    const deep = dent ? -dent.depth : swing * SWING.deep * Math.sin(SWING.turn * angle);
+    const [u0, u1] = [v.joints[2], Math.min(0.96, Math.max(0.04, v.joints[2] + (dent?.rise ?? 0) / v.len))];
+    let from = null;
+    for (let i = 0; i <= 4; i++) {
+      const u = i === 2 ? u1 : i < 2 ? (v.joints[i] * u1) / u0 : 1 - ((1 - v.joints[i]) * (1 - u1)) / (1 - u0);
+      const w = dent ? Math.min(u / u1, (1 - u) / (1 - u1)) : Math.sin(Math.PI * u);
+      const p = (this._joints ??= Array.from({ length: 5 }, () => new THREE.Vector3()))[i].copy(v.foot).addScaledVector(v.along, u * v.len);
+      p.set(p.x + across * w * v.along.y, p.y - across * w * v.along.x, v.axis + deep * w);
+      if (from) {
+        const strand = v.core[i - 1];
+        const reach = _d.subVectors(p, from).length();
+        strand.position.addVectors(from, p).multiplyScalar(0.5);
+        strand.quaternion.setFromUnitVectors(UP, _d.divideScalar(reach));
+        strand.scale.y = reach / ((v.joints[i] - v.joints[i - 1]) * v.len);
+      }
+      from = p;
+    }
+  }
+
   update(t) {
     const m = this.model;
     let glow = 0;
@@ -432,6 +481,7 @@ export class StringsView extends InstrumentView {
         continue;
       }
       // Vibration visible : le voile d'une corde trop rapide pour l'œil, à peine teinté ; il oscille un peu en largeur.
+      this.bendString(v, amp, since, t);
       const width = amp > 0.002 ? amp * (0.034 + 0.006 * Math.sin(since * 90)) : 0.001;
       v.blur.scale.x = v.blur.scale.z = width;
       v.blur.visible = amp > 0.002;
