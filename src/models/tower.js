@@ -80,7 +80,7 @@ export const TOWER = {
 };
 
 /** Ce qui déborde de la rampe et du collecteur, de chaque côté (bâti des lasers, châssis des cloches…). */
-const EAVES = { laser: 0.4, bells: 0.43, glass: 0.4 };
+const EAVES = { laser: 0.4, bells: 0.4, glass: 0.4 };
 
 /** Presque tout entre dans la machine : ce qui joue avec des billes (rangée, batterie). */
 export const fitsTower = (others, most = TOWER.most) => others.length > 1 && others.length <= most && others.every((it) => it.kind === 'drums' || it.model?.row);

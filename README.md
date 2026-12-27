@@ -30,6 +30,10 @@ l'application (bouton **?**), explique le fonctionnement avec des schémas inter
   piste peut aussi être *Masquée* ou en *Son seul* (entendue, sans instrument à l'écran) ; c'est le
   réglage par défaut des pistes presque inaudibles.
 - **Caméra** : *Réalisateur* (plans choisis automatiquement), *Bille* (à bord d’une bille qui va d’instrument en instrument, sans coupe ; la lecture saute à son départ si elle ne roule pas encore), *Orbite* ou *Libre* (souris). Un clic sur la scène met en pause ou relance ; la faire glisser ou zoomer passe en vue libre.
+- **Éditeur** (crayon, ou touche `E`) : déplacer, tourner et élever les instruments de l'orchestre, ou les changer de place dans la
+  machine ; tirer un trajet de billes pour le faire passer ailleurs, choisir ses obstacles ou la hauteur du grand saut ; doubler,
+  séparer, retirer ou ajouter des pistes ; modifier leurs notes dans une grille. Les trajets se recalculent quand on s'arrête,
+  sans bloquer l'image. `Cmd+Z` annule ; tout est gardé dans le navigateur, morceau par morceau, et le MIDI s'exporte.
 - **Réglages** : qualité d'image (la résolution de calcul seule, haute d'origine), sons SoundFont ou synthèse, mix équilibré, retard de l'image (pour
   un casque Bluetooth), export vidéo (MP4 ou WebM) et export glTF pour Blender.
 
@@ -91,6 +95,10 @@ Les grandes étapes :
 | `src/ui/` | Habillage, réglages mémorisés, playlist, vidéo et glTF, qualité, outils de mesure (développement) |
 | `src/transcription/` | Import audio (désactivé) |
 | `fonctionnement.html`, `src/fonctionnement.*` | Page explicative |
+
+Les retouches de l'éditeur (`src/core/edits.js`, `src/core/trackEdits.js`) sont de simples données, que l'arrangeur reçoit avec le
+morceau ; `src/ui/editor.js` les fabrique, `src/stage/editPose.js` les montre avant que les trajets soient refaits.
+`EDITS=1 node tools/collide.mjs …` contrôle une scène retouchée au hasard (graine 1).
 
 Les modules purs (`core/`, `models/`) ne dépendent ni de Three.js ni d'une couche d'affichage
 (vérifié par `test/architecture.test.js`) : ils sont testés sous Node et réutilisés par l'export et par
