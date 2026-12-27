@@ -109,6 +109,7 @@ import {
   screenCoordinate,
   screenUV,
   cameraProjectionMatrix,
+  lightTargetDirection,
   materialReference,
   property,
   varyingProperty,
@@ -264,6 +265,35 @@ function installRoom() {
 }
 installRoom();
 
+/** Position dans la carte d'ombres de la lumière d'ensemble, d'un pixel au suivant (voir litOnly, areaShadow). */
+const [keyDx, keyDy] = [property('vec3', 'keyDx'), property('vec3', 'keyDy')];
+const keyTint = property('vec3', 'keyTint');
+
+/**
+ * Une lumière n'est calculée que là où elle peut arriver : face tournée vers elle, dans son cône, et allumée. Ailleurs tout
+ * est multiplié par zéro, mais three lisait quand même sa carte d'ombres : vingt-huit lectures par pixel pour la
+ * lumière d'ensemble, sur la moitié des pixels, pour rien. Même image, au bit près.
+ * Ce qui compare un pixel à ses voisins (pente dans la carte, niveau de détail d'une image) se calcule avant la condition.
+ */
+function litOnly(model, { lightNode, lightDirection, reflectedLight }, run) {
+  const { light } = lightNode;
+  if (light.map) return run(); // (projection lue avec son niveau de détail)
+  const facing = normalView.dot(lightDirection).toVar();
+  if (model.clearcoat === true) facing.assign(max(facing, clearcoatNormalView.dot(lightDirection)));
+  let reached = facing.greaterThan(0);
+  if (light.isSpotLight) reached = reached.and(lightDirection.dot(lightTargetDirection(light)).greaterThan(lightNode.coneCosNode));
+  if (light.isPointLight) reached = reached.and(lightNode.colorNode.dot(vec3(1)).greaterThan(0));
+  if (light.userData.area) {
+    const at = positionWorld.add(normalWorld.mul(light.shadow.normalBias)).toVar();
+    keyDx.assign(dFdx(at));
+    keyDy.assign(dFdy(at));
+    keyTint.assign(cookieLight());
+  }
+  // (Une somme naît à sa première écriture : dans la condition, chaque lumière effacerait les précédentes.)
+  for (const sum of [reflectedLight.directDiffuse, reflectedLight.directSpecular, model.clearcoatSpecularDirect, model.sheenSpecularDirect]) sum?.addAssign(0);
+  If(reached, run);
+}
+
 const HOTTEST = 3.5; // luminance que le reflet d'une lampe n'atteint jamais tout à fait
 
 export function installLampModel(minRoughness, specular, minCoatRoughness = minRoughness) {
@@ -293,7 +323,13 @@ export function installLampModel(minRoughness, specular, minCoatRoughness = minR
       };
       // Fond de scène (conque, lattes) : pas de liseré. Sur les flancs de 7 cm des lattes, vus de
       // profil, il traçait un filet d'un pixel toutes les 42 cm, soit une trame qui moirait.
-      if (this.noRim) return model; // propriété propre : elle entre dans la clé de cache du programme (userData n'y entre pas)
+      if (this.noRim) {
+        const plain = model.direct;
+        model.direct = function (input, stack) {
+          litOnly(this, input, () => plain.call(this, input, stack));
+        };
+        return model;
+      } // (`noRim` est une propriété propre : elle entre dans la clé de cache du programme, userData n’y entre pas.)
       // Liseré : diffus pour les matières peintes, spéculaire (teinté du métal) pour les métaux ;
       // ajouté à la lumière indirecte, il passe sous l'occlusion ambiante (rien au fond des creux).
       const indirectDiffuse = model.indirectDiffuse;
@@ -318,27 +354,29 @@ export function installLampModel(minRoughness, specular, minCoatRoughness = minR
       const [least, share] = this.wornFloor ? [Math.max(minRoughness, 0.55), specular * 0.3] : [minRoughness, specular];
       const direct = model.direct;
       model.direct = function (input, stack) {
-        const { reflectedLight } = input;
-        const rough = roughness.toVar();
-        const before = reflectedLight.directSpecular.toVar();
-        roughness.assign(max(rough, least));
-        let coatRough = null;
-        let coatBefore = null;
-        if (this.clearcoat === true) {
-          coatRough = clearcoatRoughness.toVar();
-          coatBefore = this.clearcoatSpecularDirect.toVar();
-          clearcoatRoughness.assign(max(coatRough, minCoatRoughness));
-        }
-        direct.call(this, input, stack);
-        // Le reflet d'une lampe s'arrondit en haut, comme sur une pellicule : un tube chromé pris de face restait blanc sur toute
-        // sa longueur, et le halo en faisait un néon.
-        const flare = reflectedLight.directSpecular.sub(before).mul(share).toVar();
-        reflectedLight.directSpecular.assign(before.add(flare.div(luminance(flare).div(HOTTEST).add(1))));
-        roughness.assign(rough);
-        if (this.clearcoat === true) {
-          this.clearcoatSpecularDirect.assign(mix(coatBefore, this.clearcoatSpecularDirect, specular));
-          clearcoatRoughness.assign(coatRough);
-        }
+        litOnly(this, input, () => {
+          const { reflectedLight } = input;
+          const rough = roughness.toVar();
+          const before = reflectedLight.directSpecular.toVar();
+          roughness.assign(max(rough, least));
+          let coatRough = null;
+          let coatBefore = null;
+          if (this.clearcoat === true) {
+            coatRough = clearcoatRoughness.toVar();
+            coatBefore = this.clearcoatSpecularDirect.toVar();
+            clearcoatRoughness.assign(max(coatRough, minCoatRoughness));
+          }
+          direct.call(this, input, stack);
+          // Le reflet d'une lampe s'arrondit en haut, comme sur une pellicule : un tube chromé pris de face restait blanc sur toute
+          // sa longueur, et le halo en faisait un néon.
+          const flare = reflectedLight.directSpecular.sub(before).mul(share).toVar();
+          reflectedLight.directSpecular.assign(before.add(flare.div(luminance(flare).div(HOTTEST).add(1))));
+          roughness.assign(rough);
+          if (this.clearcoat === true) {
+            this.clearcoatSpecularDirect.assign(mix(coatBefore, this.clearcoatSpecularDirect, specular));
+            clearcoatRoughness.assign(coatRough);
+          }
+        });
       };
       return model;
     };
@@ -1500,8 +1538,17 @@ export const cookieAt = (at, level = null, broad = 1) => {
   return mix(float(1), min(one, two).mul(2.4), cookie.uShare).mul(window);
 };
 
-/** Couleur d'une lumière directionnelle vue à travers `cookie` (à poser sur `light.colorNode`). */
-export const cookieLight = () => recipe('cookieLight', () => cookie.uColor.mul(cookieAt(positionWorld)));
+/** Couleur de la lumière d'ensemble vue à travers `cookie`. */
+const cookieLight = () => recipe('cookieLight', () => cookie.uColor.mul(cookieAt(positionWorld)));
+
+/** Lumière d'ensemble : sa couleur à travers `cookie`, calculée une fois par pixel (litOnly), et son ombre de source étendue. */
+export function keyLight(light, area) {
+  light.userData.area = true;
+  light.colorNode = keyTint;
+  if (!area) return;
+  light.shadow.matrixNode = uniform(light.shadow.matrix);
+  light.shadow.filterNode = areaShadow(area);
+}
 
 /**
  * Ombre d'une source étendue (une boîte à lumière, une verrière) : nette au contact, de plus en
@@ -1511,7 +1558,7 @@ export const cookieLight = () => recipe('cookieLight', () => cookie.uColor.mul(c
  * u : { uSpread : demi-ouverture apparente de la source (tangente), uExtent : largeur, hauteur et profondeur (m)
  * du cadre d'ombre, uFrame }
  */
-export function areaShadow(u) {
+function areaShadow(u) {
   const BLOCKERS = 12;
   const TAPS = 16;
   return ({ depthTexture, shadowCoord, shadow }) =>
@@ -1521,8 +1568,10 @@ export function areaShadow(u) {
       const toUV = vec2(1).div(u.uExtent.xy);
       const phi = interleavedGradientNoise(screenCoordinate.xy.add(u.uFrame.mul(5.588238))).mul(6.2831853).toVar();
       // Pente de la surface dans la carte : sans elle, une face inclinée s'ombre elle-même sous un disque large.
-      const dx = dFdx(shadowCoord.xyz).toVar();
-      const dy = dFdy(shadowCoord.xyz).toVar();
+      // (Lumière parallèle : l'écart entre deux pixels passe tel quel par la matrice. Il est mesuré par litOnly.)
+      const across = (d) => shadow.matrixNode.mul(vec4(d, 0)).xyz.mul(vec3(1, -1, 1)).toVar();
+      const dx = across(keyDx);
+      const dy = across(keyDy);
       const det = dx.x.mul(dy.y).sub(dx.y.mul(dy.x));
       const inv = select(det.abs().greaterThan(1e-14), float(1).div(det), float(0));
       const steep = float(2.2).mul(u.uExtent.x).div(u.uExtent.z); // (en profondeur de carte par largeur de carte)

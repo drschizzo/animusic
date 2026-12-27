@@ -75,7 +75,10 @@ export class TowerView {
     this.buildDuos(kit);
     this.buildGears(kit);
     this.buildCrown(kit);
-    kit.build(this.group, 'machine');
+    // Fixes : réunies aux pièces de même matière des instruments (freeze.js), sauf les montants, dont la teinte suit le
+    // plan, et les rails, dont la peinture ne s'éteint pas quand leur piste se tait.
+    this.fixed = kit.build(this.group, 'machine').filter(({ material: m }) => m !== post && !m.userData.tinted);
+    for (const mesh of this.fixed) mesh.userData.mergeable = true;
     for (const d of tower.frame.decks) overgrow(this.group, d, [this.group, ...lifts.slice(d.instrument, d.instrument + 1)]);
     this.mountFlaps();
 

@@ -217,7 +217,7 @@ function sommier(group, width, depth, height, bottom, color, seats) {
   strip.receiveShadow = true;
   group.add(strip);
   for (const x of run.sockets) bolts.add(brass, toX(cylinder(run.r, 0.024, 0.0015, 12)).translate(x, top - h / 2 + y, depth / 2 + run.at));
-  bolts.build(group, 'socle');
+  for (const mesh of bolts.build(group, 'socle')) mesh.userData.mergeable = true;
   return { group, led };
 }
 

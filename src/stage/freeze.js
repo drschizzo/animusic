@@ -455,5 +455,5 @@ function accepts(o) {
   return o.renderOrder === 0 && !o.morphTargetInfluences;
 }
 
-/** Matière émissive ordinaire : sa lueur passe par une case de la texture des lueurs. */
-const glowsBySlot = (m) => Boolean(m.emissive) && !m.emissiveNode;
+/** Matière dont la lueur passe par une case de la texture des lueurs : émissive ordinaire, ou qui lui ajoute la sienne (skins.js, `wear`). */
+const glowsBySlot = (m) => Boolean(m.emissive) && (!m.emissiveNode || (Boolean(m.userData.adds) && !m.syncGlow));

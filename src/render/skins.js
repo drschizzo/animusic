@@ -69,6 +69,7 @@ export function wear(material, key, make) {
   if (r.glow) {
     material.emissiveNode = r.glow;
     material.userData.glows = true; // elle ajoute sa lueur à celle que pilotent les vues (freeze.js peut donc la fusionner)
+    material.userData.adds = !r.filters; // (`filters` : elle la module, comme une peau de tambour ; fusionnée, elle la rendrait telle quelle)
   }
   material.userData.freezable = true;
   return material;
@@ -492,10 +493,7 @@ const gels = () => {
   return vec3(0.1, 0.5, 0.78).mul(from(0.2, 0.9, 0.3, 2.2)).add(vec3(1, 0.14, 0.42).mul(from(-0.9, 0.1, 0.45, 2.6)).mul(0.85)).add(vec3(1, 0.42, 0.1).mul(from(0.95, 0, 0.35, 3)).mul(0.5)).add(vec3(0.2, 0.08, 0.5).mul(from(0, -1, 0.2, 2)).mul(0.35));
 };
 /** Lumière des billes et des pavillons allumés, reçue par une pièce (spill.js) : ce qu'elle en diffuse, et son reflet. */
-const caught = (body, shine, base = 0.035) => {
-  const s = spillLight();
-  return s.soft.mul(materialColor.mul(body).add(base)).add(s.gloss.mul(shine));
-};
+const caught = (body, shine, base = 0.035) => spillLight(materialColor.mul(body).add(base), shine);
 const PINK = [1, 0.06, 0.36];
 const CYAN = [0.03, 0.72, 1];
 const VIOLET = [0.34, 0.1, 1];
@@ -596,6 +594,7 @@ const wetSkin = (material) =>
       dh: a.dh,
       coat: a.dh,
       glow: materialEmissive.mul(smoothstep(0.25, 0.75, cloud.a).mul(0.3).add(0.14).add(a.a.mul(0.25))).mul(fine.b.mul(-0.4).add(1)).add(caught(1.6, 0.12)),
+      filters: true,
     };
   });
 const slab = (hex, gas, power, floor) => blackGlass(P({ color: hex, roughness: 0.2, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.05, emissive: 0x000000 }), gas, power, floor);

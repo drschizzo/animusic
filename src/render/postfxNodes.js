@@ -464,7 +464,6 @@ export class PostFX {
       });
       return result;
     })();
-    const moving = rtt(blurred);
 
     // --- Faisceaux des projecteurs dans la brume, au quart de la résolution.
     const vectors = () => Array.from({ length: BEAMS }, () => new Vector3());
@@ -634,7 +633,7 @@ export class PostFX {
     );
     // Agrandissement : seuls comptent les voisins qui ont marché jusqu'à la même distance.
     const hazed = Fn(() => {
-      const base = moving.sample(uv()).toVar();
+      const base = blurred.toVar(); // (dans la même passe : personne d'autre ne lit l'image d'avant la brume)
       const reach = reachAt(uv()).toVar();
       const sum = vec3(0).toVar();
       const total = float(0).toVar();
@@ -767,7 +766,7 @@ export class PostFX {
         null,
         options,
       );
-      return rtt(
+      const stretched = rtt(
         Fn(() => {
           const sum = vec3(0).toVar();
           const step = float(1).div(u.size.x.mul(0.25)); // un texel : un pas plus grand laisse des pointillés
@@ -775,12 +774,14 @@ export class PostFX {
             const w = Math.exp(-Math.abs(i) / (STREAK_TAPS * 0.35));
             sum.addAssign(bright.sample(uv().add(vec2(step.mul(i), 0))).rgb.mul(w));
           }
-          return vec4(sum.mul(u.streakTint).mul(u.streak), 1);
+          return vec4(sum.mul(u.streakTint), 1);
         })(),
         null,
         null,
         options,
       );
+      this.streaks = [bright, stretched];
+      return stretched;
     };
     // Grain de film : granules d'environ deux pixels (bruit de valeur interpolé, renouvelé à
     // chaque image), plus marqués dans les tons moyens qu'en plein noir ou en plein blanc.
@@ -836,7 +837,7 @@ export class PostFX {
     const finished = (image) => {
       const glow = halo(image).rgb;
       const fringe = glow.mul(u.halation).div(luminance(glow).mul(0.5).add(1));
-      return lens(vec4(image.rgb.add(glow).add(fringe).add(streak(image).rgb), 1));
+      return lens(vec4(image.rgb.add(glow).add(fringe).add(streak(image).rgb.mul(u.streak)), 1));
     };
 
     const pipeline = (this.pipeline = new RenderPipeline(renderer));
@@ -902,6 +903,7 @@ export class PostFX {
     for (const h of this.halos ?? []) h.strength.value = HALO * (look.bloom ?? 1);
     u.squeeze.value = filmed ? 0.9 : 0.62;
     u.streak.value = filmed ? 0 : 0.022;
+    for (const pass of this.streaks ?? []) pass.autoUpdate = !filmed; // (la machine filmée n'en a pas : rien à calculer)
     u.halation.value.set(0.15, 0.035, 0.003).multiplyScalar(filmed ? 0.4 : 1);
     this.occlusion.radius.value = filmed ? 1.1 : 0.5;
     this.uniforms.beamBirth.value = filmed ? 9 : 0.3;

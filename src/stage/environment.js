@@ -546,12 +546,11 @@ export class Environment {
     key.shadow.normalBias = 0.03;
     key.shadow.radius = 5;
     key.shadow.blurSamples = 16;
-    // Source étendue : ombres nettes au contact, fondues au loin (nodes.areaShadow).
+    // Source étendue : ombres nettes au contact, fondues au loin (nodes.keyLight).
     this.keyArea = { uSpread: nodes.scalar(0.05), uExtent: nodes.vector(30, 30, 60), uFrame: nodes.scalar(0) };
     // (WebGL 2 ne sait pas relire une carte d'ombre comparée : il garde le filtre ordinaire.)
-    if (WEBGPU) key.shadow.filterNode = nodes.areaShadow(this.keyArea);
-    // Ce que la lumière traverse avant la scène (l'eau, le feuillage) : voir nodes.cookieLight.
-    key.colorNode = nodes.cookieLight();
+    // Ce que la lumière traverse avant la scène (l'eau, le feuillage) : voir nodes.cookieAt.
+    nodes.keyLight(key, WEBGPU ? this.keyArea : null);
     root.add(key, key.target);
     // Projecteurs sans ombres (aucun appel de rendu en plus) et en nombre fixe : les shaders
     // ne se recompilent jamais. Seules leur visée, leur couleur et leur intensité changent.
@@ -1127,7 +1126,7 @@ export class Environment {
     this.edgeMat.emissiveIntensity = (0.4 + 0.8 * energy + 2 * pulse) * (0.25 + 0.75 * lit.house);
     if (this.filmed) this.film(lit, mood);
     else this.concert(lit, mood);
-    // La lumière principale passe par le motif du lieu (nodes.cookieLight), dans un plan qui lui fait face.
+    // La lumière principale passe par le motif du lieu (nodes.cookieAt), dans un plan qui lui fait face.
     const { cookie } = nodes;
     cookie.uColor.value.copy(this.key.color).multiplyScalar(this.key.intensity);
     dir.subVectors(this.key.position, this.key.target.position).normalize();

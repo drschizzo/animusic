@@ -4,7 +4,7 @@
 // ombre portée : leur portée est courte.
 
 import { Vector3, Vector4 } from 'three';
-import { cameraPosition, dot, float, max, min, normalize, positionWorld, normalWorld, reflect, uniformArray, vec3 } from 'three/tsl';
+import { Fn, If, cameraPosition, dot, float, min, normalize, positionWorld, normalWorld, reflect, uniformArray, vec3 } from 'three/tsl';
 import { theme } from '../core/theme.js';
 
 const COUNT = 8;
@@ -65,21 +65,26 @@ export const spill = {
   },
 };
 
-/** Lumière reçue de ces sources au point dessiné : { soft (à multiplier par la couleur), gloss (reflet, tel quel) }. */
-export function spillLight() {
-  const look = normalize(positionWorld.sub(cameraPosition)).toVar();
-  const out = reflect(look, normalWorld).toVar();
-  let soft = vec3(0);
-  let gloss = vec3(0);
-  for (let i = 0; i < COUNT; i++) {
-    const to = at.element(i).xyz.sub(positionWorld).toVar();
-    const d2 = dot(to, to).add(0.0012).toVar();
-    const dir = to.div(d2.sqrt()).toVar();
-    const near = max(float(1).sub(d2.div(REACH * REACH)), 0).pow(2);
-    // (Plafonnée : au ras de la source, elle ne brûle pas l'image.)
-    const c = hue.element(i).mul(min(float(0.02).div(d2), 1)).mul(near).toVar();
-    soft = soft.add(c.mul(dot(normalWorld, dir).mul(0.85).add(0.15).max(0)));
-    gloss = gloss.add(c.mul(dot(out, dir).max(0).pow(28)));
-  }
-  return { soft, gloss };
-}
+/**
+ * Lumière reçue de ces sources au point dessiné. `body` : ce que la matière en diffuse ; `glossy` : ce qu'elle en reflète.
+ * (Une source ne porte qu'à un mètre : presque tous les pixels n'en voient aucune, et passent leur chemin.)
+ */
+export const spillLight = (body, glossy) =>
+  Fn(() => {
+    const out = reflect(normalize(positionWorld.sub(cameraPosition)), normalWorld).toVar();
+    const soft = vec3(0).toVar();
+    const gloss = vec3(0).toVar();
+    for (let i = 0; i < COUNT; i++) {
+      const to = at.element(i).xyz.sub(positionWorld).toVar();
+      const d2 = dot(to, to).add(0.0012).toVar();
+      If(d2.lessThan(REACH * REACH), () => {
+        const dir = to.div(d2.sqrt()).toVar();
+        const near = float(1).sub(d2.div(REACH * REACH)).pow(2);
+        // (Plafonnée : au ras de la source, elle ne brûle pas l'image.)
+        const c = hue.element(i).mul(min(float(0.02).div(d2), 1)).mul(near).toVar();
+        soft.addAssign(c.mul(dot(normalWorld, dir).mul(0.85).add(0.15).max(0)));
+        gloss.addAssign(c.mul(dot(out, dir).max(0).pow(28)));
+      });
+    }
+    return soft.mul(body).add(gloss.mul(glossy));
+  })();

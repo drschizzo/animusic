@@ -316,6 +316,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     const whole = { start: Math.min(...ensemble.instruments.map((i) => i.start)), end: Math.max(...ensemble.instruments.map((i) => i.end)) };
     if (trunkView) entries.push({ root: trunkView.group, view: trunkView, probe: (t) => trunkView.update(t), times: span(whole) });
     if (stageProps) entries.push({ root: stageProps });
+    for (const root of towerView?.fixed ?? []) entries.push({ root });
     // Batteries de lanceurs : des centaines de pièces (tiges, bagues, fûts), une matrice chacune.
     if (passView)
       for (const v of passView.batteries)
