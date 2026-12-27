@@ -1342,3 +1342,7 @@ body.editing #bigPlay {
   stroke: rgba(255, 255, 255, 0.28);
   stroke-dasharray: 4 5;
 }
+#editOverlay .route.lost {
+  stroke: #ff5a52;
+  stroke-dasharray: 4 4;
+}

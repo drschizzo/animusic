@@ -9,6 +9,7 @@
 //
 // PLAN=canyon impose un plan de scène (voir src/core/stagePlans.js).
 // THEME=papier contrôle les formes d'un autre monde (voir src/core/theme.js).
+// EDITS=3 contrôle la scène après des retouches au hasard (voir retouches.mjs) ; le nombre est la graine.
 // PRESENTATION=machine contrôle la machine unique (voir src/models/tower.js).
 // Chaque morceau est contrôlé dans son propre processus, plusieurs à la fois.
 //
@@ -38,6 +39,7 @@ const { ballPosition, ballScale, activeBallRange } = await import('../src/models
 const { laneBall, laneBalls } = await import('../src/models/kitLane.js');
 const { stationBall, springContact, polyline } = await import('../src/models/ballistics.js');
 const { lowerBound, upperBound, sliced, drain } = await import('../src/core/util.js');
+const { retouch } = await import('./retouches.mjs');
 const { mountInstruments } = await import('../src/stage/scene.js');
 const { SHEAF_HUB, BRIDGE, REVOLVER, RAMP, RELAY } = await import('../src/models/passes.js');
 const { towerBalls } = await import('../src/models/tower.js');
@@ -156,7 +158,16 @@ async function check(name, song) {
   song.tracks.forEach((t, i) => (t.role = roles[i]));
   const parts = groupParts(song.tracks);
   const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
-  const ens = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { plan: process.env.PLAN ?? null, presentation: process.env.PRESENTATION ?? 'orchestra', meter: song.meter, passes: { trunkOptions: { pool: appRouting }, ...(process.env.KINDS ? { kinds: process.env.KINDS.split(',') } : {}) } }));
+  const build = (more) => sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { ...more, plan: process.env.PLAN ?? null, presentation: process.env.PRESENTATION ?? 'orchestra', meter: song.meter, passes: { trunkOptions: { pool: appRouting }, ...(process.env.KINDS ? { kinds: process.env.KINDS.split(',') } : {}) } }));
+  let ens = await build({});
+  if (process.env.EDITS) {
+    const before = ens;
+    ens = await build({ edits: retouch(before, Number(process.env.EDITS)) });
+    // Ce que les retouches ont coûté : lignes sans arrivée, points hors d'atteinte, notes sans bille.
+    const balls = (e) => e.instruments.reduce((n, i) => n + (i.model.row?.shots?.length ?? 0), 0) - (e.passes?.dropped?.length ?? e.passes?.dropped ?? 0);
+    const lines = ens.trunks?.lines ?? [];
+    console.log(`  retouches : ${lines.filter((l) => !l.arrived).length}/${lines.length} lignes sans arrivée (avant : ${(before.trunks?.lines ?? []).filter((l) => !l.arrived).length}), ${lines.reduce((n, l) => n + (l.missed?.length ?? 0), 0)}/${lines.reduce((n, l) => n + (l.via?.length ?? 0), 0)} points hors d’atteinte, billes ${balls(before)} → ${balls(ens)}`);
+  }
   const colors = song.tracks.map(() => new THREE.Color(1, 1, 1));
   const scene = new THREE.Group();
   const mounted = mountInstruments(ens, colors, scene, { freeze: !process.env.NO_FREEZE });

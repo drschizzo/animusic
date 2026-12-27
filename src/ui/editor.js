@@ -921,7 +921,7 @@ export class Editor {
       }
       const d = o.path(points);
       if (!d) continue;
-      o.draw(1, `route.${r.id}`, 'path', { d, stroke: r.color, class: `route${mine ? ' mine' : ''}${dirty ? ' flow' : ''}` });
+      o.draw(1, `route.${r.id}`, 'path', { d, stroke: r.color, class: `route${mine ? ' mine' : ''}${dirty ? ' flow' : ''}${mine && !dirty && r.arrived === false ? ' lost' : ''}` });
       if (!mine) continue;
       const missedOf = !fresh && !this.dirty ? r.missed : [];
       const kind = this.tower ? 'Trajet des billes' : r.kind === 'feed' ? 'Billes qui arrivent' : 'Billes qui repartent';
@@ -1073,7 +1073,7 @@ export class Editor {
         const lane = edits.lanes[ins.key] ?? {};
         const high = lane.high ?? this.tower.options.leap.base;
         html += '<h3>Trajet des billes</h3>';
-        html += field('Descente', select('run', { '': 'Selon la machine', ...DESCENTS }, lane.run ?? ''));
+        html += lane.via ? field('Descente', '<span class="muted">par tes points</span>') : field('Descente', select('run', { '': 'Selon la machine', ...DESCENTS }, lane.run ?? ''));
         html += slider('Grand saut', 'high', 0.2, 4, 0.1, high, this.metres(high));
         html += this.viaHint([`${ins.key}/feed`]);
       } else html += '<p class="hint">La batterie garde sa place, au pied de la machine.</p>';
@@ -1107,6 +1107,8 @@ export class Editor {
   viaHint(ids) {
     const n = ids.reduce((s, id) => s + this.viasOf(id).length, 0);
     const missed = this.dirty ? 0 : this.routes().filter((r) => ids.includes(r.id)).reduce((s, r) => s + r.missed.length, 0);
+    const stuck = !this.dirty && this.routes().some((r) => ids.includes(r.id) && r.arrived === false);
+    if (stuck) return `<p class="hint warn">Un trajet, en rouge, n’arrive pas jusqu’à l’instrument : trop de monde sur son chemin. Écarte un voisin${n ? ' ou <button class="link" data-do="straight" data-lines="' + esc(ids.join(' ')) + '">enlève les points de passage</button>' : ''}.</p>`;
     if (!n) return '<p class="hint">Tire sur le trait lumineux pour faire passer les billes ailleurs.</p>';
     return `<p class="hint${missed ? ' warn' : ''}">${missed ? `${missed} point${missed > 1 ? 's' : ''} hors d’atteinte, en rouge.` : `${n} point${n > 1 ? 's' : ''} de passage.`} <button class="link" data-do="straight" data-lines="${esc(ids.join(' '))}">Tout enlever</button></p>`;
   }

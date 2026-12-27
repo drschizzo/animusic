@@ -883,12 +883,14 @@ function routeVia(grid, from, to, heading, pipes, o, jam, zone, noCross, via) {
   const bridges = [];
   let at = from;
   let dir = heading;
+  let cut = false;
   const legs = [...via.map(([x, z]) => freeCell(grid, x, z)).filter(Boolean), null];
   for (const goal of legs) {
     if (goal && goal.i === at.i && goal.j === at.j) continue;
     const leg = goal ? route(grid, at, goal, dir, pipes, o, jam, null, noCross) : route(grid, at, to, dir, pipes, o, jam, zone, noCross);
     if (!leg || leg.length < 2) {
       if (goal) continue;
+      cut = true;
       break;
     }
     const end = leg[leg.length - 1];
@@ -906,7 +908,13 @@ function routeVia(grid, from, to, heading, pipes, o, jam, zone, noCross, via) {
     dir = -1; // (pas de demi-tour sur place : la case d'où l'on vient est prise)
   }
   for (const k of own) grid.blocked[k] = 0;
-  if (cells.length < 2) return null;
+  // Le détour enferme la ligne : arriver compte plus que passer par là (la vue signale les points manqués).
+  const tip = cells[cells.length - 1];
+  const there = tip && ((tip[0] === to.i && tip[1] === to.j) || zone?.has(grid.index(tip[0], tip[1])));
+  if (cut || cells.length < 2 || !there) {
+    const direct = route(grid, from, to, heading, pipes, o, jam, zone, noCross);
+    if (direct || cells.length < 2) return direct;
+  }
   cells.bridges = bridges;
   return cells;
 }
