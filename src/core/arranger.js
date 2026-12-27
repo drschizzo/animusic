@@ -35,6 +35,7 @@ import { doubledGroups } from './doublings.js';
 import { buildWinds, windStyle } from '../models/winds.js';
 import { mergeEvents, drain, lowerBound } from './util.js';
 import { mergeSpans } from './sections.js';
+import { entryFor, freeSpot, keyOf } from './edits.js';
 import { GM_ATTACK } from './gmAttack.js';
 
 
@@ -265,7 +266,7 @@ const HELD = new Set(['pads', 'glass', 'choir', 'tesla']);
  * `maxParts`, les plus petites parties rejoignent la plus grosse de même type (ou, pour une
  * voix tenue, une autre voix tenue). 16, comme les canaux d'un fichier MIDI : chaque famille
  * General MIDI d'un morceau a sa machine (les gradins en tiennent 16 sans en reporter derrière).
- * @param tracks pistes avec `role`, `program`, `notes`
+ * @param tracks pistes avec `role`, `program`, `notes` ; `apart` : la piste garde son instrument à elle
  * @returns [{ kind, tracks: [indices], notes: [{…, track}] }]
  */
 export function groupParts(tracks, { maxParts = 16 } = {}) {
@@ -274,10 +275,10 @@ export function groupParts(tracks, { maxParts = 16 } = {}) {
   tracks.forEach((t, i) => {
     const kind = t.role;
     if (!kind || kind === 'off' || kind === 'sound' || !t.notes?.length) return;
-    const key = kind === 'drums' || kind === 'balls' ? kind : `${kind}:${t.program ?? -1}`;
+    const key = kind === 'drums' || kind === 'balls' ? kind : `${kind}:${t.program ?? -1}${t.apart ? `:${i}` : ''}`;
     let part = byKey.get(key);
     if (!part) {
-      part = { kind, tracks: [], notes: [] };
+      part = { kind, tracks: [], notes: [], ...(t.apart ? { apart: true } : {}) };
       byKey.set(key, part);
       parts.push(part);
     }
@@ -286,7 +287,7 @@ export function groupParts(tracks, { maxParts = 16 } = {}) {
   });
   // Faute de partie de même type, une voix tenue (harmonica, chœur, bobines) rejoint une autre voix
   // tenue : l'orgue, ou à défaut la plus fournie ; elle en prend l'instrument.
-  const kin = (p, q) => q !== p && (q.kind === p.kind || (HELD.has(p.kind) && HELD.has(q.kind)));
+  const kin = (p, q) => q !== p && !p.apart && !q.apart && (q.kind === p.kind || (HELD.has(p.kind) && HELD.has(q.kind)));
   while (parts.length > maxParts) {
     const mergeable = parts.filter((p) => parts.some((q) => kin(p, q)));
     if (!mergeable.length) break;
@@ -532,7 +533,7 @@ const FUSIBLE = new Set(['bass', 'plucked', 'bells']);
  * raisonnable (56 hauteurs au plus, chaque section dans sa largeur). Une fois sur trois environ, la paire reste séparée.
  */
 function fuseParts(list) {
-  const cand = list.filter((p) => FUSIBLE.has(p.kind) && p.notes.length && !p.segments && !p.voices).sort((a, b) => b.notes.length - a.notes.length);
+  const cand = list.filter((p) => FUSIBLE.has(p.kind) && p.notes.length && !p.segments && !p.voices && !p.apart).sort((a, b) => b.notes.length - a.notes.length);
   if (cand.length < 2) return;
   const pitches = (p) => new Set(p.notes.map((n) => n.midi)).size;
   // Toutes les paires, les plus fournies d'abord, de familles différentes avant les autres.
@@ -577,7 +578,7 @@ const STACKS = [
 function stackParts(list, programs) {
   const count = (g) => g.reduce((n, { part }) => n + part.notes.length, 0);
   for (const { kinds, tiers, split } of STACKS) {
-    const own = list.filter((p) => kinds.includes(p.kind));
+    const own = list.filter((p) => kinds.includes(p.kind) && !p.apart);
     const units = own.flatMap((p) => {
       const tracks = tracksOf(p.notes);
       if (!split || tracks.length < 2) return [{ ...p, tracks: p.tracks ?? tracks, from: p }];
@@ -785,9 +786,11 @@ const hallSize = (others) => {
 /**
  * Sans grande tourelle : un plan de scène propre au morceau (voir stagePlans.js). Personne n'a de
  * place réservée. Modifie `others` en place.
+ * @param edits places posées à la main (voir edits.js) : elles l'emportent sur le plan
  * @returns { plan, halls } nom du plan, et emprises des salles des machines
  */
-function placeByPlan(others, { plan, hall, seatOf }) {
+function placeByPlan(others, { plan, hall, seatOf, edits = null }) {
+  if (edits) return placeByHand(others, { hall, edits });
   const items = others.map((it) => ({ it, kind: it.kind, seatW: it.seatW, seatD: it.seatD, tier: seatOf(it).tier, height: seatOf(it).height, n: it.n }));
   const staged = planStage(items, { seed: songSeed(others, 5), mirror: songSeed(others, 7) < 0.5, plan, hall });
   for (const p of staged.seats) {
@@ -801,6 +804,29 @@ function placeByPlan(others, { plan, hall, seatOf }) {
     if (it.riser > HIGH_SEAT) it.footSide = -1;
   }
   return { plan: staged.plan, halls: staged.halls };
+}
+
+/** Places posées à la main. Un instrument qui n'en a pas encore se range dans un creux, tourné vers le milieu du plateau. */
+function placeByHand(others, { hall, edits }) {
+  const halls = edits.halls.map(([x, z]) => ({ center: [x, z], yaw: 0, halfW: hall.w / 2, halfD: hall.d / 2 }));
+  const present = others.map((it) => it.key);
+  const seats = new Map(others.map((it) => [it, entryFor(edits.seats, it.key, present)]));
+  const rectOf = (it, [x, z, yaw]) => ({ key: it.key, center: [x, z], yaw, halfW: it.seatW / 2, halfD: it.seatD / 2 });
+  const taken = [...halls, ...others.filter((it) => seats.get(it)).map((it) => rectOf(it, seats.get(it)))];
+  for (const it of others) {
+    let seat = seats.get(it);
+    if (!seat) {
+      const facing = (x, z) => (it.kind === 'drums' ? 0 : Math.atan2(-x, 14 - z));
+      const spot = freeSpot(rectOf(it, [0, 0, 0]), taken, { yawAt: facing });
+      seat = [...(spot?.center ?? [0, -30]), spot?.yaw ?? 0, 0.6];
+      taken.push(rectOf(it, seat));
+    }
+    it.origin = [seat[0], 0, seat[1]];
+    it.yaw = it.kind === 'drums' ? 0 : seat[2];
+    it.riser = Math.max(0.3, seat[3]);
+    if (it.riser > HIGH_SEAT) it.footSide = -1;
+  }
+  return { plan: null, halls: halls.sort((a, b) => a.center[0] - b.center[0]) };
 }
 
 /**
@@ -936,7 +962,8 @@ function placeAround(others, { R, balls, seatOf }) {
  * @param controls contrôleurs expressifs par piste : [{ sustain, bends, mod }] (voir midi.js)
  * @param programs programme General MIDI de chaque piste (choix du style des vents)
  * @param options presentation : 'orchestra' (instruments séparés) ou 'machine' (tous sur un même bâti, voir tower.js) ;
- *   plan : plan de scène imposé (voir stagePlans.js), sinon tiré d'après le morceau
+ *   plan : plan de scène imposé (voir stagePlans.js), sinon tiré d'après le morceau ;
+ *   edits : retouches de l'utilisateur (voir edits.js), ou null
  * @returns { instruments: [{kind, model, tracks, onsets, busy, focus:{center,radius}, front, start, end}], start, end, radius }
  */
 export function buildEnsemble(parts, controls, programs, options) {
@@ -944,7 +971,7 @@ export function buildEnsemble(parts, controls, programs, options) {
 }
 
 /** La même construction, par étapes (voir `sliced` dans util.js) : un instrument, une ligne du réseau à la fois. */
-export function* ensembleSteps(parts, controls = [], programs = [], { plan = null, bench = false, presentation = 'orchestra', meter = [], passes: passOptions = {} } = {}) {
+export function* ensembleSteps(parts, controls = [], programs = [], { plan = null, bench = false, presentation = 'orchestra', meter = [], edits = null, passes: passOptions = {} } = {}) {
   // Une copie : la fusion des instruments mêlés ne touche pas aux parties de l'appelant (le son).
   const list = Array.isArray(parts)
     ? [...parts]
@@ -960,6 +987,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { plan = nul
   if (balls.balls.length) {
     instruments.push({
       kind: 'balls',
+      key: 'balls',
       model: balls,
       tracks: tracksOf(all('balls')),
       onsets: balls.impacts.map((i) => i.time),
@@ -1028,6 +1056,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { plan = nul
   // Encombrement de chaque estrade, puis placement.
   const seatOf = (it) => ({ ...SEATS[it.kind], ...(it.seat ?? {}) });
   others.forEach((it, k) => (it.index = k));
+  for (const it of others) it.key = keyOf(it.kind, it.tracks ?? tracksOf(it.notes));
   for (const it of others) {
     const seat = seatOf(it);
     it.seatW = (seat.width ?? it.width + seat.extraW) + 2 * RISER_PAD;
@@ -1041,8 +1070,8 @@ export function* ensembleSteps(parts, controls = [], programs = [], { plan = nul
   if (balls.balls.length) placeAround(others, { R, balls, seatOf });
   else if (others.length) {
     // Machine unique (voir tower.js) : tous sur un même bâti, si le morceau s'y prête ; sinon, l'orchestre.
-    if (presentation === 'machine') facade = placeOnTower(others, seatOf);
-    if (!facade) stagePlan = placeByPlan(others, { plan, hall, seatOf });
+    if (presentation === 'machine') facade = placeOnTower(others, seatOf, { edits });
+    if (!facade) stagePlan = placeByPlan(others, { plan, hall, seatOf, edits: edits?.stage });
   }
 
   for (const it of others) {
@@ -1072,6 +1101,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { plan = nul
     }
     instruments.push({
       kind: it.kind,
+      key: it.key,
       model: it.model,
       tracks: it.tracks,
       mainTrack: it.mainTrack,
@@ -1105,9 +1135,10 @@ export function* ensembleSteps(parts, controls = [], programs = [], { plan = nul
   const cornerOf = (f) => Math.max(...[-1, 1].flatMap((a) => [-1, 1].map((b) => Math.hypot(f.center[0] + Math.cos(f.yaw) * a * f.halfW + Math.sin(f.yaw) * b * f.halfD, f.center[1] - Math.sin(f.yaw) * a * f.halfW + Math.cos(f.yaw) * b * f.halfD))));
   const radiusOf = (seats) =>
     stagePlan
-      ? Math.max(10, ...[...seats, ...stagePlan.halls].map((f) => cornerOf(f) + margin))
+      ? Math.max(10, edits?.stage?.radius ?? 0, ...[...seats, ...stagePlan.halls].map((f) => cornerOf(f) + margin))
       : Math.max(R + 6.2, ...seats.filter(Boolean).map((f) => Math.hypot(...f.center) + Math.max(f.halfW, f.halfD) + margin));
   const ensemble = { instruments, start, end, radius: R, stageRadius: radiusOf(instruments.map((i) => i.footprint)), props: [], ...(stagePlan ?? {}) };
+  if (edits) ensemble.edits = edits;
   ensemble.meter = meter; // grille des temps du fichier (voir listen.js)
   if (facade) {
     ensemble.tower = yield* planTowerSteps(ensemble, facade);

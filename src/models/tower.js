@@ -31,6 +31,7 @@ import { clearanceOf } from './clearance.js';
 import { commandOf } from './command.js';
 import { bridgesOf, staysOf } from './stays.js';
 import { segment } from './figures.js';
+import { entryFor } from '../core/edits.js';
 import { lowerBound, upperBound } from '../core/util.js';
 
 export const TOWER = {
@@ -184,6 +185,44 @@ function compose(rows, o, floor) {
   }
   return best;
 }
+
+/** Un instrument trop large pour le cœur, ou une pile trop haute pour ses voies, n'y tient pas. */
+export const heartFits = (half, o = TOWER) => half <= o.heartHalf;
+
+/**
+ * Composition voulue par l'utilisateur (voir edits.js) : le cœur et les colonnes dans l'ordre donné, de
+ * bas en haut. Un instrument absent du plan (piste ajoutée depuis) va sur la colonne la plus basse ; ce qui
+ * ne tient pas où on l'a mis (trop large pour le cœur, colonne pleine) en ouvre une au bord.
+ */
+function arranged(rows, wanted, o, floor) {
+  if (!wanted) return null;
+  const present = rows.map((r) => r.it.key);
+  const left = new Set(rows);
+  const take = (keys) =>
+    keys.flatMap((key) => {
+      const r = [...left].find((q) => q.it.key === key) ?? [...left].find((q) => entryFor({ [key]: true }, q.it.key, present));
+      return r && left.delete(r) ? [r] : [];
+    });
+  const heart = take(wanted.heart);
+  const sides = [wanted.left, wanted.right].map((cols) => cols.map(take).filter((c) => c.length));
+  const homeless = [...heart.splice(3), ...heart.filter((r) => !heartFits(r.half, o)), ...left];
+  const inHeart = heart.filter((r) => heartFits(r.half, o));
+  for (const side of sides) for (const c of side) homeless.push(...c.splice(o.deepest));
+  for (const r of homeless) {
+    const top = (c) => c.reduce((s, q) => s + q.height, 0);
+    const low = sides.flat().filter((c) => c.length < o.deepest).sort((a, b) => top(a) - top(b))[0];
+    const highest = Math.max(0, ...sides.flat().map(top));
+    if (low && top(low) + r.height <= highest + 0.5) low.push(r);
+    else sides[sides[0].length <= sides[1].length ? 0 : 1].push([r]);
+  }
+  if (!sides.flat().length && !inHeart.length) return null;
+  return {
+    byHand: true,
+    heart: inHeart.length ? stack(inHeart, o, floor, o.liftZ + 0.38) : { put: [], top: 0 },
+    start: o.core + 0.4 + (inHeart.length ? o.beside - 0.2 + inHeart.length * o.drop : 0),
+    sides,
+  };
+}
 const wide = (list, o) => Math.max(o.narrow, 2 * Math.max(...list.map((r) => r.half)));
 
 /** Répartit les instruments en colonnes de hauteurs voisines : les plus larges près du cœur, et en bas. */
@@ -225,7 +264,7 @@ export function placeOnTower(others, seatOf, options = {}) {
   });
   const kitHeight = drums ? Math.max(seatOf(drums).height, drums.rideTop ?? 0) : 0;
   const floor = (drums ? o.kitBase + kitHeight : 1.2) + o.under + 2 * o.drum.r + 0.45; // au-dessus du cylindre
-  const plan = compose(rows, o, floor);
+  const plan = arranged(rows, options.edits?.tower, o, floor) ?? compose(rows, o, floor);
   if (!plan) return null;
   const bays = [];
   const columns = [];
@@ -249,7 +288,7 @@ export function placeOnTower(others, seatOf, options = {}) {
       const inner = x;
       const far = inner + wide(list, o);
       const out = far - 0.2 - (list.length - 1) * 0.15; // bord extérieur des lacets de retour ; au-delà, leurs coudes
-      column(side, ring, { side, ring, inner, far, shaft0: inner, shaft1: inner + o.shaft, out, outIn: out - o.outer, edge: far + 0.2, bays: [] }, bestStack(list, o, o.base, o.back));
+      column(side, ring, { side, ring, inner, far, shaft0: inner, shaft1: inner + o.shaft, out, outIn: out - o.outer, edge: far + 0.2, bays: [] }, (plan.byHand ? stack : bestStack)(list, o, o.base, o.back));
       x = far + o.gap;
     });
   });
@@ -258,7 +297,7 @@ export function placeOnTower(others, seatOf, options = {}) {
     Object.assign(drums, { origin: [0, 0, 1.35], yaw: 0, riser: o.kitBase });
     bays.push({ it: drums, side: 0, ring: -1, level: 0, y: o.kitBase, x0: -o.core, x1: o.core, z: 1.35, height: kitHeight });
   }
-  return { bays, columns, options: o };
+  return { bays, columns, options: o, lanes: options.edits?.lanes ?? {} };
 }
 
 /** Choisit le côté par lequel une rangée dépouillée est servie (−1 : x négatifs). */
@@ -312,6 +351,7 @@ export function* planTowerSteps(ensemble, plan) {
       const { row, ride } = ins.model;
       const f = frameOf(ins);
       const pace = paceOf(row.shots.map((q) => q.time - q.station.before), base, row);
+      const own = plan.lanes?.[ins.key] ?? {}; // voie retouchée à la main (voir edits.js)
       const o = swift(base, pace);
       const r = row.ballRadius;
       const j = c.bays.indexOf(bay);
@@ -336,9 +376,9 @@ export function* planTowerSteps(ensemble, plan) {
         // (Celle qui va le plus loin part la première et vole le plus haut : les paraboles s'emboîtent.)
         const inlet = [s(c.shaft0 + 0.1), H - 0.06, z];
         const far = Math.abs(c.shaft0) - Math.abs(t);
-        leapTo(T, [t, H, zb], (v) => [inlet[0] - s(0.2) - s(0.36 * Math.abs(v[0] / v[1])), H + 0.3, z], Math.min(o.leap.most, o.leap.base + o.leap.slope * far), 1.7 * pace, o, leaps);
+        leapTo(T, [t, H, zb], (v) => [inlet[0] - s(0.2) - s(0.36 * Math.abs(v[0] / v[1])), H + 0.3, z], own.high ?? Math.min(o.leap.most, o.leap.base + o.leap.slope * far), 1.7 * pace, o, leaps);
         T.land([[inlet[0] - s(0.2), H - 0.06, z], inlet], 1.7 * pace, 0.13, 0.05);
-        descend(T, { x0: s(c.shaft0), x1: s(c.shaft1), y1: E[1] + 0.05, z, legs: 0, seed: m + (side > 0 ? 3 : 0) }, o);
+        descend(T, { x0: s(c.shaft0), x1: s(c.shaft1), y1: E[1] + 0.05, z, legs: 0, seed: m + (side > 0 ? 3 : 0), run: own.run, via: own.via?.map(([x, y]) => [Math.sign(x) === side ? x : -x, y]), limit: s(c.outIn - 0.08) }, o);
         turn = s(c.shaft0 - o.turn);
       }
       const bend = [[turn, E[1] + 0.03, z], [turn, E[1] + 0.02, E[2]]];
@@ -1325,8 +1365,11 @@ const slowest = (points, times) => {
  * Descente d'un puits, dans un plan : des lacets d'un bord à l'autre, entre lesquels la bille tourne dans une
  * épingle de verre. Certains lacets sont des plots où elle ricoche ; quelques épingles s'allongent en chutes.
  * @param x0 bord d'entrée, x1 l'autre bord ; `legs` 1 : elle sort par x1, 0 : par x0
+ * @param run obstacle choisi à la main : 'lacets', 'ricochets', 'chutes' ou 'toboggan' (sinon, un peu de tout)
+ * @param via points de passage [x, y] posés à la main : la voie va de l'un à l'autre ; `limit` : bord à ne pas franchir
  */
-function descend(T, { x0, x1, y1, z, legs, seed }, o) {
+function descend(T, { x0, x1, y1, z, legs, seed, run = null, via = null, limit = x1 }, o) {
+  if (via?.length) return wander(T, { x0, y1, z, via, limit, run }, o);
   const dir = Math.sign(x1 - x0);
   const r = o.pin;
   const L = Math.abs(x1 - x0) - 2 * r;
@@ -1337,13 +1380,16 @@ function descend(T, { x0, x1, y1, z, legs, seed }, o) {
   let n = Math.min(Math.floor((total + 2 * r) / (fall + 2 * r)), Math.round(total / o.storey));
   if (n % 2 !== legs) n += n + 1 <= Math.floor((total + 2 * r) / (fall + 2 * r)) ? 1 : -1;
   n = Math.max(legs ? 1 : 2, n);
-  const slack = Math.max(0, total - n * fall - (n - 1) * 2 * r);
+  if (run === 'chutes' || run === 'toboggan') while (n > 2 + legs && total / n < (run === 'chutes' ? 2.2 : 1.5)) n -= 2;
+  // (Toboggans : le jeu passe dans la pente ; ailleurs, dans les épingles.)
+  const slack = run === 'toboggan' ? 0 : Math.max(0, total - n * fall - (n - 1) * 2 * r);
   const pins = Array.from({ length: n - 1 }, () => 0);
   const deep = pins.map((_, i) => i).filter((i) => (i + seed) % 3 === 1);
   (deep.length ? deep : pins.map((_, i) => i)).forEach((i, _, all) => (pins[i] = slack / all.length));
   // Tout le jeu en une ou deux grandes chutes libres, d'une buse à un entonnoir.
   const falls = Math.max(1, Math.ceil(slack / o.plunge));
-  if (pins.length >= falls && slack / falls > 0.62) {
+  if (run === 'lacets' || run === 'ricochets') pins.fill(slack / Math.max(1, pins.length));
+  else if (pins.length >= falls && slack / falls > 0.62) {
     pins.fill(0);
     for (let i = 0; i < falls; i++) pins[(Math.floor(((i + 0.5) * pins.length) / falls) + (seed % 2 && pins.length > falls + 1 ? 1 : 0)) % pins.length] += slack / falls;
   }
@@ -1351,14 +1397,14 @@ function descend(T, { x0, x1, y1, z, legs, seed }, o) {
   const b = x1 - dir * r;
   let y = top;
   // (Une descente sans épingle rattrape tout son jeu en pente.)
-  const rest = n === 1 ? total : fall;
+  const rest = n === 1 ? total : run === 'toboggan' ? (total - (n - 1) * 2 * r) / n : fall;
   const rolling = (h) => Math.sqrt(o.roll ** 2 + 2 * GRAVITY * o.grip * Math.max(0, h));
   T.add('rails', [T.last(), [a, y, z]], o.roll);
   for (let k = 0; k < n; k++) {
     const [p, q] = k % 2 ? [b, a] : [a, b];
     const s = Math.sign(q - p);
     const y0 = y;
-    if (n > 1 && k > 0 && k < n - 1 && (k + seed) % 3 === 0) bounceLeg(T, p, q, y0, y0 - rest, z, o);
+    if (run ? run === 'ricochets' : n > 1 && k > 0 && k < n - 1 && (k + seed) % 3 === 0) bounceLeg(T, p, q, y0, y0 - rest, z, o);
     else {
       // Trop raide pour une pente droite : un toboggan, à plat aux deux bouts.
       const steep = rest > 0.35 * Math.abs(q - p);
@@ -1396,6 +1442,38 @@ function descend(T, { x0, x1, y1, z, legs, seed }, o) {
   }
   // Sortie : droit devant, jusqu'au bord du puits.
   T.add('rails', [T.last(), [legs ? x1 : x0, T.last()[1], z]], o.roll);
+}
+
+/**
+ * Descente par des points de passage : de l'un au suivant, des plots si l'on veut des ricochets et que la pente s'y
+ * prête, sinon un tube de verre arrondi à chaque point. Elle ne remonte jamais.
+ */
+function wander(T, { x0, y1, z, via, limit, run }, o) {
+  const [lo, hi] = [Math.min(x0, limit), Math.max(x0, limit)];
+  let y = T.last()[1];
+  const stops = [];
+  const list = [...via].sort((a, b) => b[1] - a[1]);
+  list.forEach(([x, want], k) => {
+    const below = y1 + 0.12 * (list.length - k); // de quoi descendre jusqu'aux suivants
+    y = Math.min(y - 0.08, Math.max(below, want));
+    if (y > y1 + 0.05) stops.push([Math.min(hi - o.pin * 0.5, Math.max(lo + o.pin * 0.5, x)), y, z]);
+  });
+  const end = [x0, y1, z];
+  let tube = [];
+  const flush = () => {
+    if (tube.length) T.tube([T.last(), ...tube], o.roll, 0.16);
+    tube = [];
+  };
+  let from = T.last();
+  for (const p of [...stops, end]) {
+    const [dx, dy] = [Math.abs(p[0] - from[0]), from[1] - p[1]];
+    if (run === 'ricochets' && dx > 0.7 && dy < 0.45 * dx) {
+      flush();
+      bounceLeg(T, T.last()[0], p[0], T.last()[1], p[1], z, o);
+    } else tube.push(p);
+    from = p;
+  }
+  flush();
 }
 
 /** Un lacet en ricochets : la bille saute de plot en plot, chacun un peu plus bas. */

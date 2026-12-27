@@ -79,7 +79,7 @@ function strip({ floor, lines, footprints, orders, options }) {
   const { memo, pool, given, ...rest } = options;
   const { memo: _m, pool: _p, ...asked } = given;
   void memo, pool, _m, _p;
-  const ports = lines.map(({ instrument, kind, foot, dive, zone }) => ({ instrument, kind, foot, dive, zone: zone ?? null }));
+  const ports = lines.map(({ instrument, kind, foot, dive, zone, via }) => ({ instrument, kind, foot, dive, zone: zone ?? null, via: via ?? null }));
   return {
     floor: data(floor),
     lines: ports,

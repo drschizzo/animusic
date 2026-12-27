@@ -2,6 +2,7 @@
 // WebGL 2) : grain des matières, verre, métal tourné, lueurs, peaux, rayons, décor. Les
 // explications de fond sont à côté de leurs appels, dans materials.js et dans les vues.
 
+import { Slots } from './slots.js';
 import {
   MeshStandardNodeMaterial,
   MeshPhysicalNodeMaterial,
@@ -1097,8 +1098,8 @@ export function instanceGlow(material) {
  * libérés ; la scène suivante repart du début.
  */
 const GLOW_W = 256;
-const GLOW_H = 16;
-const glowAtlas = { data: new Float32Array(GLOW_W * GLOW_H * 4), texture: null, next: 0, live: 0 };
+const GLOW_H = 32;
+const glowAtlas = { data: new Float32Array(GLOW_W * GLOW_H * 4), texture: null, slots: new Slots(GLOW_W * GLOW_H) };
 
 /** Réserve `count` cases : { base, data, texture, release } ; null si la texture est pleine. */
 export function glowSlots(count) {
@@ -1106,17 +1107,10 @@ export function glowSlots(count) {
     glowAtlas.texture = new DataTexture(glowAtlas.data, GLOW_W, GLOW_H, RGBAFormat, FloatType);
     glowAtlas.texture.needsUpdate = true;
   }
-  if (glowAtlas.live === 0) glowAtlas.next = 0;
-  if (glowAtlas.next + count > GLOW_W * GLOW_H) return null;
-  const base = glowAtlas.next;
-  glowAtlas.next += count;
-  glowAtlas.live++;
+  const base = glowAtlas.slots.take(count);
+  if (base === null) return null;
   glowAtlas.data.fill(0, base * 4, (base + count) * 4);
-  let released = false;
-  const release = () => {
-    if (!released) glowAtlas.live--;
-    released = true;
-  };
+  const release = glowAtlas.slots.releaser(base);
   return { base, data: glowAtlas.data, texture: glowAtlas.texture, release };
 }
 
@@ -1162,9 +1156,9 @@ export function slotGlow(material, glow) {
  * la vitesse à l'écran : flou de mouvement, TAAU).
  */
 const POSE_W = 1024;
-const POSE_H = 16;
+const POSE_H = 32;
 const POSE_TEXELS = 6;
-const poseAtlas = { data: new Float32Array(POSE_W * POSE_H * 4), texture: null, next: 0, live: 0 };
+const poseAtlas = { data: new Float32Array(POSE_W * POSE_H * 4), texture: null, slots: new Slots(Math.floor((POSE_W * POSE_H) / POSE_TEXELS)) };
 
 /** Réserve `count` pièces : { base, data, texture, release } ; null si la texture est pleine. */
 export function poseSlots(count) {
@@ -1172,17 +1166,10 @@ export function poseSlots(count) {
     poseAtlas.texture = new DataTexture(poseAtlas.data, POSE_W, POSE_H, RGBAFormat, FloatType);
     poseAtlas.texture.needsUpdate = true;
   }
-  if (poseAtlas.live === 0) poseAtlas.next = 0;
-  if ((poseAtlas.next + count) * POSE_TEXELS > POSE_W * POSE_H) return null;
-  const base = poseAtlas.next;
-  poseAtlas.next += count;
-  poseAtlas.live++;
+  const base = poseAtlas.slots.take(count);
+  if (base === null) return null;
   poseAtlas.data.fill(0, base * POSE_TEXELS * 4, (base + count) * POSE_TEXELS * 4);
-  let released = false;
-  const release = () => {
-    if (!released) poseAtlas.live--;
-    released = true;
-  };
+  const release = poseAtlas.slots.releaser(base);
   return { base, data: poseAtlas.data, texture: poseAtlas.texture, texels: POSE_TEXELS, release };
 }
 

@@ -191,6 +191,11 @@ function ports(ensemble, o) {
       out.push({ sink, instrument: k, kit: true, kind: 'feed', foot: footAt(p), dive: footAt(p), rect: g, crest: kit.ride.crest, ballRadius: kit.options.ballRadius, ...ride, shots: () => kit.shots.map((s) => ({ time: s.time - s.station.before - (sink ? sink.span + o.stem : o.drumHidden), track: s.track, ...note(s) })) });
     }
   });
+  // Points de passage posés à la main (voir edits.js).
+  for (const l of out) {
+    const via = ensemble.edits?.vias?.[`${ensemble.instruments[l.instrument].key}/${l.kind}`];
+    if (via?.length) l.via = via;
+  }
   return out;
 }
 
@@ -716,7 +721,8 @@ function workspace(states) {
  * @param zone autres arrivées acceptées (indices de cases) : le tour de l'estrade, où la ligne
  *   peut aussi plonger si le pied visé est hors d'atteinte (`to` guide seulement la recherche)
  */
-function route(grid, from, to, heading, pipes, o, jam = null, zone = null, noCross = null) {
+function route(grid, from, to, heading, pipes, o, jam = null, zone = null, noCross = null, via = null) {
+  if (via?.length) return routeVia(grid, from, to, heading, pipes, o, jam, zone, noCross, via);
   const { size, half, blocked, index } = grid;
   const goal = index(to.i, to.j);
   const W = workspace(size * size * 4);
@@ -868,6 +874,44 @@ function route(grid, from, to, heading, pipes, o, jam = null, zone = null, noCro
 }
 
 /**
+ * Tracé par des points de passage, l'un après l'autre. La ligne ne repasse pas sur ses propres cases ;
+ * un point hors d'atteinte est sauté (la vue le signale, voir `missed` dans planTrunkSteps).
+ */
+function routeVia(grid, from, to, heading, pipes, o, jam, zone, noCross, via) {
+  const own = [];
+  const cells = [];
+  const bridges = [];
+  let at = from;
+  let dir = heading;
+  const legs = [...via.map(([x, z]) => freeCell(grid, x, z)).filter(Boolean), null];
+  for (const goal of legs) {
+    if (goal && goal.i === at.i && goal.j === at.j) continue;
+    const leg = goal ? route(grid, at, goal, dir, pipes, o, jam, null, noCross) : route(grid, at, to, dir, pipes, o, jam, zone, noCross);
+    if (!leg || leg.length < 2) {
+      if (goal) continue;
+      break;
+    }
+    const end = leg[leg.length - 1];
+    if (goal && (end[0] !== goal.i || end[1] !== goal.j)) continue;
+    const shift = Math.max(0, cells.length - 1);
+    for (const b of leg.bridges) bridges.push({ start: b.start + shift, length: b.length });
+    cells.push(...(cells.length ? leg.slice(1) : leg));
+    if (!goal) break;
+    // (La dernière case reste libre : la suite en repart.)
+    for (const [i, j] of leg.slice(0, -1)) {
+      const k = grid.index(i, j);
+      if (!grid.blocked[k]) (grid.blocked[k] = 1), own.push(k);
+    }
+    at = { i: end[0], j: end[1] };
+    dir = -1; // (pas de demi-tour sur place : la case d'où l'on vient est prise)
+  }
+  for (const k of own) grid.blocked[k] = 0;
+  if (cells.length < 2) return null;
+  cells.bridges = bridges;
+  return cells;
+}
+
+/**
  * Pont en dos d'âne d'un tapis par-dessus d'autres, depuis la case (i, j) dans la direction d :
  * `o.ramp` cases de montée, libres ; le tablier, au-dessus d'un à trois tapis voisins et
  * parallèles, tous perpendiculaires et droits à cet endroit (pas un coude, ni la machine d'un
@@ -916,7 +960,7 @@ function withBridges(cells, bridges, shift) {
 
 /** Empreinte d'une scène pour la mémoire des tracés : plateau, départs et pieds des lignes. */
 function signature(ensemble, all, orders) {
-  const text = JSON.stringify([ensemble.stageRadius.toFixed(3), orders, all.map((l) => [l.instrument, l.kind, l.foot.map((v) => v.toFixed(3))])]);
+  const text = JSON.stringify([ensemble.stageRadius.toFixed(3), orders, all.map((l) => [l.instrument, l.kind, l.foot.map((v) => v.toFixed(3)), ...(l.via ?? [])])]);
   let h = 5381;
   for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
   return h.toString(36) + all.length;
@@ -1108,7 +1152,7 @@ function* layoutSteps(footprints, floor, banks, sequence, o) {
     const old = paths.get(l);
     if (old) touch(old.slice(1), -1);
     const to = goals.get(l);
-    const r = to && route(grid, tipOf(l), to, 3, usage, o, jam, zones.get(l));
+    const r = to && route(grid, tipOf(l), to, 3, usage, o, jam, zones.get(l), null, l.via);
     paths.set(l, r);
     if (r) touch(r.slice(1), 1);
   };
@@ -1150,7 +1194,7 @@ function* layoutSteps(footprints, floor, banks, sequence, o) {
     const stub = stubs.get(l);
     const to = goals.get(l);
     let rest = paths.get(l);
-    rest = !rest || rest.slice(1).some((c) => grid.blocked[at(c)] && !(c[0] === to.i && c[1] === to.j)) ? to && bridged(l, (nc) => route(grid, tipOf(l), to, 3, pipes, o, null, zones.get(l), nc)) : rest;
+    rest = !rest || rest.slice(1).some((c) => grid.blocked[at(c)] && !(c[0] === to.i && c[1] === to.j)) ? to && bridged(l, (nc) => route(grid, tipOf(l), to, 3, pipes, o, null, zones.get(l), nc, l.via)) : rest;
     if (!rest || rest.length < 2) {
       o.debug?.(`sans tracé : #${l.instrument} ${l.kind}, départ ${JSON.stringify(tipOf(l))}, arrivée ${JSON.stringify(to)}`);
       continue;
@@ -1179,7 +1223,7 @@ function* layoutSteps(footprints, floor, banks, sequence, o) {
     const own = line.rest.filter((_, q) => q > 0 && !over.has(q));
     for (const [i, j] of own) grid.blocked[at([i, j])] = pipes[at([i, j])] = 0;
     const [di, dj] = grid.toCell(l.dive[0], l.dive[1]);
-    const r = bridged(l, (nc) => route(grid, tipOf(l), { i: di, j: dj }, 3, pipes, o, null, near, nc));
+    const r = bridged(l, (nc) => route(grid, tipOf(l), { i: di, j: dj }, 3, pipes, o, null, near, nc, l.via));
     const ok = r && near.has(at(r[r.length - 1])) && r.slice(1).every((c) => !grid.blocked[at(c)]);
     if (ok) {
       mark(r);
@@ -1382,7 +1426,7 @@ function departureOrder(grid, all, o, i0 = 0, j0 = 0) {
   const path = new Map();
   for (const l of all) {
     const to = freeCell(grid, l.foot[0], l.foot[1]);
-    const r = to && route(grid, tip, to, 3, none, o);
+    const r = to && route(grid, tip, to, 3, none, o, null, null, null, l.via);
     path.set(l, r ? [...stub.slice(0, -1), ...r] : null);
   }
   // Virage d'un pas v par rapport au cap d : négatif à gauche (x vers la droite, z vers le public, vu d'en haut).
@@ -1551,6 +1595,8 @@ export function* planTrunkSteps(ensemble, options = {}) {
     l.turns = m.turns;
     l.bends = bendsOf(l.maze, l.kind === 'feed' ? m.corners : m.corners.reverse());
     l.balls = [];
+    // Points de passage que la ligne n'a pas pu atteindre.
+    if (l.via) l.missed = l.via.map(([x, z], k) => (l.maze.points.some((p, i, all) => i && segDist([all[i - 1][0], all[i - 1][2]], [p[0], p[2]], [x, z]) < 0.6) ? -1 : k)).filter((k) => k >= 0);
     yield;
   }
   // Rigoles vitrées, une fois les tapis posés : la colonne de montée de chaque ligne se plaque

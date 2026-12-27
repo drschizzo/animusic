@@ -1570,7 +1570,9 @@ export function* planPassSteps(ensemble, options = {}) {
       return lost;
     };
     let found = null;
-    for (const kind of options.kinds ?? kinds) {
+    // Mécanisme choisi à la main (voir edits.js) : essayé d'abord, les autres en repli.
+    const asked = ensemble.edits?.launchers?.[recv.key];
+    for (const kind of options.kinds ?? (asked ? [asked, ...kinds.filter((q) => q !== asked)] : kinds)) {
       found = kind === 'relay' ? yield* searchRelay() : { sheaf: searchSheaves, bridge: searchBridge, revolver: searchRevolver, ramp: searchRamp }[kind]();
       if (found && missed(found) <= MISS * row.shots.length) break;
       if (found) o.debug?.(`${kind} : trop de notes sans bille`);

@@ -512,7 +512,8 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
     const b = line.ballRadius;
     const w = half(b);
     const figures = claimed.get(line);
-    for (const [r0, r1] of openRuns(line)) {
+    const asked = askedOf(line); // obstacle choisi à la main (voir edits.js)
+    for (const [r0, r1] of asked === 'flat' ? [] : openRuns(line)) {
       if (r1 - r0 < o.minRun) continue;
       const A = line.maze.pointAt(r0);
       const d = line.maze.tangentAt((r0 + r1) / 2);
@@ -530,7 +531,8 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
         const grid = 0.64;
         const start = s + (Math.ceil((abs0 + s - r0) / grid - 1e-6) * grid - (abs0 + s - r0));
         const spot = Math.round((abs0 + start - r0) / 3);
-        const styles = stylesAt(`${across.map(Math.round)},${lateral},${spot}`, lateral * 7.3 + spot);
+        const usual = stylesAt(`${across.map(Math.round)},${lateral},${spot}`, lateral * 7.3 + spot);
+        const styles = asked ? [asked, ...usual.filter((q) => q !== asked)] : usual;
         const found = figureAt(start, Math.min(o.maxRun, r1 - start), styles);
         if (!found) {
           s = start + grid / 2;
@@ -587,6 +589,11 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
   tr.figures = built;
   return tr;
 
+  /** Obstacle que l'utilisateur a choisi pour cette ligne (l'un des `STYLES`, ou 'flat' : aucun). */
+  function askedOf(line) {
+    return ensemble.edits?.figures?.[`${ensemble.instruments[line.instrument].key}/${line.kind}`] ?? null;
+  }
+
   /** Droites d'une ligne, moins ses tresses. */
   function openRuns(line) {
     let runs = runsOf(line, to);
@@ -597,7 +604,7 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
   /** Tresses : deux lignes voisines, dans le même sens, s'enroulent l'une autour de l'autre. */
   function* braids() {
     let n = 0;
-    const runs = tr.lines.flatMap((line) => runsOf(line, to).filter(([a, b]) => b - a > 4).map(([a, b]) => {
+    const runs = tr.lines.filter((line) => !askedOf(line)).flatMap((line) => runsOf(line, to).filter(([a, b]) => b - a > 4).map(([a, b]) => {
       const d = line.maze.tangentAt((a + b) / 2);
       const A = line.maze.pointAt(a);
       return { line, a, b, d, A, across: [-d[2], 0, d[0]], q: A[0] * d[0] + A[2] * d[2], w: -A[0] * d[2] + A[2] * d[0] };
