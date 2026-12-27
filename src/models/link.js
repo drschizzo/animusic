@@ -400,6 +400,10 @@ function supports(track, { world, ups, place }, route, b, ctx, o) {
       if (q - q0 > reach || q - q0 < 0.4 || q1 - q < 0.4) continue;
       const i = track.points.findIndex((p) => p[0] >= q);
       if (i < 1 || inside(i, (p) => p.look !== 'rails' || p.helix || p.loop || p.masted)) continue;
+      // (Là où la voie plonge sans s'incliner d'autant, le bras de la suspente couperait le passage de la bille.)
+      const [p0, p1] = [world[i - 1], world[Math.min(world.length - 1, i + 1)]];
+      const along = p1.map((v, c) => v - p0[c]);
+      if (Math.abs(along.reduce((t, v, c) => t + v * ups[i][c], 0)) > 0.6 * Math.hypot(...along)) continue;
       for (const side of [1, -1]) {
         const [, y, w] = track.points[i];
         // D'équerre avec la voie : dans une pente raide, à l'aplomb, le bras couperait le passage de la bille.

@@ -57,11 +57,31 @@ export function* staysOf(tower, inst, clear, options = {}) {
   };
   const held = [];
   for (const bay of tower.bays) {
-    const { row } = inst[bay.instrument].model;
+    const { model } = inst[bay.instrument];
+    const { row } = model;
     const lane = tower.lanes.find((l) => l.instrument === bay.instrument);
     if (!row || lane.kit) continue;
     yield;
     const allow = { bay };
+    // Carillon : une jambe peut passer entre deux tubes, pas à travers l'un d'eux ni une colonne du portique.
+    const through = ({ line }) => {
+      if (!model.bells) return true;
+      const c = (bay.x0 + bay.x1) / 2;
+      const { cord, top } = model.options;
+      const solids = [
+        ...model.bells.map((b) => ({ x: c + b.x, w: model.radius + 0.02, low: top - cord - b.length - 0.03, high: top })),
+        ...[-1, 1].map((q) => ({ x: c + (q * model.width) / 2, w: 0.1, low: 0, high: top + 0.5 })),
+        { x: c, w: model.width / 2 + 0.15, low: top - 0.06, high: top + 0.5 }, // le couronnement : traverses, balustres et fronton
+      ];
+      return line.slice(1).every((q, i) => {
+        const p = line[i];
+        const [a, b] = [Math.min(p[0], q[0]) - r, Math.max(p[0], q[0]) + r];
+        const [far, close] = [Math.min(p[2], q[2]), Math.max(p[2], q[2])];
+        if (far > bay.z + 0.15 || close < bay.z - 0.5) return true;
+        const y = p[1] - bay.y;
+        return solids.every((k) => b < k.x - k.w || a > k.x + k.w || y > k.high + r || y < k.low - r);
+      });
+    };
     // Goulottes : à chaque bout de leur poutre, un poteau, tenu par une jambe.
     for (const [k, [y, z]] of (row.gated ? row.ramps : []).entries()) {
       const beam = beamOf(row, y, z);
@@ -81,7 +101,7 @@ export function* staysOf(tower, inst, clear, options = {}) {
             const post = [...head, [x, low, B[1]]];
             if (!clear(post, r, allow)) break;
             const found = toRib([x, low, B[1]], past);
-            if (!found) continue;
+            if (!found || !through(found)) continue;
             lay(post);
             fix(found);
             done = true;
@@ -122,7 +142,7 @@ export function* staysOf(tower, inst, clear, options = {}) {
             const post = [[x, under + 0.006, z], [x, y, z], [X, y, z], ...(drop ? [[X, y + drop, z]] : [])];
             if (!clear(post, r, { bay, lane })) continue;
             const found = toRib([X, y + drop, z], { bay, lane });
-            if (!found || !free([...post, ...found.line.slice(1)])) continue;
+            if (!found || !through(found) || !free([...post, ...found.line.slice(1)])) continue;
             lay(post);
             fix(found);
             clamps.push({ at: [x, bay.y + yc, z], axis: [1, 0, 0], r: R, kind: 'collar' });

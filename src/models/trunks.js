@@ -64,6 +64,8 @@ export const TRUNK_DEFAULTS = {
   pressure: 2, // surcoût d'une case partagée, au premier tour…
   pressureGrowth: 1.5, // … multiplié à chaque tour
   memory: 1, // surcoût durable d'une case disputée, à chaque tour où elle l'est
+  mendings: 40, // lignes dégagées au plus, quand une au moins reste en route (voir layoutSteps)…
+  tenacity: 12, // … et tours sans progrès avant d'y renoncer
   patience: 4, // tours sans progrès avant d'arrêter la négociation
   greed: 1.5, // majoration de l'estimation de l'A* pendant la négociation
   stepCost: 0.7, // poids de la distance restante (inférieur au coût minimal d'une case)
@@ -781,7 +783,7 @@ function route(grid, from, to, heading, pipes, o, jam = null, zone = null, noCro
   // Reste à parcourir, sans surestimer : la distance, et un coude si l'arrivée n'est pas dans l'alignement.
   // Pendant la négociation, l'estimation est majorée (A* pondéré) : un tracé un peu moins court,
   // trouvé bien plus vite, suffit tant que les lignes se cherchent encore.
-  const greed = jam ? o.greed : 1;
+  const greed = jam || o.hurry ? o.greed : 1;
   const ahead = (i, j) => greed * ((Math.abs(i - ti) + Math.abs(j - tj)) * stepCost + (i !== ti && j !== tj ? turnCost : 0));
   const start = index(from.i, from.j);
   for (let d = 0; d < 4; d++) {
@@ -1190,6 +1192,7 @@ function* layoutSteps(footprints, floor, banks, sequence, o) {
   const lines = [];
   let arrived = 0;
   let length = 0;
+  let turns = 0; // tours de dégagement qui ont servi
   // Cases qu'aucun pont ne franchit : dessous trop bas (floorGrid), départs (leurs machines), bouts de ligne, ponts.
   const noCross = Uint8Array.from(grid.low);
   for (const stub of stubs.values()) for (const c of stub) noCross[at(c)] = 1;
@@ -1198,6 +1201,7 @@ function* layoutSteps(footprints, floor, banks, sequence, o) {
     for (const b of cells.bridges ?? []) for (let q = b.start - 1; q <= b.start + b.length; q++) if (cells[q]) noCross[at(cells[q])] = 1;
   };
   const bridged = (l, fn) => fn(noCross);
+  const bare = o.mend ? { blocked: grid.blocked.slice(), pipes: pipes.slice(), noCross: noCross.slice() } : null; // avant la pose
   for (const l of todo) {
     const stub = stubs.get(l);
     const to = goals.get(l);
@@ -1215,6 +1219,83 @@ function* layoutSteps(footprints, floor, banks, sequence, o) {
     length += rest.length + (rest.bridges?.length ?? 0) * o.bridgeCost;
     lines.push({ ...l, port: l, cells: withBridges([...stub.slice(0, -1), ...rest], rest.bridges, stub.length - 1), rest, arrived: ok });
     yield;
+  }
+  if (bare && arrived < todo.length) {
+    const count = (list) => list.filter((q) => q.arrived).length;
+    /** Remet le sol à nu, puis y repose ces lignes. */
+    const relay = (list) => {
+      grid.blocked.set(bare.blocked);
+      pipes.set(bare.pipes);
+      noCross.set(bare.noCross);
+      for (const q of list) mark(q.rest), seal(q.rest);
+    };
+    const laid = (l, rest) => {
+      const stub = stubs.get(l);
+      return { ...l, port: l, cells: withBridges([...stub.slice(0, -1), ...rest], rest.bridges, stub.length - 1), rest, arrived: reaches(l, rest, zones.get(l)) };
+    };
+    // Croiser une voisine coûte cher, sans être interdit, et de plus en plus là où l'on se dispute.
+    const spite = { usage: new Uint8Array(n), history: new Float32Array(n), pressure: 6 };
+    const quick = { ...o, hurry: true };
+    const swap = (a, b) => {
+      const mine = stubs.get(a);
+      stubs.set(a, stubs.get(b));
+      stubs.set(b, mine);
+    };
+    /** Trace `l` comme si elle était presque seule, puis les lignes qu'elle dérange (et `also`) autour d'elle. */
+    const push = function* (from, l, also = null) {
+      const others = from.filter((q) => q.port !== l && q.port !== also);
+      relay([]);
+      spite.usage.fill(0);
+      for (const q of others) for (const c of q.rest.slice(1)) spite.usage[at(c)] = 1;
+      const way = route(grid, tipOf(l), goals.get(l), 3, spite.usage, o, spite, zones.get(l), null, l.via);
+      yield;
+      if (!way || way.length < 2 || !reaches(l, way, zones.get(l))) return null;
+      const mine = new Set(way.map(at));
+      const kept = others.filter((q) => !q.rest.some((c, k) => k > 0 && mine.has(at(c))));
+      const moved = others.filter((q) => !kept.includes(q)).map((q) => q.port);
+      const list = [...kept, laid(l, way)];
+      relay(list);
+      for (const m of also ? [also, ...moved] : moved) {
+        const r = bridged(m, (nc) => route(grid, tipOf(m), goals.get(m), 3, pipes, quick, null, zones.get(m), nc, m.via));
+        yield;
+        if (!r || r.length < 2) continue;
+        list.push(laid(m, r));
+        mark(r);
+        seal(r);
+      }
+      return { list, moved, way, score: count(list) * 100 + list.length };
+    };
+    let now = [...lines];
+    let bestNow = { list: now, score: count(now) * 100 + now.length, stubs: new Map(stubs) };
+    // (Un nombre de tours fixe, et non un temps : le tracé ne dépend pas de la vitesse de l'ordinateur.)
+    for (let turn = 0; turn < o.mendings && turn - turns < o.tenacity && count(bestNow.list) < todo.length; turn++) {
+      const waiting = todo.filter((l) => goals.get(l) && !now.some((q) => q.port === l && q.arrived));
+      if (!waiting.length) break;
+      const l = waiting[turn % waiting.length];
+      let pick = yield* push(now, l);
+      if (!pick) continue;
+      const disputed = pick;
+      // Deux départs dans le mauvais ordre se croisent forcément : on essaie aussi de les échanger.
+      const here = stubs.get(l)[0][0];
+      const near = todo.filter((m) => m !== l && Math.abs(stubs.get(m)[0][0] - here) <= 2 * o.pitch && stubs.get(m)[0][1] === stubs.get(l)[0][1]);
+      for (const m of new Set([...disputed.moved.slice(0, 4), ...near])) {
+        if (count(pick.list) > count(now)) break;
+        swap(l, m);
+        const other = yield* push(now, l, m);
+        swap(l, m);
+        if (other && other.score > pick.score) pick = { ...other, m };
+      }
+      if (pick.m) swap(l, pick.m);
+      for (const q of now) if (disputed.moved.includes(q.port)) for (const c of q.rest) if (disputed.way.some((w) => w[0] === c[0] && w[1] === c[1])) spite.history[at(c)] += 1.5;
+      now = pick.list;
+      if (pick.score > bestNow.score) (turns = turn + 1), bestNow = { list: now, score: pick.score, stubs: new Map(stubs) };
+    }
+    for (const [l, stub] of bestNow.stubs) stubs.set(l, stub);
+    bestNow = bestNow.list;
+    relay(bestNow);
+    lines.splice(0, lines.length, ...bestNow);
+    arrived = count(lines);
+    length = lines.reduce((s, q) => s + q.rest.length + (q.rest.bridges?.length ?? 0) * o.bridgeCost, 0);
   }
   // Retouche : une ligne arrivée loin du pied de sa colonne (la bille passerait à couvert sous
   // l'estrade sur des mètres) est retracée entre les autres jusqu'aux abords du pied ; le nouveau
@@ -1246,7 +1327,7 @@ function* layoutSteps(footprints, floor, banks, sequence, o) {
     yield;
   }
   for (const line of lines) delete line.rest;
-  return { lines, grid, pipes, engines, banks, score: arrived * 1e6 - length };
+  return { lines, grid, pipes, engines, banks, turns, score: arrived * 1e6 - length };
 }
 
 /**
@@ -1514,7 +1595,7 @@ export function* exploreSteps(job, ti, oi) {
   const edge = (l) => Math.min(bankOf(l).indexOf(l), bankOf(l).length - 1 - bankOf(l).indexOf(l));
   let sequence = [...all].sort((a, b) => edge(a) - edge(b) || far(b) - far(a));
   let best = null;
-  for (let round = 0; round < base.rounds; round++) {
+  for (let round = 0; round < (base.mend ? 1 : base.rounds); round++) {
     const attempt = yield* layoutSteps(footprints, floor, order, sequence, { ...base, ...TUNINGS[ti], ...given });
     if (!best || attempt.score > best.score) best = attempt;
     const done = new Set(attempt.lines.filter((l) => l.arrived).map((l) => l.port));
@@ -1524,7 +1605,7 @@ export function* exploreSteps(job, ti, oi) {
     if (next.every((l, k) => l === sequence[k])) break; // même ordre : rien de nouveau à essayer
     sequence = next;
   }
-  const { lines, grid, pipes, engines, score } = best;
+  const { lines, grid, pipes, engines, score, turns } = best;
   return {
     ti,
     oi,
@@ -1534,6 +1615,7 @@ export function* exploreSteps(job, ti, oi) {
     blocked: grid.blocked,
     pipes,
     engines,
+    turns,
   };
 }
 
@@ -1573,7 +1655,7 @@ export function* planTrunkSteps(ensemble, options = {}) {
   }
   const first = hint && candidates.findIndex((c) => c.ti === hint.ti && c.oi === hint.oi);
   if (first > 0) candidates.unshift(...candidates.splice(first, 1));
-  const job = { floor, lines: all, footprints: ensemble.instruments.map((ins) => ins.footprint), orders, options: { ...o, given: options } };
+  const job = { floor, lines: all, footprints: ensemble.instruments.map((ins) => ins.footprint), orders, options: { ...o, given: options, ...(hint?.mend ? { mend: true, mendings: hint.mend } : {}) } };
   const target = hint ? Math.min(hint.arrived, all.length - (o.missing ?? 0)) : all.length - (o.missing ?? 0);
   // Essais confiés à d'autres fils quand il y en a (voir trunkPool.js), sinon l'un après l'autre ici.
   let best = o.pool ? yield o.pool.search(job, candidates, target) : null;
@@ -1585,8 +1667,24 @@ export function* planTrunkSteps(ensemble, options = {}) {
       if (!best || attempt.score > best.score) best = attempt;
     }
   }
-  const winner = { ti: best.ti, oi: best.oi, arrived: best.arrived };
-  if (key && winner && !(hint && hint.ti === winner.ti && hint.oi === winner.oi && hint.arrived === winner.arrived))
+  // Une ligne enfermée par ses voisines : les meilleurs essais sont repris en les dégageant (voir layoutSteps).
+  let mend = hint?.mend ?? 0; // tours nécessaires, retenus d'un chargement à l'autre
+  if (!mend && best.arrived < all.length - (o.missing ?? 0)) {
+    const again = { ...job, options: { ...job.options, mend: true } };
+    const list = [{ ti: best.ti, oi: best.oi }, ...candidates.filter((c) => c.ti !== best.ti || c.oi !== best.oi)];
+    let found = o.pool ? yield o.pool.search(again, list, all.length - (o.missing ?? 0), { any: true }) : null;
+    if (!found) {
+      const started = performance.now();
+      for (const { ti, oi } of list) {
+        if (found && (found.arrived >= all.length - (o.missing ?? 0) || performance.now() - started > o.budget)) break;
+        const attempt = yield* exploreSteps(again, ti, oi);
+        if (!found || attempt.score > found.score) found = attempt;
+      }
+    }
+    if (found.arrived > best.arrived) (best = found), (mend = found.turns);
+  }
+  const winner = { ti: best.ti, oi: best.oi, arrived: best.arrived, ...(mend ? { mend } : {}) };
+  if (key && winner && !(hint && (hint.mend ?? 0) === mend && hint.ti === winner.ti && hint.oi === winner.oi && hint.arrived === winner.arrived))
     try {
       o.memo.set(key, winner);
     } catch {

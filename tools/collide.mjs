@@ -885,11 +885,13 @@ if (args[0] === '--job') {
     new Promise((done) => {
       const k = next++;
       if (k >= files.length) return done();
-      const child = spawn(process.execPath, ['--max-old-space-size=8192', fileURLToPath(import.meta.url), '--job', files[k]], { stdio: ['ignore', 'pipe', 'inherit'] });
+      const child = spawn(process.execPath, [`--max-old-space-size=${process.env.HEAP ?? (width > 1 ? 8192 : 16384)}`, fileURLToPath(import.meta.url), '--job', files[k]], { stdio: ['ignore', 'pipe', 'inherit'] });
       let out = '';
       child.stdout.on('data', (d) => (out += d));
       child.on('close', (code) => {
-        if (code) failed++;
+        // (Tué faute de mémoire, il rend `null` : ce n'est pas un contrôle réussi.)
+        if (code !== 0) failed++;
+        if (code === null || code > 1) out += `✗ ${files[k]} : contrôle interrompu (${code ?? 'processus tué'})\n`;
         outputs[k] = out;
         flush();
         run().then(done);

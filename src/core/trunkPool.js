@@ -17,9 +17,10 @@ export class TrunkPool {
    * Meilleur essai parmi `candidates` ; s'arrête dès que `target` lignes arrivent. Seulement
    * les départs au réglage ordinaire (ti = 0) et l'essai déjà retenu une fois (le premier) : sur
    * tous les morceaux d'essai, les autres réglages ne placent qu'une ligne de plus, rarement.
+   * @param any le premier fini à atteindre `target` l'emporte, sans attendre ceux d'avant lui dans la liste
    * @returns l'essai, ou null si les fils ne marchent pas (le tracé se cherche alors sur place)
    */
-  search(job, candidates, target) {
+  search(job, candidates, target, { any = false } = {}) {
     const plain = strip(job);
     const ticket = ++this.ticket;
     const queue = candidates.filter((c, k) => c.ti === 0 || k === 0);
@@ -59,7 +60,7 @@ export class TrunkPool {
             // Assez de lignes arrivent : le premier essai de la liste à y parvenir l'emporte, comme sur
             // un seul fil ; on n'attend plus que ceux d'avant lui.
             if (attempt.arrived >= target && (!winner || w.rank < winner[0])) winner = [w.rank, attempt];
-            if (winner && !this.workers.some((x) => x.busy && x.rank < winner[0])) return finish(winner[1]);
+            if (winner && (any || !this.workers.some((x) => x.busy && x.rank < winner[0]))) return finish(winner[1]);
             if (!next(w) && !running) finish((winner ?? best)[1]);
           };
           w.postMessage({ job: plain });
