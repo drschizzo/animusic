@@ -35,7 +35,7 @@ import { doubledGroups } from './doublings.js';
 import { buildWinds, windStyle } from '../models/winds.js';
 import { mergeEvents, drain, lowerBound } from './util.js';
 import { mergeSpans } from './sections.js';
-import { entryFor, freeSpot, keyOf } from './edits.js';
+import { clashes, freeSpot, heirs, keyOf } from './edits.js';
 import { GM_ATTACK } from './gmAttack.js';
 
 
@@ -811,15 +811,25 @@ function placeByPlan(others, { plan, hall, seatOf, edits = null }) {
 /** Places posées à la main. Un instrument qui n'en a pas encore se range dans un creux, tourné vers le milieu du plateau. */
 function placeByHand(others, { hall, edits }) {
   const halls = edits.halls.map(([x, z]) => ({ center: [x, z], yaw: 0, halfW: hall.w / 2, halfD: hall.d / 2 }));
-  const present = others.map((it) => it.key);
-  const seats = new Map(others.map((it) => [it, entryFor(edits.seats, it.key, present)]));
+  const from = heirs(Object.keys(edits.seats), others.map((it) => it.key));
+  const seats = new Map(others.map((it) => [it, edits.seats[from.get(it.key)]]));
   const rectOf = (it, [x, z, yaw]) => ({ key: it.key, center: [x, z], yaw, halfW: it.seatW / 2, halfD: it.seatD / 2 });
   const taken = [...halls, ...others.filter((it) => seats.get(it)).map((it) => rectOf(it, seats.get(it)))];
   for (const it of others) {
     let seat = seats.get(it);
+    // Élargi par de nouvelles notes jusque chez son voisin : il s'écarte juste assez.
+    if (seat && it.kind !== 'drums' && (it.seatW / 2 > (seat[4] ?? Infinity) + 0.02 || it.seatD / 2 > (seat[5] ?? Infinity) + 0.02)) {
+      const rect = rectOf(it, seat);
+      const spot = clashes(rect, taken, 0.05).length ? freeSpot(rect, taken.filter((q) => q.key !== it.key), { gap: 0.2 }) : null;
+      if (spot) {
+        seat = [...spot.center, seat[2], seat[3]];
+        taken.find((q) => q.key === it.key).center = spot.center;
+      }
+    }
     if (!seat) {
       const facing = (x, z) => (it.kind === 'drums' ? 0 : Math.atan2(-x, 14 - z));
-      const spot = freeSpot(rectOf(it, [0, 0, 0]), taken, { yawAt: facing });
+      const kin = Object.keys(edits.seats).find((k) => k.split('+').some((t) => it.key.split('+').includes(t)));
+      const spot = freeSpot(rectOf(it, kin ? edits.seats[kin] : [0, 0, 0]), taken, { yawAt: facing });
       seat = [...(spot?.center ?? [0, -30]), spot?.yaw ?? 0, 0.6];
       taken.push(rectOf(it, seat));
     }

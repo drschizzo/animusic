@@ -1,7 +1,7 @@
 // Retouches de l'utilisateur (mode éditeur) : module pur. Un document de données simples, posé
 // par-dessus ce que l'arrangeur déciderait seul, et gardé avec le morceau :
 //
-//   stage     { seats: { clé: [x, z, lacet, hauteur] }, halls: [[x, z], [x, z]], radius }
+//   stage     { seats: { clé: [x, z, lacet, hauteur, demi-largeur, demi-profondeur] }, halls: [[x, z], [x, z]], radius }
 //             places des instruments de l'orchestre et des deux salles des machines ;
 //   tower     { heart: [clé], left: [[clé]], right: [[clé]] } : étages de la machine unique
 //             (colonnes du centre vers le bord, chacune de bas en haut) ;
@@ -38,21 +38,27 @@ export const keyOf = (kind, tracks) => (kind === 'drums' || kind === 'balls' ? k
 const tracksIn = (key) => new Set(String(key).split('+'));
 
 /**
- * Entrée d'une table pour la clé `key` ; à défaut celle d'un instrument qui avait des pistes communes
- * (deux parties réunies ou séparées depuis), si aucun autre instrument présent ne la réclame.
+ * Qui hérite de quoi : à chaque instrument présent, l'entrée de la table `kept` (clés d'avant) qui lui revient, la sienne
+ * ou celle de l'instrument avec qui il a le plus de pistes en commun (deux parties réunies ou séparées depuis). Une entrée
+ * ne va qu'à un seul. @returns Map clé présente → clé d'avant
  */
-export function entryFor(table, key, present = []) {
-  if (!table) return undefined;
-  if (key in table) return table[key];
-  const mine = tracksIn(key);
-  const kin = Object.keys(table).find((k) => !present.includes(k) && [...tracksIn(k)].some((t) => mine.has(t)));
-  return kin === undefined ? undefined : table[kin];
+export function heirs(kept, present) {
+  const out = new Map(present.filter((k) => kept.includes(k)).map((k) => [k, k]));
+  const pairs = [];
+  for (const k of present) if (!out.has(k)) for (const q of kept) if (!present.includes(q)) {
+    const mine = tracksIn(k);
+    const n = [...tracksIn(q)].filter((t) => mine.has(t)).length;
+    if (n) pairs.push({ k, q, n });
+  }
+  const taken = new Set();
+  for (const { k, q } of pairs.sort((a, b) => b.n - a.n)) if (!out.has(k) && !taken.has(q)) out.set(k, q), taken.add(q);
+  return out;
 }
 
 /** Places actuelles d'un ensemble en orchestre : le point de départ des retouches. */
 export function captureStage(ensemble) {
   const seats = {};
-  for (const i of ensemble.instruments) if (i.footprint) seats[i.key] = [i.footprint.center[0], i.footprint.center[1], i.footprint.yaw, i.riser];
+  for (const i of ensemble.instruments) if (i.footprint) seats[i.key] = [i.footprint.center[0], i.footprint.center[1], i.footprint.yaw, i.riser, i.footprint.halfW, i.footprint.halfD];
   return { seats, halls: (ensemble.halls ?? []).map((h) => [...h.center]), radius: ensemble.stageRadius };
 }
 

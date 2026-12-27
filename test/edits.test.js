@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseMidi } from '../src/core/midi.js';
 import { assignRoles, buildEnsemble, groupParts } from '../src/core/arranger.js';
-import { captureStage, captureTower, clashes, emptyEdits, entryFor, footprintsAt, forget, freeSpot, History, isEmpty, moveBay, openColumn, snap, swapBays } from '../src/core/edits.js';
+import { captureStage, captureTower, clashes, emptyEdits, footprintsAt, forget, freeSpot, heirs, History, isEmpty, moveBay, openColumn, snap, swapBays } from '../src/core/edits.js';
 
 const load = (name = '05-aquarium') => {
   const b = readFileSync(`public/morceaux/${name}.mid`);
@@ -109,8 +109,10 @@ test('outils de placement', () => {
   near(s.center[0], 0);
   assert.equal(s.yaw, 0);
   assert.ok(s.guides.length);
-  assert.equal(entryFor({ '1+2': 'x' }, '2', ['2']), 'x');
-  assert.equal(entryFor({ '1+2': 'x' }, '2', ['2', '1+2']), undefined);
+  assert.equal(heirs(['1+2'], ['2']).get('2'), '1+2');
+  assert.equal(heirs(['1+2'], ['2', '1+2']).get('2'), undefined);
+  // Une piste qui prend son propre instrument laisse la place au reste du groupe.
+  assert.deepEqual([...heirs(['4+5+6'], ['4', '5+6'])], [['5+6', '4+5+6']]);
   const e = { ...emptyEdits(), vias: { '1/feed': [[0, 0]], '2/feed': [[1, 1]] } };
   assert.deepEqual(Object.keys(forget(e, '1').vias), ['2/feed']);
   assert.ok(isEmpty(emptyEdits()) && !isEmpty(e));
@@ -127,4 +129,20 @@ test('historique : annuler, rétablir, gestes regroupés', () => {
   assert.equal(h.undo(), null);
   assert.equal(h.redo(), 1);
   assert.equal(h.redo(), 3);
+});
+
+test('orchestre : un instrument élargi par ses nouvelles notes s’écarte, sans chevaucher personne', () => {
+  const s = load();
+  const scene = (tracks, edits) => build({ ...s, tracks }, { bench: true, edits });
+  const before = scene(s.tracks);
+  const stage = captureStage(before);
+  const i = s.tracks.findIndex((t) => t.role === 'winds');
+  const more = Array.from({ length: 30 }, (_, k) => ({ midi: 45 + k, time: 130 + k * 0.3, duration: 0.2, velocity: 0.7 }));
+  const after = scene(s.tracks.map((t, k) => (k === i ? { ...t, notes: [...t.notes, ...more] } : t)), { ...emptyEdits(), stage });
+  const wide = after.instruments.find((q) => q.tracks.includes(i));
+  const rects = footprintsAt(after, captureStage(after));
+  const mine = rects.find((r) => r.key === wide.key);
+  assert.ok(wide.footprint.halfW > before.instruments.find((q) => q.key === wide.key).footprint.halfW + 0.3);
+  assert.deepEqual(clashes(mine, rects, 0), []);
+  for (const q of after.instruments) if (q.key !== wide.key) assert.ok(Math.hypot(q.footprint.center[0] - stage.seats[q.key][0], q.footprint.center[1] - stage.seats[q.key][1]) < 0.01, `${q.key} n’a pas bougé`);
 });

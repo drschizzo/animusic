@@ -31,7 +31,7 @@ import { clearanceOf } from './clearance.js';
 import { commandOf } from './command.js';
 import { bridgesOf, staysOf } from './stays.js';
 import { segment } from './figures.js';
-import { entryFor } from '../core/edits.js';
+import { heirs } from '../core/edits.js';
 import { lowerBound, upperBound } from '../core/util.js';
 
 export const TOWER = {
@@ -196,11 +196,11 @@ export const heartFits = (half, o = TOWER) => half <= o.heartHalf;
  */
 function arranged(rows, wanted, o, floor) {
   if (!wanted) return null;
-  const present = rows.map((r) => r.it.key);
+  const from = heirs([...wanted.heart, ...wanted.left.flat(), ...wanted.right.flat()], rows.map((r) => r.it.key));
   const left = new Set(rows);
   const take = (keys) =>
     keys.flatMap((key) => {
-      const r = [...left].find((q) => q.it.key === key) ?? [...left].find((q) => entryFor({ [key]: true }, q.it.key, present));
+      const r = [...left].find((q) => from.get(q.it.key) === key);
       return r && left.delete(r) ? [r] : [];
     });
   const heart = take(wanted.heart);

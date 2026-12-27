@@ -3,7 +3,7 @@
 // que la main se repose, se calculent pendant qu'on continue, et un nouveau geste les abandonne.
 
 import * as THREE from 'three';
-import { captureStage, captureTower, clashes, DESCENTS, emptyEdits, entryFor, FIGURES, footprintsAt, forget, freeSpot, History, isEmpty, LAUNCHERS, moveBay, openColumn, REACH, RISER_MAX, RISER_MIN, snap, swapBays } from '../core/edits.js';
+import { captureStage, captureTower, clashes, DESCENTS, emptyEdits, FIGURES, footprintsAt, forget, freeSpot, heirs, History, isEmpty, LAUNCHERS, moveBay, openColumn, REACH, RISER_MAX, RISER_MIN, snap, swapBays } from '../core/edits.js';
 import { addTrack, changeTrack, duplicateTracks, extractNotes, giveInstrument, middlePitch, packTracks, pinTracks, removeTracks, sameStage, unpackTracks, withOrigin } from '../core/trackEdits.js';
 import { INSTRUMENTS } from '../core/instruments.js';
 import { noteColor } from '../core/theme.js';
@@ -156,7 +156,14 @@ export class Editor {
 
   editTracks(tracks, options) {
     const same = sameStage(tracks, this.state.tracks);
-    this.commit({ tracks: same ? tracks : pinTracks(tracks, this.ensemble.instruments) }, options);
+    if (same) return this.commit({ tracks }, options);
+    this.commit({ tracks: pinTracks(tracks, this.ensemble.instruments), edits: this.held() }, options);
+  }
+
+  /** Retouches, avec la disposition telle qu'on la voit : changer une piste ne déplace pas les autres instruments. */
+  held() {
+    const { edits } = this.state;
+    return this.tower ? { ...edits, tower: this.towerEdits() } : { ...edits, stage: this.stageEdits() };
   }
 
   editEdits(change, options) {
@@ -187,9 +194,9 @@ export class Editor {
   pose() {
     const { stage } = this.state.edits;
     if (this.tower) return this.poseBays();
-    const present = this.ensemble?.instruments.map((i) => i.key) ?? [];
+    const from = heirs(Object.keys(stage?.seats ?? {}), this.ensemble?.instruments.map((i) => i.key) ?? []);
     for (const ins of this.ensemble?.instruments ?? []) {
-      const seat = entryFor(stage?.seats, ins.key, present);
+      const seat = stage?.seats[from.get(ins.key)];
       const home = this.stage.edit.home(ins);
       this.stage.edit.move(ins.key, seat ? { x: seat[0], z: seat[1], yaw: seat[2], y: seat[3] } : home);
     }
@@ -288,7 +295,11 @@ export class Editor {
     let next = edits;
     if (!ensemble.tower && edits.stage) {
       const now = captureStage(ensemble);
-      if (Object.keys(now.seats).some((k) => !(k in edits.stage.seats)) || now.radius > edits.stage.radius) next = { ...edits, stage: { ...edits.stage, radius: now.radius, seats: { ...now.seats, ...edits.stage.seats } } };
+      const old = edits.stage.seats;
+      // (Une place retouchée pendant le calcul reste celle qu'on vient de donner.)
+      const fixed = this.built === state;
+      const news = Object.entries(now.seats).filter(([k, seat]) => !(k in old) || (fixed && seat.some((v, i) => Math.abs(v - (old[k][i] ?? Infinity)) > 1e-3)));
+      if (news.length || now.radius > edits.stage.radius) next = { ...edits, stage: { ...edits.stage, radius: now.radius, seats: { ...old, ...Object.fromEntries(news) } } };
     }
     if (ensemble.tower && edits.tower) {
       const now = captureTower(ensemble);
@@ -369,19 +380,21 @@ export class Editor {
   overview(now = false, top = false) {
     const S = this.ensemble.stageRadius;
     const { tower } = this;
-    // Cadré dans la place que laisse la fiche, à droite.
+    // Cadré dans la place que laissent la fiche, à droite, et les notes, en bas.
     const [w, h] = [window.innerWidth, window.innerHeight];
     const side = w > 720 ? $('editPanel').offsetWidth + 30 : 0;
-    const back = Math.max(1, 1.36 / ((w - side) / h));
+    const foot = this.notes.open ? h - $('noteEditor').getBoundingClientRect().top : 0;
+    const back = Math.max(1, 1.36 / ((w - side) / h), (foot ? 1.02 : 0) / (1 - foot / h));
     const to = tower
       ? { target: [0, tower.crest * 0.47, 0], eye: [0, tower.crest * 0.62, (Math.max(tower.half * 1.6, tower.crest * 1.25) + 3) * back] }
       : top
         ? { target: [0, 0, -S * 0.05], eye: [0, S * 2.35 * back, S * 0.02] }
         : { target: [0, 0, -S * 0.12], eye: [0, S * 1.4 * back, S * 1.38 * back] };
     const far = Math.hypot(...to.eye.map((v, i) => v - to.target[i]));
-    const shift = (side / h) * far * Math.tan((25 * Math.PI) / 180);
-    to.eye[0] += shift;
-    to.target[0] += shift;
+    const px = (far * Math.tan((25 * Math.PI) / 180)) / h;
+    const [dy, dz] = [to.target[1] - to.eye[1], to.target[2] - to.eye[2]].map((v) => v / far);
+    const shift = [side * px, -foot * px * -dz, -foot * px * dy];
+    for (const p of [to.eye, to.target]) shift.forEach((v, i) => (p[i] += v));
     this.fly(to, now ? 0 : 1.3);
   }
 
@@ -473,8 +486,8 @@ export class Editor {
     const now = captureStage(this.ensemble);
     const s = this.state.edits.stage;
     if (!s) return now;
-    const present = this.ensemble.instruments.map((i) => i.key);
-    const seats = Object.fromEntries(Object.entries(now.seats).map(([key, seat]) => [key, entryFor(s.seats, key, present) ?? seat]));
+    const from = heirs(Object.keys(s.seats), this.ensemble.instruments.map((i) => i.key));
+    const seats = Object.fromEntries(Object.entries(now.seats).map(([key, seat]) => [key, s.seats[from.get(key)] ?? seat]));
     return { ...s, seats: { ...s.seats, ...seats } };
   }
 
@@ -680,7 +693,7 @@ export class Editor {
     const seat = (key, patch) => {
       const s = this.stageEdits();
       const now = s.seats[key];
-      const next = [patch.x ?? now[0], patch.z ?? now[1], patch.yaw ?? now[2], patch.y ?? now[3]];
+      const next = [patch.x ?? now[0], patch.z ?? now[1], patch.yaw ?? now[2], patch.y ?? now[3], now[4], now[5]];
       this.editEdits({ stage: { ...s, seats: { ...s.seats, [key]: next } } });
     };
     if (g.kind === 'move' || g.kind === 'turn') {
@@ -1258,7 +1271,7 @@ export class Editor {
     if (this.ensemble.instruments.length <= (this.tower ? 2 : 1)) return toast('povInfo', 'Il faut bien quelqu’un pour jouer : c’est le dernier.', 4000);
     this.stage.edit.move(key, { y: -9 }); // il redescend sous le plancher
     this.selected = null;
-    this.commit({ tracks: pinTracks(removeTracks(this.state.tracks, list), this.ensemble.instruments), edits: forget(this.state.edits, key) }, { delay: 300 });
+    this.commit({ tracks: pinTracks(removeTracks(this.state.tracks, list), this.ensemble.instruments), edits: forget(this.held(), key) }, { delay: 300 });
     this.stage.edit.move(key, { y: -9 });
   }
 
@@ -1298,8 +1311,8 @@ export class Editor {
     if (!nudge && !lift && !turn) return false;
     e.preventDefault();
     const s = this.stageEdits();
-    const [x, z, yaw, y] = s.seats[this.selected];
-    const seat = [x + (nudge?.[0] ?? 0), z + (nudge?.[1] ?? 0), yaw + turn, clamp(y + (lift ?? 0), RISER_MIN, RISER_MAX)];
+    const [x, z, yaw, y, ...size] = s.seats[this.selected];
+    const seat = [x + (nudge?.[0] ?? 0), z + (nudge?.[1] ?? 0), yaw + turn, clamp(y + (lift ?? 0), RISER_MIN, RISER_MAX), ...size];
     const rects = this.footprints();
     const rect = { ...rects.find((r) => r.key === this.selected), center: [seat[0], seat[1]], yaw: seat[2] };
     if (nudge && clashes(rect, rects).length > clashes({ ...rect, center: [x, z] }, rects).length) return true;

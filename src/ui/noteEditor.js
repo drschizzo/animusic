@@ -2,11 +2,11 @@
 // poser une note, glisser pour la déplacer, tirer son bord pour la tenir. Les autres pistes restent en filigrane.
 
 import { TempoMap } from '../core/tempo.js';
-import { setNotes, transposeNotes } from '../core/trackEdits.js';
+import { cutTo, setNotes, transposeNotes } from '../core/trackEdits.js';
 import { noteColor } from '../core/theme.js';
 import { clamp } from '../core/util.js';
 import { DRUM_NAMES, pitchName } from './sounds.js';
-import { $ } from './shell.js';
+import { $, fillRange } from './shell.js';
 
 const KEYS = 62; // largeur du clavier (px)
 const RULER = 20;
@@ -33,6 +33,7 @@ export class NoteEditor {
     $('noteClose').addEventListener('click', () => this.close());
     $('noteTrack').addEventListener('change', (e) => this.show(Number(e.target.value)));
     $('noteVelocity').addEventListener('input', (e) => {
+      fillRange(e.target);
       const v = Number(e.target.value) / 127;
       if (this.chosen.size) this.change((n) => ({ ...n, velocity: v }), 'velocity');
     });
@@ -40,6 +41,7 @@ export class NoteEditor {
       const what = e.target.closest('[data-note]')?.dataset.note;
       if (what === 'all') this.chosen = new Set(this.notes);
       else if (what === 'delete') this.erase();
+      else if (what === 'keep') this.keep();
       else if (what === 'copy') this.repeat();
       else if (what) this.transpose(Number(what));
       this.draw();
@@ -63,8 +65,11 @@ export class NoteEditor {
     this.open = true;
     this.track = track;
     this.map = new TempoMap(this.editor.song.timing);
+    const opening = $('noteEditor').hidden;
     $('noteEditor').hidden = false;
     document.body.classList.add('noting');
+    if (opening) this.editor.overview();
+    this.force($('noteVelocity').value / 127);
     if (fresh) {
       this.chosen.clear();
       const { notes } = this;
@@ -86,6 +91,7 @@ export class NoteEditor {
     this.track = -1;
     $('noteEditor').hidden = true;
     document.body.classList.remove('noting');
+    if (this.editor.on) this.editor.overview();
   }
 
   /** L'état a changé (retouche, annulation) : la sélection garde ce qui existe encore. */
@@ -140,7 +146,8 @@ export class NoteEditor {
     this.canvas.setPointerCapture(e.pointerId);
     const { offsetX: x, offsetY: y } = e;
     if (y < RULER) {
-      this.drag = { kind: 'seek' };
+      // Maj : choisit tout un passage.
+      this.drag = e.shiftKey ? { kind: 'span', x } : { kind: 'seek' };
       return this.move(e);
     }
     if (x < KEYS) return this.listen(this.midiAt(y));
@@ -150,7 +157,7 @@ export class NoteEditor {
       else if (!this.chosen.has(n)) this.chosen = new Set([n]);
       this.drag = { kind: x > this.x(n.time + n.duration) - EDGE && !this.drums ? 'stretch' : 'move', n, x, y, dt: 0, dm: 0 };
       this.listen(n.midi, n.velocity);
-      $('noteVelocity').value = Math.round(n.velocity * 127);
+      this.force(n.velocity);
     } else {
       if (!e.shiftKey) this.chosen.clear();
       this.drag = { kind: 'box', x, y, x1: x, y1: y, before: new Set(this.chosen) };
@@ -162,6 +169,12 @@ export class NoteEditor {
     const g = this.drag;
     const { offsetX: x, offsetY: y } = e;
     if (g.kind === 'seek') return this.editor.host.seek(clamp(this.timeAt(x), 0, this.end)), this.draw();
+    if (g.kind === 'span') {
+      const [t0, t1] = [Math.min(g.x, x), Math.max(g.x, x)].map((q) => this.map.snap(Math.max(0, this.timeAt(q)), e.altKey ? 0 : 1));
+      Object.assign(g, { t0, t1 });
+      this.chosen = new Set(cutTo(this.notes, t0, t1));
+      return this.draw();
+    }
     if (g.kind === 'box') {
       [g.x1, g.y1] = [x, y];
       const [t0, t1] = [this.timeAt(Math.min(g.x, x)), this.timeAt(Math.max(g.x, x))];
@@ -249,6 +262,16 @@ export class NoteEditor {
 
   erase() {
     if (this.chosen.size) this.commit(this.notes.filter((n) => !this.chosen.has(n)), []);
+  }
+
+  /** Ne garde que les notes choisies : ailleurs, la piste se tait. */
+  keep() {
+    if (this.chosen.size) this.commit(this.notes.filter((n) => this.chosen.has(n)), this.chosen);
+  }
+
+  force(velocity) {
+    $('noteVelocity').value = Math.round(velocity * 127);
+    fillRange($('noteVelocity'));
   }
 
   /** Transpose la sélection, ou toute la piste. */
@@ -378,6 +401,17 @@ export class NoteEditor {
       }
     }
     g.globalAlpha = 1;
+    if (d?.kind === 'span' && d.t1 > d.t0) {
+      g.fillStyle = 'rgba(255,210,122,.12)';
+      g.fillRect(this.x(d.t0), 0, this.x(d.t1) - this.x(d.t0), h);
+    }
+    if (!this.notes.length) {
+      g.fillStyle = 'rgba(236,238,244,.72)';
+      g.font = '13px system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.fillText('Double-clique pour poser une note, puis tire son bord pour la tenir', KEYS + this.width / 2, h / 2);
+      g.textAlign = 'start';
+    }
     if (d?.kind === 'box') {
       g.strokeStyle = 'rgba(255,210,122,.9)';
       g.fillStyle = 'rgba(255,210,122,.1)';
