@@ -66,6 +66,7 @@ export const TRUNK_DEFAULTS = {
   memory: 1, // surcoût durable d'une case disputée, à chaque tour où elle l'est
   mendings: 40, // lignes dégagées au plus, quand une au moins reste en route (voir layoutSteps)…
   tenacity: 12, // … et tours sans progrès avant d'y renoncer
+  mended: 6, // essais repris ainsi : une seule vague de fils
   patience: 4, // tours sans progrès avant d'arrêter la négociation
   greed: 1.5, // majoration de l'estimation de l'A* pendant la négociation
   stepCost: 0.7, // poids de la distance restante (inférieur au coût minimal d'une case)
@@ -1671,8 +1672,8 @@ export function* planTrunkSteps(ensemble, options = {}) {
   let mend = hint?.mend ?? 0; // tours nécessaires, retenus d'un chargement à l'autre
   if (!mend && best.arrived < all.length - (o.missing ?? 0)) {
     const again = { ...job, options: { ...job.options, mend: true } };
-    const list = [{ ti: best.ti, oi: best.oi }, ...candidates.filter((c) => c.ti !== best.ti || c.oi !== best.oi)];
-    let found = o.pool ? yield o.pool.search(again, list, all.length - (o.missing ?? 0), { any: true }) : null;
+    const list = [{ ti: best.ti, oi: best.oi }, ...candidates.filter((c) => c.ti !== best.ti || c.oi !== best.oi)].slice(0, o.mended);
+    let found = o.pool ? yield o.pool.search(again, list, all.length - (o.missing ?? 0)) : null;
     if (!found) {
       const started = performance.now();
       for (const { ti, oi } of list) {

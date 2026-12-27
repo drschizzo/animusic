@@ -271,13 +271,14 @@
         </select>
         <label title="Force des notes choisies, et de celles que tu poses">Force <input id="noteVelocity" type="range" min="10" max="127" value="90" /></label>
         <span class="spread"></span>
+        <button class="link" data-note="cut" aria-pressed="false" title="Choisir un passage entier en glissant sur la grille (ou Maj + glisser sur les numéros de mesure)">Passage</button>
         <button class="link" data-note="all" title="Cmd+A">Tout choisir</button>
         <button class="link" data-note="-12" title="Une octave plus bas (Maj+bas)">−8ve</button>
         <button class="link" data-note="-1" title="Un demi-ton plus bas (bas)">−½</button>
         <button class="link" data-note="1" title="Un demi-ton plus haut (haut)">+½</button>
         <button class="link" data-note="12" title="Une octave plus haut (Maj+haut)">+8ve</button>
         <button class="link" data-note="copy" title="Répète les notes choisies juste après (Cmd+D)">Répéter</button>
-        <button class="link" data-note="keep" title="Ne garde que les notes choisies : la piste se tait ailleurs (Maj + glisser sur les numéros de mesure : choisir un passage)">Garder</button>
+        <button class="link" data-note="keep" title="Ne garde que les notes choisies : la piste se tait ailleurs">Garder</button>
         <button class="link" data-note="delete" title="Suppr">Effacer</button>
         <button id="noteClose" class="icon small" aria-label="Fermer"><svg><use href="#i-close" /></svg></button>
       </div>

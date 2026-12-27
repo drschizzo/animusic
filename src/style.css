@@ -1204,6 +1204,17 @@ body.noting #editPanel {
 #noteTools input {
   width: 80px;
 }
+#noteTools .link[aria-pressed='true'] {
+  color: #1a1408;
+  background: #ffd27a;
+  border-radius: 6px;
+  padding: 3px 7px;
+  margin: 0 -7px;
+}
+#noteTools .link:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
 #noteTools .spread {
   flex: 1;
 }

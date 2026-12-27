@@ -23,6 +23,8 @@ export class NoteEditor {
     this.canvas = $('noteGrid');
     this.ctx = this.canvas.getContext('2d');
     this.drag = null;
+    this.cutting = false; // glisser choisit un passage entier
+    this.passage = null; // le dernier choisi : { t0, t1 }
     const c = this.canvas;
     c.addEventListener('pointerdown', (e) => this.press(e));
     c.addEventListener('pointermove', (e) => (this.drag ? this.move(e) : this.hover(e)));
@@ -39,7 +41,8 @@ export class NoteEditor {
     });
     $('noteTools').addEventListener('click', (e) => {
       const what = e.target.closest('[data-note]')?.dataset.note;
-      if (what === 'all') this.chosen = new Set(this.notes);
+      if (what === 'cut') this.cut(!this.cutting);
+      else if (what === 'all') this.chosen = new Set(this.notes);
       else if (what === 'delete') this.erase();
       else if (what === 'keep') this.keep();
       else if (what === 'copy') this.repeat();
@@ -72,6 +75,7 @@ export class NoteEditor {
     this.force($('noteVelocity').value / 127);
     if (fresh) {
       this.chosen.clear();
+      this.cut(false);
       const { notes } = this;
       const now = this.editor.host.time();
       const first = notes.find((n) => n.time + n.duration > now) ?? notes[0];
@@ -135,8 +139,16 @@ export class NoteEditor {
 
   // ---- Gestes ----
 
+  /** Mode « Passage » : glisser n'importe où sur la grille choisit des mesures entières. */
+  cut(on) {
+    this.cutting = on;
+    this.passage = null;
+    $('noteTools').querySelector('[data-note=cut]').setAttribute('aria-pressed', on);
+  }
+
   hover(e) {
     const { offsetX: x, offsetY: y } = e;
+    if (this.cutting && x > KEYS) return void (this.canvas.style.cursor = 'col-resize');
     const n = x > KEYS && y > RULER ? this.noteAt(x, y) : null;
     this.canvas.style.cursor = y < RULER ? 'col-resize' : x < KEYS ? 'pointer' : !n ? 'crosshair' : x > this.x(n.time + n.duration) - EDGE && !this.drums ? 'ew-resize' : 'grab';
   }
@@ -147,10 +159,12 @@ export class NoteEditor {
     const { offsetX: x, offsetY: y } = e;
     if (y < RULER) {
       // Maj : choisit tout un passage.
-      this.drag = e.shiftKey ? { kind: 'span', x } : { kind: 'seek' };
+      this.drag = e.shiftKey || this.cutting ? { kind: 'span', x } : { kind: 'seek' };
       return this.move(e);
     }
     if (x < KEYS) return this.listen(this.midiAt(y));
+    if (this.cutting) return (this.drag = { kind: 'span', x }), this.move(e);
+    this.passage = null;
     const n = this.noteAt(x, y);
     if (n) {
       if (e.shiftKey) this.chosen.has(n) ? this.chosen.delete(n) : this.chosen.add(n);
@@ -172,6 +186,7 @@ export class NoteEditor {
     if (g.kind === 'span') {
       const [t0, t1] = [Math.min(g.x, x), Math.max(g.x, x)].map((q) => this.map.snap(Math.max(0, this.timeAt(q)), e.altKey ? 0 : 1));
       Object.assign(g, { t0, t1 });
+      this.passage = t1 > t0 ? { t0, t1 } : null;
       this.chosen = new Set(cutTo(this.notes, t0, t1));
       return this.draw();
     }
@@ -210,7 +225,7 @@ export class NoteEditor {
 
   create(e) {
     const { offsetX: x, offsetY: y } = e;
-    if (x < KEYS || y < RULER) return;
+    if (x < KEYS || y < RULER || this.cutting) return;
     const hit = this.noteAt(x, y);
     if (hit) return (this.chosen = new Set([hit])), this.erase();
     const step = this.step || 0.25;
@@ -245,6 +260,7 @@ export class NoteEditor {
 
   commit(notes, chosen, tag = null) {
     this.chosen = new Set(chosen);
+    this.passage = null;
     this.editor.editTracks(setNotes(this.editor.state.tracks, this.track, notes), { tag: tag && `${tag}.${this.track}` });
   }
 
@@ -305,9 +321,10 @@ export class NoteEditor {
     const meta = e.metaKey || e.ctrlKey;
     if (meta && e.key.toLowerCase() === 'a') return (this.chosen = new Set(this.notes)), this.draw(), true;
     if (meta && e.key.toLowerCase() === 'd') return this.repeat(), true;
+    if (this.cutting && !this.chosen.size && e.key === 'Escape') return this.cut(false), this.draw(), true;
     if (!this.chosen.size || meta) return false;
     if (e.key === 'Delete' || e.key === 'Backspace') return this.erase(), true;
-    if (e.key === 'Escape') return this.chosen.clear(), this.draw(), true;
+    if (e.key === 'Escape') return this.chosen.clear(), this.cut(false), this.draw(), true;
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') return this.transpose((e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 12 : 1)), true;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       const q = (e.key === 'ArrowLeft' ? -1 : 1) * (this.step || 0.125);
@@ -401,9 +418,22 @@ export class NoteEditor {
       }
     }
     g.globalAlpha = 1;
-    if (d?.kind === 'span' && d.t1 > d.t0) {
+    if (this.passage) {
+      const [a, b] = [this.x(this.passage.t0), this.x(this.passage.t1)];
       g.fillStyle = 'rgba(255,210,122,.12)';
-      g.fillRect(this.x(d.t0), 0, this.x(d.t1) - this.x(d.t0), h);
+      g.fillRect(a, 0, b - a, h);
+      g.fillStyle = 'rgba(255,210,122,.9)';
+      g.fillRect(a, 0, 1.5, h);
+      g.fillRect(b - 1.5, 0, 1.5, h);
+    }
+    // Les boutons qui agissent sur un choix ne s'allument que s'il y en a un.
+    for (const q of $('noteTools').querySelectorAll('[data-note=copy], [data-note=keep], [data-note=delete]')) q.disabled = !this.chosen.size;
+    if (this.cutting && this.notes.length && !this.passage) {
+      g.fillStyle = 'rgba(236,238,244,.8)';
+      g.font = '13px system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.fillText('Glisse sur les mesures à choisir, puis « Garder » ou « Effacer »', KEYS + this.width / 2, h - 14);
+      g.textAlign = 'start';
     }
     if (!this.notes.length) {
       g.fillStyle = 'rgba(236,238,244,.72)';
