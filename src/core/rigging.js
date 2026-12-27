@@ -2,7 +2,7 @@
 //
 // Le pont circulaire des projecteurs, le gril de perches, les porteuses et la conque sont
 // dessinés par environment.js ; leurs dimensions se calculent ici, pour que d'autres
-// modules purs (les robots-caméras du réalisateur, voir crew.js) sachent ce qui occupe
+// modules purs (les échanges, voir exchange.js) sachent ce qui occupe
 // le haut de la scène sans construire la scène.
 
 import { spreadOf } from './util.js';

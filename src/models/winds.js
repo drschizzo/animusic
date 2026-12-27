@@ -172,23 +172,23 @@ function hornRadius(h, s) {
 /** Plus petit jeu (m) entre la surface du cor a et l'enveloppe du cor b (négatif : ils se traversent). */
 function hornGap(a, b) {
   let best = Infinity;
-  const p = [0, 0, 0];
   // Repère orthonormé autour de l'axe de a.
-  const [dx, dy, dz] = a.dir;
-  const e1 = norm(cross(a.dir, Math.abs(dy) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
+  const e1 = norm(cross(a.dir, Math.abs(a.dir[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
   const e2 = cross(a.dir, e1);
   for (let k = 0; k <= 16; k++) {
     const s = a.tubeLen * 0.5 + (a.L + RIM - a.tubeLen * 0.5) * (k / 16);
     const r = hornRadius(a, Math.min(s, a.L));
     for (let j = 0; j < 32; j++) {
-      const ang = (2 * Math.PI * j) / 32;
-      const [c, si] = [Math.cos(ang) * r, Math.sin(ang) * r];
-      for (let q = 0; q < 3; q++) p[q] = a.base[q] + [dx, dy, dz][q] * s + e1[q] * c + e2[q] * si;
-      const rel = [p[0] - b.base[0], p[1] - b.base[1], p[2] - b.base[2]];
-      const sb = dot(rel, b.dir);
+      const c = Math.cos((2 * Math.PI * j) / 32) * r;
+      const si = Math.sin((2 * Math.PI * j) / 32) * r;
+      // Du pied de b au point de la surface de a.
+      const x = a.base[0] + a.dir[0] * s + e1[0] * c + e2[0] * si - b.base[0];
+      const y = a.base[1] + a.dir[1] * s + e1[1] * c + e2[1] * si - b.base[1];
+      const z = a.base[2] + a.dir[2] * s + e1[2] * c + e2[2] * si - b.base[2];
+      const sb = x * b.dir[0] + y * b.dir[1] + z * b.dir[2];
       const rb = hornRadius(b, sb);
       if (rb < 0) continue;
-      const d = Math.hypot(rel[0] - b.dir[0] * sb, rel[1] - b.dir[1] * sb, rel[2] - b.dir[2] * sb);
+      const d = Math.sqrt((x - b.dir[0] * sb) ** 2 + (y - b.dir[1] * sb) ** 2 + (z - b.dir[2] * sb) ** 2);
       best = Math.min(best, d - rb);
     }
   }
@@ -218,12 +218,19 @@ function fitBells(model) {
     for (const p of model.pipes) p.horn = hornPose(model, p);
   }
   const hs = model.pipes.map((p) => p.horn);
+  const known = new Map(); // jeu de chaque paire, tant qu'aucun des deux pavillons n'a rétréci
+  const gapOf = (i, j) => {
+    const [a, b] = [hs[i], hs[j]];
+    let k = known.get(i * 1000 + j);
+    if (k?.a !== a.rb || k.b !== b.rb) known.set(i * 1000 + j, (k = { a: a.rb, b: b.rb, gap: Math.min(hornGap(a, b), hornGap(b, a)) }));
+    return k.gap;
+  };
   for (let pass = 0; pass < 80; pass++) {
     let moved = false;
     for (let i = 0; i < hs.length; i++)
       for (let j = i + 1; j < Math.min(hs.length, i + 4); j++) {
         const [a, b] = [hs[i], hs[j]];
-        if (Math.min(hornGap(a, b), hornGap(b, a)) >= BELL_GAP) continue;
+        if (gapOf(i, j) >= BELL_GAP) continue;
         for (const h of [a, b]) h.rb = Math.max(h.r0 * 1.3, h.rb * 0.96);
         moved = true;
       }
@@ -231,7 +238,6 @@ function fitBells(model) {
   }
 }
 
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a) => {
   const l = Math.hypot(...a);

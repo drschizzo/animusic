@@ -6,7 +6,7 @@
 // dans un cor). Deux pistes ne partagent un instrument que si elles sont le même
 // instrument (pistes doublées) ou si la scène serait trop chargée.
 
-import { placeOnTower, planTower } from '../models/tower.js';
+import { placeOnTower, planTowerSteps } from '../models/tower.js';
 import { buildChoreography } from '../models/choreography.js';
 import { buildDrumKit } from '../models/drums.js';
 import { planPassSteps } from '../models/passes.js';
@@ -1033,7 +1033,9 @@ export function* ensembleSteps(parts, controls = [], programs = [], { plan = nul
     it.seatW = (seat.width ?? it.width + seat.extraW) + 2 * RISER_PAD;
     it.seatD = seat.depth + 2 * RISER_PAD;
   }
+  yield;
   const hall = hallSize(others);
+  yield;
   let stagePlan = null;
   let facade = null;
   if (balls.balls.length) placeAround(others, { R, balls, seatOf });
@@ -1044,6 +1046,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { plan = nul
   }
 
   for (const it of others) {
+    yield;
     const o = it.origin;
     const seat = seatOf(it);
     if (it.kind === 'drums') {
@@ -1107,7 +1110,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { plan = nul
   const ensemble = { instruments, start, end, radius: R, stageRadius: radiusOf(instruments.map((i) => i.footprint)), props: [], ...(stagePlan ?? {}) };
   ensemble.meter = meter; // grille des temps du fichier (voir listen.js)
   if (facade) {
-    ensemble.tower = planTower(ensemble, facade);
+    ensemble.tower = yield* planTowerSteps(ensemble, facade);
     ensemble.stageRadius = Math.max(10, ensemble.tower.half + 1.5);
     return ensemble;
   }

@@ -2,7 +2,7 @@
 // maillage instancié, visage dessiné dans la matière. Aucun appel de rendu de plus qu'une bille.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 import { creatureMaterial } from '../render/materials.js';
 import { lean, mood } from '../models/creature.js';
 

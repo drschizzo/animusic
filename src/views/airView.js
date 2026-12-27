@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mat, fx } from '../render/materials.js';
 import { fillet } from '../models/ballistics.js';
 import { tankPressure, airWaves, compressorRate, along, nearestOnRect } from '../models/air.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 import { TUBE_MANIFOLD_Y } from '../models/passes.js';
 import { sweepGeometry } from './trunksView.js';
 import { lathe, rod, V } from './parts.js';

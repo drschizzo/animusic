@@ -188,6 +188,10 @@ Les quatre étapes sont en place :
 - La clé d'un programme de rendu comprend la liste des attributs et la réception des ombres : on retire
   les `uv` que personne ne lit et toute pièce opaque reçoit les ombres (`src/stage/freeze.js`), ce qui
   fusionne plus de pièces ; les ombres des matières opaques partagent un programme (`plainShadows`).
+- À l'accueil, le morceau coché est composé et monté d'avance (`src/ui/preparation.js`) ; un autre choix
+  abandonne la construction en cours (`check()` entre deux tranches), qui rend la place avant la suivante.
+- Les pipelines compilés survivent au changement de morceau (`keepPrograms`).
+- Les grosses géométries sont soudées par des fils de calcul (`src/views/weldWorker.js`).
 - Les repères `performance.mark('charge:…')` donnent la durée de chaque étape.
 
 ### Choix du sujet et variété des plans
@@ -230,8 +234,6 @@ Le code est dans `src/core/director.js` ; les plans qui collent au geste, dans `
   reste au moins `flightHold` s sur lui. Les échanges et les voies, dont les billes ne jouent que bien
   plus tard, ne sont plus suivis : ce sont de brefs plans de décor. Au-dessus de la batterie, trop de
   billes pareilles se croisent : on ne les suit pas non plus.
-- **Robots-caméras** : celui dont le mât passerait devant l'objectif est caché pour tout le plan
-  (`CrewView.offstage`), décidé à la coupe ; quand on suit une bille, jusqu'à elle.
 
 ### Raccords
 

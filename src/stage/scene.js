@@ -5,7 +5,6 @@ import { VIEWS } from '../views/instrumentViews.js';
 import { PassesView } from '../views/passesView.js';
 import { TowerView } from '../views/towerView.js';
 import { AirView } from '../views/airView.js';
-import { CrewView } from '../views/crewView.js';
 import { riserDuty, PIT } from '../models/trunks.js';
 import { TRENCH } from '../models/trench.js';
 import { TrunksView } from '../views/trunksView.js';
@@ -148,7 +147,10 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     views.push(new VIEWS[inst.kind](inst.model, trackColors, lifts[k]));
     yield;
   }
-  for (const lift of lifts) grainAll(lift);
+  for (const lift of lifts) {
+    grainAll(lift);
+    yield;
+  }
   const ditch = ditchMats();
   const hatches = views.map((view, k) => {
     const inst = ensemble.instruments[k];
@@ -394,6 +396,7 @@ export class Stage {
       return light;
     });
 
+    this.compiling = []; // pipelines demandés, pas encore prêts (voir compileAll)
     this.quality = 'high'; // (réglage mémorisé : ui/quality.js)
     // Le conteneur peut changer de taille sans que la fenêtre ne bouge (mise en page).
     new ResizeObserver(() => this.resize()).observe(container);
@@ -432,8 +435,9 @@ export class Stage {
    * @param ensemble { instruments: [{kind, model, ...}], radius }
    * @param trackColors tableau de THREE.Color indexé par piste
    * @param onProgress(fraction, étape) avancement, de 0 à 1
+   * @param check() appelé entre deux tranches ; lève une erreur pour abandonner la construction
    */
-  async build(ensemble, trackColors, onProgress = () => {}, { crew = null } = {}) {
+  async build(ensemble, trackColors, onProgress = () => {}, check = () => {}) {
     this.clear();
     this.ensemble = ensemble;
     this.environment.setTheme(theme());
@@ -461,7 +465,7 @@ export class Stage {
     this.showPlan = planShow(ensemble, this.song);
     this.lights = showAt(this.showPlan, ensemble.start, {});
     onProgress(0, 'machines');
-    Object.assign(this, await sliced(mountSteps(ensemble, paints, this.content, { ceiling: this.environment.grilY, battens: this.environment.rigging.battens, rig: { at: this.environment.rigging.at, cz: this.environment.rig.position.z } })));
+    Object.assign(this, await sliced(mountSteps(ensemble, paints, this.content, { ceiling: this.environment.grilY, battens: this.environment.rigging.battens, rig: { at: this.environment.rigging.at, cz: this.environment.rig.position.z } }), { check }));
     // Tranchées du plancher (voir trench.js) : le plancher est vraiment percé.
     const pit = ensemble.trunks && piercedFloor(floorDitches(ensemble.trunks));
     this.environment.floor.pierce(pit?.floor);
@@ -470,10 +474,8 @@ export class Stage {
     this.clipGroup.clippingPlanes[0].constant = deep < 0 ? 0.01 - deep : 0.001;
     if (pit) this.content.add(ditchMeshes(pit, ditchMats()));
     dropUnusedUV(this.scene);
-    await sliced(weldSteps(this.scene, (o) => !o.layers.isEnabled(GHOST_LAYER)));
+    await sliced(weldSteps(this.scene, (o) => !o.layers.isEnabled(GHOST_LAYER)), { check });
     performance.mark('charge:montage');
-    // Robots-caméras du réalisateur (voir crew.js), montés avant le rodage (shaders prêts).
-    this.setCrew(crew);
     this.lamps = [];
     this.lifts.forEach((lift, k) => lift.traverse((o) => o.userData.lamp && this.lamps.push({ o, k })));
     this.mood = sectionAt(this.song, 0);
@@ -496,7 +498,7 @@ export class Stage {
 
     this.resetView();
     this.controls.update();
-    await this.warmUp(onProgress);
+    await this.warmUp(onProgress, check);
   }
 
   /**
@@ -504,7 +506,7 @@ export class Stage {
    * variantes d'ombre, de reflet et de profondeur prêtes. Sans lui, un instrument qui entre
    * en scène pour la première fois fait hoqueter l'image en pleine lecture.
    */
-  async warmUp(onProgress = () => {}) {
+  async warmUp(onProgress = () => {}, check = () => {}) {
     if (!this.container.clientWidth || !this.container.clientHeight) return;
     // Les pièces cachées au repos (rayons, éclairs, flou des cordes) sont montrées le temps du rodage.
     const hidden = [];
@@ -516,7 +518,7 @@ export class Stage {
     });
     try {
       onProgress(0.4, 'shaders');
-      await this.compileAll(onProgress);
+      await this.compileAll(onProgress, check);
     } finally {
       for (const o of hidden) o.visible = false;
     }
@@ -538,8 +540,8 @@ export class Stage {
    * variantes : trois images pour les trois cartes d'ombres qui se relaient, la sonde
    * de reflets, et rien d'écarté hors du champ (la caméra du réalisateur ira partout).
    */
-  async compileAll(onProgress) {
-    const pending = [];
+  async compileAll(onProgress, check) {
+    const pending = this.compiling;
     const culled = [];
     this.scene.traverse((o) => {
       if (o.frustumCulled) {
@@ -549,14 +551,15 @@ export class Stage {
     });
     // Attente des compilations, toutes lancées en même temps (le pilote les répartit sur
     // ses fils) : les attendre étape par étape les sérialisait (20 s au lieu de 7, à froid).
-    let total = 0;
+    // Celles d'une construction abandonnée restent dans la liste : la suivante peut en avoir besoin.
     let done = 0;
     const settle = async (from, to) => {
       while (pending.length) {
-        const batch = pending.splice(0);
-        total += batch.length;
-        batch.forEach((p) => p.then(() => onProgress(from + ((to - from) * ++done) / total, 'shaders')));
-        await Promise.all(batch);
+        await pending[0];
+        pending.shift();
+        done++;
+        onProgress(from + ((to - from) * done) / (done + pending.length), 'shaders');
+        check();
       }
     };
     // Les passes en nœuds (scène, ombres) ne se refont qu'une fois par image du moteur,
@@ -570,6 +573,7 @@ export class Stage {
     const pass = async (faces = 6) => {
       for (let i = 0; i < 3; i++) {
         await nextFrame();
+        check();
         this.render();
       }
       this.environment.renderProbe(faces);
@@ -601,18 +605,6 @@ export class Stage {
     this.environment.renderProbe(6);
     await nextFrame();
     this.render();
-  }
-
-  /** Robots-caméras : remplace ceux qui sont en place (null : aucun). */
-  setCrew(crew) {
-    if (this.crewView) {
-      this.crewView.group.removeFromParent();
-      this.crewView.group.traverse((o) => {
-        o.geometry?.dispose();
-        if (o.material) [].concat(o.material).forEach((m) => m.dispose());
-      });
-    }
-    this.crewView = crew ? new CrewView(crew, this.content) : null;
   }
 
   /** Place la caméra (pose calculée par le réalisateur) ; `fov` = champ vertical de l'objectif. */
@@ -647,9 +639,8 @@ export class Stage {
 
   /** Revient au plan d'ensemble initial. */
   resetView() {
-    // Comme le plan d'ensemble du réalisateur : tout l'amphithéâtre, de face ; un peu en
-    // retrait et la visée relevée, pour que les ponts des robots-caméras, qui roulent
-    // au-dessus du gril, entrent par le haut du cadre.
+    // Comme le plan d'ensemble du réalisateur : tout l'amphithéâtre, de face, un peu en
+    // retrait et la visée relevée vers le gril.
     const S = this.ensemble?.stageRadius ?? 14.2;
     this.setLens(50);
     const tower = this.ensemble?.tower;
@@ -662,11 +653,8 @@ export class Stage {
     this.camera.position.set(0, 1.5 + S * 0.42 + 1, S * 0.73 + 8);
   }
 
-  /**
-   * Pose tous les objets à l'instant musical t. `onAir` : la pose du réalisateur quand
-   * l'image est la sienne (la tête du robot qui tourne le plan est cachée).
-   */
-  update(t, onAir = null) {
+  /** Pose tous les objets à l'instant musical t. */
+  update(t) {
     this.time = t;
     // Sujets du plan précédent (setCamera, une image plus tôt) ; hors réalisateur, aucun.
     const featured = this.featured;
@@ -708,7 +696,6 @@ export class Stage {
     this.trunkView?.update(t);
     this.towerView?.setWide(this.post?.uniforms?.spotGain?.value ?? 0);
     this.towerView?.update(t);
-    this.crewView?.update(t, onAir);
     spill.end();
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();
     this.assignLamps();

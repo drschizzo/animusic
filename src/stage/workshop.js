@@ -4,7 +4,7 @@
 // les verrières, et l'ambiance vient du bon côté. Le fond est calme et froid, la machine est chaude.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from '../views/merge.js';
 import { base, mat } from '../render/materials.js';
 import { concrete } from '../render/bakery.js';
 import { nodes, shared } from '../render/gpu.js';

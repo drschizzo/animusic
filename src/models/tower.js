@@ -277,8 +277,8 @@ function turnRow(row, side) {
 }
 const near = (a, b) => Math.abs(a - b) < 1e-6;
 
-/** Trace toutes les voies, une fois les instruments construits à leur place. */
-export function planTower(ensemble, plan) {
+/** Trace toutes les voies, une fois les instruments construits à leur place ; par étapes (voir `sliced` dans util.js). */
+export function* planTowerSteps(ensemble, plan) {
   const o = plan.options;
   const base = o;
   const inst = ensemble.instruments;
@@ -303,11 +303,11 @@ export function planTower(ensemble, plan) {
   const lanes = [];
   const heart = columns.find((c) => c.ring < 0);
   const inHeart = heart?.bays.length ?? 0;
-  ranks.forEach((list, k) => {
+  for (const [k, list] of ranks.entries()) {
     const side = k ? 1 : -1;
     const s = (q) => side * q;
     const leaps = [];
-    list.forEach(({ c, bay }, m) => {
+    for (const [m, { c, bay }] of list.entries()) {
       const ins = inst[bay.instrument];
       const { row, ride } = ins.model;
       const f = frameOf(ins);
@@ -389,28 +389,40 @@ export function planTower(ensemble, plan) {
         row,
         ...rowBalls(row, f, o),
       });
-    });
-  });
+      yield;
+    }
+  }
   if (kitBay) lanes.push(kitLaneOf(inst[kitBay.instrument], kitBay, { zl, zb: zl + 0.26, vat, ensemble }, o));
   const crest = Math.max(top + o.crest, ...lanes.map((l) => l.chain.top));
   const leap = Math.max(...lanes.flatMap((l) => l.feed.points.map((p) => p[1])));
   const half = Math.max(o.core, ...columns.map((c) => c.edge));
   const tower = { options: o, bays, columns, lanes, vat, zl, back: zl, top, crest, drum, half };
+  yield;
   drivetrain(tower, ensemble);
   drum.turn = tower.bar * Math.max(1, Math.round(o.drum.time / tower.bar));
   tower.summit = Math.max(tower.summit, leap + 0.15);
   tower.leap = leap;
-  tower.frame = frameOfTower(tower, inst);
+  yield;
+  tower.frame = yield* frameOfTower(tower, inst);
+  yield;
   scheduleTower(tower);
+  yield;
   drum.play = Math.min(drum.half, clearWidth(tower) + 0.05);
   tower.score = scoreOf(drum, plan.bays.map(({ it }) => ({ kind: it.kind, notes: it.notes ?? it.line })));
+  yield;
   tower.mint = mintOf(tower, tower.score.attacks, tower.score.step, NOTE);
+  yield;
   tower.sorter = sorterOf(tower, inst);
+  yield;
   const clear = clearanceOf(tower);
   if (tower.sorter) hangPlates(tower, clear);
+  yield;
   tower.duos = duosOf(tower, { clear, track, lineUp, blocked: (l) => blockers(l, l.run) });
+  yield;
   tower.command = commandOf(tower, inst, clear);
-  tower.stays = staysOf(tower, inst, clear);
+  yield;
+  tower.stays = yield* staysOf(tower, inst, clear);
+  yield;
   tower.bridges = bridgesOf(tower, clear);
   return tower;
 }
@@ -692,7 +704,7 @@ const nearestGear = (gears, w) => gears.filter((g) => g.kind === 'gear' && Math.
  * qui porte la gouttière. Barres { a, b, r, look } et planches { c, size, look, gusset } : la vue les dessine,
  * le contrôle vérifie qu'aucune voie ne les traverse.
  */
-function frameOfTower(tower, inst) {
+function* frameOfTower(tower, inst) {
   const o = tower.options;
   const w = o.wall;
   const bars = [];
@@ -736,6 +748,7 @@ function frameOfTower(tower, inst) {
       }
     }
     for (const b of c.bays) {
+      yield;
       const { row } = inst[b.instrument].model;
       const e = row.extent;
       const kind = inst[b.instrument].kind;
@@ -906,11 +919,24 @@ function frameOfTower(tower, inst) {
  */
 function supports(tower) {
   const o = tower.options;
-  const roads = tower.lanes.map((l) => {
-    const pts = [];
-    for (const path of [l.feed, l.back]) for (let s = 0; s <= path.length; s += 0.05) pts.push(path.pointAt(s));
-    return { pts, r: l.tube };
-  });
+  // Points des voies [x, y, z, rayon], rangés par cases de façade (x, y) : seules les voisines comptent.
+  const cell = 0.25;
+  const cells = new Map();
+  const widest = Math.max(0, ...tower.lanes.map((l) => l.tube));
+  for (const l of tower.lanes)
+    for (const path of [l.feed, l.back])
+      for (let s = 0; s <= path.length; s += 0.05) {
+        const p = path.pointAt(s);
+        const key = Math.floor(p[0] / cell) * 4096 + Math.floor(p[1] / cell);
+        (cells.get(key) ?? cells.set(key, []).get(key)).push([...p, l.tube]);
+      }
+  /** Un point de voie, à moins de `reach` + son rayon de (x, y), répond-il à `hits` ? */
+  const road = (x, y, reach, hits) => {
+    const R = reach + widest;
+    for (let i = Math.floor((x - R) / cell); i <= Math.floor((x + R) / cell); i++)
+      for (let k = Math.floor((y - R) / cell); k <= Math.floor((y + R) / cell); k++) for (const p of cells.get(i * 4096 + k) ?? []) if (hits(p)) return true;
+    return false;
+  };
   const carry = (bay, line, radius) => {
     const free = (x) => {
       const [a, b] = line(x);
@@ -918,7 +944,7 @@ function supports(tower) {
       const z1 = Math.max(a[2], b[2]);
       const y = a[1];
       for (const q of tower.bays) if (q !== bay && q.boxes && q.x0 < x + 0.05 && q.x1 > x - 0.05 && q.boxes.some(([p, n, h]) => y > q.y - o.air + 0.03 && y < h + radius && z1 > p && z0 < n)) return false;
-      return roads.every(({ pts, r }) => pts.every((p) => Math.abs(p[0] - x) > radius + r + 0.02 || Math.abs(p[1] - y) > radius + r + 0.03 || p[2] < z0 - r || p[2] > z1 + r));
+      return !road(x, y, radius + 0.03, (p) => Math.abs(p[0] - x) <= radius + p[3] + 0.02 && Math.abs(p[1] - y) <= radius + p[3] + 0.03 && p[2] >= z0 - p[3] && p[2] <= z1 + p[3]);
     };
     const ok = [];
     const n = Math.max(2, Math.round((bay.x1 - bay.x0 - 0.24) / 0.09));
@@ -934,7 +960,7 @@ function supports(tower) {
     for (let i = 0; i <= n; i++) {
       const [x, y, z] = a.map((v, k) => v + ((b[k] - v) * i) / n);
       for (const q of tower.bays) if (q !== bay && q.boxes && q.x0 < x + 0.05 && q.x1 > x - 0.05 && q.boxes.some(([p, m, h]) => y > q.y - o.air - radius && y < h + radius + 0.02 && z > p - radius && z < m + radius)) return false;
-      if (roads.some(({ pts, r }) => pts.some((p) => Math.hypot(p[0] - x, p[1] - y, p[2] - z) < radius + r + 0.03))) return false;
+      if (road(x, y, radius + 0.03, (p) => (p[0] - x) ** 2 + (p[1] - y) ** 2 + (p[2] - z) ** 2 < (radius + p[3] + 0.03) ** 2)) return false;
     }
     return true;
   };

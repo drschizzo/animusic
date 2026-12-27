@@ -131,7 +131,8 @@ export function buildTrack({ route, H, end, b, menu, after = 1, side = 1, slope 
     const from = points.length - 1;
     const list = pts.slice(1);
     list.forEach((p, i) => {
-      times.push(len(p.map((x, k) => x - last()[k])) / (typeof v === 'function' ? v(p, (i + 1) / list.length) : v));
+      const l = last();
+      times.push(Math.hypot(p[0] - l[0], p[1] - l[1], p[2] - l[2]) / (typeof v === 'function' ? v(p, (i + 1) / list.length) : v));
       points.push(p);
     });
     pieces.push({ look, from, to: points.length - 1, ...extra });

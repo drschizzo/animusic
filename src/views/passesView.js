@@ -4,7 +4,7 @@ import { BallPool } from './ballPool.js';
 import { mat, fx } from '../render/materials.js';
 import { lathe, roundedBox, rod, V } from './parts.js';
 import { batteryDeploy, bridgeHangers, TUBE_MANIFOLD_Y, SHEAF_HUB, BRIDGE, REVOLVER, RAMP, RELAY } from '../models/passes.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 import { fillet } from '../models/ballistics.js';
 import { sweepGeometry } from './trunksView.js';
 import { upperBound } from '../core/util.js';

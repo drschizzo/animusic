@@ -2,7 +2,7 @@
 // verre, paires de rails, vis d'Archimède et roues qui tournent, mâts, panneaux, chevalets.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 import { mat, twoSided } from '../render/materials.js';
 import { lathe, rod, roundedBox, V } from './parts.js';
 import { sweepGeometry } from './trunksView.js';

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 import { struck } from './strikes.js';
 import { InstrumentView } from './instrumentView.js';
 import { stringVibration, damperLift, DAMPER, STRING_FACE, stringRadius, harpFrame } from '../models/strings.js';

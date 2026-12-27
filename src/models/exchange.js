@@ -76,10 +76,38 @@ const toSegment = (p, a, b) => {
 
 /** Distance d'un point au rectangle orienté g (0 dedans). */
 const outside = (g, x, z) => {
-  const [dx, dz] = [x - g.center[0], z - g.center[1]];
-  const [c, s] = [Math.cos(g.yaw), Math.sin(g.yaw)];
-  return Math.hypot(Math.max(0, Math.abs(c * dx - s * dz) - g.halfW), Math.max(0, Math.abs(s * dx + c * dz) - g.halfD));
+  let turn = turns.get(g);
+  if (!turn) turns.set(g, (turn = [Math.cos(g.yaw), Math.sin(g.yaw)]));
+  const dx = x - g.center[0];
+  const dz = z - g.center[1];
+  const u = Math.max(0, Math.abs(turn[0] * dx - turn[1] * dz) - g.halfW);
+  const v = Math.max(0, Math.abs(turn[1] * dx + turn[0] * dz) - g.halfD);
+  return u && v ? Math.sqrt(u * u + v * v) : u + v;
 };
+const turns = new WeakMap(); // cosinus et sinus de chaque rectangle
+
+/** Vrai si p est à moins de r, sur les trois axes, d'un point du trajet `path` : par boîtes, du trajet entier puis de ses tronçons. */
+const brushes = (path, p, r) => {
+  let h = hulls.get(path);
+  if (!h) hulls.set(path, (h = [boxOf(path, 0, path.length), Array.from({ length: Math.ceil(path.length / CHUNK) }, (_, k) => boxOf(path, k * CHUNK, Math.min(path.length, (k + 1) * CHUNK)))]));
+  if (apart(h[0], p, r)) return false;
+  for (let k = 0; k < h[1].length; k++) {
+    if (apart(h[1][k], p, r)) continue;
+    for (let i = k * CHUNK, end = Math.min(path.length, i + CHUNK); i < end; i++) {
+      const t = path[i];
+      if (Math.abs(p[0] - t[0]) < r && Math.abs(p[1] - t[1]) < r && Math.abs(p[2] - t[2]) < r) return true;
+    }
+  }
+  return false;
+};
+const CHUNK = 12; // points d'un tronçon
+const boxOf = (path, from, to) => {
+  const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let i = from; i < to; i++) for (let c = 0; c < 3; c++) (b[c] = Math.min(b[c], path[i][c])), (b[c + 3] = Math.max(b[c + 3], path[i][c]));
+  return b;
+};
+const apart = (b, p, r) => p[0] < b[0] - r || p[0] > b[3] + r || p[1] < b[1] - r || p[1] > b[4] + r || p[2] < b[2] - r || p[2] > b[5] + r;
+const hulls = new WeakMap();
 
 /**
  * Vol d'une bille de rayon b, du mortier posé en m à la vasque posée en c, par les tremplins `pads`.
@@ -289,7 +317,7 @@ export function* planExchangeSteps(ensemble, options = {}) {
       for (const q of batteries) if (p[1] < 3.4 && outside(q, p[0], p[2]) < 0.2) return false;
       for (const q of taken) if (p[1] < q[3] && Math.hypot(p[0] - q[0], p[2] - q[1]) < q[2] + b + 0.05) return false;
       for (const q of rings) if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < o.gateR + b + 0.08) return false;
-      for (const other of arcs) for (const r of other) if (Math.abs(p[0] - r[0]) < 0.2 && Math.abs(p[1] - r[1]) < 0.2 && Math.abs(p[2] - r[2]) < 0.2) return false;
+      for (const other of arcs) if (brushes(other, p, 0.2)) return false;
     }
     return true;
   };
@@ -498,17 +526,17 @@ export function* planExchangeSteps(ensemble, options = {}) {
         const d = outside(g.g, p[0], p[2]);
         // Au-dessus de son propre parcours, à la hauteur de sa crête, la voie est chez elle.
         if (g === own && p[1] > crest.at[1] - 0.6 && (q < 1.2 || (g.ride && (inOwn(p) - lane) * Math.sign(lane) > -own.ride.halfD - 0.1))) {
-          if (q > 0.45 && below.some((t) => Math.hypot(p[0] - t[0], p[1] - t[1], p[2] - t[2]) < r + b + 0.02)) return false;
+          if (q > 0.45 && below.some((t) => (p[0] - t[0]) ** 2 + (p[1] - t[1]) ** 2 + (p[2] - t[2]) ** 2 < (r + b + 0.02) ** 2)) return false;
           continue;
         }
         if (d < r + 0.06 || (g.ride && outside(g.ride, p[0], p[2]) < r + 0.06)) return false;
       }
       for (const g of batteries) if (p[1] < 3.4 && outside(g, p[0], p[2]) < r + 0.1) return false;
-      for (const t of taken) if (p[1] < t[3] + r && Math.hypot(p[0] - t[0], p[2] - t[1]) < t[2] + r) return false;
+      for (const t of taken) if (p[1] < t[3] + r && (p[0] - t[0]) ** 2 + (p[2] - t[1]) ** 2 < (t[2] + r) ** 2) return false;
       for (const t of rings) if (Math.hypot(p[0] - t[0], p[1] - t[1], p[2] - t[2]) < o.gateR + r) return false;
-      for (const a of arcs) for (const t of a) if (Math.abs(p[0] - t[0]) < r + 0.14 && Math.abs(p[1] - t[1]) < r + 0.14 && Math.abs(p[2] - t[2]) < r + 0.14) return false;
-      if (Math.abs(p[1] - rig.rigY) < 0.75 && truss.some((t) => Math.hypot(p[0] - t[0], p[2] - t[1]) < 0.6)) return false;
-      return !pipes.some((t) => Math.hypot(p[0] - t[0], p[1] - t[1], p[2] - t[2]) < r + 0.25);
+      for (const a of arcs) if (brushes(a, p, r + 0.14)) return false;
+      if (Math.abs(p[1] - rig.rigY) < 0.75 && truss.some((t) => (p[0] - t[0]) ** 2 + (p[2] - t[1]) ** 2 < 0.36)) return false;
+      return !pipes.some((t) => (p[0] - t[0]) ** 2 + (p[1] - t[1]) ** 2 + (p[2] - t[2]) ** 2 < (r + 0.25) ** 2);
     };
     const link = planLink(crest, spotsOf('c', B), b, { free, open, home: (p) => !lift && outside(A.rect, p[0], p[2]) < 0.35, grilY: rig.grilY, bowlR: o.bowlR, bowlY: o.bowlY }, usage, lift ? { roads: 14, tries: 50, each: 5 } : {});
     if (!link) return null;

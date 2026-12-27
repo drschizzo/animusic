@@ -9,7 +9,7 @@ import { asphalt as asphaltMap, onGround, onSides, rain } from '../../render/rel
 import { cavity, wear } from '../../render/skins.js';
 import { nodes } from '../../render/gpu.js';
 import { softBox } from '../../views/machineKit.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from '../../views/merge.js';
 import { Place, dice, fuse, noise, paint, shower, time, tube } from './kit.js';
 
 const { recipe, bumped, embossed } = nodes;

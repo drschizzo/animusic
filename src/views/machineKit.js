@@ -11,7 +11,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { grained } from './grain.js';
 import { facets, weathered } from './style.js';
 import { still } from './weld.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 

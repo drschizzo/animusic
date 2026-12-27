@@ -2,7 +2,7 @@
 // crête de A, son propulseur, les rails et leurs obstacles, et tout ce qui les porte jusqu'à la vasque de B.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 import { railPair } from './circuitView.js';
 import { sweepGeometry } from './trunksView.js';
 import { rod, rbox, cylinder, turn, nut } from './machineKit.js';

@@ -8,7 +8,6 @@ import { ensembleSteps, assignRoles, groupParts } from './core/arranger.js';
 import { STAGE_PLANS } from './core/stagePlans.js';
 import { INSTRUMENTS, ROLES } from './core/instruments.js';
 import { planShots, cameraAt } from './core/director.js';
-import { planCrew } from './core/crew.js';
 import { TrunkPool } from './core/trunkPool.js';
 import { planTowerShots } from './core/towerShots.js';
 import { planPov } from './core/pov.js';
@@ -26,6 +25,7 @@ import { load, save, persistCheckbox } from './ui/settings.js';
 import { Playlist, isMidi } from './ui/playlist.js';
 import { Library, fetchPiece } from './ui/library.js';
 import { VideoRecorder, exportScene, safeName } from './ui/capture.js';
+import { Preparation } from './ui/preparation.js';
 import { Quality } from './ui/quality.js';
 import { HDR_CANVAS, setCanvasHDR, watchHDRScreen } from './render/gpu.js';
 
@@ -35,7 +35,7 @@ const AUDIO_IMPORT = false;
 
 // Couleur de chaque piste : la palette des notes du thème du morceau (core/theme.js).
 const colorFor = (i) => new THREE.Color(noteColor(i));
-const trackColors = () => song.tracks.map((_, i) => colorFor(i));
+const trackColors = (song) => song.tracks.map((_, i) => colorFor(i));
 
 const loader = new Loader();
 // L'écran de chargement d'abord : on laisse le navigateur l'afficher avant de créer le
@@ -48,7 +48,7 @@ const stage = new Stage($('stage'));
 const player = new Player();
 const recorder = new VideoRecorder(stage.renderer.domElement, player);
 const playlist = new Playlist({ onPlay: (i, autoplay) => playFromPlaylist(i, autoplay), loop: () => $('loop')?.checked });
-const library = new Library({ onPlay: (piece) => playPiece(piece) });
+const library = new Library({ onPlay: (piece) => playPiece(piece), onConsider: () => prepareConsidered() });
 const shell = new Shell({ isPlaying: () => player.playing, onFiles: (files) => openFiles(files) });
 
 let song = null;
@@ -86,7 +86,10 @@ function enqueue(job) {
     .finally(() => {
       if (--pending) return; // une demande arrivée entre-temps prend la suite : l'écran reste
       building = false;
-      if (welcoming) return loader.welcome();
+      if (welcoming) {
+        loader.welcome();
+        return prepareConsidered();
+      }
       loader.hide();
       if (playWhenBuilt && ensemble) player.play().then(updatePlayButton);
       playWhenBuilt = false;
@@ -113,6 +116,45 @@ const trunkMemo = {
   set: (key, value) => save(`trunks.${key}`, JSON.stringify(value)),
 };
 
+/** Compose la chorégraphie d'un morceau, ses plans, et monte la scène. */
+async function raise(song, report, check) {
+  const parts = groupParts(song.tracks);
+  // Expression (pédale de sustain, pitch bend, modulation) de chaque piste.
+  const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
+  const steps = ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { plan: $('plan').value || null, presentation: $('presentation').value, meter: song.meter, passes: { trunkOptions: { memo: trunkMemo, pool: trunkPool } } });
+  const built = await sliced(steps, { check });
+  performance.mark('charge:ensemble');
+  report(0.15, 'machines');
+  // Plans du réalisateur.
+  const plan = built.tower ? planTowerShots(built) : planShots(built);
+  await breathe();
+  performance.mark('charge:plans');
+  await stage.build(built, trackColors(song), (f, step) => report(0.15 + 0.85 * f, step), check);
+  return { built, plan };
+}
+
+const preparation = new Preparation({ onAbandon: () => trunkPool?.cancel() });
+/** Tout ce qui décide de la scène d'un morceau fourni (null : pas un morceau fourni). */
+const sceneKey = (id) => (id ? [id, ...['theme', 'presentation', 'plan', 'balls'].map((s) => $(s).value)].join('|') : null);
+
+/** Morceau fourni, prêt à être construit : le titre de la liste, pas celui du fichier (souvent « untitled »). */
+const pieceSong = async (piece) => ({ ...parseMidi(await fetchPiece(piece)), name: `${piece.title} (${piece.composer})`, piece: piece.id });
+
+/** À l'accueil : prépare le morceau coché, avec l'ambiance et l'organisation choisies. */
+function prepareConsidered() {
+  // (Après les réglages eux-mêmes, que l'accueil met à jour dans le même évènement.)
+  queueMicrotask(() => {
+    const piece = library.considered;
+    if (!welcoming || !piece) return;
+    preparation.soon(sceneKey(piece.id), async (report, check) => {
+      const s = await pieceSong(piece);
+      assignRoles(s.tracks).forEach((role, i) => (s.tracks[i].role = role));
+      check();
+      return raise(s, report, check);
+    });
+  });
+}
+
 async function construct() {
   // Une partie musicale = un instrument (voir groupParts).
   const parts = groupParts(song.tracks);
@@ -120,6 +162,7 @@ async function construct() {
   updatePlayButton();
   if (!parts.length) {
     showError('Aucune piste à jouer.');
+    await preparation.take(null); // (l'écran se lève : plus rien ne doit se construire derrière)
     return;
   }
   showError('');
@@ -129,18 +172,9 @@ async function construct() {
   performance.mark('charge:début');
   try {
     await breathe();
-    // Expression (pédale de sustain, pitch bend, modulation) de chaque piste.
-    const controls = song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod, ccs: t.ccs }));
-    const built = await sliced(ensembleSteps(parts, controls, song.tracks.map((t) => t.program ?? -1), { plan: $('plan').value || null, presentation: $('presentation').value, meter: song.meter, passes: { trunkOptions: { memo: trunkMemo, pool: trunkPool } } }));
-    performance.mark('charge:ensemble');
-    loader.progress(0.15, 'machines');
-    // Plans du réalisateur, et les robots qui les tournent (montés avec la scène).
-    const plan = built.tower ? planTowerShots(built) : planShots(built);
-    await breathe();
-    const crew = built.tower ? null : planCrew(built, plan); // (les robots-caméras roulent entre les estrades : la machine unique n'en a pas)
+    const report = (f, step) => loader.progress(f, step);
+    const { built, plan } = (await preparation.take(sceneKey(song.piece), report)) ?? (await raise(song, report));
     if ($('presentation').value === 'machine' && !built.tower) toast('povInfo', 'Ce morceau ne tient pas dans la machine unique (il lui faut de 2 à 24 instruments) : le voici en orchestre.', 6000);
-    performance.mark('charge:plans');
-    await stage.build(built, trackColors(), (f, step) => loader.progress(0.15 + 0.85 * f, step), { crew });
     performance.mark('charge:fin');
     ensemble = built;
     shotPlan = plan;
@@ -295,14 +329,13 @@ async function playPiece(piece) {
   showError('');
   const req = ++loadRequest;
   try {
-    const buf = await fetchPiece(piece);
+    const chosen = await pieceSong(piece);
     if (req !== loadRequest) return; // un autre morceau a été choisi entre-temps
     playlist.select(-1);
     library.select(piece);
     player.stop();
     updatePlayButton();
-    // Le titre de la liste, pas celui écrit dans le fichier (souvent « untitled »).
-    await loadSong({ ...parseMidi(buf), name: `${piece.title} (${piece.composer})` });
+    await loadSong(chosen);
   } catch (err) {
     console.error(err);
     showError(`« ${piece.title} » n’a pas pu être chargé : ${err.message}`);
@@ -407,7 +440,7 @@ $('exportGltf').addEventListener('click', async () => {
   $('exportGltf').disabled = true;
   try {
     const bytes = await exportScene(stage, ensemble, shotPlan, {
-      trackColors: trackColors(),
+      trackColors: trackColors(song),
       name: fileName(),
       onProgress: (f) => status(`Export glTF : ${Math.round(f * 100)} %`),
     });
@@ -628,7 +661,7 @@ function frame(now = performance.now()) {
   if (ensemble) {
     const t = player.currentTime() + displayLead(now);
     const pose = camMode === 'director' && shotPlan ? cameraAt(shotPlan, t, stage.camera.aspect) : camMode === 'ball' ? povPose(t) : null;
-    stage.update(t, camMode === 'ball' ? null : pose);
+    stage.update(t);
     if (pose) stage.setCamera(pose);
     // Interface : la cible d'un saut pas encore entendu, sinon l'image ne fait que suivre
     // le son (la barre reviendrait un instant en arrière après chaque clic).
@@ -740,7 +773,6 @@ window.animusic = {
   /** Recalcule les plans du réalisateur avec d'autres réglages (essais, captures). */
   replan(options) {
     shotPlan = ensemble.tower ? planTowerShots(ensemble) : planShots(ensemble, options);
-    stage.setCrew(ensemble.tower ? null : planCrew(ensemble, shotPlan));
     return shotPlan.shots.map(({ type, machine, start, end }) => ({ type, machine, start, end }));
   },
 };

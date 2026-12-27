@@ -11,7 +11,7 @@
 // autres fusionnent par apparence (voir look).
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, inOrder } from '../views/merge.js';
 import { slotGlow } from '../render/materials.js';
 import { nodes } from '../render/gpu.js';
 import { still } from '../views/weld.js';
@@ -242,7 +242,7 @@ export function freezeStatic(lift, view, root, probe, times = []) {
     const base = material.glowBase ?? 0;
     const geos = list.map(({ o, m }) => {
       const g = trimmed(o);
-      if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
+      if (!g.index) g.setIndex(inOrder(g.attributes.position.count));
       for (const name of Object.keys(g.morphAttributes)) delete g.morphAttributes[name];
       g.applyMatrix4(m);
       if (glows) g.setAttribute('glowSlot', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(base + glows.indexOf(o.material)), 1));
@@ -358,7 +358,7 @@ export function batchStage(content, entries) {
     box.makeEmpty();
     const geos = list.map((o, i) => {
       const g = trimmed(o);
-      if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
+      if (!g.index) g.setIndex(inOrder(g.attributes.position.count));
       for (const name of Object.keys(g.morphAttributes)) delete g.morphAttributes[name];
       const n = g.attributes.position.count;
       g.setAttribute('poseSlot', new THREE.Float32BufferAttribute(new Float32Array(n).fill(slots.base + i), 1));

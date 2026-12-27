@@ -3,7 +3,7 @@
 // forte au cœur et s'éteint vers le bord.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 import { fx } from '../render/materials.js';
 
 const shade = (geo, value) => {

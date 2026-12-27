@@ -6,7 +6,7 @@ import { mat } from '../render/materials.js';
 import { LUTHIER_WOODS, rod, plinth, lathe, V } from './parts.js';
 import { Kit, softCylinder, softTorus } from './machineKit.js';
 import { blade, BLADE_V, harpColumn } from './luthier.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 
 /** Rendu du carillon de cloches tubulaires (voir bells.js). */
 export class BellsView extends InstrumentView {

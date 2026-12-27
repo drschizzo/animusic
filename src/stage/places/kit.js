@@ -7,7 +7,8 @@
 // poissons, pluie) bouge dans le shader : une horloge, et un appel de rendu par espèce.
 
 import * as THREE from 'three';
-import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from '../../views/merge.js';
 import { attribute, cameraPosition, cos, cross, float, instancedBufferAttribute, length, mod, normalLocal, normalize, positionGeometry, positionLocal, positionWorld, sin, smoothstep, transformNormalToView, uniform, varying, vec2, vec3 } from 'three/tsl';
 import { nodes } from '../../render/gpu.js';
 import { grained } from '../../views/grain.js';

@@ -9,6 +9,8 @@ export class TrunkPool {
     this.size = size;
     this.workers = [];
     this.ticket = 0;
+    /** Abandonne la recherche en cours (elle rend null). */
+    this.cancel = () => {};
   }
 
   /**
@@ -26,11 +28,13 @@ export class TrunkPool {
       let winner = null; // le même, s'il atteint `target`
       let running = 0;
       const finish = (value) => {
+        this.cancel = () => {};
         // Essais encore en route devenus inutiles : leurs fils sont arrêtés, d'autres prendront leur place.
         for (const w of this.workers) if (w.busy) w.terminate();
         this.workers = this.workers.filter((w) => !w.busy);
         resolve(value);
       };
+      this.cancel = () => finish(null);
       const next = (w) => {
         if (!queue.length || winner) return false;
         const c = queue.shift();

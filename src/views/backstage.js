@@ -7,7 +7,7 @@
 // Toutes les pièces sont fusionnées par matériau : quelques appels de rendu pour tout.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 import { mat } from '../render/materials.js';
 import { tone } from '../core/theme.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';

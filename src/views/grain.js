@@ -34,6 +34,7 @@ export function grained(geometry, shared = false) {
   const n = g.attributes.normal;
   const at = (i, c) => p.array[i * 3 + c];
   const face = [0, 0, 0];
+  const low = g.boundingBox.min.getComponent(along);
   const step = g.index ? 1 : 3;
   for (let i = 0; i < p.count; i += step) {
     for (let c = 0; c < 3; c++) {
@@ -44,7 +45,7 @@ export function grained(geometry, shared = false) {
     const end = face[along] > face[a] && face[along] > face[b];
     const wide = face[a] >= face[b] ? b : a; // l'axe en travers que montre cette face
     for (let q = i; q < i + step; q++) {
-      uv[q * 2] = u0 + (end ? at(q, b) * 0.12 : at(q, along) - g.boundingBox.min.getComponent(along)) / (LENGTH * Math.max(k, 0.6));
+      uv[q * 2] = u0 + (end ? at(q, b) * 0.12 : at(q, along) - low) / (LENGTH * Math.max(k, 0.6));
       uv[q * 2 + 1] = v0 + (wide === a ? 0 : 0.37) + at(q, end ? a : wide) / (WIDTH * k);
     }
   }

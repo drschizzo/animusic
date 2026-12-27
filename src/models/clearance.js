@@ -21,7 +21,8 @@ export function sampled(points, step = STEP) {
 export function clearanceOf(tower) {
   const cell = 0.25;
   const grid = new Map();
-  const key = (p) => `${Math.floor(p[0] / cell)},${Math.floor(p[1] / cell)},${Math.floor(p[2] / cell)}`;
+  const keyOf = (i, j, k) => (i * 1024 + j) * 1024 + k;
+  const key = (p) => keyOf(Math.floor(p[0] / cell), Math.floor(p[1] / cell), Math.floor(p[2] / cell));
   const put = (points, r, lane = null) => {
     for (const p of sampled(points)) {
       const k = key(p);
@@ -34,11 +35,14 @@ export function clearanceOf(tower) {
   const solids = tower.frame.boards.map(({ c, size }) => c.map((v, k) => [v - size[k] / 2, v + size[k] / 2]));
   const wheels = tower.gears.map((g) => ({ ...g, R: g.r + 0.08, z0: g.z - 0.22, z1: g.z + 0.06 }));
   const near = (p, r, lane) => {
-    const c = p.map((v) => Math.floor(v / cell));
-    for (let i = -1; i <= 1; i++)
-      for (let j = -1; j <= 1; j++)
-        for (let k = -1; k <= 1; k++)
-          for (const q of grid.get(`${c[0] + i},${c[1] + j},${c[2] + k}`) ?? []) if (!(q.lane && lane.includes(q.lane)) && Math.hypot(p[0] - q.p[0], p[1] - q.p[1], p[2] - q.p[2]) < r + q.r + 0.008) return true;
+    const [ci, cj, ck] = [Math.floor(p[0] / cell), Math.floor(p[1] / cell), Math.floor(p[2] / cell)];
+    for (let i = ci - 1; i <= ci + 1; i++)
+      for (let j = cj - 1; j <= cj + 1; j++)
+        for (let k = ck - 1; k <= ck + 1; k++) {
+          const list = grid.get(keyOf(i, j, k));
+          if (!list) continue;
+          for (const q of list) if ((p[0] - q.p[0]) ** 2 + (p[1] - q.p[1]) ** 2 + (p[2] - q.p[2]) ** 2 < (r + q.r + 0.008) ** 2 && !(q.lane && lane.includes(q.lane))) return true;
+        }
     return false;
   };
   const clear = (points, radius, { bay = null, lane = null } = {}) => {
@@ -46,7 +50,8 @@ export function clearanceOf(tower) {
     const roads = [lane].flat();
     return sampled(points).every((p) => {
       if (near(p, radius, roads)) return false;
-      for (const s of solids) if (s.every(([a, b], k) => p[k] > a - radius - 0.004 && p[k] < b + radius + 0.004)) return false;
+      const pad = radius + 0.004;
+      for (const [x, y, z] of solids) if (p[0] > x[0] - pad && p[0] < x[1] + pad && p[1] > y[0] - pad && p[1] < y[1] + pad && p[2] > z[0] - pad && p[2] < z[1] + pad) return false;
       for (const g of wheels) {
         const d = Math.hypot(p[0] - g.x, p[1] - g.y);
         if (p[2] > g.z0 - radius && p[2] < g.z1 + radius && d < g.R + radius) return false;

@@ -331,20 +331,37 @@ export function springDent(station, dt, hold = 0) {
   return { depth: -dot(sub(p, station.hit), station.spring), rise: p[1] - station.hit[1] };
 }
 
-/** Écart (s) à partir duquel une bille qui fait un détour de `a` s ne gêne plus la suivante, qui en fait un de `b` s. */
-function springGap(st, a, b) {
+/**
+ * Écarts (s) à partir desquels une bille qui fait un détour de `a` s ne gêne plus la suivante, qui en fait un de
+ * `b` s, pour tous les détours de SPRING.holds. L'écart décroît par pas de 20 ms et les billes se comparent toutes
+ * les 5 ms : les deux trajets tombent toujours sur les mêmes instants, relevés une fois pour toutes.
+ */
+function springGaps(st) {
   const need = 2 * st.ballRadius * 1.1;
-  const [p, q] = [[0, 0, 0], [0, 0, 0]];
-  const clear = (gap) => {
-    for (let t = gap - st.before; t < a + st.after; t += 1 / 200) {
-      if (!stationBall(st, t, p, a) || !stationBall(st, t - gap, q, b)) continue;
-      if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < need) return false;
-    }
-    return true;
+  const p = [0, 0, 0];
+  const track = (from, step, n, hold) => {
+    const out = new Float64Array(3 * n).fill(NaN); // (NaN : bille cachée, jamais trop près)
+    for (let i = 0; i < n; i++) if (stationBall(st, from + i * step, p, hold)) out.set(p, 3 * i);
+    return out;
   };
-  let gap = a + st.before + st.after;
-  while (gap > 0.04 && clear(gap - 0.02)) gap -= 0.02;
-  return gap;
+  const steps = (hold) => Math.ceil((hold + st.before + st.after) * 200) + 1;
+  const firsts = SPRING.holds.map((a) => a && track(a + st.after, -1 / 200, steps(a), a)); // depuis sa fin, à rebours
+  const nexts = SPRING.holds.map((b) => track(-st.before, 1 / 200, steps(b), b)); // depuis son départ
+  return SPRING.holds.map((a, i) =>
+    nexts.map((Q) => {
+      if (!a) return 0;
+      const P = firsts[i];
+      let gap = a + st.before + st.after;
+      for (let last = 4; gap > 0.04; last += 4, gap -= 0.02) {
+        const n = Math.min(last, Q.length / 3);
+        for (let k = 0; k < n; k++) {
+          const [u, v] = [3 * (last - k), 3 * k];
+          if ((P[u] - Q[v]) ** 2 + (P[u + 1] - Q[v + 1]) ** 2 + (P[u + 2] - Q[v + 2]) ** 2 < need * need) return gap;
+        }
+      }
+      return gap;
+    }),
+  );
 }
 
 const gaps = new Map(); // forme d'une station → écarts entre deux détours
@@ -354,7 +371,7 @@ export function springShots(st) {
   const rel = (p) => sub(p, st.hit).map((v) => v.toFixed(3));
   const key = [(st.slip ?? 1).toFixed(2), rel(st.mouth), rel(st.catch), st.vIn.map((v) => v.toFixed(3)), st.flightIn.toFixed(3), st.ballRadius.toFixed(4), st.before.toFixed(3), st.after.toFixed(3)].join();
   let table = gaps.get(key);
-  if (!table) gaps.set(key, (table = SPRING.holds.map((a) => SPRING.holds.map((b) => (a ? springGap(st, a, b) : 0)))));
+  if (!table) gaps.set(key, (table = springGaps(st)));
   let next = null;
   for (let i = st.shots.length - 1; i >= 0; i--) {
     const s = st.shots[i];
@@ -410,7 +427,21 @@ export function shotClearance(station, gap, step = 1 / 480) {
 /** Plus petit écart entre deux frappes pour que leurs billes ne se touchent jamais. */
 function minShotGap(station) {
   const need = 2 * station.ballRadius * 1.08;
-  for (let gap = 0.02; gap < 1; gap += 0.004) if (shotClearance(station, gap) >= need) return gap;
+  const b = [0, 0, 0];
+  // La première bille, relevée une fois ; la seconde passe aux mêmes points, `gap` s plus tard.
+  const seen = [];
+  for (let dt = -station.before; dt < station.after; dt += 1 / 480) {
+    const a = [0, 0, 0];
+    if (stationBall(station, dt, a)) seen.push([dt, a]);
+  }
+  const meets = ([dt, a], gap) => stationBall(station, dt - gap, b) && (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2 < need * need;
+  // Là où deux billes se touchaient à l'écart d'avant, elles se touchent encore presque toujours : on y regarde d'abord.
+  let culprit = null;
+  for (let gap = 0.02; gap < 1; gap += 0.004) {
+    if (culprit && meets(culprit, gap)) continue;
+    culprit = seen.find((s) => meets(s, gap));
+    if (!culprit) return gap;
+  }
   return 1;
 }
 

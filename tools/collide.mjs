@@ -12,8 +12,7 @@
 // PRESENTATION=machine contrôle la machine unique (voir src/models/tower.js).
 // Chaque morceau est contrôlé dans son propre processus, plusieurs à la fois.
 //
-// Code de sortie 1 s'il reste une collision. Les constats sur les robots-caméras, qu'on ne voit
-// presque jamais, sont affichés (⚠) sans faire échouer le contrôle.
+// Code de sortie 1 s'il reste une collision.
 
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
@@ -41,8 +40,6 @@ const { stationBall, springContact, polyline } = await import('../src/models/bal
 const { lowerBound, upperBound, sliced, drain } = await import('../src/core/util.js');
 const { mountInstruments } = await import('../src/stage/scene.js');
 const { SHEAF_HUB, BRIDGE, REVOLVER, RAMP, RELAY } = await import('../src/models/passes.js');
-const { planShots } = await import('../src/core/director.js');
-const { planCrew, robotAt } = await import('../src/core/crew.js');
 const { towerBalls } = await import('../src/models/tower.js');
 const { mintBalls } = await import('../src/models/mint.js');
 
@@ -170,7 +167,6 @@ async function check(name, song) {
   });
 
   const problems = [];
-  const warnings = []; // robots-caméras : signalés, non bloquants
 
   // 1. Billes contre pièces solides (canons exclus : la bille en sort).
   const balls = views.find((v) => v.inst.kind === 'balls');
@@ -380,44 +376,6 @@ async function check(name, song) {
       }
     }
     if (touching) problems.push(`billes qui se touchent : ${touching} échantillons, pire ${worst.who} à t=${worst.t.toFixed(2)} (${(-worst.d * 100).toFixed(1)} cm)`);
-  }
-
-  // 1 quater. Robots-caméras (crew.js) : aucune bille ne touche un mât, un bras ou une tête.
-  if (!ens.tower) {
-    const plan = planShots(ens);
-    const crew = planCrew(ens, plan);
-    for (const i of crew.issues) warnings.push(`robots-caméras : ${i.t.toFixed(1)} s, ${i.what}`);
-    const o = crew.options;
-    const hits = new Map();
-    const segDist = (p, a, b) => {
-      const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-      const u = Math.max(0, Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / (ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2 || 1)));
-      return Math.hypot(p[0] - a[0] - u * ab[0], p[1] - a[1] - u * ab[1], p[2] - a[2] - u * ab[2]);
-    };
-    for (let t = ens.start - 1; t < ens.end + 1; t += 1 / 120) {
-      const balls = gather(t);
-      if (!balls.length) continue;
-      for (let k = 0; k < crew.robots.length; k++) {
-        const p = robotAt(crew, k, t);
-        const elbow = [p.trolleyX, p.elbowY, p.bridgeZ];
-        const parts = [
-          ['mât', elbow, [p.trolleyX, crew.robots[k].mastTop, p.bridgeZ], o.mastR],
-          ['bras', elbow, [p.head[0], p.elbowY, p.head[2]], o.armR + 0.04],
-          ['tête', [p.head[0], p.elbowY, p.head[2]], p.head, o.headR],
-        ];
-        for (const b of balls)
-          for (const [part, a, c, r] of parts) {
-            const d = segDist(b, a, c) - r - b[3];
-            if (d >= 0) continue;
-            const key = `robot ${k} ${part} ↔ ${b[4]}`;
-            const h = hits.get(key) ?? { n: 0, depth: 0, t };
-            h.n++;
-            h.depth = Math.max(h.depth, -d);
-            hits.set(key, h);
-          }
-      }
-    }
-    for (const [key, h] of hits) warnings.push(`${key} : ${h.n} échantillons, pénétration ${(h.depth * 100).toFixed(1)} cm, ex. t=${h.t.toFixed(2)}`);
   }
 
   // 2. Instruments entre eux : une surface de l'un passe-t-elle par une surface de
@@ -875,7 +833,6 @@ async function check(name, song) {
   console.log(`\n== ${name} : ${ens.instruments.map((i) => i.kind).join(', ')}`);
   if (!problems.length) console.log('  aucune interpénétration');
   for (const p of problems) console.log(`  ✗ ${p}`);
-  for (const w of warnings) console.log(`  ⚠ ${w}`);
   return problems.length;
 }
 

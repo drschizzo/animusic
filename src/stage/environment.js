@@ -4,7 +4,7 @@
 import { riggingFor } from '../core/rigging.js';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from '../views/merge.js';
 import { tex, mat, fx, base } from '../render/materials.js';
 import { RAW, WEBGPU, nodes, shared } from '../render/gpu.js';
 import { DEFAULT_THEME, moodFor, moodGain, theme, withTheme } from '../core/theme.js';
@@ -760,7 +760,7 @@ export class Environment {
     // Plus le pont est grand, plus il monte : les têtes du bord atteignent le milieu sans raser.
     // Au-dessus des conduites d'air suspendues (voir air.js). Conque à 5 m du
     // bord du plateau ; gril au-dessus du pont et des plus hautes grues de la caméra. Les
-    // dimensions sont calculées par rigging.js (les robots-caméras en ont besoin hors rendu).
+    // dimensions sont calculées par rigging.js (d'autres modules en ont besoin hors rendu).
     const layout = (this.layout = riggingFor({ R, stage: stageR, spread, airTop: this.airTop ?? 0, wallGap: this.wallGap ?? 5 }));
     const { cz, ax, az } = layout;
     const rigY = (this.rigY = layout.rigY);

@@ -667,14 +667,17 @@ export function* raiseSkywaySteps(ensemble, options = {}) {
     const twisted = f.pieces.some((q) => q.braid && i > q.from && i < q.to);
     const reach = twisted ? b + 0.054 : half(b);
     for (const q of beltsNear(p[0], p[2])) {
+      const dx = Math.abs(p[0] - q.p[0]);
+      const dz = Math.abs(p[2] - q.p[2]);
+      if (q.box ? p[1] >= 0.6 || dx >= q.box + reach || dz >= q.box + reach : dx * dx + dz * dz >= (reach + q.r) ** 2) continue;
       // Dans la tresse, les voies passent par-dessus les tapis voisins.
+      if (twisted && p[1] > (q.r > 0.1 ? 0.95 : 0.36)) continue;
       const mine = both.find((g) => g.x.line === q.line);
       const s0 = mine && mine.x.a + mine.start - mine.x.q;
-      if ((mine && q.s > s0 - 0.3 && q.s < s0 + mine.length + 0.3) || (twisted && p[1] > (q.r > 0.1 ? 0.95 : 0.36))) continue;
-      const [dx, dz] = [Math.abs(p[0] - q.p[0]), Math.abs(p[2] - q.p[2])];
-      if (q.box ? p[1] < 0.6 && dx < q.box + reach && dz < q.box + reach : Math.hypot(dx, dz) < reach + q.r) return false;
+      if (mine && q.s > s0 - 0.3 && q.s < s0 + mine.length + 0.3) continue;
+      return false;
     }
-    return near(sky, p[0], p[2]).every((q) => Math.hypot(p[0] - q.p[0], p[1] - q.p[1], p[2] - q.p[2]) > 0.22);
+    return near(sky, p[0], p[2]).every((q) => (p[0] - q.p[0]) ** 2 + (p[1] - q.p[1]) ** 2 + (p[2] - q.p[2]) ** 2 > 0.22 ** 2);
   }
 }
 

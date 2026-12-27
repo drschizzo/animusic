@@ -36,9 +36,13 @@ export async function fetchPiece(piece) {
 const rowOf = (p) => `<span class="name">${p.title}</span><span class="by">${p.composer}</span><span class="len">${clock(p.seconds)}</span>`;
 
 export class Library {
-  /** @param onPlay(piece) charger ce morceau et le lancer */
-  constructor({ onPlay }) {
+  /**
+   * @param onPlay(piece) charger ce morceau et le lancer
+   * @param onConsider() un choix de l'accueil a changé
+   */
+  constructor({ onPlay, onConsider = () => {} }) {
     this.onPlay = onPlay;
+    this.onConsider = onConsider;
     $('library').innerHTML = LIBRARY.map((p) => `<li><button type="button" data-piece="${p.id}">${rowOf(p)}</button></li>`).join('');
     $('library').addEventListener('click', (e) => {
       const id = e.target.closest('[data-piece]')?.dataset.piece;
@@ -53,6 +57,11 @@ export class Library {
       if (b.dataset.piece === piece?.id) b.setAttribute('aria-current', 'true');
       else b.removeAttribute('aria-current');
     }
+  }
+
+  /** Morceau coché à l'accueil. */
+  get considered() {
+    return LIBRARY.find((p) => p.id === $('welcome').elements.piece.value);
   }
 
   /**
@@ -82,6 +91,7 @@ export class Library {
     showPlan();
     form.addEventListener('change', (e) => {
       const { name, value } = e.target;
+      this.onConsider();
       if (!['theme', 'presentation', 'plan'].includes(name)) return;
       $(name).value = value;
       $(name).dispatchEvent(new Event('change'));
@@ -90,7 +100,7 @@ export class Library {
 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      this.onPlay(LIBRARY.find((p) => p.id === form.elements.piece.value));
+      this.onPlay(this.considered);
     });
     $('welcomePieces').addEventListener('dblclick', (e) => e.target.closest('.pick') && form.requestSubmit());
   }

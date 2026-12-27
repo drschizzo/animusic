@@ -3,7 +3,7 @@
 // taquets qui poussent les billes dans les côtes.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 import { railPair } from './circuitView.js';
 import { sweepGeometry } from './trunksView.js';
 import { rod, rbox, cylinder, turn, nut, toX } from './machineKit.js';

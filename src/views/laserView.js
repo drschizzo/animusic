@@ -4,7 +4,7 @@ import { laserState, laserExpression } from '../models/laser.js';
 import { mat, fx } from '../render/materials.js';
 import { nodes, shared } from '../render/gpu.js';
 import { rod, plinth, lathe, V, lamp } from './parts.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 import { softCylinder, softBox, softTorus } from './machineKit.js';
 
 const UP = new THREE.Vector3(0, 1, 0);

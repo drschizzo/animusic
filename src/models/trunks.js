@@ -239,7 +239,7 @@ export function floorGrid(ensemble, o) {
   const size = 2 * half + 1;
   const blocked = new Uint8Array(size * size);
   const index = (i, j) => (j + half) * size + (i + half);
-  const inside = (i, j) => Math.abs(i) <= half && Math.abs(j) <= half && Math.hypot(i, j) <= half;
+  const inside = (i, j) => Math.abs(i) <= half && Math.abs(j) <= half && i * i + j * j <= half * half;
   const toCell = (x, z) => [Math.round(x / cell), Math.round(z / cell)];
   // Cases libres au sol mais où un pont en dos d'âne accrocherait ce qui passe au-dessus.
   const low = new Uint8Array(size * size);
@@ -883,6 +883,9 @@ function bridgeAt(grid, pipes, noCross, i, j, d, o) {
     const cj = j + dy * q;
     return grid.inside(ci, cj) ? grid.index(ci, cj) : -1;
   };
+  // (Sans tapis juste après la rampe, rien à franchir : le cas de presque toutes les cases.)
+  const first = cellAt(k + 1);
+  if (first < 0 || !pipes[first]) return 0;
   for (let q = 1; q <= k; q++) {
     const c = cellAt(q);
     if (c < 0 || grid.blocked[c] || (q > 2 && grid.low[c])) return 0;
@@ -1432,7 +1435,7 @@ export function gridOf({ cell, half, size, blocked, low }) {
     blocked,
     low,
     index: (i, j) => (j + half) * size + (i + half),
-    inside: (i, j) => Math.abs(i) <= half && Math.abs(j) <= half && Math.hypot(i, j) <= half,
+    inside: (i, j) => Math.abs(i) <= half && Math.abs(j) <= half && i * i + j * j <= half * half,
     toCell: (x, z) => [Math.round(x / cell), Math.round(z / cell)],
   };
 }

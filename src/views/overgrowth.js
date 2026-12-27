@@ -3,7 +3,7 @@
 // d'abord (`Survey`), tout ce qui en approche de près occupe sa place.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 import { theme } from '../core/theme.js';
 import { GROWTH } from '../render/skins.js';
 import { dice, noise } from '../stage/places/kit.js';

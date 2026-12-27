@@ -12,6 +12,7 @@
 // sans moteur de rendu.
 
 import { useBakery } from './bakery.js';
+import { keepPrograms } from './threeInternals.js';
 
 const browser = typeof window !== 'undefined' && typeof document !== 'undefined';
 const params = browser ? new URLSearchParams(location.search) : new URLSearchParams();
@@ -64,6 +65,7 @@ async function createRenderer() {
   });
   await renderer.init();
   plainShadows(renderer);
+  keepPrograms(renderer);
   return renderer;
 }
 

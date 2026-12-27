@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 import { lineBalls, gateOpening, lastPainted, engineLoad, stackBalls, airPressure, channelDuty, dutyAt } from '../models/trunks.js';
 import { BallPool } from './ballPool.js';
 import { buildSkyway, paintSkyways, Pushers, Rockers } from './skywayView.js';

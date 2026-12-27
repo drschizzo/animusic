@@ -22,7 +22,7 @@ const same = (a, b) => Math.hypot(...a.map((v, k) => v - b[k])) < 1e-6;
  * Pose les attaches dans `tower.frame.bars`, et ce qui les termine dans `tower.frame.clamps` :
  * { at, axis, r, kind } (`collar` : bride autour d'une voie ; `plate` : platine sur un montant ; `foot` : au sol).
  */
-export function staysOf(tower, inst, clear, options = {}) {
+export function* staysOf(tower, inst, clear, options = {}) {
   const o = { ...STAYS, ...options };
   const { bars, boards } = tower.frame;
   const clamps = (tower.frame.clamps = []);
@@ -60,6 +60,7 @@ export function staysOf(tower, inst, clear, options = {}) {
     const { row } = inst[bay.instrument].model;
     const lane = tower.lanes.find((l) => l.instrument === bay.instrument);
     if (!row || lane.kit) continue;
+    yield;
     const allow = { bay };
     // Goulottes : à chaque bout de leur poutre, un poteau, tenu par une jambe.
     for (const [k, [y, z]] of (row.gated ? row.ramps : []).entries()) {
@@ -235,8 +236,9 @@ export function bridgesOf(tower, clear) {
 
 /** Distance d'un point au segment [a, b]. */
 function away(p, a, b) {
-  const u = b.map((v, k) => v - a[k]);
-  const L = u.reduce((s, v) => s + v * v, 0) || 1;
-  const f = Math.max(0, Math.min(1, p.reduce((s, v, k) => s + (v - a[k]) * u[k], 0) / L));
-  return Math.hypot(...p.map((v, k) => v - a[k] - f * u[k]));
+  // (Sans tableaux : appelé des centaines de milliers de fois.)
+  const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const [px, py, pz] = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+  const f = Math.max(0, Math.min(1, (px * ux + py * uy + pz * uz) / (ux * ux + uy * uy + uz * uz || 1)));
+  return Math.sqrt((px - f * ux) ** 2 + (py - f * uy) ** 2 + (pz - f * uz) ** 2);
 }

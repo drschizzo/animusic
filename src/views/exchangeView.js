@@ -2,7 +2,7 @@
 // usée de A, la vasque sur pieds où elle retombe chez B et prend sa nouvelle couleur.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './merge.js';
 import { exchangeBalls, mortarKick, sag, EXCHANGE } from '../models/exchange.js';
 import { passageBalls } from '../models/trench.js';
 import { lowerBound } from '../core/util.js';

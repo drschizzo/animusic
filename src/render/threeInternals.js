@@ -16,8 +16,25 @@ export function checkInternals(renderer, REVISION) {
   const pipelines = renderer?._pipelines;
   if (renderer?.isWebGPURenderer && (typeof pipelines?.getForRender !== 'function' || typeof pipelines?.updateForRender !== 'function'))
     problems.push('Pipelines.getForRender / updateForRender introuvables');
+  if (renderer?.isWebGPURenderer && (typeof pipelines?._releasePipeline !== 'function' || typeof pipelines?._releaseProgram !== 'function'))
+    problems.push('Pipelines._releasePipeline / _releaseProgram introuvables');
   for (const p of problems) console.error(`threeInternals : ${p} (voir src/threeInternals.js)`);
   return problems;
+}
+
+/**
+ * Garde les programmes compilés d'un morceau à l'autre. three détruit un pipeline dès que plus aucun
+ * objet ne s'en sert : vider la scène les jetait tous, et le morceau suivant (ou le même) en
+ * recompilait près de deux cents, pour dix secondes. Les scènes partagent leurs matières : on les garde.
+ * Un pipeline n'est repris que pour un code identique, au caractère près. (Garder aussi
+ * `nodeBuilderCache` ferait gagner deux secondes de plus, mais ses liaisons désignent les textures
+ * et les nœuds de la scène d'avant : pas fait, faute d'avoir vérifié que c'est sans danger.)
+ */
+export function keepPrograms(renderer) {
+  const pipelines = renderer._pipelines;
+  if (!renderer.backend?.isWebGPUBackend || !pipelines) return;
+  pipelines._releasePipeline = () => {};
+  pipelines._releaseProgram = () => {};
 }
 
 /**
