@@ -635,7 +635,13 @@ const bentGlass = (lit, body) => {
   // (De près, ils s'affinent et s'effacent devant les vrais reflets ; la paroi du fond n'en porte pas, on en comptait quatre.)
   const nx = normalView.x;
   const far = wide.mul(7).clamp(0, 1).toVar();
-  const band = (at, soft) => smoothstep(soft, 0, nx.sub(at).abs().sub(wide.mul(0.12)));
+  // (Jamais plus fins qu'un pixel : ils s'étalent alors en pâlissant d'autant. Trop fins, ils se hachaient en pointillés.)
+  const pixel = fwidth(nx).clamp(0, 0.9).toVar();
+  const core = wide.mul(0.12);
+  const band = (at, soft) => {
+    const spread = max(soft, pixel);
+    return smoothstep(spread, 0, nx.sub(at).abs().sub(core)).mul(core.mul(2).add(soft).div(core.mul(2).add(spread)));
+  };
   const strip = band(-0.62, mix(float(0.045), float(0.1), far)).mul(0.34).add(band(0.74, mix(float(0.022), float(0.05), far)).mul(0.16));
   const broken = sin(positionWorld.y.mul(3.1).add(positionWorld.x.mul(5.7))).mul(0.3).add(sin(positionWorld.y.mul(7.7).sub(positionWorld.x.mul(2.3))).mul(0.2)).add(0.6);
   const front = select(faceDirection.greaterThan(0), float(1), float(0.15));

@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { grained } from './grain.js';
 import { facets, weathered } from './style.js';
+import { still } from './weld.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -45,7 +46,7 @@ export class Kit {
     const meshes = [];
     for (const [material, list] of this.lists) {
       if (!list.length) continue;
-      const mesh = new THREE.Mesh(mergeGeometries(list), material);
+      const mesh = new THREE.Mesh(still(mergeGeometries(list)), material);
       mesh.geometry.userData.grained = true;
       mesh.name = `${name} (${material.name || material.type})`;
       mesh.castShadow = mesh.receiveShadow = !material.transparent;

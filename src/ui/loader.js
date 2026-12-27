@@ -11,7 +11,6 @@ const LABELS = {
   machines: 'Montage des machines',
   shaders: 'Préparation des lumières et des matières',
   scène: 'Mise en place de la scène',
-  quality: 'Réglage de l’image',
 };
 
 export class Loader {

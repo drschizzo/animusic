@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { slotGlow } from '../render/materials.js';
 import { nodes } from '../render/gpu.js';
+import { still } from '../views/weld.js';
 
 /**
  * Apparence d'un matériau : sa recette (materials.js) et les réglages qu'une vue a pu
@@ -102,6 +103,58 @@ function shade(root) {
 /** Ce qu'une vue peut changer d'un matériau, lueur (émissif) mise à part. */
 const state = (o) => [o.material.color?.getHex(), o.material.roughness, o.material.metalness, o.material.opacity, o.material.visible, o.visible].join('|');
 
+/** Tube de verre droit d'une colonne (un par note) : convexe, sans épaisseur, dessiné après le reste. */
+const isPane = (o) => o.renderOrder > 0 && o.geometry.type === 'CylinderGeometry' && o.material.userData.recipe === 'glass()' && o.material.side === THREE.DoubleSide && !o.material.forceSinglePass;
+
+/**
+ * Tubes de verre fusionnés, dessinés dans l'ordre où three les dessinait un à un : du plus loin
+ * au plus près, et pour chacun la paroi du fond puis celle de devant. Séparés, ils demandaient
+ * deux appels de rendu par note (trois cents sur 555 dans Grieg) pour douze mille triangles.
+ */
+function sortPanes(mesh, list) {
+  const inverse = new THREE.Matrix4();
+  const { index, attributes } = mesh.geometry;
+  const source = index.array.slice();
+  const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const plane = new THREE.Plane();
+  let at = 0;
+  const panes = list.map(({ o, m }) => {
+    const from = at;
+    at += o.geometry.index.count;
+    const planes = [];
+    for (let i = from; i < at; i += 3) {
+      [a, b, c].forEach((v, k) => v.fromBufferAttribute(attributes.position, source[i + k]));
+      plane.setFromCoplanarPoints(a, b, c);
+      planes.push(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
+    }
+    if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+    return { from, planes, center: o.geometry.boundingSphere.center.clone().applyMatrix4(m), depth: 0 };
+  });
+  const order = [...panes];
+  const eye = new THREE.Vector3();
+  const view = new THREE.Matrix4();
+  mesh.material.forceSinglePass = true;
+  mesh.onBeforeRender = (_renderer, _scene, camera) => {
+    view.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
+    eye.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(inverse.copy(mesh.matrixWorld).invert());
+    for (const p of panes) p.depth = a.copy(p.center).applyMatrix4(view).z;
+    order.sort((p, q) => p.depth - q.depth);
+    let n = 0;
+    let changed = false;
+    for (const { from, planes } of order)
+      for (const front of [false, true])
+        for (let k = 0; k < planes.length; k += 4) {
+          if (planes[k] * eye.x + planes[k + 1] * eye.y + planes[k + 2] * eye.z + planes[k + 3] > 0 !== front) continue;
+          for (let i = from + (k / 4) * 3, end = i + 3; i < end; i++, n++) {
+            if (index.array[n] === source[i]) continue;
+            index.array[n] = source[i];
+            changed = true;
+          }
+        }
+    if (changed) index.needsUpdate = true;
+  };
+}
+
 /** Objets Three (maillages, groupes, matériaux) référencés par les propriétés d'une vue. */
 function referenced(view) {
   const found = new Set();
@@ -147,7 +200,7 @@ export function freezeStatic(lift, view, root, probe, times = []) {
     if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.userData.fx || !o.visible) return;
     const m = o.material;
     if (Array.isArray(m) || m.userData.freezable === false || (m.positionNode && !m.userData.freezable)) return;
-    if ((o.name && !o.userData.mergeable) || o.renderOrder !== 0 || o.morphTargetInfluences) return; // pièce nommée : gardée telle quelle
+    if ((o.name && !o.userData.mergeable) || (o.renderOrder !== 0 && !isPane(o)) || o.morphTargetInfluences) return; // pièce nommée : gardée telle quelle
     for (let p = o; p && p !== lift; p = p.parent) if (refs.has(p) || !p.visible) return;
     candidates.push({ o, m: local(o) });
   });
@@ -172,7 +225,7 @@ export function freezeStatic(lift, view, root, probe, times = []) {
     const attrs = attributesOf(c.o).join(',');
     const m = c.o.material;
     const kind = glowOnly.has(c) && (!m.emissiveNode || m.userData.glows) ? `lueur|${look(m, false)}` : refs.has(m) ? m.uuid : look(m);
-    const key = `${kind}|${c.o.castShadow}|${c.o.receiveShadow}|${c.o.layers.mask}|${attrs}`;
+    const key = `${kind}|${c.o.castShadow}|${c.o.receiveShadow}|${c.o.layers.mask}|${c.o.renderOrder}|${attrs}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(c);
   }
@@ -201,7 +254,10 @@ export function freezeStatic(lift, view, root, probe, times = []) {
       if (glows) material.dispose();
       continue;
     }
-    const mesh = new THREE.Mesh(geometry, material);
+    const panes = isPane(first);
+    const mesh = new THREE.Mesh(panes ? geometry : still(geometry), material);
+    if (panes) sortPanes(mesh, list);
+    mesh.renderOrder = first.renderOrder;
     mesh.castShadow = first.castShadow;
     mesh.receiveShadow = first.receiveShadow;
     mesh.layers.mask = first.layers.mask;
@@ -338,7 +394,7 @@ export function batchStage(content, entries) {
         for (let j = 0; j < n; j++) color.setXYZ(k++, r, g, b);
       });
     }
-    const mesh = new THREE.Mesh(geometry, material);
+    const mesh = new THREE.Mesh(still(geometry), material);
     mesh.frustumCulled = false;
     mesh.castShadow = tinted || first.castShadow;
     mesh.receiveShadow = first.receiveShadow;

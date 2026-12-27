@@ -1,4 +1,5 @@
 import { wheelHoles } from './style.js';
+import { still } from './weld.js';
 import { buildCarcass, STOUT } from './carcass.js';
 import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -1366,7 +1367,7 @@ function wheelGeometry({ r, teeth, kind, design = 'spokes' }, module) {
     at_[2 * i + 1] = q - hub;
   }
   wheel.setAttribute('wheel', new THREE.BufferAttribute(at_, 2));
-  return wheel;
+  return still(wheel);
 }
 
 /** Un quart de tour de vis (axe Y) : `starts` filets, de rayon r0 à r1, qui montent de `lead` par tour ; devant (+Z) à la hauteur 0. */

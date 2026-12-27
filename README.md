@@ -30,7 +30,7 @@ l'application (bouton **?**), explique le fonctionnement avec des schémas inter
   piste peut aussi être *Masquée* ou en *Son seul* (entendue, sans instrument à l'écran) ; c'est le
   réglage par défaut des pistes presque inaudibles.
 - **Caméra** : *Réalisateur* (plans choisis automatiquement), *Bille* (à bord d’une bille qui va d’instrument en instrument, sans coupe ; la lecture saute à son départ si elle ne roule pas encore), *Orbite* ou *Libre* (souris). Un clic sur la scène met en pause ou relance ; la faire glisser ou zoomer passe en vue libre.
-- **Réglages** : qualité d'image (haute d'origine), sons SoundFont ou synthèse, mix équilibré, retard de l'image (pour
+- **Réglages** : qualité d'image (la résolution de calcul seule, haute d'origine), sons SoundFont ou synthèse, mix équilibré, retard de l'image (pour
   un casque Bluetooth), export vidéo (MP4 ou WebM) et export glTF pour Blender.
 
 ### Scène Blender
@@ -122,7 +122,7 @@ par image.
 
 Le coût d'une image tient surtout au nombre d'appels de rendu (chaque objet, à chaque passe : image,
 ombres, sonde de reflets). Les pièces de même apparence sont donc fusionnées pour tout le plateau
-(`src/stage/freeze.js`). En développement, la console donne les mesures (lecture en pause, son coupé) :
+(`src/stage/freeze.js`), et leurs sommets en double soudés (`src/views/weld.js`). En développement, la console donne les mesures (lecture en pause, son coupé) :
 `await animusic.measure()` (appels de rendu, temps processeur et intervalle entre images, sur un plan
 large fixe) et `await animusic.drawsByOwner()` (appels d'une image, par instrument et par passe). Mesurer
 la fenêtre visible : un onglet en arrière-plan est bridé.

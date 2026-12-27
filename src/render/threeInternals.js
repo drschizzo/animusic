@@ -40,12 +40,3 @@ export async function withAsyncPipelines(renderer, pending, run) {
     pipelines.updateForRender = update;
   }
 }
-
-/**
- * Suspend (ou reprend) le calcul d'un nœud « avant rendu » (updateBefore) sans toucher au
- * graphe : les matériaux qui le lisent ne sont pas recompilés.
- */
-export function pauseNodeUpdate(node, paused) {
-  node._animusicUpdateBefore ??= node.updateBefore;
-  node.updateBefore = paused ? () => {} : node._animusicUpdateBefore;
-}

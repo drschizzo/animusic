@@ -23,21 +23,22 @@ import { cutDeck, ditchMeshes, floorDitches, piercedFloor } from '../views/trenc
 import { buildProps, buildTape } from '../views/backstage.js';
 import { lowerBound, lerp, drain, sliced, spreadOf } from '../core/util.js';
 import { grainAll } from '../views/grain.js';
-import { freezeStatic, batchStage, dropUnusedUV } from './freeze.js';
+import { freezeStatic, batchStage, dropUnusedUV, GHOST_LAYER } from './freeze.js';
+import { weldSteps } from '../views/weld.js';
 import { ClippingGroup } from 'three/webgpu';
-import { gpuRenderer, NodePostFX, nodes } from '../render/gpu.js';
+import { RAW, gpuRenderer, NodePostFX, nodes } from '../render/gpu.js';
 import { elastic } from '../views/squash.js';
 import { creatures } from '../views/creatureSkin.js';
 import { withAsyncPipelines, checkInternals } from '../render/threeInternals.js';
 
-/** Résolution interne par niveau : rapport maximal et nombre de pixels maximal. */
-const PIXEL_BUDGET = {
-  // Haute : tous les effets plein écran se paient au pixel ; 2,4 Mpx, adoucis par le flou
-  // de mouvement et la profondeur de champ, valent mieux qu'une image plus fine et saccadée.
-  high: { cap: 2, budget: 2048 * 1152 },
-  medium: { cap: 1.5, budget: 1920 * 1080 },
-  low: { cap: 1, budget: 1920 * 1080 },
-};
+/** Image reconstruite, commune à toutes les qualités : deux pixels au plus par pixel de page, et 4,3 Mpx (mise au net, flous et étalonnage se paient à ce prix). */
+const OUTPUT = { cap: 2, budget: 4.3e6 };
+/**
+ * La qualité ne règle que ceci : le nombre de pixels de scène calculés à chaque image (matières, ombres, occlusion,
+ * reflets). L'anticrénelage reconstruit l'image finale en cumulant les précédentes. Compter 4,5 ms par million de
+ * pixels (mesuré le 27/12/2026), en plus d'une quinzaine qui n'en dépendent pas (pièces à dessiner, cartes d'ombres).
+ */
+const SCENE_BUDGET = { high: 2048 * 1152, medium: 1.35e6, low: 0.65e6 };
 
 const LAMP_POOL = 4;
 
@@ -336,7 +337,7 @@ class RawRender {
   setSize() {}
   setMotion() {}
   setFocus() {}
-  setQuality() {}
+  setScale() {}
   render() {
     this.renderer.render(this.scene, this.camera);
   }
@@ -392,6 +393,7 @@ export class Stage {
       return light;
     });
 
+    this.quality = 'high'; // (réglage mémorisé : ui/quality.js)
     // Le conteneur peut changer de taille sans que la fenêtre ne bouge (mise en page).
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
@@ -403,13 +405,14 @@ export class Stage {
     // Conteneur pas encore mis en page : des cibles de taille nulle rendraient les
     // tampons incomplets (erreurs WebGL à chaque image).
     if (!w || !h) return;
-    // Résolution interne plafonnée par un budget de pixels : sur un grand écran Retina,
-    // la chaîne HDR complète à 2× dépasserait vite la mémoire et le temps GPU.
     const dpr = window.devicePixelRatio || 1;
-    const { cap, budget } = PIXEL_BUDGET[this.quality ?? 'high'];
-    this.renderer.setPixelRatio(Math.max(1, Math.min(dpr, cap, Math.sqrt(budget / (w * h)))));
+    const ratio = Math.max(1, Math.min(dpr, OUTPUT.cap, Math.sqrt(OUTPUT.budget / (w * h))));
+    this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h);
     this.post.setSize(w, h);
+    const scale = Math.min(1, Math.sqrt(SCENE_BUDGET[this.quality] / (w * h)) / ratio);
+    this.post.setScale(scale);
+    this.sceneSize = `${Math.floor(w * ratio * scale)} × ${Math.floor(h * ratio * scale)}`; // (compteur des réglages)
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -466,6 +469,7 @@ export class Stage {
     this.clipGroup.clippingPlanes[0].constant = deep < 0 ? 0.01 - deep : 0.001;
     if (pit) this.content.add(ditchMeshes(pit, ditchMats()));
     dropUnusedUV(this.scene);
+    await sliced(weldSteps(this.scene, (o) => !o.layers.isEnabled(GHOST_LAYER)));
     performance.mark('charge:montage');
     // Robots-caméras du réalisateur (voir crew.js), montés avant le rodage (shaders prêts).
     this.setCrew(crew);
@@ -757,37 +761,18 @@ export class Stage {
     });
   }
 
-  /**
-   * Niveau de qualité : 'high' (tout : ombres 2K, reflets, lumière indirecte, occlusion ambiante, halo),
-   * 'medium' (sans occlusion, reflets et ombres allégés), 'low' (rendu direct, résolution 1).
-   */
+  /** Qualité : 'high', 'medium' ou 'low'. Seule la résolution de calcul change (SCENE_BUDGET), sans rien recompiler. */
   setQuality(level) {
-    const shadows = level !== 'low';
-    // Ombres et rendu de sortie changent (vers ou depuis « basse ») : matériaux à recompiler.
-    // Entre « haute » et « moyenne », rien de ce qui entre dans les shaders ne change.
-    const recompile = this.renderer.shadowMap.enabled !== shadows || this.quality === undefined;
     this.quality = level;
-    // Qualité basse : rendu direct, sans passe d'étalonnage. ACES porte son propre
-    // contraste ; AgX, plus doux, compte sur l'étalonnage de la dernière passe.
-    this.renderer.toneMapping = level === 'low' ? THREE.ACESFilmicToneMapping : THREE.AgXToneMapping;
-    this.renderer.toneMappingExposure = this.exposure = level === 'low' ? 2.6 : 1.5;
-    this.renderer.shadowMap.enabled = shadows;
-    this.environment.setQuality(level);
-    this.post.setQuality(level);
-    this.showTrails();
-    if (recompile)
-      this.scene.traverse((o) => {
-        if (o.material) [].concat(o.material).forEach((m) => (m.needsUpdate = true));
-      });
     this.resize();
   }
 
   /**
-   * Fantômes lumineux derrière les billes : ils tiennent lieu de flou de mouvement en
-   * qualité moyenne et basse ; en haute, le vrai flou les remplace, sauf derrière les billes qui jouent (WAKE, ballPool.js).
+   * Fantômes lumineux derrière les billes : ils tiennent lieu de flou de mouvement en scène
+   * brute ; ailleurs, le vrai flou les remplace, sauf derrière les billes qui jouent (WAKE, ballPool.js).
    */
   showTrails() {
-    for (const view of this.views ?? []) if (view.trails) view.trails.visible = this.quality !== 'high' || Boolean(view.trails.userData.always);
+    for (const view of this.views ?? []) if (view.trails) view.trails.visible = RAW || Boolean(view.trails.userData.always);
   }
 
   render() {

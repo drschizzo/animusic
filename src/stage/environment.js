@@ -599,7 +599,7 @@ export class Environment {
     withTheme(DEFAULT_THEME, () => this.buildHouse(root));
     this.setTheme();
 
-    this.setQuality('high');
+    this.setGains();
     this.setRadius(8);
   }
 
@@ -835,7 +835,7 @@ export class Environment {
     nodes.realism.uBall.value = (look.ball ?? 0.4) / look.glow;
     nodes.realism.uGlass.value = 1;
     // Le jour qui se couche sur les verres : verrière, trouée de feuillage, surface de l'eau, tubes de la rue.
-    nodes.realism.uPane.value.setHex(PANES[this.theme.world] ?? 0xffffff).multiplyScalar(film ? 1 : 0.5);
+    this.pane = new THREE.Color(PANES[this.theme.world] ?? 0xffffff).multiplyScalar(film ? 1 : 0.5); // (réglé à chaque image : voir update)
     nodes.realism.uFoot.value.set(this.facade?.half ?? 1, -1.6, this.facade?.front ?? 1, film ? 0.78 : 0);
     nodes.realism.uDust.value = look.dust;
     for (const f of this.follows) f.light.map = f.light.castShadow && !film && !this.place && f !== this.follows[1] ? this.gobo : null;
@@ -1092,7 +1092,9 @@ export class Environment {
     this.key.intensity = scale('key') * house * lit.base * lift;
     this.fill.intensity = scale('fill') * house * lit.base * lift;
     this.sky.intensity = 0.2 * (0.15 + 0.85 * lit.base);
-    this.scene.environmentIntensity = scale('env') * house * (0.12 + 0.88 * lit.base);
+    const mirrored = 0.12 + 0.88 * lit.base; // ce qui se reflète : la salle, et le jour couché sur les verres
+    this.scene.environmentIntensity = scale('env') * house * mirrored;
+    nodes.realism.uPane.value.copy(this.pane).multiplyScalar(mirrored);
     // Contre-jours : stables (un liseré qui clignote se lirait comme une panne), à peine animés.
     for (const l of this.rims) l.intensity = this.rimGain * scale('rim') * (0.85 + 0.25 * energy + 0.15 * pulse) * lit.rims;
     // Découpe : stable, un peu plus franche en plan serré (le liseré y fait le modelé) ; couleur
@@ -1174,7 +1176,6 @@ export class Environment {
    * leur ombre (carte et matrice), pour que les instruments s'y découpent.
    */
   beams() {
-    if (!this.volumetric) return [];
     return this.heads.map((h, i) => {
       const follow = this.follows.find((f) => f.head === i);
       const beam = (h.volume ??= { apex: new THREE.Vector3(), axis: new THREE.Vector3(), color: null, intensity: 0, angle: 0, length: 0, shadow: null });
@@ -1315,19 +1316,19 @@ export class Environment {
     });
   }
 
-  setQuality(level) {
-    // Sonde de reflets : une face de cube toutes les six images (renderProbe), 256 px en
-    // qualité haute, 128 en moyenne ; aucune en qualité basse ni en scène brute (?raw).
-    this.probeFaces = level === 'low' || RAW ? 0 : 1;
-    this.probe.setSize(level === 'high' ? 256 : 128);
+  /** Sonde, cartes d'ombres et gains des lumières (les mêmes à toutes les qualités). */
+  setGains() {
+    // Sonde de reflets : une face de cube toutes les six images (renderProbe) ; aucune en scène brute (?raw).
+    this.probeFaces = RAW ? 0 : 1;
+    this.probe.setSize(256);
     if ((!this.probeFaces && !(this.filmed && !RAW)) || !this.probe.filtered) this.useStudio();
-    // Trois cartes d'ombres (ensemble + deux poursuites) : 2K en qualité haute, 1K en moyenne.
+    // Trois cartes d'ombres : 4K pour la lumière d'ensemble, 2K pour les deux poursuites.
     for (const light of [this.key, ...this.follows.map((f) => f.light)]) {
-      light.castShadow = level !== 'low';
+      light.castShadow = true;
       // Le gobo est projeté par la matrice d'ombre : sans carte d'ombres, pas de gobo.
       if (light !== this.key) light.map = light.castShadow && !this.filmed && !this.place && light !== this.follows[1].light ? this.gobo : null;
       // WebGPURenderer redimensionne lui-même la carte à la taille demandée.
-      light.shadow.mapSize.setScalar((level === 'high' ? 2048 : 1024) * (light === this.key && level === 'high' ? 2 : 1));
+      light.shadow.mapSize.setScalar(light === this.key ? 4096 : 2048);
     }
     this.followGain = 7;
     this.frontGain = 1;
@@ -1336,14 +1337,12 @@ export class Environment {
     // faut un gain élevé pour s'y lire, sans rien éclairer d'autre (réglé à l'œil, plans de la démo).
     this.kickGain = 16;
     this.washGain = 7;
-    this.beamGain = level === 'low' ? 0 : 0.05;
-    for (const d of this.dusts) d.visible = level !== 'low';
-    // Qualité haute : faisceaux tracés dans la brume ; moyenne : cônes lumineux (repli).
-    this.volumetric = level === 'high';
+    this.beamGain = 0.05;
+    // Faisceaux tracés dans la brume (postfxNodes.js) : les cônes lumineux des têtes ne servent plus.
     // Pondéré par la diffusion vers l'avant (postfxNodes.js). La brume s'ajoute partout où passe
     // une lumière : à 0,22, elle voilait les noirs de toute l'image (2 % les plus sombres à 0,08
     // de luminance au lieu de 0,02) et la délavait.
     this.volumeGain = 0.14;
-    for (const h of this.heads) h.beam.visible = level === 'medium';
+    for (const h of this.heads) h.beam.visible = false;
   }
 }

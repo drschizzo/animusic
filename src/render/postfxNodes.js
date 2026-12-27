@@ -38,7 +38,6 @@
 // L'ordre et l'occlusion viennent de github.com/marcofugaro/three-advanced-techniques
 // (copie dans src/vendor/).
 
-import { pauseNodeUpdate } from './threeInternals.js';
 import { RenderPipeline, HalfFloatType, UnsignedByteType, RedFormat, BlendMode, MaterialBlending, Matrix4, Vector2, Vector3, Vector4, DataTexture, DepthTexture, LessEqualCompare, AgXToneMapping, SRGBColorSpace, NearestFilter, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping } from 'three/webgpu';
 import {
   Fn,
@@ -276,7 +275,7 @@ export class PostFX {
     // Tracés sur un pixel sur quatre, la composition restant à pleine résolution : à
     // pleine résolution ils coûtaient au processeur graphique ~8 ms par image.
     // Profondeur linéaire du G-buffer : tirée de celle de la scène (0 sur le fond).
-    const linearDepth = rtt(select(depthAt(uv()).lessThan(1), viewDist(uv()), 0), null, null, { type: HalfFloatType, format: RedFormat, depthBuffer: false });
+    const linearDepth = (this.linearDepth = rtt(select(depthAt(uv()).lessThan(1), viewDist(uv()), 0), null, null, { type: HalfFloatType, format: RedFormat, depthBuffer: false }));
     const reflections = (this.reflections = ssr(color, scenePass, { linearDepthNode: linearDepth, roughnessFadeStart: 0.45, roughnessCutoff: 0.75, thickness: 0.2, resolutionScale: 0.5 }));
     // L'environnement est figé à la construction : refait quand la sonde le remplace (render()).
     // Ombres de contact : l'occlusion ci-dessus porte à un mètre et ne marque pas la ligne où deux pièces se touchent.
@@ -839,12 +838,10 @@ export class PostFX {
       const fringe = glow.mul(u.halation).div(luminance(glow).mul(0.5).add(1));
       return lens(vec4(image.rgb.add(glow).add(fringe).add(streak(image).rgb), 1));
     };
-    this.outputs = { high: finished(sharp), medium: finished(steady) };
 
     const pipeline = (this.pipeline = new RenderPipeline(renderer));
     pipeline.outputColorTransform = false; // l'objectif applique lui-même courbe de tons et sRVB
-    this.enabled = true;
-    this.setQuality('high');
+    pipeline.outputNode = finished(sharp);
   }
 
   setSize(w, h) {
@@ -976,20 +973,11 @@ export class PostFX {
   }
 
   /**
-   * 'high' : tout ; 'medium' : anticrénelage, halo et objectif ; 'low' : rendu direct.
+   * Part de l'image finale calculée par côté (1 : toute) : scène, occlusion, reflets et assemblage. L'anticrénelage
+   * la reconstruit à la taille de sortie ; ce qui le suit travaille à cette taille.
    */
-  setQuality(level) {
-    this.enabled = level !== 'low';
-    const high = level === 'high';
-    this.uniforms.ao.value = this.uniforms.contact.value = high ? 1 : 0;
-    // L'occlusion est câblée dans les matériaux de la scène : pour la couper sans tout
-    // recompiler, elle cesse simplement d'être calculée.
-    pauseNodeUpdate(this.occlusion, !high);
-    const wanted = this.outputs[high ? 'high' : 'medium'];
-    if (this.pipeline.outputNode !== wanted) {
-      this.pipeline.outputNode = wanted;
-      this.pipeline.needsUpdate = true;
-    }
+  setScale(scale) {
+    for (const pass of [this.scenePass, this.linearDepth, this.beauty]) pass.setResolutionScale(scale);
   }
 
   /** Faisceaux de l'image : têtes du décor, et carte d'ombres de celles qui en ont une. */
@@ -1023,7 +1011,6 @@ export class PostFX {
     motion.uPrevViewProjection.value.copy(this._viewProjection);
     this._viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     motion.uViewProjection.value.copy(this._viewProjection);
-    if (!this.enabled) return this.renderer.render(this.scene, this.camera);
     u.near.value = camera.near;
     u.far.value = camera.far;
     u.time.value = wall;

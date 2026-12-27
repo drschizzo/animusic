@@ -104,26 +104,6 @@ function rebuild() {
 }
 
 /**
- * Réglage qui recompile les matières (qualité) : appliqué derrière
- * l'écran de chargement, puis rodé comme une construction, pour que la scène ne réapparaisse
- * qu'une fois prête. La lecture est suspendue le temps du chargement.
- */
-function refresh(apply) {
-  if (!ensemble && !pending) return apply(); // rien d'affiché : la prochaine construction rodera tout
-  return enqueue(async () => {
-    const resume = player.playing;
-    if (resume) player.pause();
-    updatePlayButton();
-    await loader.show(undefined, 'quality');
-    loader.progress(0.05, 'quality');
-    apply();
-    if (ensemble) await stage.warmUp((f, step) => loader.progress(0.05 + 0.95 * f, step === 'scène' ? 'quality' : step));
-    // Reprise, sauf si un autre chargement suit (il décidera).
-    if (resume && pending === 1) await player.play();
-  });
-}
-
-/**
  * Mémoire du réseau de tapis (voir planTrunkSteps) : l'essai de tracé gagnant de chaque scène,
  * d'une visite à l'autre. Un morceau déjà ouvert se recharge sans refaire toute la recherche.
  */
@@ -603,7 +583,7 @@ $('balls').addEventListener('change', (e) => {
   if (ensemble) rebuild();
 });
 
-const quality = new Quality({ stage, refresh });
+const quality = new Quality({ stage });
 quality.init();
 library.initWelcome();
 
