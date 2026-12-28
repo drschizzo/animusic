@@ -1,0 +1,56 @@
+// Le rappel : pendant que la lampe rejoue le morceau à travers la rosace (voir core/show.js, `replay`), chaque instrument se
+// rallume à la couleur de sa voix quand passent ses propres billes, et ses dernières notes y courent, là où elles ont
+// vraiment été frappées. On voit alors que chaque anneau du vitrail est un instrument. Rien n'est inventé : ce sont les
+// notes du morceau, en cinq secondes.
+
+import * as THREE from 'three';
+import { lowerBound } from '../core/util.js';
+import { frameOf } from '../models/passes.js';
+import { noteLight } from '../render/noteLight.js';
+
+const SPARKS = 7; // notes visibles à la fois sur un instrument
+const HOLD = 0.4; // lumière qui reste sur un instrument une fois rejoué
+const SURGE = 0.75; // ce qu'y ajoutent ses notes, au plus dense
+const HERE = new THREE.Object3D(); // (positions déjà dans le repère du monde)
+
+const shotsOf = ({ model }) => model.row?.shots ?? model.shots ?? model.kit?.shots ?? [];
+
+export class Encore {
+  constructor(ensemble, trackColors) {
+    this.gain = ensemble.tower ? 1 : 1.9; // (l'orchestre se voit de bien plus loin)
+    this.parts = ensemble.instruments.flatMap((ins) => {
+      const shots = shotsOf(ins).filter((s) => s.station?.hit);
+      if (!shots.length) return [];
+      const f = frameOf(ins);
+      const notes = shots.map((s) => ({ time: s.time, at: f.toWorld(s.station.hit), color: trackColors[s.track], force: 0.5 + 0.5 * (s.velocity ?? 1) })).sort((a, b) => a.time - b.time);
+      // L'instrument entier : d'un bout à l'autre de ce qu'il a joué.
+      const byX = [...notes].sort((a, b) => a.at[0] - b.at[0]);
+      return [{ notes, times: notes.map((n) => n.time), from: byX[0].at, to: byX.at(-1).at }];
+    });
+  }
+
+  /**
+   * @param veil présence du rappel, 0..1
+   * @param open, close (s) où en sont, dans le temps du morceau, la lumière qui découvre les billes et celle qui les éteint
+   * @param span (s) durée du morceau que l'œil voit d'un coup
+   */
+  update(veil, open, close, span) {
+    if (veil < 0.01) return;
+    for (const { notes, times, from, to } of this.parts) {
+      const i = lowerBound(times, open);
+      if (!i) continue;
+      const gone = THREE.MathUtils.smoothstep(close, times.at(-1) - span, times.at(-1));
+      if (gone >= 1) continue;
+      const lately = i - lowerBound(times, open - span);
+      const last = notes[i - 1];
+      const rise = THREE.MathUtils.clamp((open - times[0]) / span, 0, 1);
+      const level = this.gain * veil * rise * (1 - gone) * (HOLD + SURGE * (lately / (lately + 6)));
+      noteLight.add(HERE, from, to, 0.05, last.color, level, 0);
+      for (let k = i - 1; k >= Math.max(0, i - SPARKS); k--) {
+        const age = (open - times[k]) / span;
+        if (age > 1) break;
+        noteLight.add(HERE, notes[k].at, notes[k].at, 0.07, notes[k].color, this.gain * veil * notes[k].force * (1 - age) ** 2, 0.3);
+      }
+    }
+  }
+}

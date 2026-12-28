@@ -652,7 +652,7 @@ export class PostFX {
             // … et ce rayon qui finit sur la machine n'en a presque pas traversé : elle baigne derrière les étages et entre eux,
             // chaque pièce s'y découpe avec ses noirs. Devant, elle posait un calque laiteux sur les instruments.
             const [half, top, back, front] = [u.frame.x, u.frame.y, u.frame.z, u.frame.w];
-            const body = smoothstep(half.add(0.6), half.sub(0.2), world.x.abs())
+            const body = smoothstep(half.add(1), half.add(0.2), length(world.xz)) // (en rond : la conque, derrière l'orchestre, n'en est pas)
               .mul(smoothstep(0.12, 0.5, world.y))
               .mul(smoothstep(top.add(1.2), top.add(0.4), world.y))
               .mul(smoothstep(back.sub(0.35), back.add(0.05), world.z))
@@ -818,6 +818,15 @@ export class PostFX {
         });
         result.assign(vec4(sum.div(total), 1));
       });
+      // Au contour d'un objet net devant un fond flou, le pixel garde l'image lissée : là où elle tient encore de l'objet, il
+      // restait en point isolé à chaque marche du bord. La médiane de la croix l'ôte, et un peu de sa moyenne adoucit la marche.
+      If(lensAt(uv()).y.greaterThan(0.3), () => {
+        const [e, w, n, s] = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, y]) => bokeh.sample(uv().add(vec2(x, y).div(u.size))).level(0).rgb.toVar());
+        const f = max(min(e, w), min(n, s)).toVar();
+        const g = min(max(e, w), max(n, s)).toVar();
+        const middle = max(min(f, g), min(max(f, g), base.rgb));
+        result.rgb.assign(mix(middle, e.add(w).add(n).add(s).add(base.rgb).div(5), 0.4));
+      });
       return result;
     })();
 
@@ -857,7 +866,9 @@ export class PostFX {
       const options = { type: HalfFloatType, depthBuffer: false, resolutionScale: 0.25 };
       const bright = rtt(
         Fn(() => {
-          const c = image.sample(uv()).rgb;
+          // (Quatre lectures : un pixel sur quatre, seul, faisait d'un anneau brillant un peigne de traits.)
+          const read = (x, y) => image.sample(uv().add(vec2(x, y).div(u.size))).rgb;
+          const c = read(-1, -1).add(read(1, -1)).add(read(-1, 1)).add(read(1, 1)).mul(0.25).toVar();
           const b = max(c.r, max(c.g, c.b));
           // Seuil progressif, plafonné : un pixel isolé très vif ne fait pas une barre.
           return vec4(c.mul(smoothstep(u.streakThreshold, u.streakThreshold.mul(3), b)).div(luminance(c).mul(0.25).add(1)), 1);
@@ -869,10 +880,11 @@ export class PostFX {
       const stretched = rtt(
         Fn(() => {
           const sum = vec3(0).toVar();
+          const rows = float(1.3).div(u.size.y.mul(0.25)); // (sur trois rangs : une traînée a une épaisseur)
           const step = float(1).div(u.size.x.mul(0.25)); // un texel : un pas plus grand laisse des pointillés
           for (let i = -STREAK_TAPS; i <= STREAK_TAPS; i++) {
             const w = Math.exp(-Math.abs(i) / (STREAK_TAPS * 0.35));
-            sum.addAssign(bright.sample(uv().add(vec2(step.mul(i), 0))).rgb.mul(w));
+            sum.addAssign(bright.sample(uv().add(vec2(step.mul(i), rows.mul((((i % 3) + 3) % 3) - 1)))).rgb.mul(w));
           }
           return vec4(sum.mul(u.streakTint), 1);
         })(),

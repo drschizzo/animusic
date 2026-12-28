@@ -647,4 +647,11 @@ Pendant le jeu, ses rayons restent discrets : ils voileraient la machine. À la 
 ferme la lampe, puis découvre les billes dans l'ordre où elles sont tombées : le morceau entier est rejoué en lumière en cinq
 secondes, pendant que la caméra recule et découvre le sol. Il s'éteint dans le même ordre (`replayAt` dans `core/show.js`).
 
+Le rappel (`stage/encore.js`) : pendant ce balayage, chaque instrument se rallume à la couleur de sa voix quand passent ses
+propres billes, et ses dernières notes y courent là où elles ont été frappées. Chaque anneau du vitrail se lit alors comme
+un instrument. La brume des rayons reste derrière la machine (`beamFront`, `render/postfxNodes.js`) : devant, elle la voilait.
+
+En orchestre, la roue se tient derrière le plateau, au pied de la conque, qui recule pour elle (`rosaceNiche`) ; son chevalet
+évite les rainures des conduites d'air.
+
 `tools/collide.mjs` contrôle ses billes dans les tubes et sur le bras, et ses pièces contre toute la scène.

@@ -1,5 +1,6 @@
 import { spill } from '../render/spill.js';
 import { noteLight } from '../render/noteLight.js';
+import { Encore } from './encore.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VIEWS } from '../views/instrumentViews.js';
@@ -315,6 +316,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
   // Machine unique (voir tower.js) : son bâti est déjà fusionné, seules ses billes et ses lisières bougent.
   const towerView = ensemble.tower ? new TowerView(ensemble, trackColors, content, lifts) : null;
   const rosaceView = ensemble.rosace ? new RosaceView(ensemble.rosace, trackColors, content) : null;
+  if (rosaceView) rosaceView.encore = new Encore(ensemble, trackColors);
   yield;
   // Tout ce qui relie les instruments, sous une seule racine : le mode éditeur l'escamote sous le plancher.
   const net = new THREE.Group();
@@ -836,6 +838,12 @@ export class Stage {
     this.towerView?.update(t);
     this.rosaceView?.update(t);
     spill.end();
+    if (this.rosaceView) {
+      // Où en est la lampe dans le morceau qu'elle rejoue (conduite de l'image d'avant : elle n'est calculée qu'après les vues).
+      const { u } = this.rosaceView;
+      const { x: veil, y: open, z: close, w: edge } = u.uVeil.value;
+      this.rosaceView.encore.update(veil, open, close, edge * 1.5);
+    }
     noteLight.end();
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();
     this.post?.setPlaying?.(this.spots, this.ensemble?.tower?.bays);
