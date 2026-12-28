@@ -36,3 +36,12 @@ test('son plan coupe sur l’attaque et le découpage reste sans trou', () => {
     assert.equal(list.at(-1).end, 120);
   }
 });
+
+test('du sommet, on ne revient pas sur un instrument qui se tait', () => {
+  const shots = Array.from({ length: 20 }, (_, i) => ({ start: i * 6, end: i * 6 + 6, subject: i % 2 }));
+  const instruments = [{ onsets: Array.from({ length: 240 }, (_, i) => i / 2) }, { onsets: [1, 2, 3] }];
+  insertApex(shots, 62, { type: 'finale', subject: -1 }, [], instruments);
+  const next = shots[shots.findIndex((s) => s.at === 62) + 1];
+  assert.equal(next.subject, 0);
+  shots.forEach((s, i) => i && assert.equal(s.start, shots[i - 1].end));
+});

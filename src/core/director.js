@@ -1843,7 +1843,7 @@ export function planShots(ensemble, options = {}) {
     shots.splice(i, 1);
   }
   const finale = shots.findLast((s) => s.rosace === 'finale');
-  if (finale) insertApex(shots, apexOf(ensemble), { ...finale }, apexCuts(ensemble, apexOf(ensemble)));
+  if (finale) insertApex(shots, apexOf(ensemble), { ...finale }, apexCuts(ensemble, apexOf(ensemble)), inst);
   const plan = { shots, solos, options: o, balls: ballsModel, obstacles, rosace };
   // Plancher à l'échelle du plan : la hauteur qu'il faut gagner pour survoler les instruments
   // sur tout le trajet du plan s'ajoute dès la première image, au lieu d'un saut en cours de

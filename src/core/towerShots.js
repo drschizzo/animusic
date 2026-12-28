@@ -246,7 +246,7 @@ export function planTowerShots(ensemble) {
   }
   for (const kind of ROSES) shots.filter((s) => s.type === kind).forEach((s, i) => (s.take = i));
   const at = rosace ? apexOf(ensemble) : null;
-  insertApex(shots, at, { type: 'finale', side: 1 }, apexCuts(ensemble, at));
+  insertApex(shots, at, { type: 'finale', side: 1 }, apexCuts(ensemble, at), instruments);
   const plan = { shots, solos, options: {}, tower, instruments, rosace };
   plan.poseAt = (time, aspect) => towerPose(plan, time, aspect);
   return plan;

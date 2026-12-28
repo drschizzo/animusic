@@ -81,8 +81,9 @@ export function apexCuts({ rosace }, at) {
  * La roue de près (`part: 'near'`), l'instrument que le réalisateur montrait là, puis tout le plateau (`part: 'far'`).
  * @param shots [{ start, end }] qui se suivent, modifié sur place ; @param shot ce que le réalisateur y montre
  * @param cuts instants des deux coupes (voir apexCuts) ; sans elles, un seul plan
+ * @param instruments [{ onsets }] : on ne revient pas du sommet sur un instrument qui se tait
  */
-export function insertApex(shots, at, shot, cuts = []) {
+export function insertApex(shots, at, shot, cuts = [], instruments = null) {
   if (at === null) return;
   // (À défaut d'un instrument montré là, le premier qui vient ensuite.)
   const heard = cuts.length && shots.find((s) => s.end > cuts[0] && s.start < cuts[1] + 14 && !isRose(s) && !BRIEF.has(s.type) && !s.debut && !s.entry && (s.subject >= 0 || s.subjects?.length));
@@ -108,6 +109,15 @@ export function insertApex(shots, at, shot, cuts = []) {
   if (rest.length > 2 && isRose(rest[0])) {
     if (rest[0].end - at < APEX.shot + 2.2) end = rest[0].end;
     else rest[1].start = end;
+    rest.shift();
+  }
+  // Ce plan-là montrait une entrée, passée pendant le sommet : l'instrument s'est peut-être tu. Le suivant commence alors plus tôt.
+  const mute = (s) => {
+    const ks = s.subjects ?? (s.subject >= 0 ? [s.subject] : []);
+    return instruments && ks.length > 0 && !ks.some((k) => lowerBound(instruments[k].onsets, end + 1.2) > lowerBound(instruments[k].onsets, end - 0.2));
+  };
+  while (rest.length > 2 && mute(rest[0]) && !mute(rest[1]) && rest[1].start - end < 10) {
+    rest[1].start = end;
     rest.shift();
   }
   rest[0].cut = true;
