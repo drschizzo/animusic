@@ -38,7 +38,7 @@
 // L'ordre et l'occlusion viennent de github.com/marcofugaro/three-advanced-techniques
 // (copie dans src/vendor/).
 
-import { RenderPipeline, HalfFloatType, UnsignedByteType, RedFormat, BlendMode, MaterialBlending, Matrix4, Vector2, Vector3, Vector4, DataTexture, DepthTexture, LessEqualCompare, AgXToneMapping, SRGBColorSpace, NearestFilter, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping } from 'three/webgpu';
+import { RenderPipeline, HalfFloatType, UnsignedByteType, RedFormat, RGFormat, BlendMode, MaterialBlending, Matrix4, Vector2, Vector3, Vector4, DataTexture, DepthTexture, LessEqualCompare, AgXToneMapping, SRGBColorSpace, NearestFilter, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping } from 'three/webgpu';
 import {
   Fn,
   If,
@@ -694,35 +694,80 @@ export class PostFX {
     // --- Profondeur de champ.
     // Première passe : le disque de flou, tourné au hasard d'un pixel à l'autre ; elle laisse un
     // grain et, dans l'alpha, le rayon de flou (px) que lit la seconde.
+    const coc = (z) => clamp(u.aperture.mul(z.sub(u.focus).abs()).div(max(z, 0.1)).mul(18), 0, u.maxCoc);
+    // Distance, et contour d'un objet net devant un fond flou (y) : là, l'image lissée mêle déjà l'objet et le fond. Le pixel
+    // la garde telle quelle (refait d'après la seule profondeur, ce bord redevenait un escalier), et le flou du fond ne
+    // l'emploie pas (il y prenait la couleur de l'objet, et le cernait d'un peigne clair).
+    const focal = rtt(
+      Fn(() => {
+        const z = viewDist(uv()).toVar();
+        const own = coc(z).toVar();
+        const edge = float(0).toVar();
+        If(own.greaterThanEqual(0.6), () => {
+          for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const zn = viewDist(uv().add(vec2(x, y).div(u.size))).toVar();
+            edge.assign(max(edge, step(zn, z.mul(0.985)).mul(smoothstep(own.mul(0.55), own.mul(0.25), coc(zn)))));
+          }
+        });
+        return vec4(z, edge, 0, 1);
+      })(),
+      null,
+      null,
+      { type: HalfFloatType, format: RGFormat, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false },
+    );
+    const lensAt = (at) => focal.sample(at).level(0);
+    // Premier plan : par pavé, son plus grand rayon de flou, étendu aux pavés voisins. Un objet flou devant un fond net
+    // déborde sur lui ; sans cette lecture, il gardait une silhouette découpée au couteau.
+    const most = (value, step, count, centre) =>
+      Fn(() => {
+        const best = float(0).toVar();
+        Loop(count, count, ({ i, j }) => best.assign(max(best, value(uv().add(vec2(float(i), float(j)).sub(centre).mul(step))))));
+        return vec4(best, 0, 0, 1);
+      })();
+    const ahead = (z) => coc(z).mul(step(z, u.focus));
+    const fronts = (this.fronts = rtt(most((at) => ahead(lensAt(at).x), u.tileTexel.div(TILE / 2), 8, 3.5), 1, 1, nearest));
+    const front = (this.front = rtt(most((at) => fronts.sample(at).level(0).r, u.tileTexel, 3, 1), 1, 1, nearest));
     const scattered = Fn(() => {
       const base = veiled.sample(uv());
       const result = vec4(base.rgb, 0).toVar();
-      const coc = (z) => clamp(u.aperture.mul(z.sub(u.focus).abs()).div(max(z, 0.1)).mul(18), 0, u.maxCoc);
       // Les points lumineux pèsent plus lourd : hors du point, une source devient un disque net.
       const glint = (c) => min(luminance(c), 8).add(1);
-      const z = viewDist(uv()).toVar();
+      const [z, edge] = [lensAt(uv()).x.toVar(), lensAt(uv()).y.toVar()];
       // (Le verre fait de même là où sa paroi se voit et tombe dans le plan net : voir nodes.rimmed.)
       // Poussières (canal z de la vitesse, voir nodes.dust) : elles n'écrivent pas la profondeur,
       // leur flou serait celui du décor derrière elles, nettes ici et effacées là. Elles restent
       // nettes, et n'entrent pas dans le flou de leurs voisins.
       const dustAt = (at) => speed.sample(at).level(0).z.clamp(0, 1);
-      const c = coc(z).mul(dustAt(uv()).oneMinus()).toVar();
+      const own = coc(z).mul(dustAt(uv()).oneMinus()).toVar();
+      const spill = front.sample(uv()).level(0).r.toVar();
+      const c = max(own, spill).toVar();
       If(c.greaterThanEqual(0.6), () => {
         const total = glint(base.rgb).toVar();
         const sum = base.rgb.mul(total).toVar();
+        const cover = vec4(0).toVar(); // ce qui déborde de devant : couleur pondérée, poids
+        const share = float(0).toVar(); // part du pixel qu'il couvre
         const turn = interleavedGradientNoise(screenCoordinate.xy).mul(6.2831853);
         Loop(DOF_TAPS, ({ i }) => {
           const a = float(i).mul(2.39996).add(turn);
           const r = float(i).add(0.5).div(DOF_TAPS).sqrt().mul(c);
           // Disque de flou écrasé en largeur : le bokeh ovale d'une optique anamorphique.
           const at = uv().add(vec2(cos(a).mul(u.squeeze), sin(a)).mul(r).div(u.size));
-          const zs = viewDist(at);
-          const s = veiled.sample(at).level(0).rgb;
-          const w = select(coc(zs).greaterThanEqual(r.mul(0.9)).or(zs.greaterThan(z)), glint(s), 0).mul(dustAt(at).oneMinus());
+          const there = lensAt(at).toVar();
+          const zs = there.x;
+          const cs = coc(zs).toVar();
+          const s = veiled.sample(at).level(0).rgb.toVar();
+          const g = glint(s).mul(dustAt(at).oneMinus()).toVar();
+          const w = select(cs.greaterThanEqual(r.mul(0.9)).or(zs.greaterThan(z)), g, 0).mul(step(r, own)).mul(there.y.oneMinus());
           sum.addAssign(s.mul(w));
           total.addAssign(w);
+          // Devant le pixel, flou, et assez pour l'atteindre : une part de son disque le recouvre.
+          const over = step(zs, u.focus).mul(step(zs, z.mul(0.94))).mul(cs.sub(r).add(1).clamp(0, 1)).mul(step(0.6, cs)).toVar();
+          cover.addAssign(vec4(s, 1).mul(g.mul(over)));
+          share.addAssign(over.mul(c.mul(c)).div(max(cs.mul(cs), 0.36)));
         });
-        result.assign(vec4(sum.div(total), c));
+        const veil = share.div(DOF_TAPS).clamp(0, 1).toVar();
+        const rear = mix(sum.div(total), base.rgb, edge).toVar();
+        result.assign(vec4(mix(rear, cover.rgb.div(max(cover.w, 1e-4)), veil), max(own.mul(edge.oneMinus()), c.mul(veil))));
       });
       return result;
     })();
@@ -887,6 +932,8 @@ export class PostFX {
     u.maxCoc.value = 9 * ratio;
     this.tiles.setSize(tw, th);
     this.spread.setSize(tw, th);
+    this.fronts.setSize(tw, th);
+    this.front.setSize(tw, th);
   }
 
   /**
