@@ -1231,7 +1231,8 @@ export class Environment {
     const wallR = this.wallRadius;
     const r = Math.hypot(p.x, p.z);
     // La conque couvre 210° : ses bords sont à z = 0,26 × rayon ; au-delà, c'est la salle.
-    const limit = p.z < wallR * 0.2 ? wallR - 1.5 : wallR * 2.2;
+    // De côté, on reste en deçà : du dehors, son bord barrerait l'image. (Fondu : une grue qui passe devant ne saute pas.)
+    const limit = THREE.MathUtils.lerp(wallR - 1.5, wallR * 2.2, THREE.MathUtils.smoothstep(p.z / Math.max(r, 1e-3), 0.5, 0.85));
     if (r > limit) {
       p.x *= limit / r;
       p.z *= limit / r;
