@@ -2314,5 +2314,5 @@ export function cameraAt(plan, t, aspect = 16 / 9) {
   }
   // Instruments mis en avant par le plan : la régie lumière leur garde une poursuite.
   const featured = [shots[i].subject, shots[i].partner].filter((k) => k !== undefined && k >= 0);
-  return { ...pose, focus, aperture: pose.aperture * (options.depthOfField ?? 1), featured, rose: Boolean(shots[i].rosace) };
+  return { ...pose, focus, aperture: pose.aperture * (options.depthOfField ?? 1), featured, rose: shots[i].rosace };
 }

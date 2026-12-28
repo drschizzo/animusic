@@ -32,5 +32,5 @@ export function rosePose(rosace, kind, u, aspect, { rise = 6.6, back = 6.4, leas
     target = [c[0], c[1] - R * 0.12, c[2]];
     position = [target[0] + Math.sin(a) * dist, c[1] + high, target[2] + Math.cos(a) * dist];
   }
-  return { position: fromSite(rosace, position), target: fromSite(rosace, target), aperture: kind === 'arm' ? 0.22 : 0.14, fov: ROSE_LENS[kind], rose: true };
+  return { position: fromSite(rosace, position), target: fromSite(rosace, target), aperture: kind === 'arm' ? 0.22 : 0.14, fov: ROSE_LENS[kind], rose: kind };
 }

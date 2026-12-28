@@ -726,7 +726,7 @@ export function lathed(material, u) {
   const bands = sin(r.mul(190)).mul(sin(r.mul(57).add(0.8))).mul(0.5).add(sin(r.mul(410)).mul(0.25));
   const turnAt = atan(p.z, p.x);
   const veil = sin(turnAt.mul(2).add(r.mul(9))).mul(sin(turnAt.mul(3).sub(r.mul(21)).add(1.7))).mul(0.5).add(0.5);
-  material.colorNode = materialColor.mul(bands.mul(0.16).add(1)).mul(mix(vec3(1.08, 1.06, 1), vec3(0.7, 0.6, 0.46), veil.mul(smoothstep(0.03, 0.3, r)).mul(0.7)));
+  material.colorNode = materialColor.mul(bands.mul(0.16).add(1)).mul(mix(vec3(1.08, 1.06, 1), vec3(0.78, 0.68, 0.52), veil.mul(smoothstep(0.03, 0.3, r)).mul(0.5)));
   material.roughnessNode = material.roughnessNode.add(veil.mul(0.12)).add(bands.mul(0.05)).clamp(0.05, 1);
   const sharp = smoothstep(0.8, 2.4, fwidth(phase)).oneMinus();
   const out = unit(varying(axisView(vec3(positionGeometry.x, 0, positionGeometry.z)), 'vLatheOut'), 1e-5);
@@ -740,6 +740,14 @@ export function lathed(material, u) {
     .sub(out.mul(mix(dither, cos(phase), sharp)).mul(u.uLathe.y))
     .add(out.mul(0.5).add(around).mul(wave.mul(u.uShimmer.x).mul(0.22).mul(smoothstep(0.03, 0.3, r))));
   material.normalNode = unit(bent);
+  // L'éventail d'une cymbale : chaque sillon renvoie la lumière principale tout au long d'un rayon, pas en un point. (Les
+  // lampes n'y voient qu'une surface satinée : sans lui, le bronze était un disque brun.)
+  const lamp = cameraViewMatrix.transformDirection(cookie.uRight.cross(cookie.uUp));
+  const half = unit(lamp.add(positionViewDirection));
+  const across = half.dot(around);
+  const fan = pow(across.mul(across).oneMinus().max(0), 70).mul(0.7).add(pow(across.mul(across).oneMinus().max(0), 9).mul(0.12));
+  const streaks = sin(phase.mul(0.31)).mul(sin(r.mul(263))).mul(0.3).add(0.85);
+  material.emissiveNode = materialEmissive.add(cookie.uColor.mul(materialColor).mul(fan.mul(streaks).mul(half.dot(normalView).abs()).mul(smoothstep(0.02, 0.05, r))).mul(0.09));
   return material;
 }
 

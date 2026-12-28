@@ -84,6 +84,13 @@ export function planTowerShots(ensemble) {
     return next;
   };
   const plays = (k, a, b) => instruments[k].onsets[lowerBound(instruments[k].onsets, a)] < b;
+  const kindBack = (n) => instruments[shots.at(-n)?.subject]?.kind;
+  /** Ce que la musique a de plein autour de t, de 0 à 1 : le montage respire dans le calme et se resserre au plus fort. */
+  const all = instruments.flatMap((ins) => ins.onsets).sort((a, b) => a - b);
+  const busy = (t) => lowerBound(all, t + 4) - lowerBound(all, t - 1);
+  let peak = 1;
+  for (let s = 0; s < last; s += 2) peak = Math.max(peak, busy(s));
+  const pace = (t) => lerp(1.22, 0.68, clamp((busy(t) / peak - 0.15) / 0.7, 0, 1));
   /** Le plus à entendre sur [a, b), et le moins vu ces derniers temps. */
   const listenTo = (a, b) => {
     let best = null;
@@ -91,7 +98,9 @@ export function planTowerShots(ensemble) {
       const n = ear(k, a, b);
       if (!n || !plays(k, a - 0.3, a + 1.5)) continue;
       const rest = clamp((a - (shown.get(k) ?? -60)) / 24, 0, 1);
-      const score = Math.sqrt(n) * (0.12 + rest);
+      // (Deux harpes, deux rangées de pavillons à la suite : pour l'œil, c'est deux fois le même plan.)
+      const again = kindBack(1) === instruments[k].kind ? 0.45 : kindBack(2) === instruments[k].kind ? 0.7 : 1;
+      const score = Math.sqrt(n) * (0.12 + rest) * again;
       if (!best || score > best.score) best = { score, k };
     }
     return best?.k ?? -1;
@@ -136,8 +145,13 @@ export function planTowerShots(ensemble) {
     const [bay] = s.bays;
     const list = been.n ? VIEWS : DEBUTS;
     const from = been.n || visits.size;
+    // Après un plan entier, un plan serré, et l'inverse : la coupe change franchement d'échelle.
+    const turned = list.map((_, i) => list[(from + i) % list.length]);
+    const before = shots.at(-1);
+    const tight = (v) => Boolean(v.close || v.macro);
+    const order = been.n && before ? [...turned].sort((a, b) => (tight(a) === Boolean(before.close || before.macro)) - (tight(b) === Boolean(before.close || before.macro))) : turned;
     for (let i = 0; i < list.length; i++) {
-      const view = list[(from + i) % list.length];
+      const view = order[i];
       const zone = view.macro ? hotZone(ensemble, bay, a, b) : view.close ? playedZone(ensemble, bay, a, b) : null;
       if ((view.close || view.macro) && !zone) continue;
       const above = TOPS.has(instruments[bay.instrument]?.kind);
@@ -159,7 +173,7 @@ export function planTowerShots(ensemble) {
   while (t < end - 0.01) {
     const event = eventAfter(t);
     const close = (want, least = LEAST) => {
-      let next = cutAfter(t, want);
+      let next = cutAfter(t, want * pace(t));
       if (event < next + LEAST) next = Math.max(t + least, event);
       return next > last - 1 ? (t < last - LEAST || rosace ? Math.max(last, t + 0.1) : end) : next;
     };

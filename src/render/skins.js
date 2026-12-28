@@ -308,8 +308,11 @@ const nacre = (material, sheen = 1) =>
     const thick = a.a.mul(1.5).add(b.a.mul(1.3)).add(0.9);
     const wave = cos(vec3(1 / 0.65, 1 / 0.54, 1 / 0.45).mul(thick.mul(inside)).mul(TAU)).mul(0.5).add(0.5);
     const cream = mix(materialColor, materialColor.mul(materialColor), b.c.mul(0.4));
+    // De face, la couche mate ; de biais, l'orient : c'est là que la nacre s'irise. Le sel et la vase ternissent ses creux.
+    const glance = facing().oneMinus().pow(1.4);
+    const silt = smoothstep(0.42, 0.78, g.read(concrete(), 1.3, true).r.mul(0.7).add(b.c.mul(0.3)));
     return {
-      color: cream.mul(mix(vec3(1), wave.mul(0.72).add(0.6), 0.62 * sheen)).mul(a.b.mul(-0.12).add(1.04)),
+      color: cream.mul(mix(vec3(1), wave.mul(0.95).add(0.5), glance.mul(0.7).add(0.3).mul(sheen))).mul(a.b.mul(-0.12).add(1.04)).mul(mix(vec3(1), vec3(0.42, 0.47, 0.4), silt.mul(0.6 * sheen))),
       rough: materialRoughness.add(a.b.mul(0.16)).add(b.c.sub(0.5).mul(0.2)).clamp(0.05, 1),
       dh: a.dh.add(b.dh.mul(0.8)),
       coat: b.dh.mul(0.5),
@@ -327,7 +330,7 @@ const sponge = (material) =>
   });
 
 const WRECK_WOODS = { frame: 0x3a3630, dark: 0x4a4238 };
-const SHELL_WOODS = { pale: 0xa3978b, warm: 0xd8b6a6, red: 0xd98a80 };
+const SHELL_WOODS = { pale: 0x9a958c, warm: 0x8d9a92, red: 0xa07c78 }; // (nacre grise, à reflets : rose et claire, elle passait pour du savon)
 
 const abysses = {
   chrome: () => patina(S({ color: 0xaab4aa, roughness: 0.32, metalness: 1 }), -0.1),

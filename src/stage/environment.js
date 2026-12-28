@@ -385,7 +385,7 @@ class Rigging {
     this.rig = rig;
     const steel = mat.gunmetal();
     this.pipes = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.05, 0.05, 1, 10), steel, BATTEN_MAX + 2); // géométrie unité mise à l'échelle : un congé y serait déformé
-    this.cables = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), steel, 4); // géométrie unité mise à l'échelle : un congé y serait déformé
+    this.cables = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), mat.rubber(), 4); // (noires : claires et plus fines qu'un pixel, elles scintillaient)
     root.add(this.pipes, this.cables);
     this.chords = [0, 1, 2].map(() => new THREE.Mesh(new THREE.BufferGeometry(), steel));
     this.struts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.016 * CHUNK, 0.016 * CHUNK, 1, 8), steel, TRUSS_NODES * 5); // géométrie unité mise à l'échelle : un congé y serait déformé
@@ -915,7 +915,7 @@ export class Environment {
     // Quand le plan montre la rosace, la lampe passe derrière elle, très haut, au-delà du mur : elle la projette sur la
     // machine et loin sur le sol. Sinon elle suit le sujet. On passe de l'une à l'autre à la coupe, ou lampe éteinte.
     const rose = this.slide.view?.model;
-    const want = Boolean(rose) && (this.wide > 0.3 || this.roseShot || (this.filmed && Math.abs(h.target.x - rose.hub[0]) < rose.R + 1));
+    const want = Boolean(rose) && this.roseShot !== 'arm' && (this.wide > 0.3 || this.roseShot || (this.filmed && Math.abs(h.target.x - rose.hub[0]) < rose.R + 1));
     if (jump || this.cut || this._rose === undefined) [this._rose, this._dip] = [want, 1];
     else if (want !== this._rose) {
       this._dip = Math.max(0, this._dip - dt * 1.6);

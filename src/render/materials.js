@@ -592,7 +592,7 @@ function rimmed(material, edge = 0.7) {
  */
 function lathed(material, pitch = 0.006) {
   // uShimmer (force, phase) : vibration après une frappe, pilotée par la vue.
-  const uniforms = (material.userData.lathe = shared({ uLathe: { value: new THREE.Vector2((2 * Math.PI) / pitch, 0.52) }, uShimmer: { value: new THREE.Vector2(0, 0) } }));
+  const uniforms = (material.userData.lathe = shared({ uLathe: { value: new THREE.Vector2((2 * Math.PI) / pitch, 0.34) }, uShimmer: { value: new THREE.Vector2(0, 0) } }));
   material.userData.freezable = true;
   return nodes.lathed(material, uniforms);
 }
@@ -644,7 +644,7 @@ export const mat = {
   brass: () => detail(S({ color: 0xd9ab52, roughness: 0.19, metalness: 1, envMapIntensity: 2.2, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.17, tarnish: 0.6, tint: [0.62, 0.55, 0.4], wear: WEAR.brass }),
   /** Bronze de cymbale, tourné : sillons concentriques autour de l'axe de la pièce. */
   // (Sillons francs : ils étalent le reflet en éventail. Trop lisse, le bronze devenait noir dès qu'il reflétait le haut de la halle.)
-  cymbal: () => lathed(S({ color: 0xd8b872, roughness: 0.22, metalness: 0.93, envMapIntensity: 2.4, emissive: 0x000000, side: THREE.DoubleSide })),
+  cymbal: () => lathed(S({ color: 0xf0cf86, roughness: 0.17, metalness: 1, envMapIntensity: 2.8, emissive: 0x000000, side: THREE.DoubleSide })),
   /** Cuivre martelé : les coups sont dans la forme (style.js, `hammeredBowl`), pas dans la texture. */
   hammered: (color = 0xc9764e) => detail(S({ color, roughness: 0.27, metalness: 1 }), { scale: 5, bump: 0.02, rough: 0.12, wear: { ...WEAR.copper, amount: 0.4 } }),
   copper: () => detail(S({ color: 0xd9825a, roughness: 0.3, metalness: 1, roughnessMap: brushedTexture() }), { scale: 6, bump: 0.035, rough: 0.12, tarnish: 0.55, tint: [0.55, 0.44, 0.4], wear: WEAR.copper }),

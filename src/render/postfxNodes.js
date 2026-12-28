@@ -722,9 +722,11 @@ export class PostFX {
         const own = coc(z).toVar();
         const edge = float(0).toVar();
         If(own.greaterThanEqual(0.6), () => {
-          for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          // (Deux couronnes : la profondeur bouge d'une image à l'autre d'un demi-pixel, pas l'image lissée. À un pixel seulement,
+          // un point sur deux du contour passait pour du fond et le cernait d'un pointillé.)
+          for (const [x, y, w] of [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1], [-1, 1, 1], [1, -1, 1], [-1, -1, 1], [2, 0, 0.7], [-2, 0, 0.7], [0, 2, 0.7], [0, -2, 0.7]]) {
             const zn = viewDist(uv().add(vec2(x, y).div(u.size))).toVar();
-            edge.assign(max(edge, step(zn, z.mul(0.985)).mul(smoothstep(own.mul(0.55), own.mul(0.25), coc(zn))).mul(smoothstep(1.8, 0.7, coc(zn)))));
+            edge.assign(max(edge, step(zn, z.mul(0.985)).mul(smoothstep(own.mul(0.55), own.mul(0.25), coc(zn))).mul(smoothstep(1.8, 0.7, coc(zn))).mul(w)));
           }
         });
         return vec4(z, edge, 0, 1);
