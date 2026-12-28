@@ -1,6 +1,8 @@
 import { spill } from '../render/spill.js';
 import { noteLight } from '../render/noteLight.js';
 import { Encore } from './encore.js';
+import { leaders, leading } from '../core/leader.js';
+import { earOf } from '../core/towerShots.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VIEWS } from '../views/instrumentViews.js';
@@ -516,6 +518,7 @@ export class Stage {
     const song = analyzeSong(ensemble);
     // Conduite lumière : allumage, montées, coups de lumière, extinction (voir show.js).
     const showPlan = planShow(ensemble, song);
+    const turns = leaders(earOf(ensemble), ensemble.instruments.length, showPlan.firstNote, showPlan.lastNote);
     const { grilY, rigging, rig } = this.environment;
     const part = await sliced(mountSteps(ensemble, paints, content, { ceiling: grilY, battens: rigging.battens, rig: { at: rigging.at, cz: rig.position.z } }), { check, budget });
     // Tranchées du plancher (voir trench.js) : le plancher est vraiment percé.
@@ -533,7 +536,7 @@ export class Stage {
       spots[instrument].z = spots[instrument].center.z;
       spots[instrument].size = Math.hypot(x1 - x0, high) / 2 + 0.6;
     }
-    return { ...part, ensemble, content, pit, lamps, spots, song, showPlan, kick, kickPiece: kick?.pieces.find((p) => p.name === 'kick'), voices: voiceOnsets(ensemble.instruments) };
+    return { ...part, ensemble, content, pit, lamps, spots, song, showPlan, turns, kick, kickPiece: kick?.pieces.find((p) => p.name === 'kick'), voices: voiceOnsets(ensemble.instruments) };
   }
 
   /** Donne le plateau à un ensemble monté (voir mount). */
@@ -822,10 +825,10 @@ export class Stage {
       this.spots[k].level = d >= 1 ? Math.max(activity, lead) : 0;
       // En train de jouer : il s'éclaire un peu avant sa note, et ne s'éteint pas entre deux.
       const rest = Math.max(i >= 0 ? Math.exp(-Math.max(0, t - on[i] - 0.8) * 1.1) : 0, on[i + 1] !== undefined ? 1 - THREE.MathUtils.clamp((on[i + 1] - t) / 0.7, 0, 1) : 0);
-      this.spots[k].playing = rest * rest * (3 - 2 * rest);
+      this.spots[k].playing = rest * rest * (3 - 2 * rest) * leading(this.turns ?? [], k, t);
       // (La machine unique, bien plus proche, laisse voir la note elle-même : elle n'a cette lumière que dans le rappel.)
       this.spots[k].hue = this.trackColors?.[instruments[k].tracks?.[0] ?? instruments[k].track] ?? null;
-      this.spots[k].glow = this.ensemble?.tower ? 0 : SHOWER * activity;
+      this.spots[k].glow = this.ensemble?.tower ? 0 : SHOWER * activity * leading(this.turns ?? [], k, t);
       if (halo) {
         const rising = d > 0 && d < 1 ? Math.sin(Math.PI * Math.min(1, d)) : 0;
         // Mise sous tension : le liseré s'embrase dans la seconde qui précède la première note
@@ -853,9 +856,10 @@ export class Stage {
       // Sur l'accord final, tous les instruments sont en lumière ; puis chacun s'éteint à son tour, sans jamais disparaître.
       if (veil > 0)
         this.spots.forEach((s, k) => {
-          s.playing = THREE.MathUtils.lerp(s.playing, 1 - 0.7 * encore.gone(k, close), veil);
+          const share = this.lights?.replay?.now == null ? 1 : leading(this.turns ?? [], k, t); // (au sommet, un meneur ; au rappel, tous)
+          s.playing = THREE.MathUtils.lerp(s.playing, share * (1 - 0.7 * encore.gone(k, close)), veil);
           const { hue, glow } = encore.lit[k];
-          if (glow > 0) [s.hue, s.glow] = [hue, Math.max(s.glow, SHOWER * glow * (this.ensemble?.tower ? 0.7 : 1))];
+          if (glow > 0) [s.hue, s.glow] = [hue, Math.max(s.glow, SHOWER * share * glow * (this.ensemble?.tower ? 0.7 : 1))];
         });
     }
     noteLight.end();
@@ -974,7 +978,7 @@ export class Stage {
     // Mise au point : sujet du plan du réalisateur, sinon le point visé par la souris. Elle
     // glisse d'un sujet à l'autre, sauf sur une coupe franche où elle est faite d'emblée.
     const free = this.camera.position.distanceTo(this.controls.target);
-    this.post.setFocus(this.focus?.distance ?? free, this.focus?.aperture ?? 0.3, !steady);
+    this.post.setFocus(this.focus?.distance ?? free, this.focus?.aperture ?? 0.3, !steady, frame);
     this.focus = null;
     // Ouverture du plan (0 = serré, 1 = ensemble), tirée du recul de la caméra : la base
     // d'éclairage et l'exposition suivent, en douceur ou d'emblée sur une coupe franche.

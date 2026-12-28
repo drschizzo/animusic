@@ -44,7 +44,7 @@ export const noteGain = {
 
 // De près, la bille, sa lampe et la corde qui plie suffisent à montrer la note ; de loin, il ne reste que la lumière.
 const NEAR = { glow: 0.5, body: 0.34, tint: 0.4 };
-const FAR = { glow: 4.5, body: 2.5, tint: 1 };
+const FAR = { glow: 2.4, body: 3.3, tint: 1 }; // (la pièce frappée d'abord : tout l'étage baignait dans sa couleur)
 const DUSK = 0.4; // plan large, passage nourri : part de la lumière du lieu qui se retire, pour laisser voir celle des notes
 const CROWD = 5; // somme des forces où la lumière du lieu a fait la moitié du chemin
 const FULL = 2.6; // lumière d'une foule de notes au même endroit : elle s'en approche sans la passer

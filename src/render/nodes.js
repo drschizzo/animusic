@@ -1890,7 +1890,7 @@ export function dust(positions, seeds, spec) {
   // Taille à l'écran en part de la hauteur de la cible (juste aussi quand TAAU rend plus
   // petit), bornée en pixels d'une image de 720 de haut : la perspective joue un peu, mais un
   // grain proche ne devient pas une tache, ni un grain lointain une poussière d'un pixel.
-  const px = min(max(float(16).div(max(distance, 0.05)), 1.6), 2.3).mul(seed.mul(0.5).add(0.75));
+  const px = min(max(float(16).div(max(distance, 0.05)), 1.3), 2.1).mul(seed.mul(0.5).add(0.75));
   material.sizeNode = viewportSize.y.mul(px).div(720).div(screenDPR);
   // Fondu aux bords du cube (recyclage invisible), au sol et sous le gril.
   const edge = max(max(local.x.abs(), local.y.abs()), local.z.abs()).div(B.mul(0.5));
@@ -1905,7 +1905,7 @@ export function dust(positions, seeds, spec) {
   // L'apport des faisceaux est comprimé (x / (1 + x)) : au plus, un grain dans une poursuite
   // à pleine puissance (ou au croisement de deux faisceaux) brille un peu plus de deux fois
   // plus qu'ailleurs, quel que soit le niveau des projecteurs.
-  const base = 0.45;
+  const base = 0.24; // (hors d'un faisceau, à peine : un point blanc isolé passait pour un pixel mort)
   let beams = vec3(0);
   for (let i = 0; u[`uApex${i}`]; i++) {
     const apex = u[`uApex${i}`];
@@ -1913,7 +1913,7 @@ export function dust(positions, seeds, spec) {
     const c = v.dot(u[`uAxis${i}`]).div(max(length(v), 1e-3));
     beams = beams.add(u[`uTint${i}`].mul(smoothstep(apex.w, mix(apex.w, 1, 0.6), c)));
   }
-  const lit = vec3(0.75, 0.85, 1).mul(base).add(beams.div(beams.add(1)).mul(base * 1.8));
+  const lit = vec3(0.75, 0.85, 1).mul(base).add(beams.div(beams.add(1)).mul(0.8));
   // Paillettes qui tournent sur elles-mêmes : de temps en temps, un reflet un peu plus vif.
   const turn = sin(t.mul(seed.mul(1.3).add(0.7)).add(seed.mul(90))).mul(0.5).add(0.5);
   const glint = pow(turn, 3).mul(0.6).add(0.55);

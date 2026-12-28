@@ -425,6 +425,7 @@ export class PostFX {
           off.assign(min(off, gap));
         }
         const live = blend.x.div(blend.w).toVar();
+        live.assign(mix(live, live.pow(1.6), step(0.001, u.floorDim))); // (de si loin, l'écart entre celui qui mène et les autres doit sauter aux yeux)
         const fall = blend.y.div(blend.w).toVar();
         const pale = blend.z.div(blend.w).toVar();
         // (`fall` : une lumière qui vient d'en haut et se perd vers le bas, le long de l'élévateur.)
@@ -449,7 +450,7 @@ export class PostFX {
         base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)), hold.mul(lead.oneMinus()).mul(0.45)));
         // (Jamais au-delà du blanc : un tuyau clair, dans la boîte d'un instrument, y brûlait et l'emportait sur ce qui joue.)
         const lift = mix(vec3(u.spotLow), u.spotTone.mul(u.spotHigh).mul(u.nightfall.mul(u.floorDim.oneMinus()).mul(0.5).add(1)).mul(pale.mul(-0.5).add(1)).mul(mix(u.spotRest, float(1), live)), lead);
-        base.rgb.mulAssign(mix(vec3(1), min(lift, vec3(max(float(1), mix(mix(u.nightfall.mul(0.25).add(0.55), float(0.32), step(0.001, u.floorDim)), float(0.2), pale).div(luminance(base.rgb).max(1e-3))))), hold));
+        base.rgb.mulAssign(mix(vec3(1), min(lift, vec3(max(float(1), mix(mix(u.nightfall.mul(0.25).add(0.55), live.mul(live).mul(0.3).add(0.06), step(0.001, u.floorDim)), float(0.2).mul(mix(float(1), live, step(0.001, u.floorDim))), pale).div(luminance(base.rgb).max(1e-3))))), hold));
         // Dans la salle, un rail poli renvoie la poursuite et devient la chose la plus blanche de l'image : son éclat est
         // plié sous celui des instruments. (Ce qui a une couleur, une note, une bille allumée, garde la sienne.)
         const glare = luminance(base.rgb).toVar();
@@ -459,8 +460,11 @@ export class PostFX {
         const capped = min(folded, mix(float(0.13), float(1), lead.mul(live)));
         base.rgb.mulAssign(mix(float(1), capped.div(glare.max(1e-3)), body.mul(tinted.oneMinus()).mul(step(0.001, u.floorDim))));
         // Une douche à la couleur de sa voix sur l'instrument qui joue (ou que la rosace rejoue) : de si loin, ses notes ne sont que des points.
+        // (Elle teinte la lumière déjà là, avec ses ombres et ses reflets ; ajoutée à plat, elle faisait du bois et des peaux un seul plastique.)
+        const shower = hues.div(blend.w).toVar();
+        base.rgb.mulAssign(shower.mul(2.4).mul(lead).mul(body).add(1));
         const facing = scenePass.getTextureNode('normal').sample(uv()).xyz.dot(vec3(-0.3, 0.72, 0.62)).max(0).mul(0.85).add(0.15);
-        base.rgb.addAssign(scenePass.getTextureNode('albedo').sample(uv()).rgb.add(0.02).mul(hues.div(blend.w)).mul(lead).mul(body).mul(facing).mul(shade));
+        base.rgb.addAssign(scenePass.getTextureNode('albedo').sample(uv()).rgb.add(0.02).mul(shower).mul(0.22).mul(lead).mul(body).mul(facing).mul(shade));
       });
       const beyond = smoothstep(back.sub(1), back.sub(5), at.z).mul(u.hush).mul(u.spotGain).mul(solid);
       // (Moins de couleur et de lumière, jamais un voile : un décor laiteux ne ressemble plus à du carton éclairé.)
@@ -1179,7 +1183,7 @@ export class PostFX {
     u.frameDim.value = u.hush.value = 0;
     u.floorDim.value = 0.8;
     u.wallDim.value = 0.5;
-    u.spotRest.value = 0.3; // (de si loin, un instrument au repos au tiers de sa lumière se perdait dans ses propres pieds)
+    u.spotRest.value = 0.16; // (de si loin, un instrument au repos au tiers de sa lumière se perdait dans ses propres pieds)
     u.spotLow.value = look?.hallLow ?? 0.13;
     u.spotHigh.value = look?.hallHigh ?? 2.1;
     u.spotTone.value.set(...(look?.tone ?? [1, 1, 1]));
@@ -1246,10 +1250,10 @@ export class PostFX {
   aperture = 0;
 
   /** Mise au point : distance (m) et ouverture relative (0 = tout net). Appelée à chaque image. */
-  setFocus(distance, aperture, snap = false) {
+  setFocus(distance, aperture, snap = false, dt = 1 / 60) {
     const u = this.uniforms;
-    u.focus.value += (distance - u.focus.value) * (snap ? 1 : 0.12);
-    this.aperture += (aperture - this.aperture) * (snap ? 1 : 0.1); // (effacée dans un plan d'ensemble, voir render)
+    u.focus.value += (distance - u.focus.value) * (snap ? 1 : 1 - Math.exp(-dt / 0.2)); // (en secondes : comptée en images, la bascule changeait de vitesse d'une machine à l'autre)
+    this.aperture += (aperture - this.aperture) * (snap ? 1 : 1 - Math.exp(-dt / 0.24)); // (effacée dans un plan d'ensemble, voir render)
     glassFocus.value.x = u.focus.value;
   }
 

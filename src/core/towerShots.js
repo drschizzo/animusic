@@ -247,7 +247,14 @@ export function planTowerShots(ensemble) {
   for (const kind of ROSES) shots.filter((s) => s.type === kind).forEach((s, i) => (s.take = i));
   const at = rosace ? apexOf(ensemble) : null;
   const pick = (a, b, not) => {
-    const k = [...bayOf.keys()].filter((i) => !not.includes(i) && plays(i, a, a + 1)).sort((x, y) => ear(y, a, b) - ear(x, a, b))[0];
+    // (À l'oreille, mais aussi à l'œil : juste après le sommet, deux cordes qui sonnent fort laissaient retomber l'image.)
+    const busy = (i) => {
+      const { row, shots: own } = instruments[i].model;
+      const struck = (row?.shots ?? own ?? []).filter((q) => q.time >= a && q.time < b);
+      const wide = new Set(struck.map((q) => q.station)).size;
+      return ear(i, a, b) * Math.sqrt(wide * struck.length) * (wide < 4 ? 0.1 : 1);
+    };
+    const k = [...bayOf.keys()].filter((i) => !not.includes(i) && plays(i, a, a + 1)).sort((x, y) => busy(y) - busy(x))[0];
     if (k === undefined) return null;
     push(portrait([k], { close: true }), a, b);
     return shots.pop();
@@ -259,7 +266,7 @@ export function planTowerShots(ensemble) {
 }
 
 /** Ce que l'oreille distingue de chaque instrument sur [a, b) (voir listen.js). */
-function earOf(ensemble) {
+export function earOf(ensemble) {
   const { heard } = listen(ensemble);
   const times = heard.map((l) => l.map((n) => n.time));
   return (k, a, b) => {
