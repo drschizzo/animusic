@@ -37,7 +37,9 @@ export const SHOW_DEFAULTS = {
   dip: 0.45, // part de la face retirée au plus bas d'une montée
   finale: 4.5, // (s) après la dernière note : l'extinction, jusqu'au noir
   fadeAfter: 0.9, // (s) après la dernière note, la face commence à baisser
-  rose: { finale: 10, low: 0.18, high: 0.78, glide: 5, hold: 3.4, last: 1.7 }, // finale plus longue ; force dans la section la plus calme, la plus intense ; (s) fondu entre elles, extinction
+  // Finale plus longue ; force dans la section la plus calme, la plus intense ; (s) fondu entre elles ; part de ses rayons dans
+  // l'air pendant le jeu. Puis, en secondes après la dernière note : le noir, le morceau rejoué en lumière, son extinction.
+  rose: { finale: 12.5, low: 0.18, high: 0.78, glide: 5, air: 0.25, last: 1.7, veil: [0.3, 1.2], open: [1.6, 6.4], close: [8.8, 11.6] },
 };
 
 /** Temps forts : grosse caisse et caisse claire s'il y a une batterie, sinon toutes les attaques. */
@@ -110,14 +112,29 @@ function roseAt(plan, t, tension, surge) {
   // Au lever, elle est seule dans le noir ; le jour qui monte la ramène à son niveau.
   level = lerp(0.95 * ramp(t, plan.start + rimsAt, 0.7), level, ramp(t, plan.start + baseAt, baseRise + 0.8));
   const L = plan.lastNote;
-  if (t > L) level = lerp(level, r.last, ramp(t, L, 1.6)) * (1 - ramp(t, L + plan.options.finale - r.hold, r.hold - 0.2));
+  if (t > L) level = lerp(level, r.last, ramp(t, L, 1.6)) * (1 - ramp(t, L + r.close[1] - 0.1, 0.8));
   return level;
+}
+
+/**
+ * Le morceau rejoué en lumière, une fois joué : l'obturateur de la lampe se ferme, puis découvre les billes dans l'ordre où
+ * elles sont tombées, puis les recouvre dans le même ordre. { veil : il agit, 0..1 ; open, close : chemin parcouru, 0..1 }.
+ */
+function replayAt(plan, t, out) {
+  const { veil, open, close } = plan.options.rose;
+  const [s, on] = [t - plan.lastNote, Boolean(plan.rose)];
+  const way = ([a, b]) => clamp((s - a) / (b - a), 0, 1);
+  out.veil = on ? smoothstep(way(veil)) : 0;
+  const x = way(open);
+  out.open = lerp(x, smoothstep(x), 0.5);
+  out.close = on ? way(close) : 0;
+  return out;
 }
 
 /**
  * Niveaux à l'instant t : { base (face, lumière principale, ambiance), rims (contre-jours),
  * beams (têtes et poursuites), house (conque et fond), flash (surcroît d'exposition),
- * tension (0..1, montée en cours), surge (surcroît des faisceaux), rose (lampe de la rosace, 0..1, davantage à la finale) }.
+ * tension (0..1, montée en cours), surge (surcroît des faisceaux), rose (lampe de la rosace, 0..1, davantage à la finale), air (part de ses rayons), replay (voir replayAt) }.
  */
 export function showAt(plan, t, out = {}) {
   const o = plan.options;
@@ -160,5 +177,9 @@ export function showAt(plan, t, out = {}) {
   out.tension = tension;
   out.surge = surge;
   out.rose = rose;
+  // (Pendant le jeu, ses rayons restent discrets : ils voileraient la machine, et le final n'aurait plus rien à montrer.)
+  const { rose: r, baseAt, baseRise } = o;
+  out.air = t > L ? lerp(r.air, 1, ramp(t, L, 1.6)) : lerp(1, r.air, ramp(t, s + baseAt, baseRise + 0.8));
+  replayAt(plan, t, (out.replay ??= {}));
   return out;
 }

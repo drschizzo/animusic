@@ -930,6 +930,7 @@ export class Environment {
 
   /** Le contre-jour de la salle : pendu au fond du gril, un peu à cour, il vise ce que la caméra regarde. */
   hallBacklight(f, h, dt, jump) {
+    f.light.shadow.camera.near = 2; // (la rosace l'avait reculé : voir backlight)
     const goal = _s.set(h.target.x * 0.5 + this.stageRadius * 0.3, this.grilY - 1.4, -this.wallRadius * 0.8);
     const from = (this._hallBack ??= goal.clone());
     from.lerp(goal, jump ? 1 : 1 - Math.exp(-dt * 1.2));
@@ -971,8 +972,11 @@ export class Environment {
   film(lit, mood) {
     // Le jour cède à la rosace : plus elle s'embrase, plus la halle s'assombrit autour d'elle.
     const rose = this.slide.view ? lit.rose : 0;
-    const deep = this.theme.world === 'papier' ? ROSE_LAMP.dusk * 0.6 : ROSE_LAMP.dusk; // (sans rayons dans l'air, le papier a besoin de son jour)
-    const dusk = 1 - deep * Math.min(1, rose) * (this.roseShot ? 1 : 0.3 + 0.7 * this.wide); // (de près, la frappe garde son jour)
+    this._roseAir = lit.air ?? 1;
+    const deep = this.theme.world === 'papier' ? ROSE_LAMP.dusk * 0.85 : ROSE_LAMP.dusk;
+    // (Quand elle s'éteint, le jour ne revient pas : la nuit tient tant que le plateau est éteint.)
+    const night = this.slide.view ? Math.max(Math.min(1, rose), 1 - lit.base) : 0;
+    const dusk = 1 - deep * night * (this.roseShot ? 1 : 0.3 + 0.7 * this.wide); // (de près, la frappe garde son jour)
     const on = (0.1 + 0.9 * lit.base) * dusk;
     this.key.color.setHex(this.shot.key.color);
     this.key.intensity = this.shot.key.power * on;
@@ -986,7 +990,9 @@ export class Environment {
     this.follows[0].light.color.setHex(this.shot.face.color);
     const back = this.follows[1].light;
     back.color.setHex(this.shot.back.color);
-    back.intensity = this.shot.back.power * (this._rose ? 0.25 + ROSE_LAMP.power * rose : on) * (this._dip ?? 1);
+    // (Le papier, mat et sans brume, ne montre du vitrail que ce qui tombe au sol : la lampe y donne davantage.)
+    const power = this.theme.world === 'papier' ? ROSE_LAMP.power * 2.6 : ROSE_LAMP.power;
+    back.intensity = this.shot.back.power * (this._rose ? 0.25 * lit.base + power * rose : on) * (this._dip ?? 1);
     // Étalonnage : presque neutre, l'ambiance de la section n'est plus qu'une inflexion.
     const g = this.grade;
     g.shadow.multiplyScalar(0.3);
@@ -1240,7 +1246,7 @@ export class Environment {
         beam.intensity = look.volume * this.volumeGain * BALCONY.beam * 4 * (follow.light.intensity / look.back.power);
         beam.length = 34;
         // (La brume dilue un faisceau dès sa lentille ; celui-ci n'y entre qu'après la rosace, loin de la lampe.)
-        if (this.filmed && this._rose) [beam.length, beam.intensity] = [70, beam.intensity * ROSE_LAMP.air];
+        if (this.filmed && this._rose) [beam.length, beam.intensity] = [70, beam.intensity * ROSE_LAMP.air * (this._roseAir ?? 1)];
         beam.shadow = follow.light.castShadow ? follow.light.shadow : null;
         beam.pane = this.filmed ? this.slide.plane : null;
         return beam;

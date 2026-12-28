@@ -835,7 +835,14 @@ export class Stage {
     if (this.song) this.mood = sectionAt(this.song, t);
     if (this.showPlan) showAt(this.showPlan, t, this.lights);
     this.edit.light(this.lights);
-    if (this.rosaceView) this.rosaceView.u.uRose.value = 0.12 + 1.5 * (this.lights?.rose ?? 0.6);
+    if (this.rosaceView) {
+      const { u, model } = this.rosaceView;
+      u.uRose.value = 0.12 + 1.5 * (this.lights?.rose ?? 0.6);
+      const { veil = 0, open = 1, close = 0 } = this.lights?.replay ?? {};
+      const edge = Math.max(0.4, (model.last - model.first) * 0.035);
+      const at = (x) => model.first + (model.last - model.first + 2 * edge) * x;
+      u.uVeil.value.set(veil, open > 0 ? at(open) : -1e4, close > 0 ? at(close) : -1e4, edge);
+    }
     // Battue du morceau (grosse caisse) : le décor respire avec elle.
     this.pulse = this.kickPiece ? hitPulse(this.kick, this.kickPiece, t).pulse : 0;
   }
@@ -929,6 +936,7 @@ export class Stage {
     last.eye.copy(this.camera.position);
     this.environment.cut = !steady;
     this.environment.update(wall, this.pulse, this.mood, this.spots, this.lights);
+    this.environment.roseShot = false; // (redit à chaque image par la caméra du réalisateur ; la caméra libre ne le dit pas)
     this.environment.followCamera(this.camera);
     this.post.setGrade?.(this.environment.grade);
     this.post.setAir?.(this.environment.air, this.environment.daylight);

@@ -631,7 +631,7 @@ export function rimmed(material, edge, fine = false) {
     const away = positionView.z.negate();
     const blurred = glassFocus.y.mul(away.sub(glassFocus.x).abs()).div(max(away, 0.1)).mul(18);
     const kept = smoothstep(3.2, 0.8, blurred).mul(smoothstep(0.12, 0.42, opacity));
-    return { velocity: mrt({ velocity: vec4(velocity, kept, 1) }), opacity: opacity.clamp(0, 1), color: mix(materialColor, mix(vec3(0.62, 0.74, 0.7), vec3(0.8, 0.95, 0.9), glance.pow(1.5)).mul(smoothstep(0.62, 0.97, glance).mul(-0.82).add(1)).mul(fine ? 0.62 : 0.9), thick) };
+    return { velocity: mrt({ velocity: vec4(velocity.mul(kept), kept, kept) }), opacity: opacity.clamp(0, 1), color: mix(materialColor, mix(vec3(0.62, 0.74, 0.7), vec3(0.8, 0.95, 0.9), glance.pow(1.5)).mul(smoothstep(0.62, 0.97, glance).mul(-0.82).add(1)).mul(fine ? 0.62 : 0.9), thick) };
   });
   material.opacityNode = r.opacity;
   material.colorNode = r.color;

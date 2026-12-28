@@ -1,7 +1,7 @@
 // Matières de la rosace (views/rosaceView.js) en TSL : plateau tourné et gravé, collerettes, billes de verre posées
 // par le programme, et la même rosace en silhouette, telle que la lumière de derrière la traverse (projection.js).
 
-import { Color, DoubleSide, InstancedBufferAttribute, MeshBasicNodeMaterial, Vector2 } from 'three/webgpu';
+import { Color, DoubleSide, InstancedBufferAttribute, MeshBasicNodeMaterial, NoBlending, Vector2, Vector4 } from 'three/webgpu';
 import { Discard, Fn, abs, atan, attribute, cos, exp, float, fract, fwidth, instancedBufferAttribute, length, max, mix, normalView, positionGeometry, positionViewDirection, pow, sin, smoothstep, step, transformNormalToView, uniform, varying, vec2, vec3, vec4 } from 'three/tsl';
 import { movedFrom } from './nodes.js';
 
@@ -9,8 +9,16 @@ export const rosaceUniforms = () => ({
   uNow: uniform(new Vector2()), // instant, angle de la roue
   uBefore: uniform(new Vector2()), // les mêmes à l'image précédente
   uRose: uniform(0.4), // lumière qui la traverse par derrière
+  uVeil: uniform(new Vector4(0, 0, 0, 1)), // finale : l'obturateur agit (0..1), instants découvert et recouvert, largeur de son bord (s)
   uSky: uniform(new Color(1, 0.86, 0.66)), // sa couleur, par une alvéole encore vide
 });
+
+/** Part de lumière que l'obturateur laisse à la bille de l'instant `time` (voir show.js, replayAt). */
+const unveiled = (u, time) => {
+  const v = u.uVeil;
+  const shown = v.y.sub(time).div(v.w).clamp(0, 1).mul(time.sub(v.z).div(v.w).add(1).clamp(0, 1));
+  return mix(float(1), shown, v.x);
+};
 
 /** Plateau : sillons de tour, une ligne de laiton par mesure, un double trait à la première. */
 export function rosacePlate(material, { bars, phase, inner, outer }) {
@@ -91,7 +99,9 @@ export function rosaceBeads(material, u, lists, arm) {
   const flash = exp(max(t.sub(when.x), 0).mul(-6)).mul(2.2);
   const held = exp(max(t.sub(when.y), 0).mul(-1.8)).mul(1.1);
   const again = exp(max(t.sub(when.x), 0).mul(-0.35)).mul(0.6);
-  const seated = flash.add(held).mul(color.w).add(again).add(u.uRose.mul(1.7));
+  const seated = flash.add(held).mul(color.w).add(again).add(u.uRose.mul(1.7)).mul(unveiled(u, when.x).mul(0.985).add(0.015))
+    // (Le bord de l'obturateur : la note rejouée s'allume plus fort que celles d'avant.)
+    .add(exp(u.uVeil.y.sub(when.x).div(u.uVeil.w).sub(1).abs().mul(-1.6)).mul(u.uVeil.x).mul(1.8).mul(step(when.x, u.uVeil.y)).mul(step(u.uVeil.z, when.x)));
   const heat = varying(mix(float(0.5), seated, now.down));
   const hue = varying(color.xyz.max(1e-4).pow(vec3(1.7)));
   const through = positionViewDirection.dot(normalView).clamp(0, 1);
@@ -103,14 +113,15 @@ export function rosaceBeads(material, u, lists, arm) {
 
 /** Silhouettes pour la projection : ce que la lumière devient en traversant une alvéole. `seat` et `tint` comme rosaceCups. */
 export function rosaceSlide(u) {
-  const material = new MeshBasicNodeMaterial({ fog: false, toneMapped: false, depthTest: false, side: DoubleSide });
+  const material = new MeshBasicNodeMaterial({ fog: false, toneMapped: false, depthTest: false, side: DoubleSide, blending: NoBlending }); // (opaque et mélangée, three forcerait l'alpha à 1)
   const s = attribute('seat', 'vec4');
   const rho = length(s.xy);
   material.colorNode = Fn(() => {
     Discard(rho.greaterThan(1));
     const filled = step(s.z, u.uNow.x);
     const glass = pow(attribute('tint', 'vec3').max(1e-4), vec3(1.5)).mul(2.4);
-    return vec4(mix(vec3(1.6, 1.4, 1.1).mul(step(rho, 0.6)), glass, filled), mix(float(0.1), 1, filled));
+    const lit = unveiled(u, s.z);
+    return vec4(mix(vec3(1.6, 1.4, 1.1).mul(step(rho, 0.6)), glass, filled).mul(lit), mix(float(0.1), 1, filled).mul(lit));
   })();
   return material;
 }

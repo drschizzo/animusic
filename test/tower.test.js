@@ -8,6 +8,8 @@ import { spin } from '../src/models/geartrain.js';
 import { archetPose, consortState, buildConsort, BODY } from '../src/models/consort.js';
 import { planPov } from '../src/core/pov.js';
 import { clearView, planTowerShots } from '../src/core/towerShots.js';
+import { analyzeSong } from '../src/core/sections.js';
+import { planShow, showAt } from '../src/core/show.js';
 
 const scale = (track, low, n, step, at = 1) => Array.from({ length: n }, (_, i) => ({ midi: low + ((i * 5) % 17), time: at + i * step, duration: step * 0.8, velocity: 0.8, track }));
 const parts = (extra = []) => [
@@ -339,4 +341,26 @@ test('un train d’engrenages suit son instrument : départ doux, silence, arrê
     before = v;
   }
   for (const c of tower.trains) assert.ok(tower.lanes.some((l) => l.instrument === c.instrument));
+});
+
+test('rosace : le dernier plan est toujours la finale, dès la dernière note, et l’obturateur découvre tout avant de recouvrir', () => {
+  for (const n of [40, 47, 53, 61, 78]) {
+    for (const tail of [0.2, 6]) {
+      const list = parts();
+      list[1].notes = scale(1, 55, n, 0.31);
+      const end = list[1].notes.at(-1).time + 9;
+      list[4].notes.push({ midi: 64, time: end, duration: tail, velocity: 0.8, track: 4 });
+      const e = build(list);
+      assert.ok(Math.abs(e.rosace.last - Math.max(end, 16)) < 0.5);
+      const last = planTowerShots(e).shots.at(-1);
+      assert.equal(last.type, 'finale');
+      assert.ok(Math.abs(last.start - e.rosace.last) < 2.5, `${n} : ${last.start} contre ${e.rosace.last}`);
+      const show = planShow(e, analyzeSong(e));
+      const at = (s) => showAt(show, show.lastNote + s).replay;
+      assert.equal(at(-1).veil, 0);
+      assert.ok(at(1.5).veil > 0.99 && at(1.5).open === 0);
+      assert.ok(at(8).open > 0.99 && at(8).close === 0);
+      assert.ok(at(12).close > 0.99);
+    }
+  }
 });

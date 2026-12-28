@@ -18,7 +18,7 @@ const ROUND = ['bay', 'circuit', 'bay', 'wide', 'bay', 'circuit', 'circuit'];
 const CIRCUITS = ['heart', 'leap', 'duo', 'mint', 'hops', 'ride', 'leap', 'beat', 'duo', 'heart', 'ride', 'mint', 'hops'];
 // Avec la rosace (models/rosace.js) : le bras d'où tombent les billes, et le vitrail entier.
 const ROSES = ['rose', 'arm'];
-const REST = 26; // (s) au plus sans la voir : c'est le morceau qui s'y grave
+const REST = 22; // (s) au plus sans la voir : c'est le morceau qui s'y grave
 const WIDES = ['oblique', 'wide', 'three', 'low'];
 const PUSH = 0.75; // part du chemin parcourue vers la zone frappée pendant un portrait
 const WANT = { bay: 6, solo: 6.5, debut: 5, ride: 9, heart: 6, mint: 7, beat: 5.5, leap: 6.5, hops: 6, duo: 8, rose: 7, arm: 6.5, wide: 6, oblique: 6.5, three: 6, low: 6 }; // (s) durées visées
@@ -33,7 +33,9 @@ export function planTowerShots(ensemble) {
   const start = Math.min(0, ensemble.start) - 6;
   const { rosace } = ensemble;
   // (La rosace reste allumée seule après la dernière note : voir show.js.)
-  const end = ensemble.end + (rosace ? 11 : 6);
+  const end = rosace ? Math.max(ensemble.end + 1, rosace.last + 13.5) : ensemble.end + 6;
+  // Le dernier plan commence avec la dernière note, même si elle résonne longtemps : la lumière, elle, n'attend pas.
+  const last = rosace ? Math.min(ensemble.end - 2, rosace.last - 0.8) : ensemble.end - 2;
   const ear = earOf(ensemble);
   const bayOf = new Map(tower.bays.map((b) => [b.instrument, b]));
   const solos = findSolos(ensemble).filter((s) => bayOf.has(s.k));
@@ -106,12 +108,11 @@ export function planTowerShots(ensemble) {
   push({ type: 'wide' }, t, (t = clamp(opening, start + 3, end - 5)));
 
   while (t < end - 0.01) {
-    const last = ensemble.end - 2;
     const event = eventAfter(t);
     const close = (want, least = LEAST) => {
       let next = cutAfter(t, want);
       if (event < next + LEAST) next = Math.max(t + least, event);
-      return next > last - 1 ? (t < last - LEAST ? last : end) : next;
+      return next > last - 1 ? (t < last - LEAST || rosace ? Math.max(last, t + 0.1) : end) : next;
     };
     for (const k of fresh) if (first[k] < t - LATE) fresh.delete(k);
     if (t >= last - 0.01) {
@@ -462,8 +463,8 @@ function frameShot(plan, shot, t, aspect) {
     // Par-dessus le linteau, au ras du bras : les billes descendent leurs rigoles et se posent, l'une après l'autre.
     const { center: c, arm, R, side } = plan.rosace;
     const along = lerp(0.92, 0.5, u) * R;
-    const target = [c[0] + Math.cos(arm) * along, c[1] + Math.sin(arm) * along - 0.25, c[2] + 0.2];
-    return { position: [target[0] + side * lerp(1.9, 0.9, u), Math.max(tower.summit + 1.4, target[1] + 5), target[2] + lerp(6.4, 5.8, u)], target, aperture: 0.22, fov: LENS.arm, rose: true };
+    const target = [c[0] + Math.cos(arm) * along, c[1] + Math.sin(arm) * along + 0.15, c[2] + 0.2];
+    return { position: [target[0] + side * lerp(1.9, 0.9, u), Math.max(tower.summit + 2.6, target[1] + 6.6), target[2] + lerp(6.4, 5.8, u)], target, aperture: 0.22, fov: LENS.arm, rose: true };
   }
   if (shot.type === 'rose') {
     // Le vitrail entier, du côté libre de la machine, un peu plus haut qu'elle : on s'en approche.
@@ -476,11 +477,15 @@ function frameShot(plan, shot, t, aspect) {
   const half = tower.half + 0.4;
   const high = Math.max(tower.summit, plan.rosace ? plan.rosace.center[1] + plan.rosace.R : 0) + 0.2;
   if (shot.type === 'finale') {
-    // La dernière note, puis la nuit : la caméra s'élève au-dessus du sol où le morceau entier se projette en couleurs.
-    const { center: c, side } = plan.rosace;
+    // La dernière note, puis la nuit. De près d'abord : la lampe rejoue le morceau, bille après bille. Puis la caméra recule
+    // et s'élève, et découvre le sol où il se projette en couleurs.
+    const { center: c, R, side } = plan.rosace;
     const dist = (Math.max((half * 0.86) / aspect, high / 2) / tan(LENS.finale)) * 1.05 + 3;
-    const w = smoothstep(clamp((t - shot.start - 2) / (shot.end - shot.start - 3), 0, 1));
-    return { position: [-side * lerp(half * 0.62, half * 0.3, w), lerp(2, 8.5, w), dist], target: [c[0] * lerp(0.35, 0.55, w), high * lerp(0.45, 0.27, w), lerp(0, 2, w)], aperture: 0.1, fov: LENS.finale, rose: true };
+    const w = smoothstep(clamp((t - plan.rosace.last - 2.4) / 6.2, 0, 1));
+    const near = ((R + 0.9) / tan(LENS.finale)) * 1.12 * Math.max(1, 1.2 / aspect);
+    const from = [c[0] - side * near * 0.42, c[1] + 0.4, c[2] + near * 0.92];
+    const [eye, aim] = [[-side * half * 0.3, 8.5, dist * 1.08], [c[0] * 0.55, high * 0.39, 1]];
+    return { position: from.map((v, k) => lerp(v, eye[k], w)), target: c.map((v, k) => lerp(v - (k === 1 ? R * 0.1 : 0), aim[k], w)), aperture: 0.1, fov: LENS.finale, rose: true };
   }
   const fit = Math.max(half / aspect, high / 2) / tan(LENS.wide) + 5;
   if (shot.type === 'oblique') {

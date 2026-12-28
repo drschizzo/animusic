@@ -10,7 +10,7 @@ import { rosaceSlide } from './rosaceNodes.js';
 export class RoseSlide {
   constructor(renderer) {
     this.renderer = renderer;
-    this.target = new THREE.RenderTarget(1024, 1024, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+    this.target = new THREE.RenderTarget(1024, 1024, { type: THREE.HalfFloatType, depthBuffer: false, samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
     this.target.texture.name = 'rosace projetée';
     this.scene = new THREE.Scene();
     this.scene.matrixWorldAutoUpdate = false;
@@ -29,6 +29,8 @@ export class RoseSlide {
     this.view = view;
     this.blank = false;
     this.scene.clear();
+    this.plate?.geometry.dispose();
+    this.beads?.material.dispose(); // (sa géométrie est celle de la vue)
     this.plate = this.beads = null;
     /** Plan de la roue, face à la salle : normale et distance (monde). */
     this.plane = null;
@@ -59,7 +61,7 @@ export class RoseSlide {
     }
     renderer.getClearColor(this._clear ??= new THREE.Color());
     const alpha = renderer.getClearAlpha();
-    renderer.setClearColor(0xffffff, view ? 0.05 : 1);
+    renderer.setClearColor(0xffffff, view ? 0.08 - 0.06 * view.u.uVeil.value.x : 1); // (la couleur est multipliée par l'alpha : un peu de lampe passe autour de la roue, presque rien à la finale)
     const [before, mrt, mapping] = [renderer.getRenderTarget(), renderer.getMRT(), renderer.toneMapping];
     renderer.setMRT(null);
     renderer.toneMapping = THREE.NoToneMapping;

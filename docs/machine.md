@@ -641,6 +641,10 @@ la batterie est au bord. À la fin, le disque plein est la partition entière.
 
 Une lampe placée derrière la traverse. Son image, reprise à chaque image par `render/rosaceSlide.js`, sert de diapositive à
 cette lampe : au sol comme dans l'air, la couleur vient des billes réellement posées. Le réalisateur la montre
-(plans `rose`, `arm`, `finale` de `core/towerShots.js`) et finit toujours sur elle, lumières baissées.
+(plans `rose`, `arm`, `finale` de `core/towerShots.js`) et finit toujours sur elle.
+
+Pendant le jeu, ses rayons restent discrets : ils voileraient la machine. À la dernière note, la halle s'éteint, un obturateur
+ferme la lampe, puis découvre les billes dans l'ordre où elles sont tombées : le morceau entier est rejoué en lumière en cinq
+secondes, pendant que la caméra recule et découvre le sol. Il s'éteint dans le même ordre (`replayAt` dans `core/show.js`).
 
 `tools/collide.mjs` contrôle ses billes dans les tubes et sur le bras, et ses pièces contre toute la scène.

@@ -96,6 +96,7 @@ export class RosaceView {
     const one = new THREE.Matrix4();
     for (let i = 0; i < n; i++) this.beads.setMatrixAt(i, one);
     this.beads.frustumCulled = false;
+    this.beads.receiveShadow = true;
     this.beads.name = 'billes de verre';
     this.beads.userData.fx = true; // posées par le GPU : rien à fusionner ni à contrôler ici
     this.group.add(this.beads);
