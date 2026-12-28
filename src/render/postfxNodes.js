@@ -47,6 +47,7 @@ import {
   Continue,
   uniformArray,
   texture,
+  instanceColor,
   materialColor,
   getViewPosition,
   getScreenPosition,
@@ -101,6 +102,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ssr, ssrComposite, ssrGBuffer } from './vendor/three-advanced-techniques/rendering/screen-space-reflections/SSRNode.js';
 import { colorPyramid } from './vendor/three-advanced-techniques/rendering/screen-space-reflections/utils/ColorPyramidNode.js';
 import { leaves } from './bakery.js';
+import { rainOn } from './rainLight.js';
 import { noteLightPass, setNoteGain, wideness } from './noteLight.js';
 import { behind, cookie, cookieAt, environmentShare, GLASS_BLUR, glassFocus, motion, realism } from './nodes.js';
 
@@ -133,7 +135,11 @@ const giAlbedo = Fn((builder) => {
   // Fond de scène (conque) : hors du jeu ; ses lattes, teintées par instance, y comptaient pour du blanc.
   if (material.noRim) return vec4(0, 0, 0, 1);
   const weight = material.metalness === undefined ? 1 : 1 + material.metalness * (Math.min(1, material.roughness * 1.4) - 1);
-  return vec4(materialColor.rgb.mul(weight).add(object.userData.giAlbedo ?? 0.05), 1);
+  // Chute finale (uAwake : 0) : la couleur de base éclaire à elle seule. Une fonte peinte par exemplaire (`hued`) y comptait
+  // pour du blanc, une bille qui brille aussi (`burns`). Le reste du morceau garde ses valeurs.
+  const night = material.burns ? vec3(0.02) : material.hued && object.instanceColor ? instanceColor : null;
+  const own = night ? materialColor.rgb.mul(mix(night, vec3(1), realism.uAwake)) : materialColor.rgb;
+  return vec4(own.mul(weight).add(object.userData.giAlbedo ?? 0.05), 1);
 })();
 
 const nonFinite = (x) => floatBitsToUint(x).bitAnd(uint(0x7f800000)).equal(uint(0x7f800000));
@@ -177,6 +183,7 @@ export class PostFX {
       crest: uniform(7), // plus haut point éclairé avec les instruments
       wheel: uniform(new Vector4(0, -1e4, 0, 1)), // orchestre : la rosace (centre, rayon)
       wallDim: uniform(0), // orchestre, plan large : ce que les murs perdent de lumière
+      falling: uniform(0), // chute finale : les billes éclairent seules, 0..1
       nightfall: uniform(0), // finale : le décor s'enfonce dans la nuit derrière la machine, 0..1
       faint: uniform(0.35), // plan large : part de l'arrière-plan dans un fil plus fin que le grain
       spotHigh: uniform(1.45), // et donnée aux instruments
@@ -372,10 +379,24 @@ export class PostFX {
     // les recoins) ; une version décalée selon la normale, ou qui ne gardait que les voisins plus
     // clairs, s'en éloignait davantage.
     const pyramid = colorPyramid(color, { levels: 5 });
+    // Chute finale : la machine n'est plus éclairée que par les billes qui la traversent (rainLight.js). Une passe à elle : ses
+    // six grilles et les lectures de la scène ne tiennent pas ensemble dans les seize textures d'un programme.
+    this.rain = rtt(
+      Fn(() => {
+        const z = depthAt(uv()).toVar();
+        const at = u.cameraWorld.mul(vec4(viewAt(uv(), z), 1)).xyz.toVar();
+        const got = rainOn({ p: at, n: u.cameraWorld.mul(vec4(normalAt(uv()), 0)).xyz.toVar(), eye: normalize(u.eye.sub(at)).toVar(), albedo: scenePass.getTextureNode('albedo').sample(uv()).level(0).rgb, gloss: scenePass.getTextureNode('ssrSpecular').sample(uv()).level(0).toVar() });
+        return vec4(got.mul(step(z, 0.9999999)), 1);
+      })(),
+      null,
+      null,
+      { type: HalfFloatType, depthBuffer: false },
+    );
     // (Avant l'anticrénelage temporel : tout ceci se décide sur une profondeur en escalier, décalée à chaque image. Posé après,
     // il recréait les marches que le lissage venait d'effacer, et les plans larges se hachaient.)
     const staged = Fn(() => {
       const base = beauty.sample(uv()).toVar();
+      const bare = base.rgb.toVar(); // (chute finale : plus personne à mettre en valeur, chaque bille garde sa pleine couleur)
       // Hors des surfaces opaques (fond, vitres seules) : ni ombre ni lumière.
       const solid = step(depthAt(uv()), 0.9999999);
       // (Lue en quatre points à un demi-pas : une seule lecture d'un niveau si grossier dessinait autour d'un point brûlant un carré aux bords droits.)
@@ -481,6 +502,8 @@ export class PostFX {
       const dull = smoothstep(0.75, 0.5, top.sub(low).div(top.max(1e-4)));
       base.rgb.mulAssign(mix(float(1), min(float(0.3).div(luminance(base.rgb).max(1e-3)), 1), behindRose.mul(u.nightfall.min(1)).mul(dull)));
       base.rgb.mulAssign(max(max(behindRose, aside).mul(0.56).mul(u.nightfall), plain.mul(max(u.nightfall.mul(0.6), u.floorDim.mul(u.spotGain)))).oneMinus());
+      base.rgb.assign(mix(base.rgb, bare, u.falling));
+      base.rgb.addAssign(this.rain.sample(uv()).rgb.mul(shade)); // (chute finale, voir plus haut)
       return vec4(base.rgb.add(bounce.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid.mul(shade)).mul(u.giIntensity)).add(near), base.a);
     });
 
@@ -1262,7 +1285,7 @@ export class PostFX {
    * la reconstruit à la taille de sortie ; ce qui le suit travaille à cette taille.
    */
   setScale(scale) {
-    for (const pass of [this.scenePass, this.linearDepth, this.beauty, this.airy, this.noteLight]) pass.setResolutionScale(scale);
+    for (const pass of [this.scenePass, this.linearDepth, this.beauty, this.airy, this.noteLight, this.rain]) pass.setResolutionScale(scale);
   }
 
   /** Faisceaux de l'image : têtes du décor, et carte d'ombres de celles qui en ont une. */

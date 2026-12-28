@@ -2194,6 +2194,19 @@ function finaleNear(rosace, aspect, push = 1) {
 
 /** Finale de l'orchestre : le vitrail de près, où la lampe rejoue le morceau, puis tout le plateau. */
 function finalePose(rosace, shot, t, aspect) {
+  const pose = wheelPose(rosace, shot, t, aspect);
+  if (!rosace.fall || shot.part || shot.at !== undefined) return pose;
+  // Les billes tombent : la caméra gagne sa place au plateau, puis le regard descend avec elles, de la roue au sol.
+  const s = t - rosace.last;
+  const back = smoothstep(clamp((s - 7.2) / 3, 0, 1));
+  const low = smoothstep(clamp((s - 9.4) / 7, 0, 1));
+  const { position: p, target: q } = shot.far;
+  const eye = [p[0] * (1 - 0.06 * low), lerp(p[1], Math.max(1.6, p[1] * 0.8), low), p[2] * (1 - 0.06 * low)];
+  const aim = [q[0] * (1 - 0.6 * low), lerp(q[1], 1.6, 0.75 * low), lerp(q[2], q[2] * 0.4, low)];
+  return { ...pose, position: pose.position.map((v, k) => lerp(v, eye[k], back)), target: pose.target.map((v, k) => lerp(v, aim[k], back)) };
+}
+
+function wheelPose(rosace, shot, t, aspect) {
   const { center: c, R, last } = rosace;
   // (Au sommet, deux plans qui avancent ; voir towerShots.js.)
   const u = shot.part ? clamp((t - shot.start) / (shot.end - shot.start), 0, 1) : 0;

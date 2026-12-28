@@ -10,6 +10,7 @@ import { rosaceBeads, rosaceCups, rosacePlate, rosaceUniforms } from '../render/
 import { Kit, cylinder, ring, rbox, rod, toZ, turn } from './machineKit.js';
 import { nearestOnSegment } from '../models/air.js';
 import { theme } from '../core/theme.js';
+import { spinAt } from '../models/cascade.js';
 
 /** Finitions par monde : le plateau, et ce que les alvéoles laissent passer. */
 const LOOKS = {
@@ -98,10 +99,11 @@ export class RosaceView {
       when.set([s.time, s.end, s.release, rosace.lanes[s.lane].start], i * 4);
       color.set([c.r, c.g, c.b, s.force], i * 4);
     });
+    this.leave = new THREE.InstancedBufferAttribute(new Float32Array(n).fill(1e9), 1);
     const fine = n < 3500 ? [18, 8] : n < 9000 ? [14, 6] : [10, 4];
     const dome = new THREE.SphereGeometry(1, fine[0], fine[1], 0, Math.PI * 2, 0, Math.PI * 0.62).rotateX(Math.PI / 2);
     const arm = { arm: rosace.arm, lift: o.lift, fall: o.fall, depth: face + 0.17, face: face + 0.35 * rosace.ball, foot: (o.foot - center[1]) / Math.cos(o.tilt) };
-    this.beads = new THREE.InstancedMesh(dome, rosaceBeads(base.physical({ color: 0xffffff, roughness: paper ? 0.82 : 0.08, metalness: 0, clearcoat: paper ? 0 : 1, clearcoatRoughness: 0.03 }), this.u, { seat, when, color }, arm), n);
+    this.beads = new THREE.InstancedMesh(dome, rosaceBeads(base.physical({ color: 0xffffff, roughness: paper ? 0.82 : 0.08, metalness: 0, clearcoat: paper ? 0 : 1, clearcoatRoughness: 0.03 }), this.u, { seat, when, color, leave: this.leave }, arm), n);
     const one = new THREE.Matrix4();
     for (let i = 0; i < n; i++) this.beads.setMatrixAt(i, one);
     this.beads.frustumCulled = false;
@@ -313,10 +315,19 @@ export class RosaceView {
     return Math.min(9, ...this.grooves.map(([a, b]) => { const q = nearestOnSegment([a[0], a[2]], [b[0], b[2]], p); return Math.hypot(q[0] - p[0], q[1] - p[1]); }));
   }
 
+  /** La chute est prête (models/cascade.js) : la roue s'emballera, chaque bille la quittera à son heure. null : elle n'a pas lieu. */
+  release(start) {
+    if (this.fall === start) return;
+    this.fall = start;
+    this.leave.array.fill(1e9);
+    start?.gone.forEach((s, i) => (this.leave.array[i] = this.model.last + s));
+    this.leave.needsUpdate = true;
+  }
+
   /** État à l'instant t : tout le reste s'en déduit dans les programmes. */
   update(t) {
     const { model, u, pinion } = this;
-    const turn_ = model.angle(t);
+    const turn_ = model.angle(t) + (this.fall ? spinAt(t - model.last, this.fall.way).turn : 0);
     const jump = this._t === undefined || Math.abs(t - this._t) > 0.12;
     u.uBefore.value.set(jump ? t : this._t, jump ? turn_ : this._turn);
     u.uNow.value.set(t, turn_);

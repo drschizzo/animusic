@@ -895,7 +895,7 @@ export class TowerView {
       kit.add(look.mast, toZ(cylinder(0.07, 0.03, 0.008, 24)).translate(g.x, g.y, g.z + (wheel ? 0.055 : 0.075)));
     });
     for (const q of this.tower.bridges) this.buildBridge(kit, q);
-    const paint = wheelMaterial();
+    const paint = Object.assign(wheelMaterial(), { hued: true });
     this.gears = [...sets.values()].map((list) => {
       const mesh = this.instanced(wheelGeometry(list[0], o.module), paint, list.length, 'roues');
       list.forEach((g, i) => mesh.setColorAt(i, new THREE.Color(g.patina)));

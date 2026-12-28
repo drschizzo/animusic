@@ -43,6 +43,8 @@ export const SHOW_DEFAULTS = {
   // Finale plus longue ; force dans la section la plus calme, la plus intense ; (s) fondu entre elles ; part de ses rayons dans
   // l'air pendant le jeu. Puis, en secondes après la dernière note : le noir, le morceau rejoué en lumière, son extinction.
   rose: { finale: 12.5, low: 0.18, high: 0.78, glide: 5, air: 0.25, last: 1.7, veil: [0.3, 1.2], open: [1.6, 6.4], close: [8.8, 11.6] },
+  // La même, quand les billes de la roue tombent (models/cascade.js) : tout s'éteint sauf elles, juste avant le premier départ.
+  fall: { finale: 21, close: [6.3, 9.4], night: [6, 8.2] },
   // Le sommet, en secondes : la montée, le souffle coupé, le temps de tout rallumer, la retombée ; puis la part de jour gardée,
   // la force de la lampe, l'éclat de plus sur l'attaque même, celle de ses rayons, et ce que l'œil voit encore d'une note une fois la roue allumée.
   apex: { build: 5, breath: 0.42, sweep: 0.3, fall: 1.8, base: 0.42, lamp: 1.5, flash: 1.6, air: 0.85, span: 1.1 },
@@ -114,10 +116,19 @@ export function planShow(ensemble, song, options = {}) {
 /** Rampe 0 → 1 en `d` secondes à partir de `t0`, adoucie. */
 const ramp = (t, t0, d) => smoothstep(clamp((t - t0) / Math.max(1e-3, d), 0, 1));
 
+const roseOf = ({ options: o, fall }) => (fall ? { ...o.rose, close: o.fall.close } : o.rose);
+
+/** La chute des billes aura lieu, ou non : elle change la fin. */
+export function setFall(plan, on) {
+  plan.fall = on;
+  plan.end = plan.lastNote + (on ? plan.options.fall.finale : plan.options.finale);
+}
+
 /** Lampe de la rosace, 0..1 ; davantage quand elle reste seule. */
 function roseAt(plan, t, tension, surge) {
   if (!plan.rose) return 0;
-  const { rimsAt, baseAt, baseRise, rose: r } = plan.options;
+  const { rimsAt, baseAt, baseRise } = plan.options;
+  const r = roseOf(plan);
   let level = plan.rose[0]?.level ?? 0.5;
   for (const x of plan.rose.slice(1)) level = lerp(level, x.level, ramp(t, x.start - 0.5, r.glide));
   level = Math.min(1, level * (1 - 0.3 * tension) + 0.3 * surge);
@@ -140,7 +151,7 @@ function apexAt(plan, t) {
  * elles sont tombées, puis les recouvre dans le même ordre. { veil : il agit, 0..1 ; open, close : chemin parcouru, 0..1 }.
  */
 function replayAt(plan, t, out) {
-  const { veil, open, close } = plan.options.rose;
+  const { veil, open, close } = roseOf(plan);
   const [s, on] = [t - plan.lastNote, Boolean(plan.rose)];
   const way = ([a, b]) => clamp((s - a) / (b - a), 0, 1);
   out.veil = on ? smoothstep(way(veil)) : 0;
@@ -228,6 +239,7 @@ export function showAt(plan, t, out = {}) {
   const { rose: r, baseAt, baseRise } = o;
   out.air = t > L ? lerp(r.air, 1, ramp(t, L, 1.6)) : lerp(1, r.air, ramp(t, s + baseAt, baseRise + 0.8));
   out.air = lerp(out.air, o.apex.air, summit);
+  out.night = plan.fall ? ramp(t, L + o.fall.night[0], o.fall.night[1] - o.fall.night[0]) : 0;
   replayAt(plan, t, (out.replay ??= {}));
   return out;
 }

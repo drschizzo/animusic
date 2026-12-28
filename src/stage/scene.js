@@ -18,7 +18,10 @@ import { theme } from '../core/theme.js';
 import { hitPulse } from '../models/drums.js';
 import { analyzeSong, deployAt, sectionAt } from '../core/sections.js';
 import { updateVoices, voiceOnsets } from '../core/voices.js';
-import { planShow, showAt } from '../core/show.js';
+import { planShow, setFall, showAt } from '../core/show.js';
+import { CascadeView } from '../views/cascadeView.js';
+import { solidTriangles } from './solids.js';
+import { homesOf } from '../models/cascade.js';
 import { deckTop, floorHalo, riserBlock, roundedBox, rod } from '../views/parts.js';
 import { mat } from '../render/materials.js';
 import { RIDE } from '../models/ride.js';
@@ -48,6 +51,13 @@ const OUTPUT = { cap: 2, budget: 4.3e6 };
 const SCENE_BUDGET = { high: 2048 * 1152, medium: 1.35e6, low: 0.65e6 };
 
 const LAMP_POOL = 4;
+/** La salle où tombent les billes de la rosace, et où elles vont (models/cascade.js). */
+export function roomOf(ensemble, wallR) {
+  if (!ensemble.tower) return { bounds: [-wallR, wallR, -wallR, wallR], round: wallR, homes: homesOf(ensemble) };
+  const wall = Math.max(ensemble.tower.half + 6, 16);
+  return { bounds: [-wall, wall, -12, wall] };
+}
+const THREADED = typeof Worker !== 'undefined';
 const _lamp = new THREE.Vector3();
 /** (m) Profondeur, sous le plancher, où la scène suivante est rodée (voir Stage.relay). */
 const UNDER = 60;
@@ -321,6 +331,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
   const towerView = ensemble.tower ? new TowerView(ensemble, trackColors, content, lifts) : null;
   const rosaceView = ensemble.rosace ? new RosaceView(ensemble.rosace, trackColors, content, { grooves: airView?.items.map((i) => i.route) }) : null;
   if (rosaceView) rosaceView.encore = new Encore(ensemble, trackColors);
+  const cascadeView = rosaceView && THREADED ? new CascadeView(ensemble.rosace, trackColors, content) : null;
   yield;
   // Tout ce qui relie les instruments, sous une seule racine : le mode éditeur l'escamote sous le plancher.
   const net = new THREE.Group();
@@ -353,7 +364,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     pools = poolSeries(content, entries, look, GHOST_LAYER);
     yield;
   }
-  return { lifts, views, hatches, frozen, passView, trunkView, airView, towerView, rosaceView, batch, pools, net };
+  return { lifts, views, hatches, frozen, passView, trunkView, airView, towerView, rosaceView, cascadeView, batch, pools, net };
 }
 
 /** Couleur `c` telle qu'une laque peut la rendre : plus dense, moins claire qu'un écran. */
@@ -453,6 +464,7 @@ export class Stage {
   }
 
   clear() {
+    this.cascadeView?.dispose();
     this.discard(this.content);
     this.content.clear();
   }
@@ -489,6 +501,35 @@ export class Stage {
     this.resetView();
     this.controls.update();
     await this.warmUp(onProgress, check);
+    this.prepareFall();
+  }
+
+  /** Relève la machine ou l'orchestre, tel qu'elle sera après la dernière note, et lance le calcul de la chute (models/cascade.js). */
+  prepareFall() {
+    const { cascadeView, ensemble, showPlan } = this;
+    if (!cascadeView) return;
+    const now = this.time;
+    // (Sans elle, la finale reste celle d'avant : la scène, elle, est prête.)
+    try {
+      this.update(showPlan.lastNote + 8);
+      cascadeView.prepare(solidTriangles(this.content), roomOf(ensemble, this.environment.wallRadius));
+      this.update(now);
+    } catch (err) {
+      console.warn('Chute finale abandonnée :', err);
+    }
+  }
+
+  /** La chute a lieu si elle est prête avant que la finale ne soit engagée ; décidé une fois pour toutes. */
+  updateFall(t) {
+    const { cascadeView: c, showPlan } = this;
+    if (!c) return;
+    if (c.run && !showPlan.fall && t < showPlan.lastNote + 5) {
+      setFall(showPlan, true);
+      this.ensemble.rosace.fall = true; // (la caméra le lit : core/towerShots.js)
+      this.rosaceView.release(c.start);
+    }
+    const { last } = this.ensemble.rosace;
+    c.update(t - last, showPlan.end - last, this.camera.position, { matrix: this.rosaceView.group.matrixWorld, turn: this.rosaceView._turn ?? 0 });
   }
 
   /** Le lieu et la chaîne d'effets, réglés sur cet ensemble. */
@@ -595,6 +636,7 @@ export class Stage {
       this.discard(content, this.content);
       throw err;
     }
+    this.cascadeView?.dispose();
     const old = this.content;
     const shown = this.edit.shown();
     old.removeFromParent();
@@ -812,6 +854,7 @@ export class Stage {
     this.edit.advance();
     spill.begin(this.camera);
     noteLight.begin();
+    noteLight.awake = 1 - (this.lights?.night ?? 0);
     (this.views ?? []).forEach((v, k) => {
       const d = this.edit.on ? 1 : deployAt(this.song, k, t);
       const lift = this.lifts[k];
@@ -853,6 +896,7 @@ export class Stage {
     this.trunkView?.update(t);
     this.towerView?.setWide(this.post?.uniforms?.spotGain?.value ?? 0);
     this.towerView?.update(t);
+    this.updateFall(t);
     this.rosaceView?.update(t);
     spill.end();
     if (this.rosaceView) {
@@ -888,6 +932,9 @@ export class Stage {
       // (En plan large elle partage le cadre avec la machine : à pleine force, on ne voyait plus qu'elle.)
       const shared = 1 - 0.35 * veil * (this.post?.uniforms?.spotGain?.value ?? 0);
       u.uRose.value = shared * calm * (0.12 + 1.5 * (this.lights?.rose ?? 0.6)) * (theme().voice?.lights ? 1 : 1 + (this.ensemble?.tower ? 7 : 10) * veil);
+      // (Quand elles tombent, celles qui attendent encore dans la roue gardent leur éclat jusqu'au bout.)
+      if (this.post?.uniforms?.falling) this.post.uniforms.falling.value = this.lights?.night ?? 0;
+      if (this.lights?.night) u.uRose.value = THREE.MathUtils.lerp(u.uRose.value, 1.05, this.lights.night);
       const edge = Math.max(0.4, (model.last - model.first) * 0.035);
       const at = (x) => model.first + (model.last - model.first + 2 * edge) * x;
       // (À la fin les instruments s'éteignent un à un, voir encore.js ; la rosace, elle, reste : c'est la dernière image.)
@@ -1006,7 +1053,7 @@ export class Stage {
     this.environment.roseShot = false; // (redit à chaque image par la caméra du réalisateur ; la caméra libre ne le dit pas)
     this.environment.followCamera(this.camera);
     this.post.setGrade?.(this.environment.grade);
-    this.post.setAir?.(this.environment.air, this.environment.daylight);
+    this.post.setAir?.(this.environment.air, this.environment.daylight * (1 - (this.lights?.night ?? 0)));
     // Matrices du monde : une fois par image ici (les passes ne les refont pas, voir le
     // constructeur), puis recopiées pour les pièces du plateau fusionnées (freeze.js).
     this.scene.updateMatrixWorld();

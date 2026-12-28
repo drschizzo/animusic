@@ -417,7 +417,7 @@ export function voiced(material) {
  * matières. uGlow : part gardée de ce qui luit (cordes, lames, filets : une vraie machine n'est
  * pas faite de néons) ; struck : ce que regagne la lueur d'une pièce frappée (views/strikes.js) ; flash : éclat de la bille au choc, plus vif en plein jour ; uBall : lumière propre d'une bille qui n'a pas encore joué, pour la suivre des yeux dans chaque décor ; uCarry : ce qu'on y ajoute en plan large, où elle ne fait plus que quelques pixels ; uGlass : verre de laboratoire, aux bords épais ; uDust : poussière posée sur ce qui regarde le ciel.
  */
-export const realism = { uFoot: uniform(new Vector4(0, -1, 1, 0)), uGlow: uniform(1), uDust: uniform(0), uGlass: uniform(0), uPane: uniform(new Color(1, 1, 1)), uBall: uniform(0), uCarry: uniform(1), struck: 1, flash: 1 };
+export const realism = { uFoot: uniform(new Vector4(0, -1, 1, 0)), uGlow: uniform(1), uAwake: uniform(1), uDust: uniform(0), uGlass: uniform(0), uPane: uniform(new Color(1, 1, 1)), uBall: uniform(0), uCarry: uniform(1), struck: 1, flash: 1 };
 
 /**
  * Assise de la machine sur son sol (uFoot : demi-largeur, arrière, avant, force). L'occlusion à l'écran ne porte qu'à
@@ -431,14 +431,14 @@ export const seated = (p, n) => {
   return smoothstep(1.5, -0.7, d).mul(force).oneMinus();
 };
 
-/** Luminosité propre des matières éclairées, mise à l'échelle commune (sauf `lamp` : une vraie ampoule). */
+/** Luminosité propre des matières éclairées, mise à l'échelle commune (sauf `lamp` : une vraie ampoule). `burns` : brille encore quand tout s'éteint (uAwake), à la chute finale. */
 function installGlowScale() {
   for (const Material of [MeshStandardNodeMaterial, MeshPhysicalNodeMaterial]) {
     const setup = Material.prototype.setupLighting;
     Material.prototype.setupLighting = function (builder) {
       if (this.lamp || !(this.emissiveNode || this.emissive)) return setup.call(this, builder);
       const own = this.emissiveNode;
-      this.emissiveNode = vec3(own ?? materialEmissive).mul(realism.uGlow);
+      this.emissiveNode = vec3(own ?? materialEmissive).mul(this.burns ? realism.uGlow : realism.uGlow.mul(realism.uAwake));
       try {
         return setup.call(this, builder);
       } finally {

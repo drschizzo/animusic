@@ -15,7 +15,7 @@
 import { BackSide, BoxGeometry, CustomBlending, InstancedBufferAttribute, InstancedMesh, Matrix4, NodeMaterial, OneFactor, Quaternion, Scene, Vector3 } from 'three/webgpu';
 import { Fn, If, clamp, dot, exp, float, getViewPosition, instancedDynamicBufferAttribute, length, luminance, max, min, mix, normalize, pass, screenSize, screenUV, sin, smoothstep, step, uniform, vec4 } from 'three/tsl';
 
-const COUNT = 256; // notes éclairées à la fois
+const COUNT = 640; // notes éclairées à la fois (les billes de la chute finale en prennent la moitié)
 const REACH = 0.95; // (m) portée
 const SIZE = 0.13; // (m) distance à laquelle la source perd la moitié de sa force
 const ATTACK = 9; // (1/s) l'éclat de l'attaque s'éteint, la note tenue reste
@@ -82,32 +82,36 @@ export const noteLight = {
     total = 0;
   },
 
+  awake: 1, // ce qui reste des lampes des instruments quand tout s'éteint (chute finale)
+
   /**
    * Une pièce sonne.
    * @param object repère des points
    * @param p, r bouts de la pièce ([x, y, z]) ; `radius` son rayon (m)
    * @param color couleur de sa voix ; `force` 0..1 (voir ringing)
-   * @param tint part de la pièce qui prend la couleur (0 : elle ne fait qu'éclairer)
+   * @param reach (m) portée
+   * @param tint part de la pièce qui prend la couleur (0 : elle ne fait qu'éclairer ; négative : sa propre lumière est déjà dans l'image)
    */
-  add(object, p, r, radius, color, force, tint = 1) {
+  add(object, p, r, radius, color, force, tint = 1, reach = REACH) {
+    if (tint >= 0) force *= noteLight.awake;
     if (force < 0.012 || n >= COUNT || !color) return;
     a.set(p[0], p[1], p[2]).applyMatrix4(object.matrixWorld);
     b.set(r[0], r[1], r[2]).applyMatrix4(object.matrixWorld);
     from.setXYZW(n, a.x, a.y, a.z, radius);
-    to.setXYZW(n, b.x, b.y, b.z, tint * Math.min(1, force * 1.5));
+    to.setXYZW(n, b.x, b.y, b.z, tint < 0 ? -1 : tint * Math.min(1, force * 1.5));
     // À force égale, un violet ou un bleu paraît trois fois plus sombre qu'un jaune : chaque voix reçoit le même éclat.
     const gray = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
     const even = force / (0.3 + gray);
     // (Un peu plus saturée que la peinture : la courbe de tons pâlit ce qui est vif.)
     const deep = (c) => Math.max(0, gray + (c - gray) * PURE) * even;
-    hue.setXYZW(n, deep(color.r), deep(color.g), deep(color.b), REACH);
+    hue.setXYZW(n, deep(color.r), deep(color.g), deep(color.b), reach);
     if (tint > 0) total += force; // (ce qui sonne, pas les billes en vol)
     if (mesh) {
       d.subVectors(b, a);
       const len = d.length();
       if (len > 1e-5) q.setFromUnitVectors(UP, d.divideScalar(len));
       else q.identity();
-      const wide = 2 * (REACH + radius);
+      const wide = 2 * (reach + radius);
       mesh.setMatrixAt(n, m.compose(a.add(b).multiplyScalar(0.5), q, s.set(wide, len + wide, wide)));
     }
     n++;
@@ -170,10 +174,10 @@ export function noteLightPass(camera, { depthAt, normalAt, albedoAt, glossAt, u 
     // (Une grande pièce, pavillon ou peau, rayonne moins par surface et reste vive en son cœur : toute égale, c'était une pastille.)
     const large = smoothstep(0.03, 0.11, A.w).toVar();
     const heart = mix(float(1), exp(far.div(A.w.max(0.01)).pow(2).mul(-2.2)).mul(0.75).add(0.16), large).toVar();
-    const body = C.rgb.mul(front).mul(luminance(albedo).mul(0.6).add(0.4)).mul(noteGain.body).mul(own).mul(heart)
+    const body = C.rgb.mul(step(0, B.w)).mul(front).mul(luminance(albedo).mul(0.6).add(0.4)).mul(noteGain.body).mul(own).mul(heart)
       // (Une peau, une cymbale : grandes et claires, elles prennent déjà la teinte ; ajoutée en plein, leur lueur les brûlait au blanc.)
       .mul(mix(float(1), float(1).div(luminance(albedo).mul(2.2).add(1)), large));
-    const solid = vec4(around.add(mirrored).add(body), own.mul(B.w).mul(noteGain.tint).mul(large.mul(-0.42).add(1))).mul(step(z, 0.9999999)).toVar();
+    const solid = vec4(around.add(mirrored).add(body), own.mul(B.w.max(0)).mul(noteGain.tint).mul(large.mul(-0.42).add(1))).mul(step(z, 0.9999999)).toVar();
     // Corde qui vibre : l'œil en voit le fuseau, large au milieu. Il est là où le regard passe au plus près d'elle, si rien
     // ne la cache, et ne descend pas sous deux pixels : plus fine, elle disparaissait à l'image avec sa note.
     If(A.w.lessThan(THIN), () => {

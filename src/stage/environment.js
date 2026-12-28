@@ -1008,6 +1008,18 @@ export class Environment {
     nodes.rimLight.uColor.value.setHex(this.theme.world === 'papier' ? this.theme.rimWarm : this.theme.rimCool).multiplyScalar(dark * hold * (this.theme.film?.rim ?? NIGHT_RIM));
   }
 
+  /** Chute finale : tout s'éteint ; les billes éclairent seules. Il reste de quoi deviner une silhouette. */
+  blackout(night) {
+    const left = 1 - 0.985 * night;
+    for (const l of [this.key, this.fill, this.sky, ...this.rims, ...this.washes, ...this.follows.map((f) => f.light)]) l.intensity *= left;
+    this.scene.environmentIntensity *= left;
+    this.edgeMat.emissiveIntensity *= left;
+    this.shell.uniforms.uWash.value *= left;
+    this.workshop.setDay(0, this._tmpColor, 0);
+    nodes.rimLight.uColor.value.multiplyScalar(0.25 + 0.75 * left);
+    nodes.realism.uPane.value.multiplyScalar(left);
+  }
+
   /** Le jour cède à la rosace. @returns { rose : force de sa lampe, dusk : part du jour qui reste } */
   dusk(lit) {
     const rose = this.slide.view ? lit.rose : 0;
@@ -1215,6 +1227,8 @@ export class Environment {
     this.edgeMat.emissiveIntensity = (0.4 + 0.8 * energy + 2 * pulse) * (0.25 + 0.75 * lit.house);
     if (this.filmed) this.film(lit, mood);
     else this.concert(lit, mood);
+    nodes.realism.uAwake.value = 1 - (lit.night ?? 0);
+    if (lit.night) this.blackout(lit.night);
     // La lumière principale passe par le motif du lieu (nodes.cookieAt), dans un plan qui lui fait face.
     const { cookie } = nodes;
     cookie.uColor.value.copy(this.key.color).multiplyScalar(this.key.intensity);
@@ -1230,7 +1244,7 @@ export class Environment {
     if (mood) this._tmpColor.setHex(moodFor(this.theme, mood.fromRole).accent).lerp(_c2.setHex(moodFor(this.theme, mood.role).accent), mood.blend);
     else this._tmpColor.setHex(this.theme.accents[0]);
     // Le lieu suit la conduite lumière : le jour baisse avec elle, l'air prend un peu de la section.
-    const day = (this.daylight = 0.3 + 0.7 * lit.base);
+    const day = (this.daylight = (0.3 + 0.7 * lit.base) * (1 - 0.95 * (lit.night ?? 0)));
     this.air = (this.filmed ? this.shot : this.salle).air ?? this.shot.air ?? null; // voir postfxNodes.setAir
     this.scene.fog.color.lerp(this._tmpColor, 0.07).multiplyScalar(day);
     this.place.update({ wall, day, accent: this._tmpColor, pulse, energy });

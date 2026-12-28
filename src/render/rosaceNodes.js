@@ -87,13 +87,17 @@ function travel({ seat, when }, arm) {
 
 /** Billes de verre : `lists` = { seat: [rayon, angle, bille, écart], when: [note, fin, départ, haut de rigole], color: [r, g, b, force] }. */
 export function rosaceBeads(material, u, lists, arm) {
+  // Instant où la bille quitte la roue pour de bon (models/cascade.js) : dès lors, une autre la remplace.
+  const leave = instancedBufferAttribute(lists.leave, 'float');
+  material.burns = true;
+  const here = step(u.uNow.x, leave);
   const data = (a) => instancedBufferAttribute(new InstancedBufferAttribute(a, 4));
   const [seat, when, color] = [data(lists.seat), data(lists.when), data(lists.color)];
   const path = travel({ seat, when }, arm);
   const now = path(u.uNow);
   const was = path(u.uBefore);
-  material.positionNode = positionGeometry.mul(seat.z).mul(now.shown).add(now.position);
-  movedFrom(material, positionGeometry.mul(seat.z).mul(now.shown).add(was.position));
+  material.positionNode = positionGeometry.mul(seat.z).mul(now.shown).mul(here).add(now.position);
+  movedFrom(material, positionGeometry.mul(seat.z).mul(now.shown).mul(here).add(was.position));
 
   const t = u.uNow.x;
   // Éclat : vif à la pose, tenu le temps de la note, puis braise ; ce qui vient d'être joué luit plus que le reste.
@@ -124,5 +128,19 @@ export function rosaceSlide(u) {
     const lit = unveiled(u, s.z);
     return vec4(mix(vec3(0.42, 0.42, 0.44).mul(step(rho, 0.6)), glass, filled).mul(lit), mix(float(0.1), 1, filled).mul(lit));
   })();
+  return material;
+}
+
+/** Billes tombées de la rosace (views/cascadeView.js) : le même verre, allumé du dedans. `place`, `before` : centre et rayon ; `tint` : couleur et éclat. */
+export function rosaceRain(material, { place, before, tint }) {
+  const [now, was, color] = [place, before, tint].map((a) => instancedBufferAttribute(a, 'vec4'));
+  material.burns = true;
+  material.positionNode = positionGeometry.mul(now.w).add(now.xyz);
+  movedFrom(material, positionGeometry.mul(now.w).add(was.xyz));
+  const hue = varying(color.xyz.max(1e-4).pow(vec3(2.1)));
+  const heat = varying(color.w);
+  const through = positionViewDirection.dot(normalView).clamp(0, 1);
+  material.colorNode = hue.mul(0.16).add(0.004);
+  material.emissiveNode = mix(hue, hue.sqrt(), pow(through, 6).mul(0.3)).mul(heat).mul(pow(through, 1.6).mul(0.95).add(0.14));
   return material;
 }

@@ -675,6 +675,14 @@ function frameShot(plan, shot, t, aspect) {
     // (Au sommet, elle est bien plus près : la roue touche le haut de l'image, les étages d'en bas y descendent jusqu'au bord.)
     const back = shot.part ? lerp(0.82, 0.74, u) : shot.at !== undefined ? 0.97 : 0.95 - 0.13 * smoothstep(clamp((t - plan.rosace.last - 7.6) / 5, 0, 1));
     const [eye, aim] = [[side * half * 0.62 * back, (shot.part ? 5 : 8.2) * back, dist * back], [c[0] * (shot.part ? 0.42 : 0.3), high * (shot.part ? 0.47 : 0.42), 1]];
+    if (plan.rosace.fall && shot.part === undefined && shot.at === undefined) {
+      // Les billes tombent : la caméra descend avec elles, de la roue jusqu'au sol où elles roulent vers elle.
+      const s = t - plan.rosace.last;
+      const near = smoothstep(clamp((s - 8.4) / 4.2, 0, 1));
+      const low = smoothstep(clamp((s - 9.4) / 7, 0, 1));
+      for (let k = 0; k < 3; k++) eye[k] = lerp(eye[k], [side * half * 0.36, lerp(7.4, 1.7, low), dist * lerp(0.8, 0.7, low)][k], near);
+      for (let k = 0; k < 3; k++) aim[k] = lerp(aim[k], [c[0] * lerp(0.35, 0.1, low), high * lerp(0.47, 0.27, low), 1][k], near);
+    }
     if (shot.style === 'last') {
       // Le dernier à jouer garde l'image jusqu'à sa note ; puis la caméra le quitte et découvre la roue qui l'a écrit.
       const frame = bayFrame([shot.last.bay], aspect);
@@ -683,7 +691,7 @@ function frameShot(plan, shot, t, aspect) {
     }
     if (shot.style === 'toward') {
       // La musique s'éteint : on va vers la roue, seule lampe encore allumée.
-      const x = 1 - 0.9 * w;
+      const x = 1 - 0.9 * w * (plan.rosace.fall ? 1 - smoothstep(clamp((t - plan.rosace.last - 7.4) / 2.6, 0, 1)) : 1);
       return { position: from.map((v, k) => lerp(v, eye[k], x)), target: c.map((v, k) => lerp(v - (k === 1 ? R * 0.1 : 0), aim[k], x)), aperture: 0.1, fov: LENS.finale, rose: true };
     }
     return { position: from.map((v, k) => lerp(v, eye[k], w)), target: c.map((v, k) => lerp(v - (k === 1 ? R * 0.1 : 0), aim[k], w)), aperture: 0.1, fov: LENS.finale, rose: true };
