@@ -92,7 +92,7 @@ export const DIRECTOR_DEFAULTS = {
   debutWindow: 6, // (s) un instrument entré sans être montré reste prioritaire ce temps-là
   // Un instrument retrouvé moins de `revisit` s après son dernier plan cadré : le nouveau plan
   // change d'axe et de type par rapport à celui-là (pas seulement au plan précédent).
-  revisit: 60,
+  revisit: 150,
   // Structure : un changement de section (sections.js) termine le plan en cours ; la section
   // qui commence s'ouvre sur un plan d'ensemble s'il y en a eu au moins `sectionWide` plans cadrés avant.
   sectionWide: 3,

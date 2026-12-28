@@ -98,8 +98,11 @@ export class Workshop {
     this.glassBack ??= nodes.skylight(uDay, concrete());
     const panes = [add(mergeGeometries(glass), this.glassSide), add(sheet(2 * half, low, high).translate(0, 0, back - 0.1), this.glassBack)];
     for (const m of panes) m.receiveShadow = false;
-    mullions(bars, -half, half, low, high, (g) => g.translate(0, 0, back - 0.1));
     add(mergeGeometries(bars), this.steel);
+    // (Au fond, des fers mats : la lampe de la rosace, juste derrière eux à la finale, brûlait leur vernis en taches blanches.)
+    const far = [];
+    mullions(far, -half, half, low, high, (g) => g.translate(0, 0, back - 0.1));
+    add(mergeGeometries(far), (this.matte ??= mat.rubber()));
     // Poteaux d'acier contre le fond, poutres et pannes sous le plafond : l'échelle du lieu.
     const steel = [];
     const col = beam(0.32, 0.34);
