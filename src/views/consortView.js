@@ -371,7 +371,7 @@ export class ConsortView extends InstrumentView {
       return { p, q, len: dir.length(), mid: p.clone().add(q).multiplyScalar(0.5), turn: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize()) };
     };
     const geo = new THREE.CylinderGeometry(1, 1, 1, 8);
-    this.glow = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    this.glow = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
     geo.setAttribute('instanceGlow', this.glow);
     const cores = this.instanced(geo, instanceGlow(mat.machined()), n, 'cordes');
     // Enveloppe d'une corde frottée : large et régulière tant que l'archet la tient.
@@ -448,7 +448,7 @@ export class ConsortView extends InstrumentView {
       return pull;
     });
     const hair = softBox(l - 0.03, 0.021, 2 * m.options.hair, 0.0012).translate(-(l + 0.03) / 2, 0, 0);
-    this.hairGlow = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    this.hairGlow = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
     hair.setAttribute('instanceGlow', this.hairGlow);
     this.hairs = this.instanced(hair, instanceGlow(mat.ivory()), n, 'mèches');
     this.reach = c;

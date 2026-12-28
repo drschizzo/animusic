@@ -107,6 +107,7 @@ export class RosaceView {
     this.beads.frustumCulled = false;
     this.beads.receiveShadow = true;
     this.beads.name = 'billes de verre';
+    this.beads.userData.spread = { radius: rosace.R + 1, scale: rosace.ball }; // (voir lod.js : leur place n'est connue que du GPU)
     this.beads.userData.fx = true; // posées par le GPU : rien à fusionner ni à contrôler ici
     this.group.add(this.beads);
     // La roue n'arrête pas le contre-jour comme un écran : il la traverse (rosaceSlide.js).

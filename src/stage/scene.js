@@ -27,11 +27,13 @@ import { cutDeck, ditchMeshes, floorDitches, piercedFloor } from '../views/trenc
 import { buildProps, buildTape } from '../views/backstage.js';
 import { lowerBound, lerp, drain, sliced, spreadOf } from '../core/util.js';
 import { grainAll } from '../views/grain.js';
-import { freezeStatic, batchStage, dropUnusedUV, GHOST_LAYER } from './freeze.js';
+import { freezeStatic, batchStage, dropUnusedUV, look, GHOST_LAYER } from './freeze.js';
+import { poolSeries, sleep } from './pools.js';
 import { weldSteps } from '../views/weld.js';
+import { simplifyFar } from '../render/lod.js';
 import { StageEdit } from './editPose.js';
 import { ClippingGroup } from 'three/webgpu';
-import { RAW, gpuRenderer, NodePostFX, nodes } from '../render/gpu.js';
+import { RAW, WEBGPU, gpuRenderer, NodePostFX, nodes } from '../render/gpu.js';
 import { elastic } from '../views/squash.js';
 import { creatures } from '../views/creatureSkin.js';
 import { withAsyncPipelines, checkInternals } from '../render/threeInternals.js';
@@ -331,6 +333,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
   // Puis tout le plateau d'un coup : pièces fixes et mobiles de même apparence, d'un
   // instrument à l'autre, en un seul maillage chacune (voir batchStage).
   let batch = null;
+  let pools = null; // séries de pièces identiques, d'un instrument à l'autre (voir pools.js)
   if (freeze) {
     const span = (inst) => Array.from({ length: 8 }, (_, i) => inst.start + ((i + 0.5) / 8) * (inst.end - inst.start));
     const entries = views.map((view, k) => ({ root: lifts[k], view, probe: (t) => view.update(t), times: span(ensemble.instruments[k]) }));
@@ -345,8 +348,12 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
         for (const root of [v.hatch, v.group]) entries.push({ root, view: passView, probe: (t) => passView.update(t), times: span(whole) });
     batch = batchStage(content, entries);
     yield;
+    const loose = [...(passView?.pools ?? []), ...(towerView ? [...towerView.pools, { pool: towerView.mintPool }] : [])];
+    for (const { pool } of loose) entries.push({ root: pool.balls }, { root: pool.trails });
+    pools = poolSeries(content, entries, look, GHOST_LAYER);
+    yield;
   }
-  return { lifts, views, hatches, frozen, passView, trunkView, airView, towerView, rosaceView, batch, net };
+  return { lifts, views, hatches, frozen, passView, trunkView, airView, towerView, rosaceView, batch, pools, net };
 }
 
 /** Couleur `c` telle qu'une laque peut la rendre : plus dense, moins claire qu'un écran. */
@@ -524,8 +531,10 @@ export class Stage {
     // Tranchées du plancher (voir trench.js) : le plancher est vraiment percé.
     const pit = (ensemble.trunks && piercedFloor(floorDitches(ensemble.trunks))) || null;
     if (pit) part.net.add(ditchMeshes(pit, ditchMats()));
+    if (part.batch) sleep(content, GHOST_LAYER);
     dropUnusedUV(content);
     await sliced(weldSteps(content, (o) => !o.layers.isEnabled(GHOST_LAYER)), { check, budget });
+    if (WEBGPU) this.simplified = simplifyFar(content, (o) => !o.layers.isEnabled(GHOST_LAYER)); // (sans l'attendre)
     const lamps = [];
     part.lifts.forEach((lift, k) => lift.traverse((o) => o.userData.lamp && lamps.push({ o, k })));
     const spots = ensemble.instruments.map((inst) => ({ center: new THREE.Vector3(...inst.focus.center), level: 0 }));
@@ -597,7 +606,7 @@ export class Stage {
   }
 
   /** Rodage sous le plancher, une pièce à la fois, au fil des images ordinaires. */
-  async rehearse({ content, lifts, net, batch, views }, { onProgress, check, rest }) {
+  async rehearse({ content, lifts, net, batch, pools, views }, { onProgress, check, rest }) {
     const hidden = [];
     const culled = [];
     content.traverse((o) => {
@@ -609,7 +618,7 @@ export class Stage {
     const t = this.time;
     views.forEach((v) => v.update(t));
     content.position.y = -UNDER;
-    const steps = [...lifts, net, ...(batch?.meshes ?? [])];
+    const steps = [...lifts, net, ...(batch?.meshes ?? []), ...(pools?.meshes ?? [])];
     for (const o of steps) o.visible = false;
     this.clipGroup.add(content);
     const pending = this.compiling;
@@ -1002,6 +1011,7 @@ export class Stage {
     // constructeur), puis recopiées pour les pièces du plateau fusionnées (freeze.js).
     this.scene.updateMatrixWorld();
     this.batch?.sync();
+    this.pools?.sync();
     // Les ombres ne dépendent pas de la caméra : calculées au premier rendu de l'image
     // (sonde ou reflet), elles resservent pour tous les suivants.
     this.renderer.shadowMap.autoUpdate = false;

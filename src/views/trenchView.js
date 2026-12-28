@@ -97,7 +97,7 @@ export function ditchMeshes(parts, M) {
     mesh.name = `tranchée (${key})`;
     mesh.castShadow = false;
     mesh.receiveShadow = false;
-    if (key === 'light') mesh.userData.fx = true;
+    if (key === 'light') mesh.userData.fx = mesh.userData.mergeable = true;
     if (key === 'cover') mesh.renderOrder = 2;
     group.add(mesh);
   }

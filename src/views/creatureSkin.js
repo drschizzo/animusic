@@ -79,7 +79,6 @@ export class CreatureSkin {
     this.colors = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
     g.setAttribute('creatureColor', this.colors);
     this.data = new THREE.InstancedInterleavedBuffer(new Float32Array(count * STRIDE), STRIDE);
-    this.data.setUsage(THREE.DynamicDrawUsage);
     ['creatureLean', 'creatureCenter', 'creatureMood', 'creatureQuirk', 'creatureEyes', 'creatureAct'].forEach((name, i) => g.setAttribute(name, new THREE.InterleavedBufferAttribute(this.data, 4, i * 4)));
     this.r = r;
     this._mood = {};

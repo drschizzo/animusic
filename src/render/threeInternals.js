@@ -4,6 +4,8 @@
 // chaque point d'accroche existe encore (le test de fumée échoue sinon).
 
 import { Frustum, Matrix4 } from 'three';
+import { grainOf } from './visibleRanges.js';
+import { versionOfInstances } from './lod.js';
 
 /** Version de three pour laquelle ces accès ont été écrits et vérifiés. */
 export const THREE_VERSION = '187';
@@ -42,8 +44,9 @@ export function keepPrograms(renderer) {
 
 /**
  * Les maillages qui portent `userData.ranges` (voir visibleRanges.js) ne dessinent que ce que la caméra
- * de la passe peut voir. L'état de la passe (matière, liaisons, sommets) est posé une fois par
- * `_draw` ; les suites suivantes ne coûtent qu'un ordre de dessin chacune.
+ * de la passe peut voir, et de loin leurs versions simplifiées (`geometry.userData.lean`, voir lod.js), comme
+ * les maillages répétés. L'état de la passe (matière, liaisons, sommets) est posé une fois par `_draw` ;
+ * les suites suivantes ne coûtent qu'un ordre de dessin chacune.
  */
 export function drawVisibleRanges(renderer) {
   const backend = renderer.backend;
@@ -51,18 +54,83 @@ export function drawVisibleRanges(renderer) {
   const draw = backend._draw;
   const frustum = new Frustum();
   const view = new Matrix4();
-  backend._draw = function (renderObject, info, data, pipeline, bindings, buffers, params, pass, ...rest) {
-    const ranges = renderObject.object.userData.ranges;
+  const grain = {};
+  const buffers = new WeakMap(); // versions → leur index, chez la carte graphique
+  const leanIndex = (geometry, lean) => {
+    let buffer = buffers.get(lean);
+    if (!buffer) {
+      buffer = backend.device.createBuffer({ label: 'versions simplifiées', size: lean.array.byteLength, usage: GPUBufferUsage.INDEX, mappedAtCreation: true });
+      new Uint32Array(buffer.getMappedRange()).set(lean.array);
+      buffer.unmap();
+      buffers.set(lean, buffer);
+      lean.array = null; // (la carte en a sa copie)
+      geometry.addEventListener('dispose', () => {
+        buffer.destroy();
+        geometry.userData.lean = null;
+      });
+    }
+    return buffer;
+  };
+  backend._draw = function (renderObject, info, data, pipeline, bindings, attributes, params, pass, sets, ...rest) {
+    const { object, geometry, camera, context } = renderObject;
+    const { ranges } = object.userData;
+    const { lean } = geometry.userData;
     // (Fil de fer, tranche partielle ou index refait : dessin ordinaire.)
-    if (!ranges || params.vertexCount !== ranges.total) return draw.call(this, renderObject, info, data, pipeline, bindings, buffers, params, pass, ...rest);
-    const { camera } = renderObject;
-    frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
-    const n = ranges.select(frustum);
-    if (!n) return;
-    params.firstVertex = ranges.starts[0];
-    params.vertexCount = ranges.counts[0];
-    draw.call(this, renderObject, info, data, pipeline, bindings, buffers, params, pass, ...rest);
-    for (let i = 1; i < n; i++) pass.drawIndexed(ranges.counts[i], params.instanceCount, ranges.starts[i], 0, 0);
+    if (ranges && params.vertexCount === ranges.total) {
+      if (ranges.alone) ranges.place(0, object.matrixWorld);
+      frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
+      const n = ranges.select(frustum, grainOf(camera, context.height, grain), lean);
+      if (!n) return;
+      const { split, starts, counts } = ranges;
+      // (Aucune suite dans l'index du maillage : l'état est posé par un dessin vide.)
+      params.firstVertex = split ? starts[0] : 0;
+      params.vertexCount = split ? counts[0] : 0;
+      draw.call(this, renderObject, info, data, pipeline, bindings, attributes, params, pass, sets, ...rest);
+      for (let i = 1; i < split; i++) pass.drawIndexed(counts[i], params.instanceCount, starts[i], 0, 0);
+      if (split === n) return;
+      pass.setIndexBuffer(leanIndex(geometry, lean), 'uint32');
+      sets.index = null;
+      for (let i = split; i < n; i++) pass.drawIndexed(counts[i], params.instanceCount, starts[i], 0, 0);
+      return;
+    }
+    const version = lean && object.isInstancedMesh && versionOfInstances(object, lean, grainOf(camera, context.height, grain));
+    if (version) {
+      params.vertexCount = 0;
+      draw.call(this, renderObject, info, data, pipeline, bindings, attributes, params, pass, sets, ...rest);
+      pass.setIndexBuffer(leanIndex(geometry, lean), 'uint32');
+      sets.index = null;
+      pass.drawIndexed(version.count, params.instanceCount, version.start, 0, 0);
+      return;
+    }
+    draw.call(this, renderObject, info, data, pipeline, bindings, attributes, params, pass, sets, ...rest);
+  };
+}
+
+/** Les branches de la scène où rien ne se dessine en propre (pools.js, `sleep`) ne sont plus parcourues à chaque passe. */
+export function skipAsleep(renderer) {
+  const pipeline = renderer.drawingPipeline;
+  if (typeof pipeline?.project !== 'function') return;
+  const project = pipeline.project;
+  pipeline.project = function (object, ...rest) {
+    if (object.userData.asleep !== true) project.call(this, object, ...rest);
+  };
+}
+
+/**
+ * Réglages d'un objet (couleurs, matrices) envoyés d'un bloc. three n'envoie que ceux qui ont changé, chacun par un ordre à
+ * lui : deux mille cinq cents ordres d'une dizaine d'octets par image, qui coûtaient bien plus que les octets épargnés.
+ */
+export function groupUniformWrites(renderer) {
+  const backend = renderer.backend;
+  if (!backend?.isWebGPUBackend || typeof backend.updateBinding !== 'function') return;
+  const update = backend.updateBinding;
+  backend.updateBinding = function (binding) {
+    const { updateRanges: ranges, buffer: array } = binding;
+    const { buffer } = this.get(binding);
+    if (!(ranges?.length > 1) || !ArrayBuffer.isView(array) || !buffer) return update.call(this, binding);
+    const { start } = ranges[0];
+    const last = ranges[ranges.length - 1];
+    this.device.queue.writeBuffer(buffer, start * array.BYTES_PER_ELEMENT, array, start, last.start + last.count - start);
   };
 }
 

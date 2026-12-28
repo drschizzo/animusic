@@ -5,11 +5,18 @@ import { BallPool } from './ballPool.js';
 import { buildSkyway, paintSkyways, Pushers, Rockers } from './skywayView.js';
 import { ExchangeView, Shared } from './exchangeView.js';
 import { ChainView } from './chainView.js';
-import { mat, fx } from '../render/materials.js';
+import { mat, fx, base } from '../render/materials.js';
 import { tone } from '../core/theme.js';
 import { voicedColor, voiceOf } from '../core/voices.js';
 import { lowerBound, upperBound, drain } from '../core/util.js';
 import { Kit, turn, cylinder, ring, rbox, nut, boltCircle, toX, toZ, between, rod, pillowBlock, spokedPulley, extrude, mirror, beltLoop, softCylinder } from './machineKit.js';
+
+/** Cadrans des manomètres : l'émail et l'encre. Leur recette les réunit d'un appareil à l'autre (voir freeze.js). */
+const named = (material, recipe) => Object.assign(material, { userData: { ...material.userData, recipe } });
+const DIAL = {
+  face: () => named(base.standard({ color: 0xf1ead8, roughness: 0.5, emissive: 0x2a2620 }), 'cadran'),
+  ink: (color) => named(base.basic({ color }), `encre(${color})`),
+};
 
 /** Le même tracé sans les points superflus : aucun point retiré n'était à plus de `tol` de la corde. */
 function thin(points, tol) {
@@ -1422,20 +1429,21 @@ export class TrunksView {
     ek.add(M.steel, rod([tx, 0.42, tz + tr], [tx, 0.42, tz + tr + 0.035], 0.004, 8));
     const gz = tz + tr + 0.04;
     ek.add(M.brass, toZ(turn([[0, -0.012], [0.046, -0.012], [0.05, -0.008], [0.05, 0.006], [0.046, 0.01], [0.042, 0.01], [0.042, 0.004], [0, 0.004]], { segments: 36 })).translate(tx, 0.42, gz));
-    const face = new THREE.Mesh(new THREE.CircleGeometry(0.042, 32), new THREE.MeshStandardMaterial({ color: 0xf1ead8, roughness: 0.5, emissive: 0x2a2620 }));
+    const face = new THREE.Mesh(new THREE.CircleGeometry(0.042, 32), DIAL.face());
     face.position.set(tx, 0.42, gz + 0.0045);
     eg.add(face);
+    const [red, black] = [DIAL.ink(0xc0201a), DIAL.ink(0x222222)];
     for (let n = 0; n <= 16; n++) {
       const a = -2.2 + (4.4 * n) / 16;
       const big = n % 2 === 0;
-      const tick = new THREE.Mesh(new THREE.BoxGeometry(0.0018, big ? 0.008 : 0.004, 0.001), n < 3 ? new THREE.MeshBasicMaterial({ color: 0xc0201a }) : new THREE.MeshBasicMaterial({ color: 0x222222 }));
+      const tick = new THREE.Mesh(new THREE.BoxGeometry(0.0018, big ? 0.008 : 0.004, 0.001), n < 3 ? red : black);
       tick.position.set(tx + Math.sin(a) * 0.034, 0.42 + Math.cos(a) * 0.034, gz + 0.005);
       tick.rotation.z = -a;
       eg.add(tick);
     }
     const needle = new THREE.Group();
     needle.position.set(tx, 0.42, gz + 0.006);
-    needle.add(new THREE.Mesh(new THREE.BoxGeometry(0.0025, 0.036, 0.0012).translate(0, 0.014, 0), new THREE.MeshBasicMaterial({ color: 0xc0201a })));
+    needle.add(new THREE.Mesh(new THREE.BoxGeometry(0.0025, 0.036, 0.0012).translate(0, 0.014, 0), red));
     needle.add(new THREE.Mesh(cylinder(0.004, 0.003), M.brass).rotateX(Math.PI / 2));
     eg.add(needle);
     // Poulie du compresseur et sa courroie (depuis l'arbre).

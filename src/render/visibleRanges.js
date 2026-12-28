@@ -3,13 +3,15 @@
 // Les fusions du plateau (stage/freeze.js) réunissent des centaines de pièces réparties sur toute la
 // scène : prises d'un bloc, elles passaient en entier dans chaque passe (image, ombres, sonde), y
 // compris derrière la caméra. Leurs triangles sont rangés par lots voisins ; à chaque dessin, seuls
-// partent les lots dont la sphère touche le champ de la caméra du moment. Aucun pixel ne change.
+// partent les lots dont la sphère touche le champ de la caméra du moment, dans sa version la plus légère qui ne se
+// distingue pas à cette distance (lod.js).
 
 import * as THREE from 'three';
 
 const CELL = 2.5; // côté d'un lot (m) dans une pièce plus grande que lui
 const SLACK = 0.04; // marge (m) : cordes épaissies de loin, arrondis
 const BRIDGE = 600; // indices : un trou plus court entre deux lots visibles se dessine, c'est moins cher qu'un appel
+export const TOLERANCE = 0.35; // écart admis d'une version simplifiée à sa pièce, en pixels
 
 /**
  * Range les triangles d'une géométrie indexée par lots voisins (l'index est réécrit).
@@ -57,10 +59,13 @@ export class VisibleRanges {
       for (const l of lots) this.lots.push({ ...l, start: l.start + offset });
       return { first, end: this.lots.length };
     });
-    this.total = this.lots.reduce((n, l) => n + l.count, 0);
-    this.spheres = new Float64Array(this.lots.length * 4);
-    this.starts = new Uint32Array(this.lots.length);
-    this.counts = new Uint32Array(this.lots.length);
+    const n = this.lots.length;
+    this.total = this.lots.reduce((sum, l) => sum + l.count, 0);
+    this.spheres = new Float64Array(n * 4);
+    this.scales = new Float64Array(n);
+    this.level = new Int8Array(n); // version choisie pour le dessin en cours (−1 : hors champ)
+    this.starts = new Uint32Array(n);
+    this.counts = new Uint32Array(n);
   }
 
   /** Pièce `i` posée par la matrice du monde `m` (null : masquée, rien à dessiner). */
@@ -79,27 +84,86 @@ export class VisibleRanges {
       s[k * 4 + 1] = e[1] * c.x + e[5] * c.y + e[9] * c.z + e[13];
       s[k * 4 + 2] = e[2] * c.x + e[6] * c.y + e[10] * c.z + e[14];
       s[k * 4 + 3] = radius * scale + SLACK;
+      this.scales[k] = scale;
     }
   }
 
-  /** Suites d'indices à dessiner pour ce champ, dans `starts` et `counts`. @returns leur nombre */
-  select(frustum) {
+  /**
+   * Suites d'indices à dessiner pour ce champ, dans `starts` et `counts` : d'abord celles de l'index du maillage, puis, à partir
+   * de `this.split`, celles de l'index des versions simplifiées.
+   * @param grain taille d'un pixel de la passe, voir grainOf
+   * @param lean { lots } versions simplifiées de chaque lot (lod.js) ; sans elles, toujours les pièces entières
+   * @returns le nombre de suites
+   */
+  select(frustum, grain = null, lean = null) {
     const s = this.spheres;
     const planes = frustum.planes;
-    let n = 0;
-    let end = -Infinity;
+    let last = 0;
     lots: for (let k = 0; k < this.lots.length; k++) {
       const r = s[k * 4 + 3];
+      this.level[k] = -1;
       if (r < 0) continue;
       for (const { normal: q, constant } of planes) if (q.x * s[k * 4] + q.y * s[k * 4 + 1] + q.z * s[k * 4 + 2] + constant < -r) continue lots;
-      const { start, count } = this.lots[k];
-      if (start - end <= BRIDGE) this.counts[n - 1] = start + count - this.starts[n - 1];
+      const versions = lean?.lots[k];
+      let level = 0;
+      if (versions?.length) {
+        // Au plus près de l'œil : l'écart reste sous le pixel sur tout le lot.
+        const near = grain.perspective ? Math.max(0, Math.hypot(s[k * 4] - grain.x, s[k * 4 + 1] - grain.y, s[k * 4 + 2] - grain.z) - r) : 1;
+        const fine = (grain.size * near * TOLERANCE) / this.scales[k];
+        while (level < versions.length && versions[level].error <= fine) level++;
+      }
+      this.level[k] = level;
+      if (level > last) last = level;
+    }
+    if (this.sorted) return this.farthestFirst(grain, lean);
+    let n = 0;
+    let end = -Infinity;
+    const add = ({ start, count }, bridge) => {
+      if (start >= end && start - end <= bridge) this.counts[n - 1] = start + count - this.starts[n - 1];
       else {
         this.starts[n] = start;
         this.counts[n++] = count;
       }
       end = start + count;
-    }
+    };
+    for (let k = 0; k < this.lots.length; k++) if (this.level[k] === 0) add(this.lots[k], BRIDGE);
+    this.split = n;
+    end = -Infinity;
+    // (Les versions d'un lot se suivent dans leur index : pas de pont, il en dessinerait une autre par-dessus.)
+    if (last) for (let k = 0; k < this.lots.length; k++) if (this.level[k] > 0) add(lean.lots[k][this.level[k] - 1], 0);
     return n;
   }
+
+  /** Verres : un lot après l'autre, du plus loin au plus près de l'œil, tous dans le même index. */
+  farthestFirst(grain, lean) {
+    const s = this.spheres;
+    this.order ??= [];
+    this.depth ??= new Float64Array(this.lots.length);
+    this.order.length = 0;
+    let whole = !lean;
+    for (let k = 0; k < this.lots.length; k++) {
+      if (this.level[k] < 0) continue;
+      if (this.level[k] === 0) whole = true;
+      this.depth[k] = grain ? Math.hypot(s[k * 4] - grain.x, s[k * 4 + 1] - grain.y, s[k * 4 + 2] - grain.z) : 0;
+      this.order.push(k);
+    }
+    this.order.sort((a, b) => this.depth[b] - this.depth[a]);
+    this.order.forEach((k, i) => {
+      const { start, count } = whole ? this.lots[k] : lean.lots[k][this.level[k] - 1];
+      this.starts[i] = start;
+      this.counts[i] = count;
+    });
+    this.split = whole ? this.order.length : 0;
+    return this.order.length;
+  }
+}
+
+/** Côté d'un pixel de la passe : à un mètre de l'œil (perspective) ou partout (lumière parallèle). */
+export function grainOf(camera, height, out = {}) {
+  const e = camera.projectionMatrix.elements;
+  const w = camera.matrixWorld.elements;
+  out.perspective = e[15] === 0;
+  out.size = 2 / (Math.abs(e[5]) * Math.max(1, height));
+  [out.x, out.y, out.z] = [w[12], w[13], w[14]];
+  return out;
 }

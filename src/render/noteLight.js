@@ -12,7 +12,7 @@
 //   - la pièce elle-même se teinte (alpha) : en plein jour, une lueur ajoutée à du papier blanc ou à du laiton au soleil
 //     ne se voit pas ; sa couleur, elle, se voit partout, et garde les ombres et les reflets de la matière.
 
-import { BackSide, BoxGeometry, CustomBlending, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Matrix4, NodeMaterial, OneFactor, Quaternion, Scene, Vector3 } from 'three/webgpu';
+import { BackSide, BoxGeometry, CustomBlending, InstancedBufferAttribute, InstancedMesh, Matrix4, NodeMaterial, OneFactor, Quaternion, Scene, Vector3 } from 'three/webgpu';
 import { Fn, If, clamp, dot, exp, float, getViewPosition, instancedDynamicBufferAttribute, length, luminance, max, min, mix, normalize, pass, screenSize, screenUV, sin, smoothstep, step, uniform, vec4 } from 'three/tsl';
 
 const COUNT = 256; // notes éclairées à la fois
@@ -32,7 +32,6 @@ const m = new Matrix4();
 const from = new InstancedBufferAttribute(new Float32Array(COUNT * 4), 4); // un bout de la pièce, son rayon
 const to = new InstancedBufferAttribute(new Float32Array(COUNT * 4), 4); // l'autre bout, la part de teinte
 const hue = new InstancedBufferAttribute(new Float32Array(COUNT * 4), 4); // couleur × force, portée
-for (const buffer of [from, to, hue]) buffer.setUsage(DynamicDrawUsage);
 
 /** Réglages du monde affiché (voir `note`, core/theme.js) et de la prise de vue (voir PostFX.render). */
 export const noteGain = {
@@ -198,7 +197,6 @@ export function noteLightPass(camera, { depthAt, normalAt, albedoAt, glossAt, u 
     return solid;
   })();
   mesh = new InstancedMesh(new BoxGeometry(1, 1, 1), material, COUNT);
-  mesh.instanceMatrix.setUsage(DynamicDrawUsage);
   mesh.frustumCulled = false;
   mesh.count = 1;
   mesh.setMatrixAt(0, m.makeScale(0, 0, 0));

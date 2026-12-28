@@ -12,7 +12,7 @@
 // sans moteur de rendu.
 
 import { useBakery } from './bakery.js';
-import { drawVisibleRanges, keepPrograms } from './threeInternals.js';
+import { drawVisibleRanges, groupUniformWrites, keepPrograms, skipAsleep } from './threeInternals.js';
 
 const browser = typeof window !== 'undefined' && typeof document !== 'undefined';
 const params = browser ? new URLSearchParams(location.search) : new URLSearchParams();
@@ -67,6 +67,8 @@ async function createRenderer() {
   plainShadows(renderer);
   keepPrograms(renderer);
   drawVisibleRanges(renderer);
+  groupUniformWrites(renderer);
+  skipAsleep(renderer);
   return renderer;
 }
 

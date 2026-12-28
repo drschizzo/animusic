@@ -22,7 +22,7 @@ import { still } from '../views/weld.js';
  * changer après coup. Deux matériaux de même apparence se dessinent à l'identique ; sans
  * recette, le matériau ne se confond qu'avec lui-même.
  */
-function look(m, glow = true) {
+export function look(m, glow = true) {
   const recipe = m.userData.recipe;
   if (!recipe) return m.uuid;
   const hex = (c) => (c ? c.getHex() : '-');
@@ -331,7 +331,7 @@ export function batchStage(content, entries) {
     const tinted = m.userData.tinted && !m.syncGlow; // (peinture : jamais de lueur)
     const kind = tinted ? 'teinte' : m.syncGlow ? `cases|${look(m, false)}` : glowsBySlot(m) ? `lueur|${look(m, false)}` : look(m);
     const attrs = attributesOf(o).join(',');
-    const key = `${kind}|${tinted || o.castShadow}|${o.receiveShadow}|${o.layers.mask}|${attrs}`;
+    const key = `${kind}|${tinted || o.castShadow}|${o.receiveShadow}|${o.layers.mask}|${o.renderOrder}|${attrs}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(o);
   }
@@ -410,7 +410,9 @@ export function batchStage(content, entries) {
     mesh.layers.mask = first.layers.mask;
     mesh.name = 'pièces du plateau';
     mesh.userData.batched = true;
+    mesh.renderOrder = first.renderOrder;
     const ranges = (mesh.userData.ranges = new VisibleRanges(lots));
+    ranges.sorted = material.transparent;
     content.add(mesh);
     meshes.push(mesh);
     for (const o of list) o.layers.set(GHOST_LAYER);
@@ -457,13 +459,23 @@ export function batchStage(content, entries) {
 
 /** Pièce que batchStage peut reprendre. */
 function accepts(o) {
-  if (o.isInstancedMesh || o.isSkinnedMesh || o.userData.fx) return false;
+  if (o.isInstancedMesh || o.isSkinnedMesh || (o.userData.fx && !o.userData.mergeable)) return false;
   const m = o.material;
+  if (isClear(o)) return true;
   if (Array.isArray(m) || !m.isNodeMaterial || m.isShaderMaterial || m.transparent || m.userData.freezable === false) return false;
   // Graphes déjà déformés ou à vitesse propre (peaux, rayons, billes) : gardés tels quels.
   if (m.positionNode || Object.getOwnPropertyDescriptor(m, 'mrtNode')?.get || m.setupPosition !== Object.getPrototypeOf(m).setupPosition) return false;
   return o.renderOrder === 0 && !o.morphTargetInfluences;
 }
+
+/**
+ * Verre ordinaire (tubes, colonnes, dalles des tranchées). Il ne cache rien et n'écrit pas la profondeur : réunies, ses parois se
+ * dessinent encore de la plus lointaine à la plus proche (VisibleRanges, `sorted`).
+ */
+const isClear = (o) => {
+  const m = o.material;
+  return o.isMesh && !Array.isArray(m) && m.isNodeMaterial && m.transparent && !m.depthWrite && !m.positionNode && !o.morphTargetInfluences && !Object.hasOwn(o, 'onBeforeRender') && /^(glass|floorGlass)\(\)$/.test(m.userData.recipe ?? '') && m.userData.freezable !== false;
+};
 
 /** Matière dont la lueur passe par une case de la texture des lueurs : émissive ordinaire, ou qui lui ajoute la sienne (skins.js, `wear`). */
 const glowsBySlot = (m) => Boolean(m.emissive) && (!m.emissiveNode || (Boolean(m.userData.adds) && !m.syncGlow));

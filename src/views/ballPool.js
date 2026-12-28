@@ -43,12 +43,15 @@ export class BallPool {
     this.velocity = new THREE.InstancedBufferAttribute(new Float32Array(pool * 3), 3);
     balls.geometry.setAttribute('instanceVelocity', this.velocity);
     balls.castShadow = true;
+    if (!creature) balls.material.userData.recipe ??= 'bille';
+    balls.userData.packed = !creature; // (leur vitesse ne vient pas de leur rang : voir pools.js)
     balls.userData.pool = true; // des billes : rien ne les porte (voir tools/float.mjs)
     balls.frustumCulled = false;
     balls.count = 0;
     const trails = (this.trails = fx(new THREE.InstancedMesh(new THREE.SphereGeometry(radius * 0.9, 10, 8), mat.light(0xffffff), pool * this.trailLength)));
     trails.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(pool * this.trailLength * 3), 3);
     trails.frustumCulled = false;
+    trails.userData.packed = true;
     trails.count = 0;
     parent.add(balls, trails);
     trails.userData.always = this.plays;
@@ -201,7 +204,8 @@ export class BallPool {
     this.trails.instanceColor.needsUpdate = true;
     // Réservoir vide : three dessine quand même un maillage instancié sans instance (un appel
     // par passe). Hors de toutes les couches, il ne coûte rien ; `visible` reste aux vues.
-    this.balls.layers.mask = this.n > 0 ? 1 : 0;
-    this.trails.layers.mask = this.k > 0 ? 1 : 0;
+    // (Réuni à d'autres, il est dessiné avec eux : voir pools.js.)
+    if (!this.balls.userData.pooled) this.balls.layers.mask = this.n > 0 ? 1 : 0;
+    if (!this.trails.userData.pooled) this.trails.layers.mask = this.k > 0 ? 1 : 0;
   }
 }

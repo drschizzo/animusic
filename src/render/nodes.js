@@ -622,9 +622,10 @@ export const glassFocus = uniform(new Vector2(10, 0)); // mise au point (m) et o
  * eux, s'ajoutent entiers (setupOutput ci-dessous) : fondus avec l'opacité, comme le fait le
  * mélange ordinaire, il fallait épaissir la paroi pour qu'elle brille, et le verre devenait laiteux.
  */
-export function rimmed(material, edge, fine = false) {
+export function rimmed(material, edge, fine = false, moved = null) {
   // (`fine` : verre de lampe, mince et sans couleur. Un tube à billes, lui, doit se voir : sinon ses billes flottent.)
-  const r = recipe(`rimmed|${edge}|${fine}`, () => {
+  // (`moved` : vitesse d'une paroi que sa matière place elle-même, voir slotPose.)
+  const r = recipe(`rimmed|${edge}|${fine}|${Boolean(moved)}`, () => {
     const glance = positionViewDirection.dot(normalView).abs().saturate().oneMinus();
     // Un vrai tube se lit à ses bords : on y traverse la paroi dans sa longueur, elle y fonce et verdit.
     const thick = realism.uGlass.mul(edge / 0.7);
@@ -637,11 +638,12 @@ export function rimmed(material, edge, fine = false) {
     // Devant le plan net et flou, il y annonce en négatif son propre rayon de flou (voir GLASS_BLUR) : sans quoi ses bords
     // restaient découpés au couteau sur un décor net, et l'on y voyait des dents d'engrenage cernées de noir.
     const adrift = blurred.div(GLASS_BLUR).min(1).mul(smoothstep(0.1, 0.36, opacity)).mul(smoothstep(0.8, 3.2, blurred)).mul(step(away, glassFocus.x));
-    return { velocity: mrt({ velocity: vec4(velocity.mul(kept), kept.sub(adrift), kept) }), opacity: opacity.clamp(0, 1), color: mix(materialColor, mix(vec3(0.62, 0.74, 0.7), vec3(0.8, 0.95, 0.9), glance.pow(1.5)).mul(smoothstep(0.62, 0.97, glance).mul(-0.82).add(1)).mul(fine ? 0.62 : 0.9), thick) };
+    return { velocity: mrt({ velocity: vec4((moved ?? velocity).mul(kept), kept.sub(adrift), kept) }), opacity: opacity.clamp(0, 1), color: mix(materialColor, mix(vec3(0.62, 0.74, 0.7), vec3(0.8, 0.95, 0.9), glance.pow(1.5)).mul(smoothstep(0.62, 0.97, glance).mul(-0.82).add(1)).mul(fine ? 0.62 : 0.9), thick) };
   });
   material.opacityNode = r.opacity;
   material.colorNode = r.color;
   if (!Object.getOwnPropertyDescriptor(material, 'mrtNode')?.get) overrideVelocity(material, r.velocity);
+  material.userData.rim = { edge, fine };
   material.clearGlass = 1; // propriété propre : elle entre dans la clé de cache du programme
   material.blending = CustomBlending;
   material.blendSrc = material.blendSrcAlpha = OneFactor;
@@ -1236,9 +1238,15 @@ export function slotPose(material) {
       return vec3(a.dot(p), b.dot(p), c.dot(p));
     })();
     const before = modelWorldMatrix.mul(vec4(apply(3, vec4(positionGeometry.add(wider), 1)), 1)).xyz;
-    return { position, velocity: mrt({ velocity: screenVelocity(positionWorld, before) }) };
+    const moved = screenVelocity(positionWorld, before);
+    return { position, moved, velocity: mrt({ velocity: moved }) };
   });
   material.positionNode = r.position;
+  const { rim } = material.userData;
+  if (rim) {
+    delete material.mrtNode; // (la copie d'un verre garderait la vitesse d'une paroi immobile)
+    return rimmed(material, rim.edge, rim.fine, r.moved);
+  }
   return overrideVelocity(material, r.velocity);
 }
 

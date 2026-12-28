@@ -29,7 +29,7 @@ export class DropView {
     this.most = 2 * most;
     const n = this.most * (RINGS + 1) * (SIDES + 1);
     const g = new THREE.BufferGeometry();
-    for (const k of ['position', 'normal', 'color', 'heat']) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    for (const k of ['position', 'normal', 'color', 'heat']) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(n * 3), 3));
     const index = [];
     for (let b = 0; b < this.most; b++)
       for (let i = 0; i < RINGS; i++)
@@ -166,6 +166,13 @@ export class DropView {
     const g = this.mesh.geometry;
     g.setDrawRange(0, this.count * RINGS * SIDES * 6);
     this.mesh.visible = this.count > 0;
-    for (const k of ['position', 'normal', 'color', 'heat']) g.attributes[k].needsUpdate = true;
+    // Seules les gouttes vivantes partent vers la carte graphique : la réserve entière pèse trois mégaoctets.
+    if (this.count)
+      for (const k of ['position', 'normal', 'color', 'heat']) {
+        const a = g.attributes[k];
+        a.clearUpdateRanges();
+        a.addUpdateRange(0, this.count * (RINGS + 1) * (SIDES + 1) * 3);
+        a.needsUpdate = true;
+      }
   }
 }

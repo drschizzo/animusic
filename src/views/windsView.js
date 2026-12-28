@@ -80,6 +80,7 @@ export class WindsView extends InstrumentView {
     plumeGeo.translate(0, 0.5, 0);
     // Colonne d'air des pistons : unité, de haut (y = 0) en bas (géométrie mise à l'échelle).
     const airGeo = new THREE.CylinderGeometry(1, 1, 1, 14).translate(0, -0.5, 0);
+    const airs = []; // (une seule série pour tout l'instrument, voir update)
     const pistonParts = () => {
       const pistonMat = mat.glow(0xffffff, 0);
       pistonMat.color.set(0xc0c4cc);
@@ -111,10 +112,8 @@ export class WindsView extends InstrumentView {
       const collar = lathe([[rc * 0.9, 0], [rc * 1.5, 0], [rc * 1.7, 0.012], [r0 * PISTON.sleeve * 1.15, 0.024], [rc * 0.9, 0.024]], 20, trim);
       collar.position.set(foot[0], stand[1] - 0.012, foot[2]);
       // Colonne d'air éclairée : elle descend du piston vers le tuyau (voir update).
-      const airMat = mat.light(0x000000);
-      const air = fx(new THREE.Mesh(airGeo, airMat));
-      air.position.set(foot[0], stand[1], foot[2]);
-      air.scale.set(rc * 0.62, colH, rc * 0.62);
+      const air = { index: airs.length, at: new THREE.Vector3(foot[0], stand[1], foot[2]), r: rc * 0.62 };
+      airs.push(air);
       // Tige courte : enfoncée, elle reste dans son fourreau.
       shaft.geometry = softCylinder(r0 * 0.9, r0 * 0.9, 0.13, 12).translate(0, 0.015, 0);
       cap.geometry = softCylinder(Math.max(r0 * 1.5, 1.25 * ballR), Math.max(r0 * 1.5, 1.25 * ballR), 0.025, 16);
@@ -129,8 +128,8 @@ export class WindsView extends InstrumentView {
       dish.userData.carrier = brim.userData.carrier = true;
       piston.add(dish, brim);
       piston.position.set(...axis);
-      g.add(piston, sleeve, saddle, glassTube, collar, air);
-      Object.assign(v, { piston, pistonMat, rest: axis[1], air, airMat, airH: colH - 0.02 });
+      g.add(piston, sleeve, saddle, glassTube, collar);
+      Object.assign(v, { piston, pistonMat, rest: axis[1], air, airH: colH - 0.02 });
     };
     const kit = new Kit();
     // Garnitures d'un autre métal que le corps : maillechort sur le laiton, or sur le reste.
@@ -299,6 +298,14 @@ export class WindsView extends InstrumentView {
     g.add(this.lamp);
     this._c = new THREE.Color();
     this._f = new THREE.Color();
+    this._m = new THREE.Matrix4();
+    if (airs.length) {
+      this.airs = fx(new THREE.InstancedMesh(airGeo, mat.light(0xffffff), airs.length));
+      this.airs.instanceMatrix.array.fill(0);
+      this.airs.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(airs.length * 3), 3);
+      this.airs.frustumCulled = false;
+      g.add(this.airs);
+    }
   }
 
   /**
@@ -373,9 +380,11 @@ export class WindsView extends InstrumentView {
       if (v.piston) {
         v.piston.position.y = v.rest + pistonLift(m, v.p.index, t);
         if (v.air) {
-          v.air.visible = valve > 0.02;
-          v.air.scale.y = Math.max(0.001, v.airH * Math.min(1, valve * 1.4));
-          if (color) v.airMat.color.copy(color).multiplyScalar(1.6 * valve);
+          const { index, at, r } = v.air;
+          const high = valve > 0.02 && color ? Math.max(0.001, v.airH * Math.min(1, valve * 1.4)) : 0;
+          this.airs.setMatrixAt(index, this._m.makeScale(high && r, high, high && r).setPosition(at));
+          if (high) this.airs.setColorAt(index, this._f.copy(color).multiplyScalar(1.6 * valve));
+          this.airs.instanceMatrix.needsUpdate = this.airs.instanceColor.needsUpdate = true;
         }
         if (color) v.pistonMat.emissive.copy(color);
         v.pistonMat.emissiveIntensity = 2.5 * valve;
