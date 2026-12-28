@@ -40,8 +40,8 @@ export const ROSACE = {
     part: 0.33, // rayon, au plus, en part de celui du plateau
     most: 6.8,
     ahead: 0.75, // (m) du bord du plateau au plan de l'axe
-    above: [2.4, 5], // (m) bas de la roue, entre ces hauteurs…
-    over: 0.42, // … en part de celle du plus haut instrument : elle se lève derrière eux (le pont des projecteurs monte avec elle)
+    above: [2.4, 6], // (m) bas de la roue, entre ces hauteurs…
+    over: 0.68, // … en part de celle du plus haut instrument : elle se lève derrière eux (le pont des projecteurs monte avec elle)
     asides: [0.06, 0.12, 0.18, 0.24, 0.3, 0.36, 0.42], // (rad) écarts à l'axe de la salle, d'un côté ou de l'autre : le moins masqué
   },
 };
@@ -246,15 +246,15 @@ export function rosaceOf(ensemble, options = {}) {
     released[l].push([release, size]);
     return { time: n.time, end: n.end, r, a: Math.atan2(y, x), ball: size, lane: l, off, release, track: n.track, force, along };
   });
-  // Pieds du chevalet : aussi écartés que possible, mais jamais sur la rainure d'une conduite d'air.
-  const foot = Math.min(2.6, R * 0.45);
+  // Ce qui touche le sol évite les rainures des conduites d'air.
   const grooves = (air?.consumers ?? []).map((c) => c.path.map(([x, , z]) => [x, z]));
-  const clear = (spread) =>
-    Math.min(...[-1, 1].flatMap((s) => {
-      const [x, z] = [center[0] + s * spread, center[2] - 0.97];
-      const p = [site.x + Math.cos(site.yaw) * x + Math.sin(site.yaw) * z, site.z - Math.sin(site.yaw) * x + Math.cos(site.yaw) * z];
-      return grooves.flatMap((line) => line.slice(1).map((b, i) => { const q = nearestOnSegment(line[i], b, p); return Math.hypot(q[0] - p[0], q[1] - p[1]); }));
-    }), Infinity);
+  const clearAt = (x, z) => {
+    const [px, pz] = [site.x + Math.cos(site.yaw) * x + Math.sin(site.yaw) * z, site.z - Math.sin(site.yaw) * x + Math.cos(site.yaw) * z];
+    return Math.min(Infinity, ...grooves.flatMap((line) => line.slice(1).map((b, i) => { const q = nearestOnSegment(line[i], b, [px, pz]); return Math.hypot(q[0] - px, q[1] - pz); })));
+  };
+  // Pieds du chevalet : aussi écartés que possible.
+  const foot = Math.min(2.6, R * 0.45);
+  const clear = (spread) => Math.min(...[-1, 1].map((s) => clearAt(center[0] + s * spread, center[2] - 0.97)));
   const spreads = [0, 0.2, 0.4, 0.6, 0.8, 1].map((d) => foot - d);
   const spread = spreads.find((v) => clear(v) > 0.45) ?? spreads.reduce((a, b) => (clear(b) > clear(a) ? b : a));
   return { options: o, spread, site, aside: place.aside, center, hub, R, inner, outer, reach, side, arm, up, lanes, ball, step, bars, angle, voices: voices.map((v) => ({ track: v.track, band: (m) => band(v, m) })), seats, first, last, end: Math.max(...notes.map((n) => n.end)) };

@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { base, mat } from '../render/materials.js';
 import { rosaceBeads, rosaceCups, rosacePlate, rosaceUniforms } from '../render/rosaceNodes.js';
 import { Kit, cylinder, ring, rbox, rod, toZ, turn } from './machineKit.js';
+import { nearestOnSegment } from '../models/air.js';
 import { theme } from '../core/theme.js';
 
 /** Finitions par monde : le plateau, et ce que les alvéoles laissent passer. */
@@ -24,8 +25,10 @@ const THICK = 0.09;
 const TOOTH = 0.15; // pas de la denture
 
 export class RosaceView {
-  constructor(rosace, trackColors, parent) {
+  /** @param grooves rainures des conduites d'air au plancher, [[x, y, z], [x, y, z]][] */
+  constructor(rosace, trackColors, parent, { grooves = [] } = {}) {
     this.model = rosace;
+    this.grooves = grooves;
     const { R, inner, center, options: o, seats } = rosace;
     this.group = new THREE.Group();
     this.group.name = 'Rosace';
@@ -282,11 +285,23 @@ export class RosaceView {
     kit.add(dark, rod([mast[0], over, mast[1]], [mast[0], over, front], 0.024, 12));
     kit.add(dark, rod([mast[0], over, front], at((mast[0] - 0) / dir[0], high * 1.15, front), 0.02, 12));
     for (const m of kit.build(this.group, 'bras')) if (m.material !== glass) m.castShadow = true;
-    // Le coffre, d'aplomb au sol.
+    // Le coffre, d'aplomb, sur quatre pieds.
     const base_ = new Kit();
     const zf = center[2] + depth * Math.cos(o.tilt) - foot * Math.sin(o.tilt);
     const w = x1 - x0 + 0.62;
-    base_.add(iron, rbox(w, o.foot + 0.12, 0.62, 0.03).translate(center[0] + mast[0], (o.foot + 0.12) / 2, zf - 0.04));
+    base_.add(iron, rbox(w, o.foot + 0.08, 0.62, 0.03).translate(center[0] + mast[0], (o.foot + 0.16) / 2, zf - 0.04));
+    // (Il enjambe une conduite d'air : chaque pied évite les rainures, telles que la vue les a tracées.)
+    const { site } = this.model;
+    const off = (x, z) => {
+      const p = [site.x + Math.cos(site.yaw) * x + Math.sin(site.yaw) * z, site.z - Math.sin(site.yaw) * x + Math.cos(site.yaw) * z];
+      return Math.min(9, ...this.grooves.map(([a, b]) => { const q = nearestOnSegment([a[0], a[2]], [b[0], b[2]], p); return Math.hypot(q[0] - p[0], q[1] - p[1]); }));
+    };
+    for (const way of [1, -1])
+      for (const z of [zf - 0.26, zf + 0.18]) {
+        const inward = Array.from({ length: 16 }, (_, i) => center[0] + mast[0] - way * (w / 2 - 0.07 - i * 0.05));
+        const x = inward.find((q) => off(q, z) > 0.2) ?? inward.reduce((a, b) => (off(b, z) > off(a, z) ? b : a));
+        base_.add(dark, rod([x, 0, z], [x, 0.05, z], 0.045, 18));
+      }
     base_.add(brass, rbox(w + 0.05, 0.03, 0.67, 0.008).translate(center[0] + mast[0], o.foot + 0.13, zf - 0.04));
     base_.build(this.frame, 'coffre');
   }

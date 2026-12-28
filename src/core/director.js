@@ -1487,10 +1487,29 @@ export function planShots(ensemble, options = {}) {
       end = t1;
       if (rosace) {
         // Elle reste seule allumée, tout près ; puis la caméra recule et découvre le plateau où elle se projette.
-        const w = wide();
-        const a = -rosace.side * 0.2;
+        // De son côté, et bas : le vitrail coule sur le plancher jusqu'à l'objectif, au lieu de se perdre derrière les estrades.
         shot.rosace = 'finale';
-        shot.far = { position: [Math.sin(a) * w.dist * 1.1, 8.5, w.center[2] + Math.cos(a) * w.dist * 1.1], target: [rosace.hub[0] * 0.45, rosace.hub[1] * 0.62, w.center[2] - 3] };
+        const from = finaleNear(rosace, 16 / 9);
+        const free = (eye) => [0.4, 0.55, 0.7, 0.85, 1].every((u) => {
+          const p = from.map((v, i) => lerp(v, eye[i], u));
+          return minCameraHeight(obstacles, p[0], p[2], o.clearance) <= p[1] + 0.05;
+        });
+        // Ce qu'un point de vue laisse voir : la roue jusqu'à son bord, le plancher où elle se projette, et rien sous le nez.
+        const { center: c, R } = rosace;
+        const wheel = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [0.5, 0.9].map((r) => fromSite(rosace, [c[0] + Math.cos((i * Math.PI) / 4) * R * r, c[1] + Math.sin((i * Math.PI) / 4) * R * r, c[2]])));
+        const cost = (p) => {
+          const hid = (list) => list.filter((q) => blocked(obstacles, p, q, null, 0.985)).length / list.length;
+          const floor = [0.25, 0.4, 0.55, 0.7].map((u) => [lerp(rosace.hub[0], p[0], u), 0.1, lerp(rosace.hub[2], p[2], u)]);
+          const near = [-0.35, 0, 0.35].map((a) => {
+            const [dx, dz] = [rosace.hub[0] - p[0], rosace.hub[2] - p[2]];
+            const d = Math.hypot(dx, dz) / 9;
+            return [p[0] + (dx * Math.cos(a) - dz * Math.sin(a)) / d, p[1] - 2.6, p[2] + (dx * Math.sin(a) + dz * Math.cos(a)) / d];
+          });
+          return 4 * hid(wheel) + hid(floor) + 0.7 * hid(near) + (p[1] - 5.5) * 0.08 + (Math.sign(p[0]) === rosace.side ? 0 : 0.25);
+        };
+        const eyes = [1, -1].flatMap((way) => [0.66, 0.5, 0.82, 0.98, 0.34, 0.2].flatMap((a) => [0.9, 1.02, 0.8, 1.15].flatMap((k) => [5.5, 7, 8.5].map((y) => [way * rosace.side * Math.sin(a) * k * stageR, y, Math.cos(a) * k * stageR]))));
+        const eye = eyes.filter(free).map((p) => ({ p, cost: cost(p) })).reduce((a, b) => (b.cost < a.cost - 1e-9 ? b : a), { p: [0, 9.5, stageR], cost: Infinity }).p;
+        shot.far = { position: eye, target: [rosace.hub[0] * 0.6, rosace.hub[1] * 0.53, rosace.hub[2]] };
       }
     } else if (drops[drop] !== undefined && Math.abs(drops[drop] - t) < 0.05) {
       // Coup de lumière : on coupe sur toute la machine qui s'embrase.
@@ -2148,12 +2167,18 @@ function smoothBall(ch, b, t, out) {
   return out;
 }
 
+/** Où la caméra regarde le vitrail de près, avant de reculer. */
+function finaleNear(rosace, aspect) {
+  const { center: c, R, side } = rosace;
+  const near = ((R + 0.9) / half(LENS.finale)) * 1.12 * Math.max(1, 1.2 / aspect);
+  return fromSite(rosace, [c[0] + side * near * 0.42, c[1] + 0.4, c[2] + near * 0.92]);
+}
+
 /** Finale de l'orchestre : le vitrail de près, où la lampe rejoue le morceau, puis tout le plateau. */
 function finalePose(rosace, shot, t, aspect) {
-  const { center: c, R, side, last } = rosace;
+  const { center: c, R, last } = rosace;
   const w = smoothstep(clamp((t - last - 2.4) / 6.2, 0, 1));
-  const near = ((R + 0.9) / half(LENS.finale)) * 1.12 * Math.max(1, 1.2 / aspect);
-  const position = fromSite(rosace, [c[0] - side * near * 0.42, c[1] + 0.4, c[2] + near * 0.92]);
+  const position = finaleNear(rosace, aspect);
   const target = fromSite(rosace, [c[0], c[1] - R * 0.1, c[2]]);
   return { position: position.map((v, k) => lerp(v, shot.far.position[k], w)), target: target.map((v, k) => lerp(v, shot.far.target[k], w)), aperture: 0.1, fov: LENS.finale };
 }

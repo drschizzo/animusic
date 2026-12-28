@@ -315,7 +315,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
   }
   // Machine unique (voir tower.js) : son bâti est déjà fusionné, seules ses billes et ses lisières bougent.
   const towerView = ensemble.tower ? new TowerView(ensemble, trackColors, content, lifts) : null;
-  const rosaceView = ensemble.rosace ? new RosaceView(ensemble.rosace, trackColors, content) : null;
+  const rosaceView = ensemble.rosace ? new RosaceView(ensemble.rosace, trackColors, content, { grooves: airView?.items.map((i) => i.route) }) : null;
   if (rosaceView) rosaceView.encore = new Encore(ensemble, trackColors);
   yield;
   // Tout ce qui relie les instruments, sous une seule racine : le mode éditeur l'escamote sous le plancher.
