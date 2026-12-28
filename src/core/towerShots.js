@@ -608,7 +608,7 @@ function frameShot(plan, shot, t, aspect) {
     // (Du côté de la roue : de l'autre, le portique du cylindre, qui est devant elle, la barrait.)
     const from = [c[0] + side * near * 0.42, c[1] + 0.4, c[2] + near * 0.92];
     // Une fois tout découvert, elle revient vers la machine, tant que la lumière y est : la fin se joue de près, pas au loin.
-    const back = shot.part ? lerp(0.98, 0.86, u) : shot.at !== undefined ? 0.97 : 1.04 - 0.1 * smoothstep(clamp((t - plan.rosace.last - 7.6) / 5, 0, 1));
+    const back = shot.part ? lerp(1.1, 1.02, u) : shot.at !== undefined ? 0.97 : 1.04 - 0.1 * smoothstep(clamp((t - plan.rosace.last - 7.6) / 5, 0, 1));
     const [eye, aim] = [[side * half * 0.62 * back, 8.2 * back, dist * back], [c[0] * 0.2, high * 0.4, 1]];
     return { position: from.map((v, k) => lerp(v, eye[k], w)), target: c.map((v, k) => lerp(v - (k === 1 ? R * 0.1 : 0), aim[k], w)), aperture: 0.1, fov: LENS.finale, rose: true };
   }

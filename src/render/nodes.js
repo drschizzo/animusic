@@ -1972,7 +1972,9 @@ export function plume(spec, options) {
       const along = uv().y.clamp(0, 1);
       const rings = pow(sin(along.mul(22).sub(u.uTime.mul(26))).mul(0.5).add(0.5), 3);
       const a = u.uLevel.mul(rings.mul(0.75).add(0.25)).mul(pow(along.oneMinus(), 1.6))
-        .mul(pow(normalView.dot(positionViewDirection).abs().clamp(0, 1), 1.8)); // (un souffle n'a pas de bord)
+        .mul(pow(normalView.dot(positionViewDirection).abs().clamp(0, 1), 1.8)) // (un souffle n'a pas de bord)
+        // (Vu dans l'axe, le cône n'est plus qu'un disque posé sur le pavillon.)
+        .mul(smoothstep(0.92, 0.5, modelViewMatrix.mul(vec4(0, 1, 0, 0)).xyz.normalize().z.abs()));
       return vec4(u.uColor.mul(a).mul(1.6), 1);
     },
     options,

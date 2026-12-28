@@ -79,6 +79,10 @@ import {
   cos,
   dot,
   floor,
+  mod,
+  dFdx,
+  dFdy,
+  fwidth,
   fract,
   length,
   luminance,
@@ -295,17 +299,22 @@ export class PostFX {
     const contact = Fn(([lit]) => {
       const d = depthAt(uv()).toVar();
       const touch = vec3(1).toVar();
+      const p = viewAt(uv(), d).toVar();
+      const far = p.z.negate().toVar();
+      const n = normalAt(uv()).toVar();
+      const ground = float(0).toVar();
+      const sum = float(0).toVar(); // ce qui se dresse autour : un joint, un creux
+      const bare = float(0).toVar(); // ce qui se dérobe : une arête
+      const inQuad = mod(floor(screenCoordinate.xy), 2).toVar();
       If(d.lessThan(0.9999999).and(u.contact.greaterThan(0)), () => {
-        const p = viewAt(uv(), d).toVar();
-        const n = normalAt(uv()).toVar();
-        const far = p.z.negate();
         const up = u.cameraWorld.mul(vec4(n, 0)).y;
-        const ground = smoothstep(0.93, 0.99, up).toVar();
+        ground.assign(smoothstep(0.93, 0.99, up));
         const r = max(mix(float(0.085), float(0.14), ground), far.mul(0.0042)).toVar();
         const span = min(r.div(far).mul(0.5), 0.05).mul(vec2(u.projection.element(0).element(0), u.projection.element(1).element(1))).toVar();
-        const phi = interleavedGradientNoise(screenCoordinate.xy.add(u.tick.mul(5.588238))).mul(6.2831853);
-        const sum = float(0).toVar(); // ce qui se dresse autour : un joint, un creux
-        const bare = float(0).toVar(); // ce qui se dérobe : une arête
+        // Les quatre pixels d'un carré se partagent le disque (un tirage par carré, un quart de pas chacun), et leur moyenne
+        // est prise plus bas : quarante lectures au lieu de dix. Seul, un pixel laissait une trame de points sur une touche
+        // qui s'enfonce, là où l'anticrénelage n'a pas d'image d'avant à moyenner.
+        const phi = interleavedGradientNoise(floor(screenCoordinate.xy.div(2)).add(u.tick.mul(5.588238))).mul(6.2831853).add(inQuad.x.add(inQuad.y.mul(2)).mul(6.2831853 / 4));
         Loop(CONTACTS, ({ i }) => {
           const q = uv().add(vogelDiskSample(i, CONTACTS, phi).mul(span));
           const v = viewAt(q, depthAt(q)).sub(p).toVar();
@@ -315,6 +324,12 @@ export class PostFX {
           sum.addAssign(near.mul(max(rise.sub(slack), 0)).div(length(v).add(0.001)));
           bare.addAssign(near.mul(max(rise.negate().sub(slack), 0)).div(length(v).add(0.001)));
         });
+      });
+      const [stepX, stepY] = [inQuad.x.sub(0.5).mul(dFdx(screenCoordinate.x)), inQuad.y.sub(0.5).mul(dFdy(screenCoordinate.y))];
+      // (Jamais d'un objet à l'autre.)
+      const same = smoothstep(0.05, 0.02, fwidth(far).div(far.max(0.1)));
+      for (const v of [sum, bare]) v.subAssign(dFdx(v).mul(stepX).add(dFdy(v).mul(stepY)).mul(same));
+      If(d.lessThan(0.9999999).and(u.contact.greaterThan(0)), () => {
         const calm = smoothstep(0.8, 2.4, luminance(lit)).oneMinus();
         const snug = sum.div(CONTACTS).toVar();
         // Vécu : la crasse se loge dans les joints, par plaques, et l'arête que l'on frotte s'éclaircit. L'usure des matières
@@ -419,8 +434,8 @@ export class PostFX {
         // Ce qui porte passe derrière : moins de lumière et moins de couleur, sauf les billes et les tubes allumés.
         base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)), hold.mul(lead.oneMinus()).mul(0.45)));
         // (Jamais au-delà du blanc : un tuyau clair, dans la boîte d'un instrument, y brûlait et l'emportait sur ce qui joue.)
-        const lift = mix(vec3(u.spotLow), u.spotTone.mul(u.spotHigh).mul(pale.mul(-0.5).add(1)).mul(mix(u.spotRest, float(1), live)), lead);
-        base.rgb.mulAssign(mix(vec3(1), min(lift, vec3(max(float(1), mix(mix(float(0.55), float(0.95), step(0.001, u.floorDim)), float(0.2), pale).div(luminance(base.rgb).max(1e-3))))), hold));
+        const lift = mix(vec3(u.spotLow), u.spotTone.mul(u.spotHigh).mul(u.nightfall.mul(u.floorDim.oneMinus()).mul(0.5).add(1)).mul(pale.mul(-0.5).add(1)).mul(mix(u.spotRest, float(1), live)), lead);
+        base.rgb.mulAssign(mix(vec3(1), min(lift, vec3(max(float(1), mix(mix(u.nightfall.mul(0.25).add(0.55), float(0.95), step(0.001, u.floorDim)), float(0.2), pale).div(luminance(base.rgb).max(1e-3))))), hold));
         // Dans la salle, un rail poli renvoie la poursuite et devient la chose la plus blanche de l'image : son éclat est
         // plié sous celui des instruments. (Ce qui a une couleur, une note, une bille allumée, garde la sienne.)
         const glare = luminance(base.rgb).toVar();

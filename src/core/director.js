@@ -1521,9 +1521,9 @@ export function planShots(ensemble, options = {}) {
             const d = Math.hypot(dx, dz) / 9;
             return [p[0] + (dx * Math.cos(a) - dz * Math.sin(a)) / d, p[1] - 2.6, p[2] + (dx * Math.sin(a) + dz * Math.cos(a)) / d];
           });
-          return 4 * hid(wheel) + hid(floor) + 0.7 * hid(near) + (p[1] - 5.5) * 0.08 + 2.5 * compose(p).over + (Math.sign(p[0]) === rosace.side ? 0 : 0.25);
+          return 4 * hid(wheel) + hid(floor) + 0.7 * hid(near) + (p[1] - 4.2) * 0.08 + (Math.hypot(p[0], p[2]) / stageR) * 0.5 + 2.5 * compose(p).over + (Math.sign(p[0]) === rosace.side ? 0 : 0.25);
         };
-        const eyes = [1, -1].flatMap((way) => [0.66, 0.5, 0.82, 0.98, 0.34, 0.2].flatMap((a) => [0.9, 1.02, 0.8, 1.15, 1.3].flatMap((k) => [5.5, 7, 8.5].map((y) => [way * rosace.side * Math.sin(a) * k * stageR, y, Math.cos(a) * k * stageR]))));
+        const eyes = [1, -1].flatMap((way) => [0.66, 0.5, 0.82, 0.98, 0.34, 0.2].flatMap((a) => [0.9, 1.02, 0.8, 0.72, 1.15, 1.3].flatMap((k) => [4.2, 5.5, 7, 8.5].map((y) => [way * rosace.side * Math.sin(a) * k * stageR, y, Math.cos(a) * k * stageR]))));
         const eye = eyes.filter(free).map((p) => ({ p, cost: cost(p) })).reduce((a, b) => (b.cost < a.cost - 1e-9 ? b : a), { p: [0, 9.5, stageR], cost: Infinity }).p;
         shot.far = { position: eye, target: compose(eye).target };
       }
