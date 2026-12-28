@@ -75,7 +75,8 @@ function markUnlit(shots) {
 
 /** Lampe d'un instrument, au point où la dernière bille l'a frappé. */
 export class StrikeLamp {
-  constructor(parent, shots, trackColors) {
+  constructor(parent, shots, trackColors, gain = 1) {
+    this.gain = gain; // (une peau blanche s'écrête là où un bois se teinte)
     this.shots = shots;
     markUnlit(shots);
     this.trackColors = trackColors;
@@ -89,7 +90,7 @@ export class StrikeLamp {
     for (let i = upperBound(shots, t, (s) => s.time) - 1, n = 0; i >= 0 && n < 8; i--, n++) {
       const shot = shots[i];
       const since = sinceContact(t - shot.time, shot.hops);
-      const power = POWER * (0.35 + 0.65 * (shot.velocity ?? 1)) * Math.exp(-10 * since);
+      const power = this.gain * POWER * (0.35 + 0.65 * (shot.velocity ?? 1)) * Math.exp(-10 * since);
       // Toutes les frappes éclairent leur point de contact, pas seulement la plus forte : c'est là que l'œil voit la bille jouer.
       if (since < 0.4) noteLight.add(light.parent, shot.station.hit, shot.station.hit, 0.6 * shot.station.ballRadius, this.trackColors[shot.track], CONTACT * (0.5 + 0.5 * (shot.velocity ?? 1)) * Math.exp(-14 * since), 0);
       if (power <= best) continue;

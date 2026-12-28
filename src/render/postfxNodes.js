@@ -221,6 +221,7 @@ export class PostFX {
       rosePlane: uniform(new Vector4(0, 0, 0, -1)), // plan de la rosace : normale, distance (rosaceSlide.js)
       airClumps: uniform(0), // part des bancs de brume : 0, un voile égal partout
       airPool: uniform(0), // le fond s'éteint vers les bords du cadre : la lumière est derrière le sujet
+      beamFront: uniform(0.16), // part des faisceaux de la rosace gardée devant une pièce de la machine
       beamBirth: uniform(0.3), // (m) un faisceau naît peu à peu : vu de face, sa lampe n'est pas dans le champ
       airPhase: uniform(0.55), // anisotropie de la diffusion (Henyey-Greenstein)
       sunDirection: uniform(new Vector3(0, 1, 0)), // vers la lumière principale
@@ -648,6 +649,15 @@ export class PostFX {
             const on = u.rosePlane.w.sub(dot(u.eye, u.rosePlane.xyz)).div(min(dot(dir, u.rosePlane.xyz), -1e-3));
             const off = length(u.eye.add(dir.mul(on)).sub(u.roseHub.xyz)).div(u.roseHub.w);
             gathered.mulAssign(smoothstep(0.75, 1.5, off).mul(0.78).add(0.22));
+            // … et ce rayon qui finit sur la machine n'en a presque pas traversé : elle baigne derrière les étages et entre eux,
+            // chaque pièce s'y découpe avec ses noirs. Devant, elle posait un calque laiteux sur les instruments.
+            const [half, top, back, front] = [u.frame.x, u.frame.y, u.frame.z, u.frame.w];
+            const body = smoothstep(half.add(0.6), half.sub(0.2), world.x.abs())
+              .mul(smoothstep(0.12, 0.5, world.y))
+              .mul(smoothstep(top.add(1.2), top.add(0.4), world.y))
+              .mul(smoothstep(back.sub(0.35), back.add(0.05), world.z))
+              .mul(smoothstep(front.add(0.8), front.add(0.3), world.z));
+            gathered.mulAssign(mix(float(1), u.beamFront, body));
           });
           // Diffusion vers l'avant (fonction de phase) : la brume renvoie la lumière surtout
           // dans le sens où elle va. Face au projecteur, le faisceau éclate ; de côté, il se lit ;

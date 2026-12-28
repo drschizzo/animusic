@@ -43,6 +43,7 @@ const OUTPUT = { cap: 2, budget: 4.3e6 };
 const SCENE_BUDGET = { high: 2048 * 1152, medium: 1.35e6, low: 0.65e6 };
 
 const LAMP_POOL = 4;
+const _lamp = new THREE.Vector3();
 /** (m) Profondeur, sous le plancher, où la scène suivante est rodée (voir Stage.relay). */
 const UNDER = 60;
 
@@ -869,19 +870,37 @@ export class Stage {
     return this._ballMeshes.reduce((n, mesh) => n + mesh.count, this.towerView.drops.count);
   }
 
-  /** Confie les lumières réservées aux lampes d'instruments les plus vives (sans allocation : appelé à chaque image). */
+  /**
+   * Ce que vaut une lampe d'instrument pour l'image : sa force, moindre au loin, presque rien hors champ. Au seul éclat, un
+   * instrument hors champ reprenait la lumière de celui qu'on filme dès l'image suivante : sa frappe ne durait qu'un éclair.
+   */
+  lampWorth(o, kept) {
+    o.updateWorldMatrix(true, false);
+    const p = _lamp.setFromMatrixPosition(o.matrixWorld);
+    const far = p.distanceToSquared(this.camera.position);
+    p.applyMatrix4(this.camera.matrixWorldInverse);
+    const ahead = p.z < 0;
+    p.applyMatrix4(this.camera.projectionMatrix);
+    const seen = ahead && Math.max(Math.abs(p.x), Math.abs(p.y)) < 1.15;
+    return ((o.intensity * (seen ? 1 : 0.05)) / (1 + far / 80)) * (kept ? 1.8 : 1); // (gardée d'une image à l'autre : pas de va-et-vient)
+  }
+
+  /** Confie les lumières réservées aux lampes d'instruments qui comptent le plus à l'image (sans allocation : appelé à chaque image). */
   assignLamps() {
     const pool = this.lampPool;
     const share = 1 + ((this.post?.lampShare ?? 1) - 1) * (this.post?.uniforms?.spotGain?.value ?? 0); // plan large
     const best = (this._bestLamps ??= new Array(pool.length));
+    const held = (this._heldLamps ??= new Array(pool.length).fill(null));
+    for (let i = 0; i < best.length; i++) held[i] = best[i] ?? null;
     best.fill(null);
     for (const lamp of this.lamps ?? []) {
       const o = lamp.o;
       if (!this.lifts[lamp.k].visible || o.intensity <= 0.01) continue;
       // Insertion dans les `pool.length` plus vives, rangées de la plus vive à la moins vive.
       let i = pool.length - 1;
-      if (best[i] && best[i].intensity >= o.intensity) continue;
-      while (i > 0 && (!best[i - 1] || best[i - 1].intensity < o.intensity)) {
+      o.worth = this.lampWorth(o, held.includes(o));
+      if (best[i] && best[i].worth >= o.worth) continue;
+      while (i > 0 && (!best[i - 1] || best[i - 1].worth < o.worth)) {
         best[i] = best[i - 1];
         i--;
       }
@@ -891,7 +910,6 @@ export class Stage {
       const lamp = best[i];
       light.intensity = lamp ? lamp.intensity * share : 0;
       if (!lamp) return;
-      lamp.updateWorldMatrix(true, false);
       light.position.setFromMatrixPosition(lamp.matrixWorld);
       light.color.copy(lamp.color);
       light.distance = lamp.distance;
