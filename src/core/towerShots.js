@@ -29,6 +29,9 @@ const VIEWS = [
   { turn: [0.2, 0.42], macro: true, slopes: [0.24, 0.1, -0.1] },
   { turn: [0.52, 0.36], close: true, slopes: [-0.2, -0.08, 0.13, 0] },
   { turn: [0.92, 0.72], close: true, slopes: [0.16, 0.02, 0.3] },
+  { turn: [0.86, 1.02], macro: true, slopes: [0.05, 0.2, -0.12] }, // la frappe en enfilade : les billes arrivent vers l'objectif
+  { turn: [0.1, 0.26], close: true, plunge: true, slopes: [0.62, 0.5, 0.38] }, // en plongée : on voit d'où tombent les billes
+  { turn: [0.46, 0.62], close: true, slopes: [-0.46, -0.34, -0.22] }, // de dessous, l'instrument se dresse
   { turn: [0.14, 0.34], slopes: [0.3, 0.13, 0] },
 ];
 // Première apparition : l'instrument entier, mais pas toujours du même angle (cinq entrées de suite, de face, se confondaient).
@@ -104,9 +107,9 @@ export function planTowerShots(ensemble) {
     for (const k of bayOf.keys()) {
       const n = ear(k, a, b);
       if (!n || !plays(k, a, a + 1.2)) continue;
-      const rest = clamp((a - (shown.get(k) ?? -60)) / 24, 0, 1);
+      const rest = clamp((a - (shown.get(k) ?? -60)) / 36, 0, 1);
       // (Deux harpes, deux rangées de pavillons à la suite : pour l'œil, c'est deux fois le même plan.)
-      const again = kindBack(1) === instruments[k].kind ? 0.45 : kindBack(2) === instruments[k].kind ? 0.7 : 1;
+      const again = kindBack(1) === instruments[k].kind ? 0.45 : kindBack(2) === instruments[k].kind ? 0.6 : kindBack(3) === instruments[k].kind ? 0.8 : 1;
       const score = Math.sqrt(n) * (0.12 + rest) * again;
       if (!best || score > best.score) best = { score, k };
     }
@@ -151,7 +154,7 @@ export function planTowerShots(ensemble) {
   const framed = (s, been, a, b) => {
     const [bay] = s.bays;
     const list = been.n ? VIEWS : DEBUTS;
-    const from = been.n || visits.size;
+    const from = been.n ? been.n + 3 * s.subject : visits.size; // (chaque instrument commence ailleurs dans la liste : deux voisins ne se ressemblent pas)
     // Après un plan entier, un plan serré, et l'inverse : la coupe change franchement d'échelle.
     const turned = list.map((_, i) => list[(from + i) % list.length]);
     const before = shots.at(-1);
@@ -161,6 +164,8 @@ export function planTowerShots(ensemble) {
       const view = order[i];
       const zone = view.macro ? hotZone(ensemble, bay, a, b) : view.close ? playedZone(ensemble, bay, a, b) : null;
       if ((view.close || view.macro) && !zone) continue;
+      // (D'en haut, le rail à billes d'une harpe barre ses cordes : la plongée est pour ce qui se frappe par le dessus.)
+      if (view.plunge && !PLUNGES.has(instruments[bay.instrument]?.kind)) continue;
       const above = TOPS.has(instruments[bay.instrument]?.kind);
       const slopes = above ? ABOVE : (view.slopes ?? SLOPES);
       const seen = clearView(tower, s.bays, -been.side, zone, slopes, view.turn);
@@ -304,6 +309,7 @@ const SLOPES = [0.13, 0, -0.13, -0.26];
 // Un clavier, des lames : la bille tombe sur le dessus, il faut le voir.
 const ABOVE = [0.42, 0.3, 0.2, 0.13, 0, -0.13];
 const TOPS = new Set(['keys', 'marimba']);
+const PLUNGES = new Set(['winds', 'keys', 'marimba', 'drums']);
 
 /** Cadre d'un étage (ou de plusieurs voisins) : la visée et le recul qui le font tenir dans l'image ; `close` : de plus près. */
 function bayFrame(bays, aspect, close = null, macro = false) {
@@ -323,7 +329,9 @@ function bayFrame(bays, aspect, close = null, macro = false) {
   const deep = (hi[2] - lo[2]) / 2;
   const target = [(lo[0] + hi[0]) / 2, lo[1] + h * 0.47, (lo[2] + hi[2]) / 2];
   const dist = (Math.max((hi[0] - lo[0]) / 2 / aspect, h / 2) / tan(LENS.bay)) * 1.08;
-  if (!close) return { target, dist: dist + deep };
+  // (Un instrument étroit et haut, une seule corde de basse : on s'en approche, sans quoi il se perd dans le mur.)
+  const narrow = bays.length === 1 && !bays[0].deck.kit && hi[0] - lo[0] < 0.6 * h * aspect ? 0.8 : 1;
+  if (!close) return { target, dist: dist * narrow + deep };
   // (Assez de recul pour voir d'où vient la bille, et toutes les notes jouées.)
   if (macro) {
     const far = Math.max(close.half / aspect, 0.62) / tan(MACRO.fov) * 1.12;

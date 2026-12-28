@@ -43,9 +43,9 @@ import { TRUNK_DEFAULTS } from '../models/trunks.js';
 
 export const DIRECTOR_DEFAULTS = {
   heroChance: 0.24, // part des plans au ras de l'estrade, au grand-angle
-  detailShare: 0.09, // … et au plus cette part du morceau
+  detailShare: 0.16, // … et au plus cette part du morceau
   detailChance: 0.5, // part des gros plans sur la frappe, dans un solo ou un moment fort (voir detailHeat)
-  detailHeat: 0.55, // intensité de la musique à partir de laquelle un gros plan est permis hors d'un solo
+  detailHeat: 0.42, // intensité de la musique à partir de laquelle un gros plan est permis hors d'un solo
   detailField: 0.72, // (m) demi-hauteur du champ, au moins : ≈ 2,6 m de large
   wholeEvery: 35, // (s) un instrument pas vu en entier depuis ce temps-là l'est d'abord
   whole: 1.12, // largeur du champ d'un plan entier, en largeurs apparentes de l'instrument
@@ -855,7 +855,7 @@ export function planShots(ensemble, options = {}) {
       // Avant-plan : une potence ou une rampe tout près de l'objectif, sous l'axe, ne coupe pas la visée mais mange le bas de l'image.
       const low = center[1] - 0.14 * dist;
       const crowd = [-0.7, 0, 0.7].filter((x) => blocked(obstacles, from[1], [center[0] + Math.cos(a) * w * x, low, center[2] - Math.sin(a) * w * x], own[k], 0.6)).length;
-      const cost = barred * 1.5 + crowd * 0.4 + hidden * 0.16 + Math.abs(da);
+      const cost = barred * 1.5 + crowd * 0.9 + hidden * 0.3 + Math.abs(da);
       if (!best || cost < best.cost - 1e-9) best = { a, cost };
       if (best.cost <= Math.abs(da)) break;
     }

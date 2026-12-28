@@ -148,8 +148,8 @@ export function noteLightPass(camera, { depthAt, normalAt, albedoAt, glossAt, u 
     const edge = float(1).sub(gap.div(C.w).pow(2)).max(0).toVar();
     const fall = edge.mul(edge).div(gap.div(SIZE).pow(2).add(1));
     // (Une source longue enveloppe ce qu'elle éclaire : l'incidence n'y tombe jamais d'un coup à zéro.)
-    const turned = dot(facing, way.div(max(far, 1e-4))).mul(0.62).add(0.38).max(0);
-    const around = C.rgb.mul(fall).mul(turned).mul(albedo.add(0.07)).mul(noteGain.glow).mul(own.oneMinus());
+    const turned = dot(facing, way.div(max(far, 1e-4))).mul(0.8).add(0.2).max(0);
+    const around = C.rgb.mul(fall).mul(turned).mul(albedo.add(0.07)).mul(noteGain.glow).mul(0.8).mul(own.oneMinus());
     // Reflet : le point de la source le plus proche du rayon réfléchi, élargi par la rugosité (une source longue fait un trait).
     const eye = normalize(u.eye.sub(p)).toVar();
     const gloss = glossAt(at).toVar();

@@ -377,6 +377,8 @@ export class PostFX {
       // égale, rails, montants et cordes ne font qu'une dentelle où l'œil ne trouve rien.
       // (Distance au plus proche instrument, chacun une boîte : quelques opérations par boîte, et rien hors de la machine.)
       const body = smoothstep(half.add(0.5), half, at.x.abs()).mul(smoothstep(high.add(2.4), high.add(1.8), at.y)).mul(smoothstep(0.02, 0.4, at.y)).mul(step(back.sub(1.4), at.z)).mul(smoothstep(u.spotNear.add(0.3), u.spotNear.sub(0.3), at.z)).mul(solid).mul(u.spotGain).toVar();
+      // (L'orchestre est rond : la boîte y mordait sur la conque, et y découpait un grand panneau noir.)
+      body.mulAssign(mix(float(1), smoothstep(half.sub(0.1), half.sub(0.7), length(at.xz)), step(0.001, u.floorDim)));
       If(body.greaterThan(0.004), () => {
         const off = float(1).toVar();
         // Là où deux boîtes se touchent, leurs réglages se fondent : choisir la plus proche traçait à leur jonction des
@@ -413,7 +415,15 @@ export class PostFX {
         base.rgb.assign(mix(base.rgb, ghost.rgb.div(ghost.w.max(1)), ghost.w.min(1).mul(lead.oneMinus()).mul(body).mul(u.faint)));
         // Ce qui porte passe derrière : moins de lumière et moins de couleur, sauf les billes et les tubes allumés.
         base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)), hold.mul(lead.oneMinus()).mul(0.45)));
-        base.rgb.mulAssign(mix(vec3(1), mix(vec3(u.spotLow), u.spotTone.mul(u.spotHigh).mul(pale.mul(-0.5).add(1)).mul(mix(u.spotRest, float(1), live)), lead), hold));
+        // (Jamais au-delà du blanc : un tuyau clair, dans la boîte d'un instrument, y brûlait et l'emportait sur ce qui joue.)
+        const lift = mix(vec3(u.spotLow), u.spotTone.mul(u.spotHigh).mul(pale.mul(-0.5).add(1)).mul(mix(u.spotRest, float(1), live)), lead);
+        base.rgb.mulAssign(mix(vec3(1), min(lift, vec3(max(float(1), mix(float(0.55), float(0.2), pale).div(luminance(base.rgb).max(1e-3))))), hold));
+        // Dans la salle, un rail poli renvoie la poursuite et devient la chose la plus blanche de l'image : son éclat est
+        // plié sous celui des instruments. (Ce qui a une couleur, une note, une bille allumée, garde la sienne.)
+        const glare = luminance(base.rgb).toVar();
+        const tinted = smoothstep(0.35, 0.65, max(base.r, max(base.g, base.b)).sub(min(base.r, min(base.g, base.b))).div(max(base.r, max(base.g, base.b)).max(1e-3)));
+        const folded = min(glare, float(0.3).add(glare.sub(0.3).max(0).mul(0.18)));
+        base.rgb.mulAssign(mix(float(1), folded.div(glare.max(1e-3)), body.mul(tinted.oneMinus()).mul(step(0.001, u.floorDim))));
       });
       const beyond = smoothstep(back.sub(1), back.sub(5), at.z).mul(u.hush).mul(u.spotGain).mul(solid);
       // (Moins de couleur et de lumière, jamais un voile : un décor laiteux ne ressemble plus à du carton éclairé.)

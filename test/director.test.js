@@ -345,5 +345,5 @@ test('on suit des billes jusqu\'à leur note, et chaque instrument se montre en 
   const framed = plan.shots.filter((s) => s.subject >= 0 && s.type !== 'flight');
   const time = (l) => l.reduce((a, s) => a + s.end - s.start, 0);
   assert.ok(time(framed.filter((s) => s.whole)) > 0.3 * time(framed), 'des plans entiers');
-  assert.ok(time(plan.shots.filter((s) => s.type === 'detail')) < 0.1 * D, 'peu de très gros plans');
+  assert.ok(time(plan.shots.filter((s) => s.type === 'detail')) < 0.18 * D, 'peu de très gros plans');
 });
