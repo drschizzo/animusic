@@ -29,6 +29,7 @@ const HAZE_TINT = 0.2; // part de la couleur d'horizon de la section dans la bru
 const FOLLOW_HEADS = [7, 1];
 /** Le contre-jour derrière la rosace : son recul (m), son ouverture, et le point du sol qu'il vise à travers elle. */
 const ROSE_LAMP = { behind: 15, angle: 0.62, across: 0.1, ahead: 9, hall: 0.12, air: 8, power: 3, dusk: 0.62 };
+const NIGHT_RIM = 9; // force du liseré quand le plateau est éteint
 const HOLD = 2.5; // (s) une tête de poursuite garde son instrument au moins ce temps, s'il joue
 const SLEW = 3; // (m/s) vitesse maximale du point visé au sol par une tête
 // Machine unique : ses instruments sont empilés, les poursuites les prennent de face, depuis le balcon de la salle.
@@ -951,8 +952,8 @@ export class Environment {
     const on = (0.12 + 0.88 * lit.base) * dusk;
     this.key.color.setHex(this.salle.key.color);
     this.key.intensity = this.salle.key.power * on * (1 - 0.12 * this.wide);
-    this.scene.environmentIntensity = this.salle.env * (0.25 + 0.75 * lit.base) * (0.25 + 0.75 * dusk);
-    nodes.rimLight.uColor.value.setRGB(0, 0, 0);
+    this.scene.environmentIntensity = this.salle.env * (0.36 + 0.64 * lit.base + 0.25 * (lit.dawn ?? 0)) * (0.25 + 0.75 * dusk);
+    this.nightRim(lit, on);
     this.follows[0].light.intensity *= this.salle.face.power;
     this.follows[0].light.color.lerp(_c2.setHex(this.salle.face.color), 0.6);
     const back = this.follows[1].light;
@@ -965,7 +966,7 @@ export class Environment {
       const power = this.theme.world === 'papier' ? ROSE_LAMP.power * 2.6 : ROSE_LAMP.power;
       back.intensity = this.shot.back.power * (0.25 * lit.base + power * rose) * (this._dip ?? 1);
     }
-    this.shell.uniforms.uWash.value *= this.salle.wash * dusk;
+    this.shell.uniforms.uWash.value *= this.salle.wash * dusk * (1 + 1.5 * (lit.dawn ?? 0));
     this.edgeMat.emissiveIntensity *= this.salle.edge;
     if (!mood) return;
     // (Repris de la section à chaque image, voir update : ces réductions ne se cumulent pas.)
@@ -981,6 +982,16 @@ export class Environment {
     g.sat = (0.86 + 0.1 * g.sat) * (this.salle.sat ?? 1);
   }
 
+  /**
+   * Quand le plateau s'éteint (lever, finale), un contre-jour froid en dessine encore les arêtes : une silhouette, jamais un
+   * trou noir. Rien en pleine lumière, où un liseré ne ferait que trahir l'image de synthèse.
+   */
+  nightRim(lit, on) {
+    const dark = THREE.MathUtils.smoothstep(1 - on, 0.35, 0.95);
+    const hold = Math.max(Math.min(1, lit.rims), this.slide.view ? Math.min(1, lit.rose) : 0);
+    nodes.rimLight.uColor.value.setHex(this.theme.rimCool).multiplyScalar(dark * hold * (this.theme.nightRim ?? NIGHT_RIM));
+  }
+
   /** Le jour cède à la rosace. @returns { rose : force de sa lampe, dusk : part du jour qui reste } */
   dusk(lit) {
     const rose = this.slide.view ? lit.rose : 0;
@@ -988,7 +999,7 @@ export class Environment {
     const deep = this.theme.world === 'papier' ? ROSE_LAMP.dusk * 0.85 : ROSE_LAMP.dusk;
     // (Quand elle s'éteint, le jour ne revient pas : la nuit tient tant que le plateau est éteint.)
     const night = this.slide.view ? Math.max(Math.min(1, rose), 1 - lit.base) : 0;
-    return { rose, dusk: 1 - deep * night * (this.roseShot ? 1 : 0.3 + 0.7 * this.wide) }; // (de près, la frappe garde son jour)
+    return { rose, dusk: 1 - deep * night * (1 - 0.8 * (lit.dawn ?? 0)) * (this.roseShot ? 1 : 0.3 + 0.7 * this.wide) }; // (de près, la frappe garde son jour)
   }
 
   /** Éclairage de l'atelier : même conduite que la salle (allumage, extinction, éclats), en lumières de tournage. */
@@ -998,10 +1009,10 @@ export class Environment {
     const on = (0.1 + 0.9 * lit.base) * dusk;
     this.key.color.setHex(this.shot.key.color);
     this.key.intensity = this.shot.key.power * on;
-    this.scene.environmentIntensity = this.shot.env * (0.3 + 0.7 * lit.base) * (0.25 + 0.75 * dusk);
-    nodes.rimLight.uColor.value.setRGB(0, 0, 0);
+    this.scene.environmentIntensity = this.shot.env * (0.4 + 0.6 * lit.base + 0.25 * (lit.dawn ?? 0)) * (0.25 + 0.75 * dusk);
+    this.nightRim(lit, on);
     if (mood) this._tmpColor.setHex(moodFor(this.theme, mood.fromRole).accent).lerp(_c2.setHex(moodFor(this.theme, mood.role).accent), mood.blend);
-    this.workshop.setDay(this.shot.day * (0.35 + 0.65 * lit.base) * dusk * dusk, this._tmpColor, mood ? this.shot.tint : 0);
+    this.workshop.setDay(this.shot.day * (0.35 + 0.65 * lit.base + 0.4 * (lit.dawn ?? 0)) * dusk * dusk, this._tmpColor, mood ? this.shot.tint : 0);
     this.scene.fog.color.setHex(this.shot.haze);
     // (La face suit le sujet ; le contre-jour vient de derrière, à l'opposé de la clé, et traverse la machine.)
     this.follows[0].light.intensity *= this.shot.face.power;

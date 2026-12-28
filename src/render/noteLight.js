@@ -168,7 +168,9 @@ export function noteLightPass(camera, { depthAt, normalAt, albedoAt, glossAt, u 
     // (Une grande pièce, pavillon ou peau, rayonne moins par surface et reste vive en son cœur : toute égale, c'était une pastille.)
     const large = smoothstep(0.03, 0.11, A.w).toVar();
     const heart = mix(float(1), exp(far.div(A.w.max(0.01)).pow(2).mul(-2.2)).mul(0.75).add(0.16), large).toVar();
-    const body = C.rgb.mul(front).mul(luminance(albedo).mul(0.6).add(0.4)).mul(noteGain.body).mul(own).mul(heart);
+    const body = C.rgb.mul(front).mul(luminance(albedo).mul(0.6).add(0.4)).mul(noteGain.body).mul(own).mul(heart)
+      // (Une peau, une cymbale : grandes et claires, elles prennent déjà la teinte ; ajoutée en plein, leur lueur les brûlait au blanc.)
+      .mul(mix(float(1), float(1).div(luminance(albedo).mul(2.2).add(1)), large));
     const solid = vec4(around.add(mirrored).add(body), own.mul(B.w).mul(noteGain.tint).mul(large.mul(-0.3).add(1))).mul(step(z, 0.9999999)).toVar();
     // Corde qui vibre : l'œil en voit le fuseau, large au milieu. Il est là où le regard passe au plus près d'elle, si rien
     // ne la cache, et ne descend pas sous deux pixels : plus fine, elle disparaissait à l'image avec sa note.

@@ -134,7 +134,7 @@ function replayAt(plan, t, out) {
 /**
  * Niveaux à l'instant t : { base (face, lumière principale, ambiance), rims (contre-jours),
  * beams (têtes et poursuites), house (conque et fond), flash (surcroît d'exposition),
- * tension (0..1, montée en cours), surge (surcroît des faisceaux), rose (lampe de la rosace, 0..1, davantage à la finale), air (part de ses rayons), replay (voir replayAt) }.
+ * tension (0..1, montée en cours), surge (surcroît des faisceaux), dawn (0..1, le lever : le fond éclairé avant la machine), rose (lampe de la rosace, 0..1, davantage à la finale), air (part de ses rayons), replay (voir replayAt) }.
  */
 export function showAt(plan, t, out = {}) {
   const o = plan.options;
@@ -177,6 +177,7 @@ export function showAt(plan, t, out = {}) {
   out.tension = tension;
   out.surge = surge;
   out.rose = rose;
+  out.dawn = ramp(t, s + o.standby, 1.6) * (1 - ramp(t, s + o.baseAt, o.baseRise)); // le lever : le lieu s'éclaire derrière la machine, encore éteinte
   // (Pendant le jeu, ses rayons restent discrets : ils voileraient la machine, et le final n'aurait plus rien à montrer.)
   const { rose: r, baseAt, baseRise } = o;
   out.air = t > L ? lerp(r.air, 1, ramp(t, L, 1.6)) : lerp(1, r.air, ramp(t, s + baseAt, baseRise + 0.8));

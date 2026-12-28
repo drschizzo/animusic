@@ -807,7 +807,7 @@ export function planShots(ensemble, options = {}) {
       // plongeante : les gradins se lisent en terrasses et la conque ne mange plus le haut de
       // l'image.
       const dist = (0.54 * across) / tanH + 0.3 * spread.halfZ;
-      const elevation = place === 'low' ? 0.05 : place === 'top' ? 0.62 : place === 'side' ? 0.27 : 0.16 + random() * 0.08; // ≈ 9 à 14° de face
+      const elevation = place === 'low' ? 0.12 : place === 'top' ? 0.62 : place === 'side' ? 0.27 : 0.16 + random() * 0.08; // ≈ 9 à 14° de face
       if (place === 'group') {
         const now = inst.map((ins, k) => [power(k, t, t + 4), ins.focus.center]).filter(([p]) => p > 0).sort((a, b) => b[0] - a[0]).slice(0, 3);
         const sum = now.reduce((s, [p]) => s + p, 0);

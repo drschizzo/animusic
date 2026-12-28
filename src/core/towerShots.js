@@ -19,9 +19,28 @@ const ROUND = ['bay', 'circuit', 'bay', 'wide', 'bay', 'circuit', 'circuit'];
 const CIRCUITS = ['heart', 'leap', 'duo', 'mint', 'hops', 'ride', 'leap', 'beat', 'duo', 'heart', 'ride', 'mint', 'hops'];
 // Avec la rosace (models/rosace.js) : le bras d'où tombent les billes, et le vitrail entier.
 const ROSES = ['rose', 'arm'];
-const REST = 22; // (s) au plus sans la voir : c'est le morceau qui s'y grave
+const REST = 32; // (s) au plus sans la voir : c'est le morceau qui s'y grave
 const WIDES = ['oblique', 'wide', 'three', 'low'];
-const PUSH = 0.75; // part du chemin parcourue vers la zone frappée pendant un portrait
+// Façons de cadrer un instrument, dans l'ordre où on le retrouve : entier puis approché ; de l'autre côté, d'en dessous, sur
+// ce qui joue ; à la frappe même, en longue focale ; en enfilade, le long de la rangée. `turn` : écart à la face (rad), du
+// début à la fin du plan. Sans cela, un instrument revenait trois fois dans le même cadre.
+const VIEWS = [
+  { turn: [0.3, 0.12] },
+  { turn: [0.52, 0.36], close: true, slopes: [-0.2, -0.08, 0.13, 0] },
+  { turn: [0.2, 0.42], macro: true, slopes: [0.24, 0.1, -0.1] },
+  { turn: [0.92, 0.72], close: true, slopes: [0.16, 0.02, 0.3] },
+  { turn: [0.14, 0.34], slopes: [0.3, 0.13, 0] },
+];
+// Première apparition : l'instrument entier, mais pas toujours du même angle (cinq entrées de suite, de face, se confondaient).
+const DEBUTS = [
+  { turn: [0.3, 0.12] },
+  { turn: [0.66, 0.46], slopes: [0.02, 0.13, -0.13] },
+  { turn: [0.12, 0.34], slopes: [-0.24, -0.13, 0] },
+  { turn: [0.58, 0.4], slopes: [0.34, 0.2, 0.13] },
+];
+const FULL = 0.5; // part de l'image que la machine occupe au moins dans un plan de circuit ; en dessous, on filme surtout un mur
+const MACRO = { fov: 21, half: 1.25 };
+const PUSH = 0.6; // part du chemin parcourue vers la zone frappée pendant un portrait
 const WANT = { bay: 6, solo: 6.5, debut: 5, ride: 9, heart: 6, mint: 7, beat: 5.5, leap: 6.5, hops: 6, duo: 8, rose: 7, arm: 6.5, wide: 6, oblique: 6.5, three: 6, low: 6 }; // (s) durées visées
 const LEAD = 0.9; // (s) avance du plan sur une première note
 const LATE = 16; // (s) passé ce délai, une entrée n'en est plus une
@@ -46,6 +65,7 @@ export function planTowerShots(ensemble) {
   const shots = [];
   const shown = new Map(); // instrument → fin de son dernier plan
   const rode = new Map();
+  const visits = new Map(); // instrument → { n : ses portraits, side : côté du dernier }
   const turn = { round: 0, circuit: 0, wide: 0, solo: 0, rose: 0 };
   let seen = start; // fin du dernier plan qui montrait la rosace de près
 
@@ -80,6 +100,13 @@ export function planTowerShots(ensemble) {
     const side = shots.length % 2 ? 1 : -1;
     const s = { subject: -1, side, ...shot, start: t, end: next, cut: true };
     if (s.type === 'bay') {
+      const been = visits.get(s.subject) ?? { n: 0, side: -side };
+      const single = s.bays.length === 1;
+      if (single && framed(s, been, t, next)) {
+        visits.set(s.subject, { n: been.n + 1, side: s.side });
+        return done(s, next);
+      }
+      if (single) visits.set(s.subject, { n: been.n + 1, side });
       // Serré sur ce qui joue, si rien ne le cache ; sinon l'instrument entier.
       if (s.close) s.close = playedZone(ensemble, s.bays[0], t, next);
       const slopes = s.bays.every((b) => TOPS.has(instruments[b.instrument]?.kind)) ? ABOVE : SLOPES;
@@ -95,11 +122,34 @@ export function planTowerShots(ensemble) {
         if (near && hiddenPart(tower, s.bays[0], bayEye(bayFrame(s.bays, 16 / 9, near), s.side, s.slope, 1), near) <= 0.1) s.near = near;
       }
     }
+    done(s, next);
+  };
+  const done = (s, next) => {
     for (const k of s.subjects ?? (s.subject >= 0 ? [s.subject] : [])) {
       shown.set(k, next);
       if (first[k] < next - 0.8) fresh.delete(k);
     }
     shots.push(s);
+  };
+  /** Un cadre que cet instrument n'a pas encore eu, à partir de sa deuxième apparition ; faux si tous le cachent. */
+  const framed = (s, been, a, b) => {
+    const [bay] = s.bays;
+    const list = been.n ? VIEWS : DEBUTS;
+    const from = been.n || visits.size;
+    for (let i = 0; i < list.length; i++) {
+      const view = list[(from + i) % list.length];
+      const zone = view.close || view.macro ? playedZone(ensemble, bay, a, b) : null;
+      if ((view.close || view.macro) && !zone) continue;
+      // (De très près, tout ce qui joue doit tenir dans l'image : une frappe hors champ ne raconte rien.)
+      if (view.macro && (zone.path || zone.half > MACRO.half || instruments[bay.instrument]?.kind === 'drums')) continue;
+      const above = TOPS.has(instruments[bay.instrument]?.kind);
+      const slopes = above ? ABOVE : (view.slopes ?? SLOPES);
+      const seen = clearView(tower, s.bays, -been.side, zone, slopes, view.turn);
+      if (seen.hidden > 0.12) continue;
+      Object.assign(s, seen, { close: zone, turn: view.turn, macro: Boolean(view.macro) });
+      return true;
+    }
+    return false;
   };
   const portrait = (ks, extra = {}) => ({ type: 'bay', subject: ks[0], subjects: ks, bays: ks.map((k) => bayOf.get(k)), bay: bayOf.get(ks[0]), ...extra });
 
@@ -149,6 +199,7 @@ export function planTowerShots(ensemble) {
         // (Trop court pour raconter un circuit : mieux vaut un instrument.)
         shot = next - t < (ROSES.includes(kind) ? 3.4 : 4.5) ? null : kind === 'ride' || kind === 'duo' ? ((kind === 'duo' || !shots.some((s) => s.type === 'duo')) && duoShot(tower, t, next, rode, ear)) || rideShot(tower, t, next, rode, ear) : { type: kind };
       }
+      if (shot && CIRCUITS.includes(shot.type) && fullness({ tower, instruments, rosace }, { side: shots.length % 2 ? 1 : -1, ...shot, start: t, end: next }) < FULL) shot = null;
       if (!shot) {
         next = close(WANT.bay);
         const k = listenTo(t, next);
@@ -212,7 +263,7 @@ const ABOVE = [0.42, 0.3, 0.2, 0.13, 0, -0.13];
 const TOPS = new Set(['keys', 'marimba']);
 
 /** Cadre d'un étage (ou de plusieurs voisins) : la visée et le recul qui le font tenir dans l'image ; `close` : de plus près. */
-function bayFrame(bays, aspect, close = null) {
+function bayFrame(bays, aspect, close = null, macro = false) {
   const lo = [Infinity, Infinity, Infinity];
   const hi = [-Infinity, -Infinity, -Infinity];
   for (const bay of bays) {
@@ -231,23 +282,27 @@ function bayFrame(bays, aspect, close = null) {
   const dist = (Math.max((hi[0] - lo[0]) / 2 / aspect, h / 2) / tan(LENS.bay)) * 1.08;
   if (!close) return { target, dist: dist + deep };
   // (Assez de recul pour voir d'où vient la bille, et toutes les notes jouées.)
+  if (macro) {
+    const far = Math.max(close.half / aspect, 0.62) / tan(MACRO.fov) * 1.12;
+    return { target: [close.x, lerp(target[1], close.y, 0.8), target[2]], dist: far + deep };
+  }
   const near = clamp(close.half / aspect / tan(LENS.bay), dist * 0.55, dist * 0.9);
   const k = 1 - near / dist;
   return { target: [lerp(target[0], close.x, Math.min(1, k * 2.6)), lerp(target[1], close.y, Math.min(1, k * 1.6)), target[2]], dist: near + deep };
 }
 
-function bayEye({ target, dist }, side, slope, u) {
-  const a = side * lerp(0.3, 0.12, u);
+function bayEye({ target, dist }, side, slope, u, turn = VIEWS[0].turn) {
+  const a = side * lerp(turn[0], turn[1], u);
   return [target[0] + Math.sin(a) * dist, Math.max(0.7, target[1] + dist * slope), target[2] + Math.cos(a) * dist];
 }
 
 /** Le côté et la hauteur d'où les voisins, qui avancent parfois au-dessus d'un étage, le cachent le moins. */
-export function clearView(tower, bays, side, close = null, slopes = SLOPES) {
+export function clearView(tower, bays, side, close = null, slopes = SLOPES, turn = VIEWS[0].turn) {
   const frame = bayFrame(bays, 16 / 9, close);
   let best = null;
   for (const [i, slope] of slopes.entries())
     for (const way of [side, -side]) {
-      const eyes = [0, 1].map((u) => bayEye(frame, way, slope, u));
+      const eyes = [0, 1].map((u) => bayEye(frame, way, slope, u, turn));
       const hidden = bays.reduce((sum, bay) => sum + eyes.reduce((q, eye) => q + hiddenPart(tower, bay, eye, close), 0) / 2, 0) / bays.length;
       const cost = hidden + i * 0.05 + (way === side ? 0 : 0.02);
       if (!best || cost < best.cost) best = { cost, hidden, side: way, slope };
@@ -349,14 +404,14 @@ function frameShot(plan, shot, t, aspect) {
   const { tower } = plan;
   const u = smoothstep(clamp((t - shot.start) / (shot.end - shot.start), 0, 1));
   if (shot.type === 'bay') {
-    const frame = bayFrame(shot.bays, aspect, zoneAt(shot.close, t));
+    const frame = bayFrame(shot.bays, aspect, zoneAt(shot.close, t), shot.macro);
     if (shot.near) {
       const near = bayFrame(shot.bays, aspect, zoneAt(shot.near, t));
       const k = PUSH * smoothstep(clamp((t - shot.start) / Math.min(4, shot.end - shot.start), 0, 1));
       frame.dist = lerp(frame.dist, near.dist, k);
       for (let i = 0; i < 3; i++) frame.target[i] = lerp(frame.target[i], near.target[i], k);
     }
-    return { position: bayEye(frame, shot.side, shot.slope, u), target: frame.target, aperture: 0.6, fov: LENS.bay };
+    return { position: bayEye(frame, shot.side, shot.slope, u, shot.turn), target: frame.target, aperture: 0.6, fov: shot.macro ? MACRO.fov : LENS.bay };
   }
   if (shot.type === 'ride') {
     // Visée lissée : elle descend avec la bille, qui va et vient dans le cadre.
@@ -377,8 +432,8 @@ function frameShot(plan, shot, t, aspect) {
     const frame = bayFrame([bay], aspect);
     const open = smoothstep(clamp((t - shot.ball.time + 1.2) / 2, 0, 1)) * 0.6;
     for (let k = 0; k < 3; k++) target[k] = lerp(target[k], frame.target[k], open);
-    const dist = lerp(5.6, Math.max(5.6, frame.dist), open);
-    return { position: [target[0] + shot.side * 1.1, target[1] + 0.7, Math.max(target[2], 0) + dist], target, aperture: 0.7, fov: LENS.ride };
+    const dist = lerp(4.6, Math.max(5.6, frame.dist), open);
+    return { position: [target[0] + shot.side * 1.1, target[1] + 0.7, Math.max(target[2], 0) + dist], target, aperture: 0.4, fov: LENS.ride };
   }
   if (shot.type === 'duo') {
     const target = [0, 0, 0];
@@ -512,6 +567,35 @@ function busiest(tower, top, a, b) {
     if (!best || n > best.n) best = { n, l };
   }
   return best?.l ?? null;
+}
+
+/** Part de l'image occupée par la machine ou la rosace, au pire moment du plan (une grille de rayons). */
+function fullness(plan, shot) {
+  const { tower, rosace } = plan;
+  const solids = tower.bays.map((b) => [[b.x0, b.y, b.deck.z0], [b.x1, b.y + b.height, b.deck.z1]]);
+  const { drum } = tower;
+  solids.push([[-drum.half, drum.y - drum.r, drum.z - drum.r], [drum.half, drum.y + drum.r, drum.z + drum.r]]);
+  if (rosace) solids.push([rosace.center.map((c, k) => c - (k === 2 ? 0.1 : rosace.R * 0.88)), rosace.center.map((c, k) => c + (k === 2 ? 0.1 : rosace.R * 0.88))]);
+  let least = 1;
+  for (const u of [0.1, 0.5, 0.9]) {
+    const { position: eye, target, fov } = frameShot(plan, shot, lerp(shot.start, shot.end, u), 16 / 9);
+    const f = target.map((c, k) => c - eye[k]);
+    const len = Math.hypot(...f) || 1;
+    for (let k = 0; k < 3; k++) f[k] /= len;
+    const flat = Math.hypot(f[0], f[2]) || 1;
+    const right = [-f[2] / flat, 0, f[0] / flat];
+    const up = [-right[2] * f[1], right[2] * f[0] - right[0] * f[2], right[0] * f[1]];
+    const h = tan(fov);
+    let n = 0;
+    for (let i = 0; i < 9; i++)
+      for (let j = 0; j < 5; j++) {
+        const [x, y] = [((i + 0.5) / 4.5 - 1) * h * (16 / 9), ((j + 0.5) / 2.5 - 1) * h];
+        const far = eye.map((e, k) => e + 40 * (f[k] + right[k] * x + up[k] * y));
+        if (solids.some(([lo, hi]) => crosses(eye, far, lo, hi))) n++;
+      }
+    least = Math.min(least, n / 45);
+  }
+  return least;
 }
 
 function towerPose(plan, t, aspect) {

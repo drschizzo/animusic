@@ -488,7 +488,7 @@ export class Stage {
     elastic.on = !tower && creatures.on;
     const { look, voice } = theme();
     this.post.setLook?.(Boolean(tower), look);
-    this.post.setFrame?.(tower, look);
+    this.post.setFrame?.(tower, look, ensemble);
     this.stop = look?.exposure ?? 1; // diaphragme du monde
     nodes.voiceGlow.value = voice?.glow ?? 0.22;
     this.environment.facade = tower ? { half: tower.half, height: tower.crest, front: Math.max(...tower.bays.map((b) => b.deck.z1)), feet: tower.frame.boards.filter((b) => b.c[1] - b.size[1] / 2 < 0.05).map(({ c, size }) => [c[0] - size[0] / 2, c[0] + size[0] / 2, c[2] - size[2] / 2, c[2] + size[2] / 2]) } : null;
@@ -813,6 +813,9 @@ export class Stage {
       const lead = featured?.includes(k) ? 0.75 : 0;
       this.spots[k].featured = Boolean(featured?.includes(k));
       this.spots[k].level = d >= 1 ? Math.max(activity, lead) : 0;
+      // En train de jouer : il s'éclaire un peu avant sa note, et ne s'éteint pas entre deux.
+      const rest = Math.max(i >= 0 ? Math.exp(-Math.max(0, t - on[i] - 0.8) * 1.1) : 0, on[i + 1] !== undefined ? 1 - THREE.MathUtils.clamp((on[i + 1] - t) / 0.7, 0, 1) : 0);
+      this.spots[k].playing = rest * rest * (3 - 2 * rest);
       if (halo) {
         const rising = d > 0 && d < 1 ? Math.sin(Math.PI * Math.min(1, d)) : 0;
         // Mise sous tension : le liseré s'embrase dans la seconde qui précède la première note
@@ -832,6 +835,7 @@ export class Stage {
     spill.end();
     noteLight.end();
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();
+    this.post?.setPlaying?.(this.spots, this.ensemble?.tower?.bays);
     this.assignLamps();
     if (this.song) this.mood = sectionAt(this.song, t);
     if (this.showPlan) showAt(this.showPlan, t, this.lights);
