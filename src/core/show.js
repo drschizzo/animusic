@@ -112,7 +112,7 @@ function roseAt(plan, t, tension, surge) {
   // Au lever, elle est seule dans le noir ; le jour qui monte la ramène à son niveau.
   level = lerp(0.95 * ramp(t, plan.start + rimsAt, 0.7), level, ramp(t, plan.start + baseAt, baseRise + 0.8));
   const L = plan.lastNote;
-  if (t > L) level = lerp(level, r.last, ramp(t, L, 1.6)) * (1 - ramp(t, L + r.close[1] - 0.1, 0.8));
+  if (t > L) level = lerp(level, r.last, ramp(t, L, 1.6)) * (1 - ramp(t, L + r.close[1] + 1, 0.9));
   return level;
 }
 

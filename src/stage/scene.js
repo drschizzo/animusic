@@ -857,7 +857,7 @@ export class Stage {
     this.edit.light(this.lights);
     if (this.rosaceView) {
       const { u, model } = this.rosaceView;
-      const { veil = 0, open = 1, close = 0 } = this.lights?.replay ?? {};
+      const { veil = 0, open = 1 } = this.lights?.replay ?? {};
       // (Seules dans le noir, à la finale, les billes percent la brume qu'elles colorent ; où elles sont déjà des lampes, elles suffisent.)
       // (Où tout est sombre, elle brûlait au blanc et la machine disparaissait dessous.)
       const calm = 1 - veil * ({ abysses: 0.55, neon: 0.35 }[theme().world] ?? 0);
@@ -865,7 +865,8 @@ export class Stage {
       u.uRose.value = calm * (0.12 + 1.5 * (this.lights?.rose ?? 0.6)) * (theme().voice?.lights ? 1 : 1 + (this.ensemble?.tower ? 7 : 10) * veil);
       const edge = Math.max(0.4, (model.last - model.first) * 0.035);
       const at = (x) => model.first + (model.last - model.first + 2 * edge) * x;
-      u.uVeil.value.set(veil, open > 0 ? at(open) : -1e4, close > 0 ? at(close) : -1e4, edge);
+      // (À la fin les instruments s'éteignent un à un, voir encore.js ; la rosace, elle, reste : c'est la dernière image.)
+      u.uVeil.value.set(veil, open > 0 ? at(open) : -1e4, -1e4, edge);
     }
     // Battue du morceau (grosse caisse) : le décor respire avec elle.
     this.pulse = this.kickPiece ? hitPulse(this.kick, this.kickPiece, t).pulse : 0;
