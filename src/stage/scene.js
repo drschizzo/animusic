@@ -844,7 +844,7 @@ export class Stage {
       const { x: veil, y: open, w: edge } = u.uVeil.value;
       const { encore } = this.rosaceView;
       const { close = 0 } = this.lights?.replay ?? {};
-      encore.update(veil, open, close, edge * 1.5);
+      encore.update(veil, open, close, this.lights?.replay?.span ?? edge * 1.5);
       // Sur l'accord final, tous les instruments sont en lumière ; puis chacun s'éteint à son tour, sans jamais disparaître.
       if (veil > 0) this.spots.forEach((s, k) => (s.playing = THREE.MathUtils.lerp(s.playing, 1 - 0.7 * encore.gone(k, close), veil)));
     }
@@ -857,7 +857,7 @@ export class Stage {
     this.edit.light(this.lights);
     if (this.rosaceView) {
       const { u, model } = this.rosaceView;
-      const { veil = 0, open = 1 } = this.lights?.replay ?? {};
+      const { veil = 0, open = 1, now = null, span = null } = this.lights?.replay ?? {};
       // (Seules dans le noir, à la finale, les billes percent la brume qu'elles colorent ; où elles sont déjà des lampes, elles suffisent.)
       // (Où tout est sombre, elle brûlait au blanc et la machine disparaissait dessous.)
       const calm = 1 - veil * ({ abysses: 0.55, neon: 0.35 }[theme().world] ?? 0);
@@ -866,7 +866,7 @@ export class Stage {
       const edge = Math.max(0.4, (model.last - model.first) * 0.035);
       const at = (x) => model.first + (model.last - model.first + 2 * edge) * x;
       // (À la fin les instruments s'éteignent un à un, voir encore.js ; la rosace, elle, reste : c'est la dernière image.)
-      u.uVeil.value.set(veil, open > 0 ? at(open) : -1e4, -1e4, edge);
+      u.uVeil.value.set(veil, now !== null ? now + 0.3 : open > 0 ? at(open) : -1e4, -1e4, span !== null ? Math.max(0.3, span * 0.35) : edge);
     }
     // Battue du morceau (grosse caisse) : le décor respire avec elle.
     this.pulse = this.kickPiece ? hitPulse(this.kick, this.kickPiece, t).pulse : 0;

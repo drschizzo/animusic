@@ -8,6 +8,8 @@
 //    se resserrent et s'avivent (la tension monte) ;
 //  - les coups de lumière : à l'entrée de cette section, un éclat de toute la salle, puis les
 //    faisceaux à pleine puissance qui retombent ;
+//  - le sommet (apex.js), une fois par morceau : une longue montée, la salle retient son souffle, puis tout ce qu'on a
+//    entendu jusque-là s'allume d'un coup dans la rosace, et chaque note y ajoute la sienne ;
 //  - la finale : après la dernière note, un dernier éclat, puis la machine s'éteint (la face,
 //    les faisceaux, enfin les contre-jours) jusqu'au noir ;
 //  - la rosace (machine unique, models/rosace.js) : la lampe qui la traverse. Première allumée, dans le noir ; retenue
@@ -18,6 +20,7 @@
 // aux réglages de l'éclairage) et l'éclat (surcroît d'exposition).
 
 import { clamp, lerp, smoothstep, lowerBound } from './util.js';
+import { APEX, apexOf } from './apex.js';
 
 export const SHOW_DEFAULTS = {
   opening: 4.2, // (s) durée de l'allumage, ajoutée avant le morceau
@@ -40,6 +43,9 @@ export const SHOW_DEFAULTS = {
   // Finale plus longue ; force dans la section la plus calme, la plus intense ; (s) fondu entre elles ; part de ses rayons dans
   // l'air pendant le jeu. Puis, en secondes après la dernière note : le noir, le morceau rejoué en lumière, son extinction.
   rose: { finale: 12.5, low: 0.18, high: 0.78, glide: 5, air: 0.25, last: 1.7, veil: [0.3, 1.2], open: [1.6, 6.4], close: [8.8, 11.6] },
+  // Le sommet, en secondes : la montée, le souffle coupé, le temps de tout rallumer, la retombée ; puis la part de jour gardée,
+  // la force de la lampe, celle de ses rayons, et ce que l'œil voit encore d'une note une fois la roue allumée.
+  apex: { build: 5, breath: 0.42, sweep: 1.5, fall: 1.8, base: 0.32, lamp: 1.7, air: 0.85, span: 1.1 },
 };
 
 /** Temps forts : grosse caisse et caisse claire s'il y a une batterie, sinon toutes les attaques. */
@@ -93,10 +99,16 @@ export function planShow(ensemble, song, options = {}) {
     if (drops.length && d - drops[drops.length - 1] < o.gap) continue;
     drops.push(d);
   }
+  // Le sommet a son propre éclat : aucun autre coup de lumière ne le précède ni ne le suit de près.
+  const apex = song ? apexOf(ensemble) : null;
+  if (apex !== null) {
+    drops.splice(0, drops.length, ...drops.filter((d) => Math.abs(d - apex) > o.gap * 0.7), apex);
+    drops.sort((a, b) => a - b);
+  }
   if (ensemble.rosace) o.finale = Math.max(o.finale, o.rose.finale);
   const [least, most] = [Math.min(...secs.map((x) => x.energy)), Math.max(...secs.map((x) => x.energy))];
   const rose = ensemble.rosace ? secs.map((x) => ({ start: x.start, level: lerp(o.rose.low, o.rose.high, most - least > 0.05 ? (x.energy - least) / (most - least) : 0.6) })) : null;
-  return { start: openingStart(ensemble, o), firstNote, lastNote, end: lastNote + o.finale, drops, rose, options: o };
+  return { start: openingStart(ensemble, o), firstNote, lastNote, end: lastNote + o.finale, drops, apex, rose, options: o };
 }
 
 /** Rampe 0 → 1 en `d` secondes à partir de `t0`, adoucie. */
@@ -116,6 +128,12 @@ function roseAt(plan, t, tension, surge) {
   return level;
 }
 
+/** Présence du sommet, 0..1 : il éclate sur l'attaque, tient le temps de son plan, puis rend la salle au jour. */
+function apexAt(plan, t) {
+  if (plan.apex === null || t < plan.apex) return 0;
+  return ramp(t, plan.apex, 0.12) * (1 - ramp(t, plan.apex + APEX.shot - 0.4, plan.options.apex.fall));
+}
+
 /**
  * Le morceau rejoué en lumière, une fois joué : l'obturateur de la lampe se ferme, puis découvre les billes dans l'ordre où
  * elles sont tombées, puis les recouvre dans le même ordre. { veil : il agit, 0..1 ; open, close : chemin parcouru, 0..1 }.
@@ -125,6 +143,20 @@ function replayAt(plan, t, out) {
   const [s, on] = [t - plan.lastNote, Boolean(plan.rose)];
   const way = ([a, b]) => clamp((s - a) / (b - a), 0, 1);
   out.veil = on ? smoothstep(way(veil)) : 0;
+  out.span = null;
+  if (plan.apex !== null && t < plan.lastNote) {
+    // Au sommet, le même obturateur : il découvre en un souffle tout ce qui est tombé depuis le début, puis suit la musique.
+    const { sweep, fall, span } = plan.options.apex;
+    const since = t - plan.apex;
+    out.veil = Math.max(out.veil, apexAt(plan, t));
+    const x = smoothstep(clamp(since / sweep, 0, 1));
+    out.open = null;
+    out.now = lerp(plan.firstNote - 1, t, x);
+    out.span = since > 0 && since < APEX.shot + fall ? lerp(6, span, x) : null;
+    out.close = 0;
+    if (out.veil > 0) return out;
+  }
+  out.now = null;
   const x = way(open);
   out.open = lerp(x, smoothstep(x), 0.5);
   out.close = on ? way(close) : 0;
@@ -157,7 +189,20 @@ export function showAt(plan, t, out = {}) {
   }
   base *= 1 - o.dip * tension * tension;
   beams *= 1 + 0.6 * tension + surge;
-  const rose = roseAt(plan, t, tension, surge);
+  let rose = roseAt(plan, t, tension, surge);
+  // Le sommet : la montée se prolonge, tout se coupe une fraction de seconde, et la rosace prend la salle.
+  const summit = apexAt(plan, t);
+  if (plan.apex !== null) {
+    const { build, breath, base: day, lamp } = o.apex;
+    const nearing = t < plan.apex ? ramp(t, plan.apex - build, build) : 0;
+    tension = Math.max(tension, nearing);
+    const hush = t < plan.apex ? ramp(t, plan.apex - breath, breath * 0.5) : 0;
+    base *= (1 - 0.35 * nearing) * (1 - 0.85 * hush) * (1 - (1 - day) * summit);
+    beams *= (1 - 0.9 * hush) * (1 - 0.8 * summit); // (blancs, les faisceaux de la salle couvraient ceux du vitrail)
+    house *= (1 - 0.8 * hush) * (1 - 0.8 * summit);
+    rims *= 1 - 0.5 * hush;
+    rose = lerp(rose * (1 - 0.9 * hush), lamp, summit);
+  }
   // Finale : un dernier éclat sur la dernière note, puis l'extinction.
   const L = plan.lastNote;
   if (t >= L) {
@@ -181,6 +226,7 @@ export function showAt(plan, t, out = {}) {
   // (Pendant le jeu, ses rayons restent discrets : ils voileraient la machine, et le final n'aurait plus rien à montrer.)
   const { rose: r, baseAt, baseRise } = o;
   out.air = t > L ? lerp(r.air, 1, ramp(t, L, 1.6)) : lerp(1, r.air, ramp(t, s + baseAt, baseRise + 0.8));
+  out.air = lerp(out.air, o.apex.air, summit);
   replayAt(plan, t, (out.replay ??= {}));
   return out;
 }

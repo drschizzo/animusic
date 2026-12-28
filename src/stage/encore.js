@@ -54,13 +54,14 @@ export class Encore {
       const gone = this.gone(part, close);
       const lately = i - lowerBound(times, open - span);
       const last = notes[i - 1];
+      const share = Math.min(1, 2.2 / Math.max(1, Math.min(SPARKS, lately))); // (une batterie frappe vingt fois au même endroit : ses éclats s'y ajoutaient jusqu'au blanc)
       const rise = THREE.MathUtils.clamp((open - times[0]) / span, 0, 1);
       const level = this.gain * veil * rise * (1 - gone * (1 - EMBER)) * (HOLD + SURGE * (lately / (lately + 6)));
       noteLight.add(HERE, from, to, 0.05, last.color, level, 0);
       for (let k = i - 1; k >= Math.max(0, i - SPARKS); k--) {
         const age = (open - times[k]) / span;
         if (age > 1) break;
-        noteLight.add(HERE, notes[k].at, notes[k].at, 0.09, notes[k].color, this.gain * veil * (1 - gone) * notes[k].force * SPARK * (1 - age) ** 3, 0.5);
+        noteLight.add(HERE, notes[k].at, notes[k].at, 0.09, notes[k].color, this.gain * veil * (1 - gone) * notes[k].force * SPARK * share * (1 - age) ** 3, 0.5);
       }
     }
   }

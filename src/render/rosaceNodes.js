@@ -63,7 +63,7 @@ export function rosaceCups(material, u) {
   // Vide, elle laisse passer un point de la lumière de derrière ; elle garde la teinte de la voix qu'elle attend.
   const empty = step(u.uNow.x, s.z);
   const hole = smoothstep(0.5, 0.2, rho);
-  material.emissiveNode = mix(u.uSky, attribute('tint', 'vec3'), 0.35).mul(hole).mul(empty).mul(u.uRose).mul(0.8);
+  material.emissiveNode = mix(u.uSky, attribute('tint', 'vec3'), 0.35).mul(hole).mul(empty).mul(u.uRose).mul(u.uVeil.x.mul(-0.93).add(1)).mul(0.8); // (au sommet du morceau, seules comptent celles qui sont pleines)
   return material;
 }
 

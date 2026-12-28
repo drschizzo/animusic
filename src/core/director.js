@@ -35,6 +35,7 @@ import { ballPosition } from '../models/choreography.js';
 import { strikesOf, hearStrikes, strikeAim, strikeSpot, strikeZone, operate, trackAt, plumbingOf, veil, flightsOf, planFlight, flightPose } from './shots.js';
 import { skyIndex } from '../models/skyway.js';
 import { listen, swellAt, heatAt, bestAccent } from './listen.js';
+import { apexOf, insertApex } from './apex.js';
 import { SECTION_DEFAULTS, introGrace, analyzeSong } from './sections.js';
 import { planShow, strongBeats } from './show.js';
 import { PROP_SIZES } from './props.js';
@@ -1841,6 +1842,8 @@ export function planShots(ensemble, options = {}) {
     prev.end = cur.end;
     shots.splice(i, 1);
   }
+  const finale = shots.findLast((s) => s.rosace === 'finale');
+  if (finale) insertApex(shots, apexOf(ensemble), { ...finale });
   const plan = { shots, solos, options: o, balls: ballsModel, obstacles, rosace };
   // Plancher à l'échelle du plan : la hauteur qu'il faut gagner pour survoler les instruments
   // sur tout le trajet du plan s'ajoute dès la première image, au lieu d'un saut en cours de
@@ -2192,7 +2195,7 @@ function finaleNear(rosace, aspect) {
 /** Finale de l'orchestre : le vitrail de près, où la lampe rejoue le morceau, puis tout le plateau. */
 function finalePose(rosace, shot, t, aspect) {
   const { center: c, R, last } = rosace;
-  const w = smoothstep(clamp((t - last - 2.4) / 6.2, 0, 1));
+  const w = shot.at !== undefined ? smoothstep(clamp((t - shot.at - 1.2) / 4.6, 0, 1)) : smoothstep(clamp((t - last - 2.4) / 6.2, 0, 1));
   const position = finaleNear(rosace, aspect);
   const target = fromSite(rosace, [c[0], c[1] - R * 0.1, c[2]]);
   return { position: position.map((v, k) => lerp(v, shot.far.position[k], w)), target: target.map((v, k) => lerp(v, shot.far.target[k], w)), aperture: 0.1, fov: LENS.finale };
