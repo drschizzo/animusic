@@ -291,11 +291,14 @@ export class Player {
    */
   restoreState(pos, at = Tone.now(), notes = false) {
     if (!this.soundfontOn) return;
-    const msgs = controllerStateAt(this.sf.frames, pos);
+    // Après les messages déjà en file (dont la pédale relevée par silence()).
+    const when = Math.max(at, Tone.now(), this.rawContext.currentTime, (this.soundfont.queuedUntil ?? 0) + 0.002) + 0.003;
+    // État à l'instant où il arrive, et non à `pos` : les réglages joués entre les deux
+    // seraient sinon écrasés par l'ancienne valeur, jusqu'au réglage suivant.
+    const msgs = controllerStateAt(this.sf.frames, pos + Math.max(0, when - at) + 1e-4);
     if (notes && !this.listenOriginal) msgs.push(...notesSoundingAt(this.sf.frames, pos));
     if (!msgs.length) return;
-    // Après les messages déjà en file (dont la pédale relevée par silence()).
-    this.soundfont.send(msgs, Math.max(at, Tone.now(), this.rawContext.currentTime, (this.soundfont.queuedUntil ?? 0) + 0.002) + 0.003);
+    this.soundfont.send(msgs, when);
   }
 
   /** Débloque le contexte audio : à appeler pendant le geste de l'utilisateur. */

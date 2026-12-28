@@ -55,6 +55,16 @@ export function buildSynthEvents(notes, drumHits, tracks, lead = 0, balanced = f
     for (const e of tracks[t]?.bends ?? []) push(e.time, ['bend', ch, bendValue(e.value)]);
   }
 
+  // Volume et expression de la batterie : ses pistes partagent un canal, comme dans le fichier.
+  // Avec plusieurs canaux d'origine, celui qui porte le plus de frappes l'emporte.
+  const hitsOf = new Map();
+  for (const h of drumHits) if (h.track !== undefined) hitsOf.set(h.track, (hitsOf.get(h.track) ?? 0) + 1);
+  const drumTrack = [...hitsOf].sort((a, b) => b[1] - a[1])[0]?.[0];
+  for (const e of ccsOf(tracks[drumTrack])) {
+    if (e.number === 7 || e.number === 11) push(e.time, ['cc', DRUM_CHANNEL, e.number, level(e.value)]);
+    else if (e.number === 121) push(e.time, ['cc', DRUM_CHANNEL, 121, e.value]);
+  }
+
   raw.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const frames = [];
   for (const [time, , msg] of raw) {
@@ -80,16 +90,32 @@ export function bendValue(v) {
   return Math.max(0, Math.min(16383, Math.round(8192 + v * (v < 0 ? 8192 : 8191))));
 }
 
+/** Valeurs de départ (General MIDI) : volume, expression, modulation, pédale. */
+const CC_DEFAULTS = [[7, 100], [11, 127], [1, 0], [64, 0]];
+
 /**
  * État des contrôleurs juste avant l'instant t (même échelle que frames) :
  * à renvoyer au synthé après un saut, pour que volume, pédale, bend… soient justes.
+ * Un réglage qui n'apparaît que plus loin dans le morceau reprend sa valeur de départ :
+ * sinon, un retour en arrière gardait le volume de l'endroit quitté.
  */
 export function controllerStateAt(frames, t) {
   const state = new Map(); // 'cc:ch:n' | 'bend:ch' → message
   for (const f of frames) {
+    for (const [type, ch, number] of f.msgs) {
+      if (type === 'bend') state.set(`bend:${ch}`, ['bend', ch, 8192]);
+      const start = type === 'cc' && CC_DEFAULTS.find(([n]) => n === number);
+      if (start) state.set(`cc:${ch}:${number}`, ['cc', ch, ...start]);
+    }
+  }
+  for (const f of frames) {
     if (f.time >= t) break;
     for (const m of f.msgs) {
-      if (m[0] === 'cc') state.set(`cc:${m[1]}:${m[2]}`, m);
+      if (m[0] === 'cc') {
+        // Remise à zéro des contrôleurs : elle efface l'expression, la modulation et la pédale.
+        if (m[2] === 121) for (const [n, v] of CC_DEFAULTS) if (n !== 7 && state.has(`cc:${m[1]}:${n}`)) state.set(`cc:${m[1]}:${n}`, ['cc', m[1], n, v]);
+        if (m[2] !== 121) state.set(`cc:${m[1]}:${m[2]}`, m);
+      }
       else if (m[0] === 'bend') state.set(`bend:${m[1]}`, m);
     }
   }
