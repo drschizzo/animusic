@@ -9,12 +9,15 @@
 //  - les coups de lumière : à l'entrée de cette section, un éclat de toute la salle, puis les
 //    faisceaux à pleine puissance qui retombent ;
 //  - la finale : après la dernière note, un dernier éclat, puis la machine s'éteint (la face,
-//    les faisceaux, enfin les contre-jours) jusqu'au noir.
+//    les faisceaux, enfin les contre-jours) jusqu'au noir ;
+//  - la rosace (machine unique, models/rosace.js) : la lampe qui la traverse. Première allumée, dans le noir ; retenue
+//    dans les passages calmes, elle prend le pas sur le jour à mesure que la musique s'intensifie. À la finale, tout
+//    s'éteint sauf elle : le morceau entier, en couleurs, reste seul quelques secondes, puis s'éteint à son tour.
 //
 // `showAt` donne à chaque instant les niveaux de chaque famille de lumières (0..1, multipliés
 // aux réglages de l'éclairage) et l'éclat (surcroît d'exposition).
 
-import { clamp, smoothstep, lowerBound } from './util.js';
+import { clamp, lerp, smoothstep, lowerBound } from './util.js';
 
 export const SHOW_DEFAULTS = {
   opening: 4.2, // (s) durée de l'allumage, ajoutée avant le morceau
@@ -34,6 +37,7 @@ export const SHOW_DEFAULTS = {
   dip: 0.45, // part de la face retirée au plus bas d'une montée
   finale: 4.5, // (s) après la dernière note : l'extinction, jusqu'au noir
   fadeAfter: 0.9, // (s) après la dernière note, la face commence à baisser
+  rose: { finale: 10, low: 0.18, high: 0.78, glide: 5, hold: 3.4 }, // finale plus longue ; force dans la section la plus calme, la plus intense ; (s) fondu entre elles, extinction
 };
 
 /** Temps forts : grosse caisse et caisse claire s'il y a une batterie, sinon toutes les attaques. */
@@ -87,16 +91,33 @@ export function planShow(ensemble, song, options = {}) {
     if (drops.length && d - drops[drops.length - 1] < o.gap) continue;
     drops.push(d);
   }
-  return { start: openingStart(ensemble, o), firstNote, lastNote, end: lastNote + o.finale, drops, options: o };
+  if (ensemble.rosace) o.finale = Math.max(o.finale, o.rose.finale);
+  const [least, most] = [Math.min(...secs.map((x) => x.energy)), Math.max(...secs.map((x) => x.energy))];
+  const rose = ensemble.rosace ? secs.map((x) => ({ start: x.start, level: lerp(o.rose.low, o.rose.high, most - least > 0.05 ? (x.energy - least) / (most - least) : 0.6) })) : null;
+  return { start: openingStart(ensemble, o), firstNote, lastNote, end: lastNote + o.finale, drops, rose, options: o };
 }
 
 /** Rampe 0 → 1 en `d` secondes à partir de `t0`, adoucie. */
 const ramp = (t, t0, d) => smoothstep(clamp((t - t0) / Math.max(1e-3, d), 0, 1));
 
+/** Lampe de la rosace, 0..1. */
+function roseAt(plan, t, tension, surge) {
+  if (!plan.rose) return 0;
+  const { rimsAt, baseAt, baseRise, rose: r } = plan.options;
+  let level = plan.rose[0]?.level ?? 0.5;
+  for (const x of plan.rose.slice(1)) level = lerp(level, x.level, ramp(t, x.start - 0.5, r.glide));
+  level = Math.min(1, level * (1 - 0.3 * tension) + 0.3 * surge);
+  // Au lever, elle est seule dans le noir ; le jour qui monte la ramène à son niveau.
+  level = lerp(0.95 * ramp(t, plan.start + rimsAt, 0.7), level, ramp(t, plan.start + baseAt, baseRise + 0.8));
+  const L = plan.lastNote;
+  if (t > L) level = lerp(level, 1, ramp(t, L, 1.6)) * (1 - ramp(t, L + plan.options.finale - r.hold, r.hold - 0.2));
+  return level;
+}
+
 /**
  * Niveaux à l'instant t : { base (face, lumière principale, ambiance), rims (contre-jours),
  * beams (têtes et poursuites), house (conque et fond), flash (surcroît d'exposition),
- * tension (0..1, montée en cours), surge (surcroît des faisceaux) }.
+ * tension (0..1, montée en cours), surge (surcroît des faisceaux), rose (lampe de la rosace, 0..1) }.
  */
 export function showAt(plan, t, out = {}) {
   const o = plan.options;
@@ -119,11 +140,13 @@ export function showAt(plan, t, out = {}) {
   }
   base *= 1 - o.dip * tension * tension;
   beams *= 1 + 0.6 * tension + surge;
+  const rose = roseAt(plan, t, tension, surge);
   // Finale : un dernier éclat sur la dernière note, puis l'extinction.
   const L = plan.lastNote;
   if (t >= L) {
     flash = Math.max(flash, 0.7 * o.flash * Math.exp(-(t - L) / o.flashDecay));
-    const f = (t - L - o.fadeAfter) / (o.finale - o.fadeAfter);
+    // (Avec la rosace, le plateau s'éteint au même pas ; elle seule reste.)
+    const f = (t - L - o.fadeAfter) / ((plan.rose ? SHOW_DEFAULTS.finale : o.finale) - o.fadeAfter);
     base *= 1 - ramp(f, 0, 0.55);
     beams *= 1 - ramp(f, 0.1, 0.55);
     house *= 1 - ramp(f, 0.2, 0.6);
@@ -136,5 +159,6 @@ export function showAt(plan, t, out = {}) {
   out.flash = flash;
   out.tension = tension;
   out.surge = surge;
+  out.rose = rose;
   return out;
 }

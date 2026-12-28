@@ -7,6 +7,7 @@
 // instrument (pistes doublées) ou si la scène serait trop chargée.
 
 import { placeOnTower, planTowerSteps } from '../models/tower.js';
+import { rosaceOf } from '../models/rosace.js';
 import { buildChoreography } from '../models/choreography.js';
 import { buildDrumKit } from '../models/drums.js';
 import { planPassSteps } from '../models/passes.js';
@@ -224,7 +225,7 @@ const lastEnd = (notes) => Math.max(...notes.map((n) => n.time + n.duration));
 /** Ligne musicale d'une partie (pour le réalisateur) : notes triées, hauteur et force. */
 const lineOf = (notes) => notes.map((n) => ({ time: n.time, midi: n.midi, velocity: n.velocity, duration: n.duration, track: n.track })).sort((a, b) => a.time - b.time);
 /**
- * Force sonore d'une partie, note par note (pour le réalisateur) : [{time, end, energy}] trié.
+ * Force sonore d'une partie, note par note (pour le réalisateur et la rosace) : [{time, end, energy, midi, track}] trié.
  * Même estimation que `trackLevel` : volume (CC7) et expression (CC11) de la piste au moment
  * de la note, vélocité, en loi carrée ; l'énergie est l'amplitude au carré.
  */
@@ -245,7 +246,7 @@ function loudnessOf(notes, controls) {
   return notes
     .map((n) => {
       const gain = (at(curve(n.track, 7), n.time, 100) / 127) ** 2 * (at(curve(n.track, 11), n.time, 127) / 127) ** 2 * (n.velocity ?? 0.8) ** 2;
-      return { time: n.time, end: n.time + Math.max(0.15, n.duration ?? 0), energy: gain * gain, midi: n.midi };
+      return { time: n.time, end: n.time + Math.max(0.15, n.duration ?? 0), energy: gain * gain, midi: n.midi, track: n.track };
     })
     .sort((a, b) => a.time - b.time);
 }
@@ -1156,6 +1157,7 @@ export function* ensembleSteps(parts, controls = [], programs = [], { plan = nul
   if (facade) {
     ensemble.tower = yield* planTowerSteps(ensemble, facade);
     ensemble.stageRadius = Math.max(10, ensemble.tower.half + 1.5);
+    ensemble.rosace = rosaceOf(ensemble);
     return ensemble;
   }
   // Batteries de tubes qui jouent les rangs du fond (voir passes.js), puis le réseau de tapis

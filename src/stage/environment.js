@@ -1,6 +1,7 @@
 // Décor de la scène : conque de bois derrière l'orchestre, plancher satiné, gril et pont de projecteurs
 // à faisceaux, éclairage, carte d'environnement et poussières en suspension.
 
+import { RoseSlide } from '../render/rosaceSlide.js';
 import { riggingFor } from '../core/rigging.js';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -26,6 +27,8 @@ const HAZE_TINT = 0.2; // part de la couleur d'horizon de la section dans la bru
 
 /** Têtes du pont qui portent une vraie lumière (les deux de face) et rang de l'instrument suivi par chaque tête. */
 const FOLLOW_HEADS = [7, 1];
+/** Le contre-jour derrière la rosace : son recul (m), son ouverture, et le point du sol qu'il vise à travers elle. */
+const ROSE_LAMP = { behind: 15, angle: 0.62, across: 0.1, ahead: 9, air: 14, power: 3, dusk: 0.62 };
 const HOLD = 2.5; // (s) une tête de poursuite garde son instrument au moins ce temps, s'il joue
 const SLEW = 3; // (m/s) vitesse maximale du point visé au sol par une tête
 // Machine unique : ses instruments sont empilés, les poursuites les prennent de face, depuis le balcon de la salle.
@@ -58,9 +61,11 @@ const mix = (base, own = {}) => {
 const atScale = (name, wide) => SCALE_LIGHT[name].near + (SCALE_LIGHT[name].far - SCALE_LIGHT[name].near) * wide;
 
 /** Niveaux sans conduite lumière : tout allumé. */
-const FULL_POWER = { base: 1, rims: 1, beams: 1, house: 1, flash: 0, tension: 0, surge: 0 };
+const FULL_POWER = { base: 1, rims: 1, beams: 1, house: 1, flash: 0, tension: 0, surge: 0, rose: 0.6 };
 
 const PROBE_LAYER = 1; // objets visibles seulement par la sonde de reflets
+/** Pièces qui ne portent pas d'ombre dans le contre-jour : la roue de la rosace, qu'il traverse (rosaceSlide.js). */
+export const ROSE_LAYER = 2;
 const PROBE_BLEND = 0.35; // part de la face nouvelle dans la sonde (le reste : l'ancienne)
 
 /** La poussière de la halle, entre les étages : ce qui est derrière pâlit un peu, et la machine a une profondeur. */
@@ -181,7 +186,7 @@ class ReflectionProbe {
     this.camera = new THREE.CubeCamera(0.3, 200, this.target);
     this.camera.coordinateSystem = this.renderer.coordinateSystem;
     this.camera.updateCoordinateSystem();
-    for (const c of this.camera.children) c.layers.enable(PROBE_LAYER);
+    for (const c of this.camera.children) for (const l of [PROBE_LAYER, ROSE_LAYER]) c.layers.enable(l);
     this.face = 0;
     this.filled = new Set(); // faces déjà rendues une fois (la première copie n'est pas fondue)
   }
@@ -580,6 +585,8 @@ export class Environment {
     // Leur nombre est fixe (pas de recompilation des shaders), seule leur visée change.
     // Gobo glissé dans chaque poursuite (voir tex.gobo) ; la brume le lit aussi (postfxNodes.js).
     this.gobo = tex.gobo();
+    // Ce que le contre-jour traverse avant la machine : la rosace (voir rosaceSlide.js).
+    this.slide = new RoseSlide(renderer);
     this.follows = FOLLOW_HEADS.map((head) => {
       const light = new THREE.SpotLight(0xffe9cc, 0, 0, 0.21, 0.95, 0); // bord très fondu : une découpe de théâtre, pas un disque
       light.castShadow = true;
@@ -589,6 +596,8 @@ export class Environment {
       light.shadow.blurSamples = 12;
       light.shadow.camera.near = 2;
       light.shadow.camera.far = 90;
+      // (three donne à une carte d'ombre les couches de la caméra, sauf si elle en a d'autres que la première.)
+      if (head === FOLLOW_HEADS[1]) light.shadow.camera.layers.enable(ROSE_LAYER + 1);
       root.add(light, light.target);
       return { light, head, level: 0 };
     });
@@ -838,7 +847,7 @@ export class Environment {
     this.pane = new THREE.Color(PANES[this.theme.world] ?? 0xffffff).multiplyScalar(film ? 1 : 0.5); // (réglé à chaque image : voir update)
     nodes.realism.uFoot.value.set(this.facade?.half ?? 1, -1.6, this.facade?.front ?? 1, film ? 0.78 : 0);
     nodes.realism.uDust.value = look.dust;
-    for (const f of this.follows) f.light.map = f.light.castShadow && !film && !this.place && f !== this.follows[1] ? this.gobo : null;
+    for (const f of this.follows) f.light.map = f === this.follows[1] ? this.slide.texture : f.light.castShadow && !film && !this.place ? this.gobo : null;
     this.probe.filled.clear();
     this.keyArea.uSpread.value = look.key.spread;
     this.scene.fog.density = look.fog;
@@ -888,6 +897,29 @@ export class Environment {
    * caméra au-delà. Il découpe les billes, le verre et les arêtes, et ses rayons passent entre les engrenages.
    */
   backlight(f, h, dt, jump) {
+    const near = f.light.shadow.camera;
+    // Quand le plan montre la rosace, la lampe passe derrière elle, très haut, au-delà du mur : elle la projette sur la
+    // machine et loin sur le sol. Sinon elle suit le sujet. On passe de l'une à l'autre à la coupe, ou lampe éteinte.
+    const rose = this.slide.view?.model;
+    const want = Boolean(rose) && (this.wide > 0.3 || this.roseShot || Math.abs(h.target.x - rose.center[0]) < rose.R + 1);
+    if (jump || this._rose === undefined) [this._rose, this._dip] = [want, 1];
+    else if (want !== this._rose) {
+      this._dip = Math.max(0, this._dip - dt * 1.6);
+      if (this._dip === 0) this._rose = want;
+    } else this._dip = Math.min(1, this._dip + dt * 1.6);
+    if (this._rose) {
+      const [cx, cy, cz] = rose.center;
+      const to = _s.set(cx * ROSE_LAMP.across, 0, this.facade.front + ROSE_LAMP.ahead);
+      const from = f.light.position.set(cx, cy, cz).sub(to).normalize().multiplyScalar(ROSE_LAMP.behind);
+      from.x += cx;
+      from.y += cy;
+      from.z += cz;
+      f.light.target.position.copy(to);
+      f.light.angle = ROSE_LAMP.angle;
+      near.near = ROSE_LAMP.behind - 2.4; // (le mur et ses poteaux, entre elle et la roue, ne comptent pas)
+      return;
+    }
+    near.near = 2;
     const x = THREE.MathUtils.clamp(h.target.x * 0.75 + this.facade.half * 0.42, -HALL.half + 2, HALL.half - 2);
     const from = (this._back ??= new THREE.Vector3(x, 0, 0));
     from.set(jump ? x : from.x + (x - from.x) * (1 - Math.exp(-dt * 1.5)), Math.min(this.grilY - 1.2, this.crest + this.shot.back.rise), HALL.back + 0.9);
@@ -937,20 +969,23 @@ export class Environment {
 
   /** Éclairage de l'atelier : même conduite que la salle (allumage, extinction, éclats), en lumières de tournage. */
   film(lit, mood) {
-    const on = 0.1 + 0.9 * lit.base;
+    // Le jour cède à la rosace : plus elle s'embrase, plus la halle s'assombrit autour d'elle.
+    const rose = this.slide.view ? lit.rose : 0;
+    const dusk = 1 - ROSE_LAMP.dusk * rose;
+    const on = (0.1 + 0.9 * lit.base) * dusk;
     this.key.color.setHex(this.shot.key.color);
     this.key.intensity = this.shot.key.power * on;
-    this.scene.environmentIntensity = this.shot.env * (0.3 + 0.7 * lit.base);
+    this.scene.environmentIntensity = this.shot.env * (0.3 + 0.7 * lit.base) * (0.25 + 0.75 * dusk);
     nodes.rimLight.uColor.value.setRGB(0, 0, 0);
     if (mood) this._tmpColor.setHex(moodFor(this.theme, mood.fromRole).accent).lerp(_c2.setHex(moodFor(this.theme, mood.role).accent), mood.blend);
-    this.workshop.setDay(this.shot.day * (0.35 + 0.65 * lit.base), this._tmpColor, mood ? this.shot.tint : 0);
+    this.workshop.setDay(this.shot.day * (0.35 + 0.65 * lit.base) * dusk * dusk, this._tmpColor, mood ? this.shot.tint : 0);
     this.scene.fog.color.setHex(this.shot.haze);
     // (La face suit le sujet ; le contre-jour vient de derrière, à l'opposé de la clé, et traverse la machine.)
     this.follows[0].light.intensity *= this.shot.face.power;
     this.follows[0].light.color.setHex(this.shot.face.color);
     const back = this.follows[1].light;
     back.color.setHex(this.shot.back.color);
-    back.intensity = this.shot.back.power * on;
+    back.intensity = this.shot.back.power * (this._rose ? 0.25 + ROSE_LAMP.power * rose : on) * (this._dip ?? 1);
     // Étalonnage : presque neutre, l'ambiance de la section n'est plus qu'une inflexion.
     const g = this.grade;
     g.shadow.multiplyScalar(0.3);
@@ -1203,6 +1238,8 @@ export class Environment {
         beam.color = follow.light.color;
         beam.intensity = look.volume * this.volumeGain * BALCONY.beam * 4 * (follow.light.intensity / look.back.power);
         beam.length = 34;
+        // (La brume dilue un faisceau dès sa lentille ; celui-ci n'y entre qu'après la rosace, loin de la lampe.)
+        if (this.filmed && this._rose) [beam.length, beam.intensity] = [70, beam.intensity * ROSE_LAMP.air];
         beam.shadow = follow.light.castShadow ? follow.light.shadow : null;
         return beam;
       }
@@ -1335,7 +1372,8 @@ export class Environment {
     for (const light of [this.key, ...this.follows.map((f) => f.light)]) {
       light.castShadow = true;
       // Le gobo est projeté par la matrice d'ombre : sans carte d'ombres, pas de gobo.
-      if (light !== this.key) light.map = light.castShadow && !this.filmed && !this.place && light !== this.follows[1].light ? this.gobo : null;
+      if (light === this.follows[1].light) light.map = this.slide.texture;
+      else if (light !== this.key) light.map = light.castShadow && !this.filmed && !this.place ? this.gobo : null;
       // WebGPURenderer redimensionne lui-même la carte à la taille demandée.
       light.shadow.mapSize.setScalar(light === this.key ? 4096 : 2048);
     }

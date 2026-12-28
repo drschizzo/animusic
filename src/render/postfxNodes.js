@@ -483,15 +483,21 @@ export class PostFX {
     // Gobo des poursuites : il découpe aussi leur faisceau dans la brume (mêmes coordonnées
     // que la projection de la lumière, la matrice d'ombre).
     const gobo = environment?.gobo ? texture(environment.gobo) : null;
+    const slide = environment?.slide ? texture(environment.slide.texture) : null;
     const litBy = (slot, p) => {
-      const visible = float(1).toVar();
+      const visible = vec3(1).toVar();
       this.shadows.forEach(({ map, matrix }, index) => {
         If(slot.sub(index).abs().lessThan(0.5), () => {
           const c = matrix.mul(vec4(p, 1)).toVar();
           const sh = c.xyz.div(c.w).toVar();
           If(c.w.greaterThan(0).and(sh.x.greaterThanEqual(0)).and(sh.x.lessThanEqual(1)).and(sh.y.greaterThanEqual(0)).and(sh.y.lessThanEqual(1)).and(sh.z.lessThanEqual(1)), () => {
             visible.assign(map.sample(vec2(sh.x, sh.y.oneMinus())).compare(sh.z.sub(0.0005)));
-            if (gobo) visible.mulAssign(gobo.sample(sh.xy).level(0).r);
+            // (Le contre-jour, première tête à ombre, a traversé la rosace : lue floue, une couleur par plage de billes.)
+            if (index === 0 && slide) {
+              const pane = slide.sample(sh.xy).level(3).toVar();
+              visible.mulAssign(pane.rgb.mul(pane.a));
+            }
+            else if (gobo) visible.mulAssign(gobo.sample(sh.xy).level(0).r);
           });
         });
       });
@@ -601,7 +607,7 @@ export class PostFX {
             Continue();
           });
           const stepLength = t1.sub(t0).div(BEAM_STEPS).toVar();
-          const gathered = float(0).toVar();
+          const gathered = vec3(0).toVar();
           Loop({ start: 0, end: BEAM_STEPS, name: 's' }, ({ s }) => {
             const p = u.eye.add(dir.mul(t0.add(float(s).add(noise).mul(stepLength)))).toVar();
             const rel = p.sub(apex).toVar();
@@ -614,11 +620,11 @@ export class PostFX {
             const radial = core.mul(core);
             const spread = float(1).div(along.mul(along).mul(0.1).add(1));
             const fade = smoothstep(len.mul(0.55), len, along).oneMinus().mul(smoothstep(0, u.beamBirth, along));
-            const visible = float(1).toVar();
+            const visible = vec3(1).toVar();
             If(shape.z.greaterThanEqual(0), () => {
               visible.assign(litBy(shape.z, p));
             });
-            gathered.addAssign(radial.mul(spread).mul(fade).mul(visible));
+            gathered.addAssign(visible.mul(radial.mul(spread).mul(fade)));
           });
           // Diffusion vers l'avant (fonction de phase) : la brume renvoie la lumière surtout
           // dans le sens où elle va. Face au projecteur, le faisceau éclate ; de côté, il se lit ;

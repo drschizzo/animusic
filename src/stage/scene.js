@@ -5,11 +5,12 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VIEWS } from '../views/instrumentViews.js';
 import { PassesView } from '../views/passesView.js';
 import { TowerView } from '../views/towerView.js';
+import { RosaceView } from '../views/rosaceView.js';
 import { AirView } from '../views/airView.js';
 import { riserDuty, PIT } from '../models/trunks.js';
 import { TRENCH } from '../models/trench.js';
 import { TrunksView } from '../views/trunksView.js';
-import { Environment } from './environment.js';
+import { Environment, ROSE_LAYER } from './environment.js';
 import { theme } from '../core/theme.js';
 import { hitPulse } from '../models/drums.js';
 import { analyzeSong, deployAt, sectionAt } from '../core/sections.js';
@@ -312,6 +313,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
   }
   // Machine unique (voir tower.js) : son bâti est déjà fusionné, seules ses billes et ses lisières bougent.
   const towerView = ensemble.tower ? new TowerView(ensemble, trackColors, content, lifts) : null;
+  const rosaceView = ensemble.rosace ? new RosaceView(ensemble.rosace, trackColors, content) : null;
   yield;
   // Tout ce qui relie les instruments, sous une seule racine : le mode éditeur l'escamote sous le plancher.
   const net = new THREE.Group();
@@ -338,7 +340,7 @@ export function* mountSteps(ensemble, trackColors, content, { freeze = true, cei
     batch = batchStage(content, entries);
     yield;
   }
-  return { lifts, views, hatches, frozen, passView, trunkView, airView, towerView, batch, net };
+  return { lifts, views, hatches, frozen, passView, trunkView, airView, towerView, rosaceView, batch, net };
 }
 
 /** Couleur `c` telle qu'une laque peut la rendre : plus dense, moins claire qu'un écran. */
@@ -380,6 +382,7 @@ export class Stage {
     scene.matrixWorldAutoUpdate = false;
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 250);
     this.camera.position.set(0, 7, 12);
+    this.camera.layers.enable(ROSE_LAYER);
     this.controls = new OrbitControls(this.camera, renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.autoRotate = false;
@@ -528,6 +531,7 @@ export class Stage {
   /** Donne le plateau à un ensemble monté (voir mount). */
   adopt(part) {
     Object.assign(this, part);
+    this.environment.slide.show(part.rosaceView);
     this.lights = showAt(this.showPlan, this.ensemble.start, {});
     this.mood = sectionAt(this.song, 0);
     this.openPits(true);
@@ -822,6 +826,7 @@ export class Stage {
     this.trunkView?.update(t);
     this.towerView?.setWide(this.post?.uniforms?.spotGain?.value ?? 0);
     this.towerView?.update(t);
+    this.rosaceView?.update(t);
     spill.end();
     noteLight.end();
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();
@@ -829,6 +834,7 @@ export class Stage {
     if (this.song) this.mood = sectionAt(this.song, t);
     if (this.showPlan) showAt(this.showPlan, t, this.lights);
     this.edit.light(this.lights);
+    if (this.rosaceView) this.rosaceView.u.uRose.value = 0.12 + 1.5 * (this.lights?.rose ?? 0.6);
     // Battue du morceau (grosse caisse) : le décor respire avec elle.
     this.pulse = this.kickPiece ? hitPulse(this.kick, this.kickPiece, t).pulse : 0;
   }
@@ -933,6 +939,7 @@ export class Stage {
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.environment.scheduleShadows();
+    this.environment.slide.take(this.environment.follows[1].light);
     // Sonde de reflets (sauf en scène brute, où elle n'a aucune face à rendre).
     this.environment.renderProbe();
     this.post.render(wall);
