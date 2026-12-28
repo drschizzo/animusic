@@ -9,8 +9,8 @@ import { frameOf } from '../models/passes.js';
 import { noteLight } from '../render/noteLight.js';
 
 const SPARKS = 7; // notes visibles à la fois sur un instrument
-const HOLD = 0.4; // lumière qui reste sur un instrument une fois rejoué
-const SURGE = 0.75; // ce qu'y ajoutent ses notes, au plus dense
+const HOLD = 0.7; // lumière qui reste sur un instrument une fois rejoué
+const SURGE = 0.9; // ce qu'y ajoutent ses notes, au plus dense
 const HERE = new THREE.Object3D(); // (positions déjà dans le repère du monde)
 
 const shotsOf = ({ model }) => model.row?.shots ?? model.shots ?? model.kit?.shots ?? [];

@@ -84,6 +84,13 @@ export function planTowerShots(ensemble) {
     return next;
   };
   const plays = (k, a, b) => instruments[k].onsets[lowerBound(instruments[k].onsets, a)] < b;
+  /** Fin d'un portrait : l'instrument s'est tu, on coupe peu après sa dernière note au lieu de filmer son silence. */
+  const hush = (ks, a, b) => {
+    if (b > last - 1) return b;
+    const heard = ks.flatMap((k) => instruments[k].onsets.slice(lowerBound(instruments[k].onsets, a), lowerBound(instruments[k].onsets, b)));
+    const quiet = Math.max(a, ...heard);
+    return b - quiet > 1.6 ? Math.min(b, Math.max(a + LEAST, quiet + 1.1)) : b;
+  };
   const kindBack = (n) => instruments[shots.at(-n)?.subject]?.kind;
   /** Ce que la musique a de plein autour de t, de 0 à 1 : le montage respire dans le calme et se resserre au plus fort. */
   const all = instruments.flatMap((ins) => ins.onsets).sort((a, b) => a - b);
@@ -96,7 +103,7 @@ export function planTowerShots(ensemble) {
     let best = null;
     for (const k of bayOf.keys()) {
       const n = ear(k, a, b);
-      if (!n || !plays(k, a - 0.3, a + 1.5)) continue;
+      if (!n || !plays(k, a, a + 1.2)) continue;
       const rest = clamp((a - (shown.get(k) ?? -60)) / 24, 0, 1);
       // (Deux harpes, deux rangées de pavillons à la suite : pour l'œil, c'est deux fois le même plan.)
       const again = kindBack(1) === instruments[k].kind ? 0.45 : kindBack(2) === instruments[k].kind ? 0.7 : 1;
@@ -194,6 +201,7 @@ export function planTowerShots(ensemble) {
       const { onsets } = instruments[group[0]];
       const slim = lowerBound(onsets, t + 6) - lowerBound(onsets, t - 0.3) < 4;
       next = close(slim ? 2.4 : Math.max(2.6, WANT.debut - 0.7 * (newcomers.length - group.length)), 1.6);
+      next = hush(group, t, next);
       push(portrait(group, { debut: true }), t, next);
     } else if (solo) {
       // Le soliste d'un bout à l'autre : entier, puis de près, de l'autre côté ; une respiration de temps en temps.
@@ -220,6 +228,7 @@ export function planTowerShots(ensemble) {
         const k = listenTo(t, next);
         shot = k < 0 ? { type: 'wide' } : portrait([k], { close: shots.at(-1)?.type === 'bay' && !shots.at(-1).close });
       }
+      if (shot.type === 'bay') next = hush(shot.subjects, t, next);
       if (ROSES.includes(shot.type)) [turn.rose, seen] = [turn.rose + 1, next];
       push(shot, t, next);
     }
@@ -555,11 +564,11 @@ function frameShot(plan, shot, t, aspect) {
     // La dernière note, puis la nuit. De près d'abord : la lampe rejoue le morceau, bille après bille. Puis la caméra recule
     // et s'élève, et découvre le sol où il se projette en couleurs.
     const { center: c, R, side } = plan.rosace;
-    const dist = (Math.max((half * 0.86) / aspect, high / 2) / tan(LENS.finale)) * 1.05 + 3;
+    const dist = (Math.max((half * 0.86) / aspect, high / 2) / tan(LENS.finale)) * 1.02 + 1.4;
     const w = smoothstep(clamp((t - plan.rosace.last - 2.4) / 6.2, 0, 1));
     const near = ((R + 0.9) / tan(LENS.finale)) * 1.12 * Math.max(1, 1.2 / aspect);
     const from = [c[0] - side * near * 0.42, c[1] + 0.4, c[2] + near * 0.92];
-    const [eye, aim] = [[-side * half * 0.3, 8.5, dist * 1.08], [c[0] * 0.55, high * 0.39, 1]];
+    const [eye, aim] = [[-side * half * 0.62, 5.6, dist], [c[0] * 0.1, high * 0.42, 0.6]];
     return { position: from.map((v, k) => lerp(v, eye[k], w)), target: c.map((v, k) => lerp(v - (k === 1 ? R * 0.1 : 0), aim[k], w)), aperture: 0.1, fov: LENS.finale, rose: true };
   }
   const fit = Math.max(half / aspect, high / 2) / tan(LENS.wide) + 5;
