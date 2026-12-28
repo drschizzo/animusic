@@ -675,8 +675,17 @@ export function strung(material) {
  */
 export const behind = { map: texture(new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)), uShare: uniform(0) };
 behind.map.value.needsUpdate = true;
+/**
+ * Un tube à billes vu de loin : de 0 (son bord se dessine) à 1 (il ne fait plus que deux ou trois pixels). Bord et filets y
+ * prennent alors leur valeur moyenne : plus fins que la grille, ils s'allumaient et s'éteignaient le long du tube, en pointillés.
+ * (Mesuré à la distance : les dérivées, sur si peu de pixels, sont elles-mêmes du bruit.)
+ */
+const TUBE = 0.058; // (m) rayon ordinaire d'un tube
+const blurredTube = () => smoothstep(0.16, 0.5, positionView.z.negate().max(0.1).mul(2).div(cameraProjectionMatrix.element(1).element(1).mul(screenSize.y)).div(TUBE));
+
 const bentGlass = (lit, body) => {
-  const glance = positionViewDirection.dot(normalView).abs().saturate().oneMinus();
+  const lost = blurredTube().toVar();
+  const glance = mix(positionViewDirection.dot(normalView).abs().saturate().oneMinus(), float(0.42), lost).toVar();
   const rim = smoothstep(0.3, 0.66, glance).mul(realism.uGlass).mul(behind.uShare).toVar();
   const reach = float(0.1).div(max(positionView.z.negate(), 0.4)).mul(glance); // (m) à la distance de la paroi
   const shift = normalView.xy.mul(vec2(cameraProjectionMatrix.element(0).element(0), cameraProjectionMatrix.element(1).element(1).negate())).mul(reach).mul(0.5);
@@ -699,7 +708,7 @@ const bentGlass = (lit, body) => {
     const spread = max(soft, pixel);
     return smoothstep(spread, 0, nx.sub(at).abs().sub(core)).mul(core.mul(2).add(soft).div(core.mul(2).add(spread)));
   };
-  const strip = band(-0.62, mix(float(0.045), float(0.1), far)).mul(0.34).add(band(0.74, mix(float(0.022), float(0.05), far)).mul(0.16));
+  const strip = mix(band(-0.62, mix(float(0.045), float(0.1), far)).mul(0.34).add(band(0.74, mix(float(0.022), float(0.05), far)).mul(0.16)), float(0.04), lost);
   const broken = sin(positionWorld.y.mul(3.1).add(positionWorld.x.mul(5.7))).mul(0.3).add(sin(positionWorld.y.mul(7.7).sub(positionWorld.x.mul(2.3))).mul(0.2)).add(0.6);
   const front = select(faceDirection.greaterThan(0), float(1), float(0.15));
   own.addAssign(realism.uPane.mul(strip.mul(broken).mul(mix(float(0.3), float(1.5), far)).mul(front).mul(normalView.y.abs().oneMinus()).mul(realism.uGlass).mul(behind.uShare)));
