@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, inOrder } from '../views/merge.js';
 import { slotGlow } from '../render/materials.js';
+import { clusters, VisibleRanges } from '../render/visibleRanges.js';
 import { nodes } from '../render/gpu.js';
 import { still } from '../views/weld.js';
 
@@ -360,6 +361,8 @@ export function batchStage(content, entries) {
     material.addEventListener('dispose', slots.release);
     const glowBase = material.glowBase ?? 0;
     box.makeEmpty();
+    const lots = [];
+    let offset = 0;
     const geos = list.map((o, i) => {
       const g = trimmed(o);
       if (!g.index) g.setIndex(inOrder(g.attributes.position.count));
@@ -369,6 +372,8 @@ export function batchStage(content, entries) {
       if (glows) g.setAttribute('glowSlot', new THREE.Float32BufferAttribute(new Float32Array(n).fill(glowBase + glows.indexOf(o.material)), 1));
       if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
       box.union(part.copy(o.geometry.boundingBox).applyMatrix4(rel.multiplyMatrices(inv, o.matrixWorld)));
+      lots.push({ lots: clusters(g), offset });
+      offset += g.index.count;
       return g;
     });
     const geometry = mergeGeometries(geos, false);
@@ -377,7 +382,7 @@ export function batchStage(content, entries) {
       material.dispose();
       continue;
     }
-    // Les pièces bougent : pas d'élimination hors champ. L'emprise au repos sert au reste
+    // Les pièces bougent : l'élimination hors champ se fait par lots (visibleRanges.js), pas sur l'ensemble. L'emprise au repos sert au reste
     // (la sonde de reflets écarte les petites pièces).
     geometry.boundingBox = box.clone();
     geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
@@ -405,10 +410,11 @@ export function batchStage(content, entries) {
     mesh.layers.mask = first.layers.mask;
     mesh.name = 'pièces du plateau';
     mesh.userData.batched = true;
+    const ranges = (mesh.userData.ranges = new VisibleRanges(lots));
     content.add(mesh);
     meshes.push(mesh);
     for (const o of list) o.layers.set(GHOST_LAYER);
-    batches.push({ list, base: slots.base, data: slots.data, texture: slots.texture, texels: slots.texels, syncGlow: material.syncGlow });
+    batches.push({ list, ranges, base: slots.base, data: slots.data, texture: slots.texture, texels: slots.texels, syncGlow: material.syncGlow });
   }
   if (!batches.length) return null;
 
@@ -427,8 +433,10 @@ export function batchStage(content, entries) {
         data.copyWithin(at + 12, at, at + 12); // image précédente
         if (!shown(o)) {
           data.fill(0, at, at + 12);
+          b.ranges.place(i, null);
           return;
         }
+        b.ranges.place(i, o.matrixWorld);
         const e = rel.multiplyMatrices(inv, o.matrixWorld).elements;
         // Lignes de la matrice (three la range par colonnes).
         for (let r = 0; r < 3; r++) {

@@ -3,6 +3,8 @@
 // de three est donc figée (package.json) et `checkInternals` vérifie au démarrage que
 // chaque point d'accroche existe encore (le test de fumée échoue sinon).
 
+import { Frustum, Matrix4 } from 'three';
+
 /** Version de three pour laquelle ces accès ont été écrits et vérifiés. */
 export const THREE_VERSION = '187';
 
@@ -18,6 +20,7 @@ export function checkInternals(renderer, REVISION) {
     problems.push('Pipelines.getForRender / updateForRender introuvables');
   if (renderer?.isWebGPURenderer && (typeof pipelines?._releasePipeline !== 'function' || typeof pipelines?._releaseProgram !== 'function'))
     problems.push('Pipelines._releasePipeline / _releaseProgram introuvables');
+  if (renderer?.backend?.isWebGPUBackend && typeof renderer.backend._draw !== 'function') problems.push('WebGPUBackend._draw introuvable');
   for (const p of problems) console.error(`threeInternals : ${p} (voir src/threeInternals.js)`);
   return problems;
 }
@@ -35,6 +38,32 @@ export function keepPrograms(renderer) {
   if (!renderer.backend?.isWebGPUBackend || !pipelines) return;
   pipelines._releasePipeline = () => {};
   pipelines._releaseProgram = () => {};
+}
+
+/**
+ * Les maillages qui portent `userData.ranges` (voir visibleRanges.js) ne dessinent que ce que la caméra
+ * de la passe peut voir. L'état de la passe (matière, liaisons, sommets) est posé une fois par
+ * `_draw` ; les suites suivantes ne coûtent qu'un ordre de dessin chacune.
+ */
+export function drawVisibleRanges(renderer) {
+  const backend = renderer.backend;
+  if (!backend?.isWebGPUBackend || typeof backend._draw !== 'function') return;
+  const draw = backend._draw;
+  const frustum = new Frustum();
+  const view = new Matrix4();
+  backend._draw = function (renderObject, info, data, pipeline, bindings, buffers, params, pass, ...rest) {
+    const ranges = renderObject.object.userData.ranges;
+    // (Fil de fer, tranche partielle ou index refait : dessin ordinaire.)
+    if (!ranges || params.vertexCount !== ranges.total) return draw.call(this, renderObject, info, data, pipeline, bindings, buffers, params, pass, ...rest);
+    const { camera } = renderObject;
+    frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
+    const n = ranges.select(frustum);
+    if (!n) return;
+    params.firstVertex = ranges.starts[0];
+    params.vertexCount = ranges.counts[0];
+    draw.call(this, renderObject, info, data, pipeline, bindings, buffers, params, pass, ...rest);
+    for (let i = 1; i < n; i++) pass.drawIndexed(ranges.counts[i], params.instanceCount, ranges.starts[i], 0, 0);
+  };
 }
 
 /**
