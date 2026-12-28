@@ -9,7 +9,7 @@ import { rosePose } from './roseShots.js';
 import { queueAt, returnAt } from '../models/tower.js';
 import { frameOf } from '../models/passes.js';
 import { findSolos } from './director.js';
-import { apexOf, insertApex } from './apex.js';
+import { apexCuts, apexOf, insertApex } from './apex.js';
 import { listen } from './listen.js';
 import { lowerBound, clamp, lerp, smoothstep } from './util.js';
 
@@ -245,7 +245,8 @@ export function planTowerShots(ensemble) {
     t = next;
   }
   for (const kind of ROSES) shots.filter((s) => s.type === kind).forEach((s, i) => (s.take = i));
-  insertApex(shots, rosace ? apexOf(ensemble) : null, { type: 'finale', side: 1 });
+  const at = rosace ? apexOf(ensemble) : null;
+  insertApex(shots, at, { type: 'finale', side: 1 }, apexCuts(ensemble, at));
   const plan = { shots, solos, options: {}, tower, instruments, rosace };
   plan.poseAt = (time, aspect) => towerPose(plan, time, aspect);
   return plan;
@@ -601,13 +602,13 @@ function frameShot(plan, shot, t, aspect) {
     // et s'élève, et découvre le sol où il se projette en couleurs.
     const { center: c, R, side } = plan.rosace;
     const dist = (Math.max((half * 0.86) / aspect, high / 2) / tan(LENS.finale)) * 1.02 + 1.4;
-    // (Au sommet du morceau, le même mouvement, plus vif : la roue s'embrase de près, puis on découvre la machine sous elle.)
-    const w = shot.at !== undefined ? smoothstep(clamp((t - shot.at - 1.2) / 4.6, 0, 1)) : smoothstep(clamp((t - plan.rosace.last - 2.4) / 6.2, 0, 1));
-    const near = ((R + 0.9) / tan(LENS.finale)) * 1.12 * Math.max(1, 1.2 / aspect);
+    // (Au sommet du morceau, deux plans au lieu d'un recul, et tous deux avancent : la musique monte, le sujet ne s'éloigne pas.)
+    const w = shot.part ? Number(shot.part === 'far') : shot.at !== undefined ? smoothstep(clamp((t - shot.at - 1.2) / 4.6, 0, 1)) : smoothstep(clamp((t - plan.rosace.last - 2.4) / 6.2, 0, 1));
+    const near = ((R + 0.9) / tan(LENS.finale)) * 1.12 * Math.max(1, 1.2 / aspect) * (shot.part ? lerp(1, 0.86, u) : 1);
     // (Du côté de la roue : de l'autre, le portique du cylindre, qui est devant elle, la barrait.)
     const from = [c[0] + side * near * 0.42, c[1] + 0.4, c[2] + near * 0.92];
     // Une fois tout découvert, elle revient vers la machine, tant que la lumière y est : la fin se joue de près, pas au loin.
-    const back = shot.at !== undefined ? 0.97 : 1.04 - 0.1 * smoothstep(clamp((t - plan.rosace.last - 7.6) / 5, 0, 1));
+    const back = shot.part ? lerp(0.98, 0.86, u) : shot.at !== undefined ? 0.97 : 1.04 - 0.1 * smoothstep(clamp((t - plan.rosace.last - 7.6) / 5, 0, 1));
     const [eye, aim] = [[side * half * 0.62 * back, 8.2 * back, dist * back], [c[0] * 0.2, high * 0.4, 1]];
     return { position: from.map((v, k) => lerp(v, eye[k], w)), target: c.map((v, k) => lerp(v - (k === 1 ? R * 0.1 : 0), aim[k], w)), aperture: 0.1, fov: LENS.finale, rose: true };
   }

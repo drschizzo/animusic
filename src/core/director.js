@@ -35,7 +35,7 @@ import { ballPosition } from '../models/choreography.js';
 import { strikesOf, hearStrikes, strikeAim, strikeSpot, strikeZone, operate, trackAt, plumbingOf, veil, flightsOf, planFlight, flightPose } from './shots.js';
 import { skyIndex } from '../models/skyway.js';
 import { listen, swellAt, heatAt, bestAccent } from './listen.js';
-import { apexOf, insertApex } from './apex.js';
+import { apexCuts, apexOf, insertApex } from './apex.js';
 import { SECTION_DEFAULTS, introGrace, analyzeSong } from './sections.js';
 import { planShow, strongBeats } from './show.js';
 import { PROP_SIZES } from './props.js';
@@ -1843,7 +1843,7 @@ export function planShots(ensemble, options = {}) {
     shots.splice(i, 1);
   }
   const finale = shots.findLast((s) => s.rosace === 'finale');
-  if (finale) insertApex(shots, apexOf(ensemble), { ...finale });
+  if (finale) insertApex(shots, apexOf(ensemble), { ...finale }, apexCuts(ensemble, apexOf(ensemble)));
   const plan = { shots, solos, options: o, balls: ballsModel, obstacles, rosace };
   // Plancher à l'échelle du plan : la hauteur qu'il faut gagner pour survoler les instruments
   // sur tout le trajet du plan s'ajoute dès la première image, au lieu d'un saut en cours de
@@ -1910,7 +1910,7 @@ export function planShots(ensemble, options = {}) {
       // Une coupe tombe sur l'accent le plus marqué du voisinage (premier temps, coup de caisse, tutti).
       // Une première note ou un parcours de bille à attraper n'attendent pas : là, on ne coupe que plus tôt.
       const waits = cur.debut === undefined && !cur.entry && !cur.journey && cur.machine !== 'chain';
-      const at = bestAccent(ear.accents, cur.start, o.cutSnap, Math.max(prev.start + 2, prev.held ?? -Infinity, cur.journey ? cur.end - 7 : -Infinity), Math.min(cur.end - 2, waits ? Infinity : cur.start));
+      const at = cur.struck ? null : bestAccent(ear.accents, cur.start, o.cutSnap, Math.max(prev.start + 2, prev.held ?? -Infinity, cur.journey ? cur.end - 7 : -Infinity), Math.min(cur.end - 2, waits ? Infinity : cur.start));
       if (at !== null) prev.end = cur.start = at;
       // Coupe entre deux cadrages presque pareils (vérifiée à l'instant retenu) : elle ferait
       // sauter l'image. On glisse.
@@ -2186,17 +2186,19 @@ function smoothBall(ch, b, t, out) {
 }
 
 /** Où la caméra regarde le vitrail de près, avant de reculer. */
-function finaleNear(rosace, aspect) {
+function finaleNear(rosace, aspect, push = 1) {
   const { center: c, R, side } = rosace;
-  const near = ((R + 0.9) / half(LENS.finale)) * 1.12 * Math.max(1, 1.2 / aspect);
+  const near = ((R + 0.9) / half(LENS.finale)) * 1.12 * Math.max(1, 1.2 / aspect) * push;
   return fromSite(rosace, [c[0] + side * near * 0.42, c[1] + 0.4, c[2] + near * 0.92]);
 }
 
 /** Finale de l'orchestre : le vitrail de près, où la lampe rejoue le morceau, puis tout le plateau. */
 function finalePose(rosace, shot, t, aspect) {
   const { center: c, R, last } = rosace;
-  const w = shot.at !== undefined ? smoothstep(clamp((t - shot.at - 1.2) / 4.6, 0, 1)) : smoothstep(clamp((t - last - 2.4) / 6.2, 0, 1));
-  const position = finaleNear(rosace, aspect);
+  // (Au sommet, deux plans qui avancent ; voir towerShots.js.)
+  const u = shot.part ? clamp((t - shot.start) / (shot.end - shot.start), 0, 1) : 0;
+  const w = shot.part === 'near' ? 0 : shot.part === 'far' ? lerp(1, 0.86, u) : shot.at !== undefined ? smoothstep(clamp((t - shot.at - 1.2) / 4.6, 0, 1)) : smoothstep(clamp((t - last - 2.4) / 6.2, 0, 1));
+  const position = finaleNear(rosace, aspect, shot.part === 'near' ? lerp(1, 0.86, u) : 1);
   const target = fromSite(rosace, [c[0], c[1] - R * 0.1, c[2]]);
   return { position: position.map((v, k) => lerp(v, shot.far.position[k], w)), target: target.map((v, k) => lerp(v, shot.far.target[k], w)), aperture: 0.1, fov: LENS.finale };
 }

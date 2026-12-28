@@ -44,9 +44,10 @@ export const noteGain = {
 
 // De près, la bille, sa lampe et la corde qui plie suffisent à montrer la note ; de loin, il ne reste que la lumière.
 const NEAR = { glow: 0.5, body: 0.34, tint: 0.4 };
-const FAR = { glow: 8, body: 2.5, tint: 1 };
+const FAR = { glow: 4.5, body: 2.5, tint: 1 };
 const DUSK = 0.4; // plan large, passage nourri : part de la lumière du lieu qui se retire, pour laisser voir celle des notes
 const CROWD = 5; // somme des forces où la lumière du lieu a fait la moitié du chemin
+const FULL = 2.6; // lumière d'une foule de notes au même endroit : elle s'en approche sans la passer
 const EBB = 0.9; // (s) elle suit la musique lentement : une phrase, jamais une note
 
 /** Recul de la prise de vue : 0 de près, 1 en plan large. */
@@ -142,7 +143,9 @@ export function noteLightPass(camera, { depthAt, normalAt, albedoAt, glossAt, u 
     const h = clamp(dot(p.sub(A.xyz), along).div(max(dot(along, along), 1e-6)), 0, 1);
     const way = A.xyz.add(along.mul(h)).sub(p).toVar();
     const far = length(way).toVar();
-    const own = smoothstep(A.w.mul(1.7).add(0.012), A.w.mul(1.12).add(0.004), far).toVar();
+    // (Une corde déborde d'elle-même en vibrant. Un pavillon, non : à ce compte, sa teinte faisait un disque sur le bois derrière lui.)
+    const over = smoothstep(0.03, 0.08, A.w).toVar();
+    const own = smoothstep(A.w.mul(mix(1.7, 1.08, over)).add(0.012), A.w.mul(mix(1.12, 0.94, over)).add(0.004), far).toVar();
     // Autour : la distance se compte depuis la surface de la pièce, et la lumière s'éteint pour de bon au bout de sa portée.
     const gap = max(far.sub(A.w), 0).toVar();
     const edge = float(1).sub(gap.div(C.w).pow(2)).max(0).toVar();
@@ -215,6 +218,8 @@ export function noteLightPass(camera, { depthAt, normalAt, albedoAt, glossAt, u 
   const light = node.getTextureNode();
   const apply = (image, at) => {
     const l = light.sample(at).toVar();
+    // Vingt notes voisines s'ajoutaient jusqu'au blanc : la somme est pliée, à teinte égale.
+    l.rgb.divAssign(max(l.r, max(l.g, l.b)).div(FULL).add(1));
     const top = max(l.r, max(l.g, l.b)).toVar();
     const voice = l.rgb.div(max(top, 1e-4)).pow(1.5);
     // Teinte par produit : la pièce garde son modelé. (À clarté presque égale : un bleu ou un violet la noircirait.)

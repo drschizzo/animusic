@@ -861,7 +861,7 @@ export class Stage {
       // (Seules dans le noir, à la finale, les billes percent la brume qu'elles colorent ; où elles sont déjà des lampes, elles suffisent.)
       // (Où tout est sombre, elle brûlait au blanc et la machine disparaissait dessous.)
       const calm = 1 - veil * ({ abysses: 0.55, neon: 0.35 }[theme().world] ?? 0);
-      if (this.post?.uniforms?.nightfall) this.post.uniforms.nightfall.value = veil * ({ papier: 0.8, neon: 0.6 }[theme().world] ?? 1);
+      if (this.post?.uniforms?.nightfall) this.post.uniforms.nightfall.value = veil * ({ papier: 0.45, neon: 0.6, abysses: 0.75, temple: 0.7 }[theme().world] ?? 1);
       u.uRose.value = calm * (0.12 + 1.5 * (this.lights?.rose ?? 0.6)) * (theme().voice?.lights ? 1 : 1 + (this.ensemble?.tower ? 7 : 10) * veil);
       const edge = Math.max(0.4, (model.last - model.first) * 0.035);
       const at = (x) => model.first + (model.last - model.first + 2 * edge) * x;

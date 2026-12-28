@@ -14,7 +14,8 @@ export const APEX = {
   before: 5, // (s) ce qui précède
   rise: 0.9, // poids de l'écart entre les deux
   late: 0.18, // à force égale, plutôt vers la fin
-  shot: 7.5, // (s) durée du plan qui le montre
+  shot: 8.4, // (s) durée de la séquence qui le montre : la roue de près, un instrument qui frappe, puis toute la machine
+  cuts: [2.2, 4.4], // (s) ses coupes, calées chacune sur l'attaque la plus forte alentour
   least: 1.8, // (s) un reste de plan plus court que ça est absorbé
 };
 
@@ -57,12 +58,34 @@ function find({ rosace }) {
   return best?.t ?? null;
 }
 
+/** Les coupes de la séquence du sommet, sur les attaques les plus fortes autour des durées voulues. */
+export function apexCuts({ rosace }, at) {
+  if (at === null) return [];
+  const hits = new Map();
+  for (const { time, force = 0.7 } of rosace.seats) {
+    if (time < at + 1 || time > at + APEX.shot) continue;
+    const key = Math.round(time * 25);
+    const hit = hits.get(key) ?? { time, force: 0 };
+    hit.time = Math.min(hit.time, time);
+    hit.force += force;
+    hits.set(key, hit);
+  }
+  return APEX.cuts.map((d) => {
+    const near = [...hits.values()].filter((h) => Math.abs(h.time - at - d) < 0.7);
+    return near.length ? near.reduce((a, b) => (b.force * (1.4 - Math.abs(b.time - at - d)) > a.force * (1.4 - Math.abs(a.time - at - d)) ? b : a)).time : at + d;
+  });
+}
+
 /**
- * Pose le plan du sommet dans un découpage fini : ce qui est avant s'arrête net sur l'attaque, ce qui suit reprend après.
+ * Pose la séquence du sommet dans un découpage fini : ce qui est avant s'arrête net sur l'attaque, ce qui suit reprend après.
+ * La roue de près (`part: 'near'`), l'instrument que le réalisateur montrait là, puis tout le plateau (`part: 'far'`).
  * @param shots [{ start, end }] qui se suivent, modifié sur place ; @param shot ce que le réalisateur y montre
+ * @param cuts instants des deux coupes (voir apexCuts) ; sans elles, un seul plan
  */
-export function insertApex(shots, at, shot) {
+export function insertApex(shots, at, shot, cuts = []) {
   if (at === null) return;
+  // (À défaut d'un instrument montré là, le premier qui vient ensuite.)
+  const heard = cuts.length && shots.find((s) => s.end > cuts[0] && s.start < cuts[1] + 14 && !isRose(s) && !BRIEF.has(s.type) && !s.debut && !s.entry && (s.subject >= 0 || s.subjects?.length));
   const last = shots.at(-1);
   let end = Math.min(at + APEX.shot, last.start);
   // (Une coupe déjà prévue juste après tombe, elle aussi, sur la musique : on la garde.)
@@ -88,5 +111,11 @@ export function insertApex(shots, at, shot) {
     rest.shift();
   }
   rest[0].cut = true;
-  shots.splice(0, shots.length, ...before, { ...shot, start: at, end, at, cut: true }, ...rest);
+  const whole = { ...shot, start: at, end, at, cut: true, struck: true }; // (`struck` : coupe déjà sur une attaque, à ne plus déplacer)
+  const parts = !cuts.length || end - cuts[1] < 2 ? [whole] : [
+    { ...whole, end: cuts[0], part: 'near' },
+    ...(heard ? [{ ...heard, start: cuts[0], end: cuts[1], cut: true, struck: true }] : []),
+    { ...whole, start: heard ? cuts[1] : cuts[0], part: 'far' },
+  ];
+  shots.splice(0, shots.length, ...before, ...parts, ...rest);
 }

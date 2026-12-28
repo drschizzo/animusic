@@ -44,8 +44,8 @@ export const SHOW_DEFAULTS = {
   // l'air pendant le jeu. Puis, en secondes après la dernière note : le noir, le morceau rejoué en lumière, son extinction.
   rose: { finale: 12.5, low: 0.18, high: 0.78, glide: 5, air: 0.25, last: 1.7, veil: [0.3, 1.2], open: [1.6, 6.4], close: [8.8, 11.6] },
   // Le sommet, en secondes : la montée, le souffle coupé, le temps de tout rallumer, la retombée ; puis la part de jour gardée,
-  // la force de la lampe, celle de ses rayons, et ce que l'œil voit encore d'une note une fois la roue allumée.
-  apex: { build: 5, breath: 0.42, sweep: 1.5, fall: 1.8, base: 0.32, lamp: 1.7, air: 0.85, span: 1.1 },
+  // la force de la lampe, l'éclat de plus sur l'attaque même, celle de ses rayons, et ce que l'œil voit encore d'une note une fois la roue allumée.
+  apex: { build: 5, breath: 0.42, sweep: 0.3, fall: 1.8, base: 0.42, lamp: 1.5, flash: 1.6, air: 0.85, span: 1.1 },
 };
 
 /** Temps forts : grosse caisse et caisse claire s'il y a une batterie, sinon toutes les attaques. */
@@ -130,8 +130,9 @@ function roseAt(plan, t, tension, surge) {
 
 /** Présence du sommet, 0..1 : il éclate sur l'attaque, tient le temps de son plan, puis rend la salle au jour. */
 function apexAt(plan, t) {
-  if (plan.apex === null || t < plan.apex) return 0;
-  return ramp(t, plan.apex, 0.12) * (1 - ramp(t, plan.apex + APEX.shot - 0.4, plan.options.apex.fall));
+  // (Pleine sur l'image même de la coupe : commencée avec elle, la lumière arrivait un quart de seconde après l'accent.)
+  if (plan.apex === null || t < plan.apex - 0.08) return 0;
+  return ramp(t, plan.apex - 0.08, 0.07) * (1 - ramp(t, plan.apex + APEX.shot - 0.4, plan.options.apex.fall));
 }
 
 /**
@@ -147,7 +148,7 @@ function replayAt(plan, t, out) {
   if (plan.apex !== null && t < plan.lastNote) {
     // Au sommet, le même obturateur : il découvre en un souffle tout ce qui est tombé depuis le début, puis suit la musique.
     const { sweep, fall, span } = plan.options.apex;
-    const since = t - plan.apex;
+    const since = t - plan.apex + 0.25;
     out.veil = Math.max(out.veil, apexAt(plan, t));
     const x = smoothstep(clamp(since / sweep, 0, 1));
     out.open = null;
@@ -193,7 +194,7 @@ export function showAt(plan, t, out = {}) {
   // Le sommet : la montée se prolonge, tout se coupe une fraction de seconde, et la rosace prend la salle.
   const summit = apexAt(plan, t);
   if (plan.apex !== null) {
-    const { build, breath, base: day, lamp } = o.apex;
+    const { build, breath, base: day, lamp, flash } = o.apex;
     const nearing = t < plan.apex ? ramp(t, plan.apex - build, build) : 0;
     tension = Math.max(tension, nearing);
     const hush = t < plan.apex ? ramp(t, plan.apex - breath, breath * 0.5) : 0;
@@ -201,7 +202,7 @@ export function showAt(plan, t, out = {}) {
     beams *= (1 - 0.9 * hush) * (1 - 0.8 * summit); // (blancs, les faisceaux de la salle couvraient ceux du vitrail)
     house *= (1 - 0.8 * hush) * (1 - 0.8 * summit);
     rims *= 1 - 0.5 * hush;
-    rose = lerp(rose * (1 - 0.9 * hush), lamp, summit);
+    rose = lerp(rose * (1 - 0.9 * hush), lamp + flash * Math.exp(-2.2 * Math.max(0, t - plan.apex)), summit);
   }
   // Finale : un dernier éclat sur la dernière note, puis l'extinction.
   const L = plan.lastNote;

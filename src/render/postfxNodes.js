@@ -170,6 +170,7 @@ export class PostFX {
       eye: uniform(new Vector3()),
       giIntensity: uniform(0.2),
       spotLow: uniform(0.6), // part de lumière laissée à la structure
+      wallDim: uniform(0), // orchestre, plan large : ce que les murs perdent de lumière
       nightfall: uniform(0), // finale : le décor s'enfonce dans la nuit derrière la machine, 0..1
       faint: uniform(0.35), // plan large : part de l'arrière-plan dans un fil plus fin que le grain
       spotHigh: uniform(1.45), // et donnée aux instruments
@@ -434,6 +435,8 @@ export class PostFX {
       // (De même les murs de côté ; et le sol, sauf là où le vitrail s'y pose : sa couleur est vive, celle du sol ne l'est pas.)
       const behindRose = smoothstep(u.rosePlane.w, u.rosePlane.w.sub(1.2), at.dot(u.rosePlane.xyz));
       const aside = smoothstep(half.add(1), half.add(2.5), length(at.xz)).mul(smoothstep(0.1, 0.6, at.y));
+      // (Dans la salle, le mur de lattes est la plus grande surface claire du cadre, et il ne raconte rien.)
+      base.rgb.mulAssign(aside.mul(u.wallDim).mul(u.spotGain).mul(solid).oneMinus());
       const [top, low] = [max(base.r, max(base.g, base.b)), min(base.r, min(base.g, base.b))];
       const plain = smoothstep(0.72, 0.42, top.sub(low).div(top.max(1e-4))).mul(smoothstep(0.12, 0.03, at.y));
       // (Une lampe derrière le mur brûle les vitres et les fers qu'elle touche : rien, là-bas, ne luit plus que le vitrail.)
@@ -1102,7 +1105,7 @@ export class PostFX {
     const u = this.uniforms;
     if (!tower && hall) return this.setHall(hall, look);
     u.spotNear.value = 3.2;
-    u.floorDim.value = 0;
+    u.floorDim.value = u.wallDim.value = 0;
     u.frameDim.value = tower ? (look?.sunk ?? 0.35) : 0; // (décor clair derrière : moins, l'ombre y paraîtrait sans cause)
     this.spotted = Boolean(tower);
     u.spotLow.value = look?.low ?? 0.46;
@@ -1137,7 +1140,8 @@ export class PostFX {
     this.spotted = true;
     u.frameDim.value = u.hush.value = 0;
     u.floorDim.value = 0.8;
-    u.spotRest.value = 0.62; // (de si loin, un instrument au repos au tiers de sa lumière se perdait dans ses propres pieds)
+    u.wallDim.value = 0.5;
+    u.spotRest.value = 0.48; // (de si loin, un instrument au repos au tiers de sa lumière se perdait dans ses propres pieds)
     u.spotLow.value = look?.hallLow ?? 0.2;
     u.spotHigh.value = look?.hallHigh ?? 7.5;
     u.spotTone.value.set(...(look?.tone ?? [1, 1, 1]));
@@ -1192,12 +1196,14 @@ export class PostFX {
     this.sunShadow.matrix.value.copy(key.shadow.matrix);
   }
 
+  aperture = 0;
+
   /** Mise au point : distance (m) et ouverture relative (0 = tout net). Appelée à chaque image. */
   setFocus(distance, aperture, snap = false) {
     const u = this.uniforms;
     u.focus.value += (distance - u.focus.value) * (snap ? 1 : 0.12);
-    u.aperture.value += (aperture - u.aperture.value) * (snap ? 1 : 0.1);
-    glassFocus.value.set(u.focus.value, u.aperture.value);
+    this.aperture += (aperture - this.aperture) * (snap ? 1 : 0.1); // (effacée dans un plan d'ensemble, voir render)
+    glassFocus.value.x = u.focus.value;
   }
 
   /**
@@ -1254,6 +1260,8 @@ export class PostFX {
     u.spotGain.value = this.spotted ? wide * wide * (3 - 2 * wide) : 0;
     // Plan large : des centaines de tiges d'un pixel ou deux. Reconstruites aussi net que de près, elles se crénellent.
     this.taa.kernelSigma = 0.47 + 0.14 * u.spotGain.value;
+    // À trente mètres, tout est au net : le moindre flou y mangeait des pièces de deux pixels, et le plateau semblait une maquette.
+    u.aperture.value = glassFocus.value.y = this.aperture * (1 - u.spotGain.value);
     // (Il garde sans la borner l'image d'avant de tout détail plus fin que le grain : utile de loin seulement. De près, il laissait
     // derrière chaque bille rapide une trame de points de sa couleur.)
     this.taa.lockThreshold = 0.2 / Math.max(u.spotGain.value, 1e-4);
