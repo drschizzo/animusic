@@ -1292,6 +1292,12 @@ export function sheathed(material) {
   return material;
 }
 
+/** Lueur qui monte d'un foyer (axe y) : la même gaine, qui se perd avec la hauteur. Sans cela, une colonne plate aux bords francs. */
+export function rising(material) {
+  material.opacityNode = recipe('lueur montante', () => pow(normalView.dot(positionViewDirection).abs().clamp(0, 1), 2.6).mul(exp(positionGeometry.y.mul(-0.45))));
+  return material;
+}
+
 function bendNode(u) {
   const y = positionGeometry.y;
   const arch = y.mul(4).mul(y.oneMinus());

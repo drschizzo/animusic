@@ -174,6 +174,7 @@ export class PostFX {
       eye: uniform(new Vector3()),
       giIntensity: uniform(0.2),
       spotLow: uniform(0.6), // part de lumière laissée à la structure
+      crest: uniform(7), // plus haut point éclairé avec les instruments
       wheel: uniform(new Vector4(0, -1e4, 0, 1)), // orchestre : la rosace (centre, rayon)
       wallDim: uniform(0), // orchestre, plan large : ce que les murs perdent de lumière
       nightfall: uniform(0), // finale : le décor s'enfonce dans la nuit derrière la machine, 0..1
@@ -184,6 +185,7 @@ export class PostFX {
       hush: uniform(0), // plan large : le décor, derrière la machine, perd de sa couleur
       frame: uniform(new Vector4(0, 0, 0, 1)), // la machine : demi-largeur, hauteur, arrière, avant (0 : aucune)
       spots: uniformArray(Array.from({ length: SPOTS }, () => new Vector4(1e3, 0, 0, 0))), // instruments : centre et demi-côtés, de face
+      spotHue: uniformArray(Array.from({ length: SPOTS }, () => new Vector4())), // lumière de sa voix, sur chacun
       spotFrom: uniformArray(Array.from({ length: SPOTS }, () => new Vector4())), // et leur arrière (z)
       spotDeep: uniformArray(Array.from({ length: SPOTS }, () => new Vector4(0, 50, 1, 0))), // leur milieu et demi-profondeur (z), et s'il joue (0..1)
       spotRest: uniform(0.38), // lumière d'un instrument au repos, par rapport à celui qui joue
@@ -395,7 +397,7 @@ export class PostFX {
       // Plan large : le chef opérateur pose sa lumière sur les instruments et la retire à ce qui les porte. À valeur
       // égale, rails, montants et cordes ne font qu'une dentelle où l'œil ne trouve rien.
       // (Distance au plus proche instrument, chacun une boîte : quelques opérations par boîte, et rien hors de la machine.)
-      const body = smoothstep(half.add(0.5), half, at.x.abs()).mul(smoothstep(high.add(2.4), high.add(1.8), at.y)).mul(smoothstep(0.02, 0.4, at.y)).mul(step(back.sub(1.4), at.z)).mul(smoothstep(u.spotNear.add(0.3), u.spotNear.sub(0.3), at.z)).mul(solid).mul(u.spotGain).toVar();
+      const body = smoothstep(half.add(0.5), half, at.x.abs()).mul(smoothstep(u.crest.add(2.4), u.crest.add(1.8), at.y)).mul(smoothstep(0.02, 0.4, at.y)).mul(step(back.sub(1.4), at.z)).mul(smoothstep(u.spotNear.add(0.3), u.spotNear.sub(0.3), at.z)).mul(solid).mul(u.spotGain).toVar();
       // (L'orchestre est rond : la boîte y mordait sur la conque, et y découpait un grand panneau noir.)
       body.mulAssign(mix(float(1), smoothstep(half.sub(0.1), half.sub(0.7), length(at.xz)), step(0.001, u.floorDim)));
       // (La rosace n'est la boîte de personne : prise pour un support, elle perdait les quatre cinquièmes de sa lumière.)
@@ -405,20 +407,29 @@ export class PostFX {
         // Là où deux boîtes se touchent, leurs réglages se fondent : choisir la plus proche traçait à leur jonction des
         // triangles sombres aux bords nets, sur le cylindre à picots.
         const blend = vec4(0, 0, 0, 1e-4).toVar(); // (qui joue, lumière d'en haut, peaux blanches déjà en pleine lumière) × poids, poids
+        const hues = vec3(0).toVar();
+        const deck = float(0).toVar();
         for (let i = 0; i < SPOTS; i++) {
           const b = u.spots.element(i);
-          const q = at.xy.sub(b.xy).abs().sub(b.zw);
           const from = u.spotFrom.element(i);
           const deep = u.spotDeep.element(i);
-          const gap = max(max(q.x, q.y), at.z.sub(deep.x).abs().sub(deep.y)).toVar();
-          blend.addAssign(vec4(deep.z, from.y, from.z, 1).mul(smoothstep(0.3, -0.25, gap)));
+          // (Tournée comme l'instrument : d'aplomb, la boîte d'un instrument de biais prenait aussi ses voisins et leurs pieds.)
+          const [dx, dz] = [at.x.sub(b.x), at.z.sub(deep.x)];
+          const [lx, lz] = [dx.mul(from.w.add(1)).sub(dz.mul(from.x)), dx.mul(from.x).add(dz.mul(from.w.add(1)))];
+          const gap = max(max(lx.abs().sub(b.z), at.y.sub(b.y).abs().sub(b.w)), lz.abs().sub(deep.y)).toVar();
+          const share = smoothstep(0.3, -0.25, gap).toVar();
+          // (Dans la salle, le plancher de l'estrade reste sombre : plus large que l'instrument, il prenait toute sa lumière.)
+          deck.addAssign(smoothstep(0.16, 0.34, at.y.sub(b.y.sub(b.w))).mul(share));
+          blend.addAssign(vec4(deep.z, from.y, from.z, 1).mul(share));
+          hues.addAssign(u.spotHue.element(i).xyz.mul(share));
           off.assign(min(off, gap));
         }
         const live = blend.x.div(blend.w).toVar();
         const fall = blend.y.div(blend.w).toVar();
         const pale = blend.z.div(blend.w).toVar();
         // (`fall` : une lumière qui vient d'en haut et se perd vers le bas, le long de l'élévateur.)
-        const lead = smoothstep(0.14, -0.06, off).mul(mix(float(1), smoothstep(-1, high, at.y).mul(0.95).add(0.05), fall)).toVar();
+        const board = mix(float(1), deck.div(blend.w).clamp(0, 1).mul(0.72).add(0.28), step(0.001, u.floorDim)).toVar();
+        const lead = smoothstep(0.14, -0.06, off).mul(board).mul(mix(float(1), smoothstep(-1, high, at.y).mul(0.95).add(0.05), fall)).toVar();
         const calm = smoothstep(0.45, 1.55, luminance(base.rgb)).oneMinus(); // ce qui brille déjà n'en a pas besoin
         const hold = body.mul(calm).toVar();
         // Un fil plus fin que le grain de l'image s'y fond dans ce qu'il cache, au lieu de s'y découper en pointillé
@@ -438,13 +449,18 @@ export class PostFX {
         base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)), hold.mul(lead.oneMinus()).mul(0.45)));
         // (Jamais au-delà du blanc : un tuyau clair, dans la boîte d'un instrument, y brûlait et l'emportait sur ce qui joue.)
         const lift = mix(vec3(u.spotLow), u.spotTone.mul(u.spotHigh).mul(u.nightfall.mul(u.floorDim.oneMinus()).mul(0.5).add(1)).mul(pale.mul(-0.5).add(1)).mul(mix(u.spotRest, float(1), live)), lead);
-        base.rgb.mulAssign(mix(vec3(1), min(lift, vec3(max(float(1), mix(mix(u.nightfall.mul(0.25).add(0.55), float(0.95), step(0.001, u.floorDim)), float(0.2), pale).div(luminance(base.rgb).max(1e-3))))), hold));
+        base.rgb.mulAssign(mix(vec3(1), min(lift, vec3(max(float(1), mix(mix(u.nightfall.mul(0.25).add(0.55), float(0.32), step(0.001, u.floorDim)), float(0.2), pale).div(luminance(base.rgb).max(1e-3))))), hold));
         // Dans la salle, un rail poli renvoie la poursuite et devient la chose la plus blanche de l'image : son éclat est
         // plié sous celui des instruments. (Ce qui a une couleur, une note, une bille allumée, garde la sienne.)
         const glare = luminance(base.rgb).toVar();
         const tinted = smoothstep(0.35, 0.65, max(base.r, max(base.g, base.b)).sub(min(base.r, min(base.g, base.b))).div(max(base.r, max(base.g, base.b)).max(1e-3)));
         const folded = min(glare, float(0.06).add(glare.sub(0.06).max(0).mul(0.14)));
-        base.rgb.mulAssign(mix(float(1), folded.div(glare.max(1e-3)), body.mul(tinted.oneMinus()).mul(step(0.001, u.floorDim))));
+        // (Et plafonné hors de ce qui joue : un toboggan laqué blanc, sous sa lampe, restait le point le plus clair du plateau.)
+        const capped = min(folded, mix(float(0.13), float(1), lead.mul(live)));
+        base.rgb.mulAssign(mix(float(1), capped.div(glare.max(1e-3)), body.mul(tinted.oneMinus()).mul(step(0.001, u.floorDim))));
+        // Une douche à la couleur de sa voix sur l'instrument qui joue (ou que la rosace rejoue) : de si loin, ses notes ne sont que des points.
+        const facing = scenePass.getTextureNode('normal').sample(uv()).xyz.dot(vec3(-0.3, 0.72, 0.62)).max(0).mul(0.85).add(0.15);
+        base.rgb.addAssign(scenePass.getTextureNode('albedo').sample(uv()).rgb.add(0.02).mul(hues.div(blend.w)).mul(lead).mul(body).mul(facing).mul(shade));
       });
       const beyond = smoothstep(back.sub(1), back.sub(5), at.z).mul(u.hush).mul(u.spotGain).mul(solid);
       // (Moins de couleur et de lumière, jamais un voile : un décor laiteux ne ressemble plus à du carton éclairé.)
@@ -1136,7 +1152,7 @@ export class PostFX {
       const b = tower && i === tower.bays.length ? { x0: -d.half, x1: d.half, y: d.y - d.r + 0.12, height: 2 * d.r, z: d.z } : tower?.bays[i];
       // L'élévateur aussi a sa lumière : il porte toutes les billes, et ses chaînes n'étaient que des traits noirs.
       const lift = tower && i === tower.bays.length + 1 && tower.lanes.map((l) => l.chain);
-      u.spotFrom.array[i].y = u.spotFrom.array[i].z = 0;
+      u.spotFrom.array[i].set(0, 0, 0, 0);
       u.spotDeep.array[i].set(0, 50, 1, 0);
       if (lift) {
         const [xs, high] = [lift.map((c) => c.x), Math.max(...lift.map((c) => c.top))];
@@ -1151,6 +1167,7 @@ export class PostFX {
       }
     }
     if (tower) u.frame.value.set(tower.half, tower.crest, tower.tray.z0, tower.tray.z1 + 0.15);
+    if (tower) u.crest.value = tower.crest;
   }
 
   /** L'orchestre : même conduite dans un plan d'ensemble. Chaque instrument est une boîte posée sur son estrade ; pieds, rails et tapis reculent. */
@@ -1164,28 +1181,37 @@ export class PostFX {
     u.wallDim.value = 0.5;
     u.spotRest.value = 0.3; // (de si loin, un instrument au repos au tiers de sa lumière se perdait dans ses propres pieds)
     u.spotLow.value = look?.hallLow ?? 0.13;
-    u.spotHigh.value = look?.hallHigh ?? 7.5;
+    u.spotHigh.value = look?.hallHigh ?? 2.1;
     u.spotTone.value.set(...(look?.tone ?? [1, 1, 1]));
     u.spotNear.value = R + 1;
+    // (Jusqu'au-dessus du plus haut : arrêtée à sept mètres, cette conduite ignorait les estrades du fond.)
+    const crest = Math.max(7, ...instruments.map((ins) => ins.footprint?.top ?? 0));
     u.frame.value.set(R + 1, 7, -R - 1, R + 1);
+    u.crest.value = crest;
     for (let i = 0; i < SPOTS; i++) {
       const f = instruments[i]?.footprint;
+      const deck = instruments[i]?.riser ?? 0;
       u.spotFrom.array[i].set(0, 0, 0, 0);
       u.spotDeep.array[i].set(0, 50, 1, 0);
       if (!f) {
         u.spots.array[i].set(1e3, 0, 0, 0);
         continue;
       }
-      const [c, s] = [Math.abs(Math.cos(f.yaw)), Math.abs(Math.sin(f.yaw))];
-      u.spots.array[i].set(f.center[0], f.top + 1.65, f.halfW * c + f.halfD * s, 1.7);
-      u.spotDeep.array[i].set(f.center[1], f.halfW * s + f.halfD * c, 1, 0);
+      u.spots.array[i].set(f.center[0], (deck + f.top) / 2 + 0.02, f.halfW, (f.top - deck) / 2 + 0.12);
+      u.spotFrom.array[i].set(Math.sin(f.yaw), 0, instruments[i].kind === 'drums' ? 1 : 0, Math.cos(f.yaw) - 1); // sinus de l'angle, peaux blanches, et cosinus moins un
+      u.spotDeep.array[i].set(f.center[1], f.halfD, 1, 0);
     }
   }
 
   /** Qui joue (0..1), instrument par instrument : dans un plan d'ensemble, les autres attendent dans la pénombre. */
   setPlaying(at, bays) {
     const u = this.uniforms;
-    for (let i = 0; i < SPOTS; i++) u.spotDeep.array[i].z = at[bays ? bays[i]?.instrument : i]?.playing ?? 1;
+    for (let i = 0; i < SPOTS; i++) {
+      const s = at[bays ? bays[i]?.instrument : i];
+      u.spotDeep.array[i].z = s?.playing ?? 1;
+      const [c, glow] = [s?.hue, s?.glow ?? 0];
+      u.spotHue.array[i].set((c?.r ?? 0) * glow, (c?.g ?? 0) * glow, (c?.b ?? 0) * glow, 0);
+    }
   }
 
   /**

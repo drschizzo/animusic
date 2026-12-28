@@ -19,6 +19,7 @@ const shotsOf = ({ model }) => model.row?.shots ?? model.shots ?? model.kit?.sho
 
 export class Encore {
   constructor(ensemble, trackColors) {
+    this.lit = ensemble.instruments.map(() => ({ hue: null, glow: 0 })); // ce que la rosace rejoue sur chacun : couleur, force
     this.gain = ensemble.tower ? 1 : 4.5; // (l'orchestre se voit de bien plus loin)
     // Extinction : du bas vers la rosace, un instrument après l'autre.
     const high = ensemble.instruments.map((ins) => ins.focus.center[1] - 0.05 * Math.abs(ins.focus.center[0]));
@@ -47,6 +48,7 @@ export class Encore {
    * @param span (s) durée du morceau que l'œil voit d'un coup
    */
   update(veil, open, close, span) {
+    for (const l of this.lit) l.glow = 0;
     if (veil < 0.01) return;
     for (const { k: part, notes, times, from, to } of this.parts) {
       const i = lowerBound(times, open);
@@ -57,6 +59,8 @@ export class Encore {
       const share = Math.min(1, 2.2 / Math.max(1, Math.min(SPARKS, lately))); // (une batterie frappe vingt fois au même endroit : ses éclats s'y ajoutaient jusqu'au blanc)
       const rise = THREE.MathUtils.clamp((open - times[0]) / span, 0, 1);
       const level = this.gain * veil * rise * (1 - gone * (1 - EMBER)) * (HOLD + SURGE * (lately / (lately + 6)));
+      this.lit[part].hue = last.color;
+      this.lit[part].glow = veil * rise * (1 - gone);
       noteLight.add(HERE, from, to, 0.05, last.color, level, 0);
       for (let k = i - 1; k >= Math.max(0, i - SPARKS); k--) {
         const age = (open - times[k]) / span;

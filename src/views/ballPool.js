@@ -85,7 +85,10 @@ export class BallPool {
       else this._v[0] = this._v[1] = this._v[2] = 0;
       const deform = this.stationDeform(st, dt, hold, shot.hops);
       const paint = this.plays ? strikeColor((this._s ??= new THREE.Color()), color, shot, dt, this.flash) : color;
+      // Pose plus brève autour du choc : à pleine vitesse, elle n'était plus qu'un voile sur la peau au moment qu'il faut voir.
+      this.shutter = 0.2 + 0.8 * Math.min(1, Math.abs(dt) / 0.04);
       this.add(this._p, this._v, paint, 1, deform, this.skin && this.stationMood(shot, st, dt, hold, deform, this._p), t, shot);
+      this.shutter = 1;
       // Dans sa chute, elle éclaire déjà ce qu'elle frôle ; au contact, cette lumière passe à l'instrument.
       if (this.plays && dt < 0) noteLight.add(this.balls, this._p, this._p, 1.2 * this.radius, color, CARRY * (0.6 + 0.4 * (shot.velocity ?? 1)), 0);
       // Pas de fantôme dans les tuyaux : il brillerait à travers le métal.
@@ -168,7 +171,8 @@ export class BallPool {
     this.balls.setMatrixAt(this.n, this._m);
     if (this.skin) this.skin.set(this.n, p, v, color, t, mood);
     else this.balls.setColorAt(this.n, color);
-    this.velocity.setXYZ(this.n, v[0], v[1], v[2]);
+    const f = this.shutter ?? 1;
+    this.velocity.setXYZ(this.n, v[0] * f, v[1] * f, v[2] * f);
     // Une bille qui n'a pas encore joué est pleine de gaz : elle éclaire autour d'elle (néon, voir spill.js).
     const top = Math.max(color.r, color.g, color.b);
     const gas = top > 0 ? (top - Math.min(color.r, color.g, color.b)) / top : 0;

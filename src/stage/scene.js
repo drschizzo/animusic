@@ -365,6 +365,8 @@ class RawRender {
 }
 
 /** Scène Three.js : construit les objets à partir d'une chorégraphie et les pose à l'instant t. */
+const SHOWER = 0.55; // douche de couleur sur l'instrument qui joue, dans un plan d'ensemble (postfxNodes.js, `spotHue`)
+
 export class Stage {
   constructor(container) {
     this.container = container;
@@ -821,6 +823,9 @@ export class Stage {
       // En train de jouer : il s'éclaire un peu avant sa note, et ne s'éteint pas entre deux.
       const rest = Math.max(i >= 0 ? Math.exp(-Math.max(0, t - on[i] - 0.8) * 1.1) : 0, on[i + 1] !== undefined ? 1 - THREE.MathUtils.clamp((on[i + 1] - t) / 0.7, 0, 1) : 0);
       this.spots[k].playing = rest * rest * (3 - 2 * rest);
+      // (La machine unique, bien plus proche, laisse voir la note elle-même : elle n'a cette lumière que dans le rappel.)
+      this.spots[k].hue = this.trackColors?.[instruments[k].tracks?.[0] ?? instruments[k].track] ?? null;
+      this.spots[k].glow = this.ensemble?.tower ? 0 : SHOWER * activity;
       if (halo) {
         const rising = d > 0 && d < 1 ? Math.sin(Math.PI * Math.min(1, d)) : 0;
         // Mise sous tension : le liseré s'embrase dans la seconde qui précède la première note
@@ -846,7 +851,12 @@ export class Stage {
       const { close = 0 } = this.lights?.replay ?? {};
       encore.update(veil, open, close, this.lights?.replay?.span ?? edge * 1.5);
       // Sur l'accord final, tous les instruments sont en lumière ; puis chacun s'éteint à son tour, sans jamais disparaître.
-      if (veil > 0) this.spots.forEach((s, k) => (s.playing = THREE.MathUtils.lerp(s.playing, 1 - 0.7 * encore.gone(k, close), veil)));
+      if (veil > 0)
+        this.spots.forEach((s, k) => {
+          s.playing = THREE.MathUtils.lerp(s.playing, 1 - 0.7 * encore.gone(k, close), veil);
+          const { hue, glow } = encore.lit[k];
+          if (glow > 0) [s.hue, s.glow] = [hue, Math.max(s.glow, SHOWER * glow * (this.ensemble?.tower ? 0.7 : 1))];
+        });
     }
     noteLight.end();
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();

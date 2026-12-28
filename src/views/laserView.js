@@ -140,7 +140,7 @@ export class LaserView extends InstrumentView {
     this.haloMat = mat.light(0x000000);
     this.halo = fx(new THREE.Mesh(new THREE.SphereGeometry(0.5, 24, 16), this.haloMat));
     this.halo.position.copy(focus);
-    this.skyMat = mat.light(0x000000);
+    this.skyMat = nodes.rising(mat.light(0x000000));
     const sky = softCylinder(0.5, 0.04, 16, 24, 1, true);
     sky.translate(0, 8, 0);
     this.sky = fx(new THREE.Mesh(sky, this.skyMat));
