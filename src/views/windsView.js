@@ -198,8 +198,9 @@ export class WindsView extends InstrumentView {
       const flare = [];
       for (let k = 0; k <= 22; k++) flare.push([flareAt(k / 22), tubeLen + (L - tubeLen) * (k / 22)]);
       const bellMetal = own?.bell ?? bellMat;
-      const bell = lathe(flare, 44, bellMetal);
-      const rim = new THREE.Mesh(softTorus(rb, 0.0095, 10, 48), trim);
+      // (Autant de pans au pavillon qu'à son jonc, et face à face : décalés, ils se croisaient en dents de scie.)
+      const bell = lathe(flare, 64, bellMetal);
+      const rim = new THREE.Mesh(softTorus(rb, 0.0095, 12, 64), trim);
       rim.rotation.x = Math.PI / 2;
       rim.position.y = L;
       const parts = new Kit();
@@ -209,7 +210,7 @@ export class WindsView extends InstrumentView {
         const u = 0.86 + 0.028 * k;
         band.push([flareAt(u) + 0.0022, tubeLen + (L - tubeLen) * u - 0.0015]);
       }
-      parts.add(trim, turn(band, { segments: 44, smooth: 60 }));
+      parts.add(trim, turn(band, { segments: 64, smooth: 60 }));
       parts.add(trim, new THREE.TorusGeometry(band[0][0], 0.0026, 6, 40).rotateX(Math.PI / 2).translate(0, band[0][1], 0));
       const mouth = new THREE.Mesh(softCylinder(r0 * 1.4, r0 * 0.8, 0.07, 14), chrome);
       mouth.position.y = -0.02;

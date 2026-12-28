@@ -491,6 +491,7 @@ export class Stage {
     this.post.setLook?.(Boolean(tower), look);
     this.post.setFrame?.(tower, look, ensemble);
     this.stop = look?.exposure ?? 1; // diaphragme du monde
+    this.iris = look?.iris ?? 0.8; // … et ce qu'il s'ouvre pendant la finale, où la rosace éclaire seule
     nodes.voiceGlow.value = voice?.glow ?? 0.22;
     this.environment.facade = tower ? { half: tower.half, height: tower.crest, front: Math.max(...tower.bays.map((b) => b.deck.z1)), feet: tower.frame.boards.filter((b) => b.c[1] - b.size[1] / 2 < 0.05).map(({ c, size }) => [c[0] - size[0] / 2, c[0] + size[0] / 2, c[2] - size[2] / 2, c[2] + size[2] / 2]) } : null;
     this.environment.setRadius(ensemble.radius, ensemble.stageRadius, spreadOf(ensemble));
@@ -845,7 +846,7 @@ export class Stage {
       const { u, model } = this.rosaceView;
       const { veil = 0, open = 1, close = 0 } = this.lights?.replay ?? {};
       // (Seules dans le noir, à la finale, les billes percent la brume qu'elles colorent ; où elles sont déjà des lampes, elles suffisent.)
-      u.uRose.value = (0.12 + 1.5 * (this.lights?.rose ?? 0.6)) * (theme().voice?.lights ? 1 : 1 + (this.ensemble?.tower ? 1.3 : 3) * veil);
+      u.uRose.value = (0.12 + 1.5 * (this.lights?.rose ?? 0.6)) * (theme().voice?.lights ? 1 : 1 + (this.ensemble?.tower ? 7 : 10) * veil);
       const edge = Math.max(0.4, (model.last - model.first) * 0.035);
       const at = (x) => model.first + (model.last - model.first + 2 * edge) * x;
       u.uVeil.value.set(veil, open > 0 ? at(open) : -1e4, close > 0 ? at(close) : -1e4, edge);
@@ -937,7 +938,7 @@ export class Stage {
     const env = this.environment;
     env.wide += (open - env.wide) * (steady ? Math.min(1, frame * 2) : 1);
     // Coup de lumière (voir show.js) : un éclat de toute l'image, qui retombe vite.
-    this.renderer.toneMappingExposure = this.exposure * (this.stop ?? 1) * (1 + 0.12 * env.wide) * (1 + (this.lights?.flash ?? 0));
+    this.renderer.toneMappingExposure = this.exposure * (this.stop ?? 1) * (1 + 0.12 * env.wide) * (1 + (this.lights?.flash ?? 0)) * (1 + (this.iris ?? 0) * (this.rosaceView ? this.lights?.replay?.veil ?? 0 : 0));
     last.wall = wall;
     last.time = this.time;
     last.eye.copy(this.camera.position);

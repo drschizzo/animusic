@@ -75,7 +75,7 @@ export const THEMES = {
       air: { loss: [0.15, 0.05, 0.032], glow: [0.001, 0.017, 0.038], tint: [0.25, 0.85, 1], sun: 0.0003, phase: 0.5, far: 60, clear: 1.05, near: 0.45, pool: 0.75, clumps: 0.4 },
     },
     hall: { fog: 0.008 },
-    look: { bloom: 1.05, vignette: 0.5, contrast: 1.6, toe: 1.26, high: 1.5, tone: [0.66, 0.95, 0.98], grime: { tint: [0.3, 0.5, 0.38], share: 0.8 } },
+    look: { iris: 0.12, bloom: 1.05, vignette: 0.5, contrast: 1.6, toe: 1.26, high: 1.5, tone: [0.66, 0.95, 0.98], grime: { tint: [0.3, 0.5, 0.38], share: 0.8 } },
     recolor: {
       0x49d8ff: 0x5cf0e0, 0x3dc6ff: 0x4ad0ff, 0xff4fa3: 0xff8f7a, 0x8f7bff: 0xa98cff, 0x5cff8f: 0x7dffd0, 0xffc46b: 0x7ff0d8,
       0xff8a3d: 0xff9a78, 0x3dff72: 0x7dffd0, 0xffbf3a: 0xffd890, 0xffb866: 0x5cf0e0,
@@ -118,7 +118,7 @@ export const THEMES = {
       sat: 1.18,
     },
     hall: { env: 0.32, key: { power: 2.9 } },
-    look: { exposure: 0.84, bloom: 0.3, vignette: 0.4, contrast: 1.5, toe: 1.12, sunk: 0.26, low: 0.6, hush: 0.36, note: { dusk: 0.62, body: 0.95, tint: 1.45, carry: 5.5 }, grime: { tint: [0.62, 0.5, 0.4], share: 0.45, rub: 0.16 } },
+    look: { iris: 0.45, exposure: 0.84, bloom: 0.3, vignette: 0.4, contrast: 1.5, toe: 1.12, sunk: 0.26, low: 0.6, hush: 0.36, note: { dusk: 0.62, body: 0.95, tint: 1.45, carry: 5.5 }, grime: { tint: [0.62, 0.5, 0.4], share: 0.45, rub: 0.16 } },
     recolor: {
       0x49d8ff: 0x3f9fb4, 0x3dc6ff: 0x2f86b8, 0xff4fa3: 0xe0538c, 0x8f7bff: 0x7a62b0, 0x5cff8f: 0x4fae7c, 0xffc46b: 0xf0a93a,
       0xff8a3d: 0xee7a3c, 0x3dff72: 0x4fae7c, 0xffbf3a: 0xf0b43a, 0xffb866: 0xf4c878,
@@ -159,7 +159,7 @@ export const THEMES = {
       back: { power: 12, color: 0xff6ec0, angle: 0.55, rise: 1.8 },
       sat: 1.06,
     },
-    look: { exposure: 1.2, bloom: 1.45, vignette: 0.42, contrast: 1.62, toe: 1.5, spill: 1.1, grime: { tint: [0.35, 0.32, 0.42], share: 0.6, rub: 0.5 } },
+    look: { iris: 0, exposure: 1.2, bloom: 1.45, vignette: 0.42, contrast: 1.62, toe: 1.5, spill: 1.1, grime: { tint: [0.35, 0.32, 0.42], share: 0.6, rub: 0.5 } },
     voice: { glow: 1.5, lights: true }, // les pistes se peignent en lumière, pas en pigment
     recolor: {
       0xffc46b: 0xff3fa0, 0xff8a3d: 0xff5a3c, 0x5cff8f: 0x3dff9a, 0x3dff72: 0x2fdcff, 0xffbf3a: 0xffb02e, 0x3dc6ff: 0x2fdcff, 0x49d8ff: 0x2fdcff, 0xffb866: 0x9a62ff,
@@ -202,7 +202,7 @@ export const THEMES = {
       cookie: { pattern: 'leaves', size: 5.2, share: 0.72, speed: 0.12 },
       air: { loss: [0.06, 0.036, 0.05], glow: [0.011, 0.015, 0.009], sun: 0.00036, phase: 0.6, far: 55, pool: 0.55, clumps: 0.8, clear: 0.9, sky: 1 },
     },
-    look: { exposure: 1, spill: 0.7, bloom: 0.5, vignette: 0.36, contrast: 1.52, high: 1.65, low: 0.6, grime: { tint: [0.5, 0.46, 0.3], share: 0.4 } },
+    look: { iris: 0.5, exposure: 1, spill: 0.7, bloom: 0.5, vignette: 0.36, contrast: 1.52, high: 1.65, low: 0.6, grime: { tint: [0.5, 0.46, 0.3], share: 0.4 } },
     recolor: {
       0x49d8ff: 0x4fe0c0, 0x3dc6ff: 0x3fd0c8, 0xff4fa3: 0xff8a40, 0x8f7bff: 0xffc050, 0x5cff8f: 0x9aec60, 0xffc46b: 0xffc050,
       0x3dff72: 0x9aec60, 0xffb866: 0xffc050,

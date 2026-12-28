@@ -29,7 +29,8 @@ const HAZE_TINT = 0.2; // part de la couleur d'horizon de la section dans la bru
 const FOLLOW_HEADS = [7, 1];
 /** Le contre-jour derrière la rosace : son recul (m), son ouverture, et le point du sol qu'il vise à travers elle. */
 const ROSE_LAMP = { behind: 15, angle: 0.62, across: 0.1, ahead: 9, hall: 0.12, air: 8, power: 3, dusk: 0.62 };
-const NIGHT_RIM = 9; // force du liseré quand le plateau est éteint
+const NIGHT_RIM = 5; // force du liseré quand le plateau est éteint
+const MOON = 0.2; // part de la clé qui veille sur la machine pendant la finale
 const HOLD = 2.5; // (s) une tête de poursuite garde son instrument au moins ce temps, s'il joue
 const SLEW = 3; // (m/s) vitesse maximale du point visé au sol par une tête
 // Machine unique : ses instruments sont empilés, les poursuites les prennent de face, depuis le balcon de la salle.
@@ -953,6 +954,7 @@ export class Environment {
     this.key.color.setHex(this.salle.key.color);
     this.key.intensity = this.salle.key.power * on * (1 + 0.5 * this.wide);
     this.scene.environmentIntensity = this.salle.env * (0.36 + 0.64 * lit.base + 0.9 * (lit.dawn ?? 0)) * (0.25 + 0.75 * dusk);
+    this.moonlight(lit, this.salle);
     this.nightRim(lit, on);
     this.follows[0].light.intensity *= this.salle.face.power;
     this.follows[0].light.color.lerp(_c2.setHex(this.salle.face.color), 0.6);
@@ -980,6 +982,18 @@ export class Environment {
     g.shadow.multiplyScalar(0.45);
     g.high.lerp(_p.set(1, 1, 1), 0.45);
     g.sat = (0.86 + 0.1 * g.sat) * (this.salle.sat ?? 1);
+  }
+
+  /**
+   * Pendant que la rosace rejoue le morceau, un clair de lune tient la machine : froid, faible, dans l'axe de la clé. On
+   * reconnaît encore chaque instrument, et la couleur reste à la lampe de la rosace.
+   */
+  moonlight(lit, look) {
+    const moon = this.slide.view ? (lit.replay?.veil ?? 0) * Math.min(1, lit.rose) * (this.theme.world === 'papier' ? 0.08 : MOON) : 0;
+    if (!moon) return;
+    this.key.intensity += look.key.power * moon;
+    this.key.color.lerp(_c2.setHex(this.theme.rimCool), 0.7);
+    this.scene.environmentIntensity += look.env * moon * 1.3;
   }
 
   /**
@@ -1012,6 +1026,7 @@ export class Environment {
     this.key.color.setHex(this.shot.key.color);
     this.key.intensity = this.shot.key.power * on;
     this.scene.environmentIntensity = this.shot.env * (0.4 + 0.6 * lit.base + 0.25 * (lit.dawn ?? 0)) * (0.25 + 0.75 * dusk);
+    this.moonlight(lit, this.shot);
     this.nightRim(lit, on);
     if (mood) this._tmpColor.setHex(moodFor(this.theme, mood.fromRole).accent).lerp(_c2.setHex(moodFor(this.theme, mood.role).accent), mood.blend);
     this.workshop.setDay(this.shot.day * (0.35 + 0.65 * lit.base + 0.4 * (lit.dawn ?? 0)) * dusk * dusk, this._tmpColor, mood ? this.shot.tint : 0);
@@ -1278,7 +1293,7 @@ export class Environment {
         beam.intensity = Math.max(look.volume, this._rose ? this.finaleAir ?? 0 : 0) * this.volumeGain * BALCONY.beam * 4 * (follow.light.intensity / look.back.power);
         beam.length = 34;
         // (La brume dilue un faisceau dès sa lentille ; celui-ci n'y entre qu'après la rosace, loin de la lampe.)
-        if (this._rose) [beam.length, beam.intensity] = [70, beam.intensity * (this.filmed ? 1 : 0.5) * ROSE_LAMP.air * (this._roseAir ?? 1)];
+        if (this._rose) [beam.length, beam.intensity] = [70, beam.intensity * (this.filmed ? 1.2 : 0.3) * ROSE_LAMP.air * (this._roseAir ?? 1)];
         beam.shadow = follow.light.castShadow ? follow.light.shadow : null;
         beam.pane = this.slide.plane;
         beam.hub = this._rose ? this.slide.view?.model : null;

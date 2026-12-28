@@ -81,6 +81,7 @@ import {
   Loop,
   Break,
   max,
+  smoothstep,
   min,
   mix,
   nodeObject,
@@ -770,7 +771,14 @@ export class SSRNode extends Node {
       If(traced, () => {
         const e = this.normalsNode.load(ivec2(p)).toVar()
         const reflection = this.#resolveAt(p, { spec, depth: d, normals: e })
-        const c = reflection.a
+        // Animusic: at half resolution, a silhouette or a tightly curved surface (a horn's lip) finds no reusable record
+        // for some pixels only, and its outline looked bitten. Reflections fade out there instead.
+        const bend = float(0).toVar()
+        for (const [x, y] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+          const q = this.normalsNode.load(ivec2(p).add(ivec2(x, y)))
+          bend.assign(max(bend, max(abs(q.z.sub(e.z)), abs(q.w.sub(e.w)))))
+        }
+        const c = reflection.a.mul(smoothstep(0.012, 0.045, bend).oneMinus()).toVar()
         If(mode === 'add' ? bool(true) : c.greaterThan(0), () => {
           const Lenv = environmentShare
             ? vec3(environmentShare(p).div(max(F.dot(vec3(0.2126, 0.7152, 0.0722)), 1e-5)))

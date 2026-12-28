@@ -98,7 +98,7 @@ import { ssr, ssrComposite, ssrGBuffer } from './vendor/three-advanced-technique
 import { colorPyramid } from './vendor/three-advanced-techniques/rendering/screen-space-reflections/utils/ColorPyramidNode.js';
 import { leaves } from './bakery.js';
 import { noteLightPass, setNoteGain, wideness } from './noteLight.js';
-import { behind, cookie, cookieAt, environmentShare, glassFocus, motion, realism } from './nodes.js';
+import { behind, cookie, cookieAt, environmentShare, GLASS_BLUR, glassFocus, motion, realism } from './nodes.js';
 
 const TILE = 16; // côté (pixels) des pavés du flou de mouvement
 const BLUR_SAMPLES = 16;
@@ -704,7 +704,8 @@ export class PostFX {
     const coc = (z) => clamp(u.aperture.mul(z.sub(u.focus).abs()).div(max(z, 0.1)).mul(18), 0, u.maxCoc);
     // Distance, et contour d'un objet net devant un fond flou (y) : là, l'image lissée mêle déjà l'objet et le fond. Le pixel
     // la garde telle quelle (refait d'après la seule profondeur, ce bord redevenait un escalier), et le flou du fond ne
-    // l'emploie pas (il y prenait la couleur de l'objet, et le cernait d'un peigne clair).
+    // l'emploie pas (il y prenait la couleur de l'objet, et le cernait d'un peigne clair). Un objet un peu flou n'en a pas
+    // besoin : ce pixel resté net l'aurait cerné d'un fil noir.
     const focal = rtt(
       Fn(() => {
         const z = viewDist(uv()).toVar();
@@ -713,7 +714,7 @@ export class PostFX {
         If(own.greaterThanEqual(0.6), () => {
           for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
             const zn = viewDist(uv().add(vec2(x, y).div(u.size))).toVar();
-            edge.assign(max(edge, step(zn, z.mul(0.985)).mul(smoothstep(own.mul(0.55), own.mul(0.25), coc(zn)))));
+            edge.assign(max(edge, step(zn, z.mul(0.985)).mul(smoothstep(own.mul(0.55), own.mul(0.25), coc(zn))).mul(smoothstep(1.8, 0.7, coc(zn)))));
           }
         });
         return vec4(z, edge, 0, 1);
@@ -732,7 +733,9 @@ export class PostFX {
         return vec4(best, 0, 0, 1);
       })();
     const ahead = (z) => coc(z).mul(step(z, u.focus));
-    const fronts = (this.fronts = rtt(most((at) => ahead(lensAt(at).x), u.tileTexel.div(TILE / 2), 8, 3.5), 1, 1, nearest));
+    // (Un verre flou de premier plan n'écrit pas la profondeur : il dit son flou dans la vitesse, voir nodes.rimmed.)
+    const paneAt = (at) => min(speed.sample(at).level(0).z.negate().max(0).mul(GLASS_BLUR), u.maxCoc);
+    const fronts = (this.fronts = rtt(most((at) => max(ahead(lensAt(at).x), paneAt(at)), u.tileTexel.div(TILE / 2), 8, 3.5), 1, 1, nearest));
     const front = (this.front = rtt(most((at) => fronts.sample(at).level(0).r, u.tileTexel, 3, 1), 1, 1, nearest));
     const scattered = Fn(() => {
       const base = veiled.sample(uv());
@@ -768,7 +771,11 @@ export class PostFX {
           sum.addAssign(s.mul(w));
           total.addAssign(w);
           // Devant le pixel, flou, et assez pour l'atteindre : une part de son disque le recouvre.
-          const over = step(zs, u.focus).mul(step(zs, z.mul(0.94))).mul(cs.sub(r).add(1).clamp(0, 1)).mul(step(0.6, cs)).toVar();
+          const solidOver = step(zs, u.focus).mul(step(zs, z.mul(0.94))).mul(cs.sub(r).add(1).clamp(0, 1)).mul(step(0.6, cs)).toVar();
+          const pane = paneAt(at).toVar();
+          const paneOver = pane.sub(r).add(1).clamp(0, 1).mul(step(0.6, pane)).toVar();
+          cs.assign(select(paneOver.greaterThan(solidOver), pane, cs));
+          const over = max(solidOver, paneOver).toVar();
           cover.addAssign(vec4(s, 1).mul(g.mul(over)));
           share.addAssign(over.mul(c.mul(c)).div(max(cs.mul(cs), 0.36)));
         });

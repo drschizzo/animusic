@@ -612,6 +612,7 @@ function detailNodes(map, { scale, bump, rough, tarnish, tint, wear }) {
   return out;
 }
 
+export const GLASS_BLUR = 64; // (px) rayon de flou que vaut -1 dans le canal z de la vitesse
 export const glassFocus = uniform(new Vector2(10, 0)); // mise au point (m) et ouverture de l'image en cours (postfxNodes.js)
 
 /**
@@ -632,7 +633,10 @@ export function rimmed(material, edge, fine = false) {
     const away = positionView.z.negate();
     const blurred = glassFocus.y.mul(away.sub(glassFocus.x).abs()).div(max(away, 0.1)).mul(18);
     const kept = smoothstep(3.2, 0.8, blurred).mul(smoothstep(0.12, 0.42, opacity));
-    return { velocity: mrt({ velocity: vec4(velocity.mul(kept), kept, kept) }), opacity: opacity.clamp(0, 1), color: mix(materialColor, mix(vec3(0.62, 0.74, 0.7), vec3(0.8, 0.95, 0.9), glance.pow(1.5)).mul(smoothstep(0.62, 0.97, glance).mul(-0.82).add(1)).mul(fine ? 0.62 : 0.9), thick) };
+    // Devant le plan net et flou, il y annonce en négatif son propre rayon de flou (voir GLASS_BLUR) : sans quoi ses bords
+    // restaient découpés au couteau sur un décor net, et l'on y voyait des dents d'engrenage cernées de noir.
+    const adrift = blurred.div(GLASS_BLUR).min(1).mul(smoothstep(0.1, 0.36, opacity)).mul(smoothstep(0.8, 3.2, blurred)).mul(step(away, glassFocus.x));
+    return { velocity: mrt({ velocity: vec4(velocity.mul(kept), kept.sub(adrift), kept) }), opacity: opacity.clamp(0, 1), color: mix(materialColor, mix(vec3(0.62, 0.74, 0.7), vec3(0.8, 0.95, 0.9), glance.pow(1.5)).mul(smoothstep(0.62, 0.97, glance).mul(-0.82).add(1)).mul(fine ? 0.62 : 0.9), thick) };
   });
   material.opacityNode = r.opacity;
   material.colorNode = r.color;
@@ -1266,7 +1270,6 @@ export function bendable(material, u) {
 /** Gaine d'un rayon : dense de face, elle s'évanouit vers ses bords. D'une seule couleur, c'était un ruban de plastique. */
 export function sheathed(material) {
   material.opacityNode = recipe('gaine', () => pow(normalView.dot(positionViewDirection).abs().clamp(0, 1), 2.6));
-  material.alphaTest = 0.06; // (elle écrit sa profondeur : là seulement où on la voit)
   return material;
 }
 
@@ -1949,7 +1952,8 @@ export function plume(spec, options) {
     (u) => {
       const along = uv().y.clamp(0, 1);
       const rings = pow(sin(along.mul(22).sub(u.uTime.mul(26))).mul(0.5).add(0.5), 3);
-      const a = u.uLevel.mul(rings.mul(0.75).add(0.25)).mul(pow(along.oneMinus(), 1.6));
+      const a = u.uLevel.mul(rings.mul(0.75).add(0.25)).mul(pow(along.oneMinus(), 1.6))
+        .mul(pow(normalView.dot(positionViewDirection).abs().clamp(0, 1), 1.8)); // (un souffle n'a pas de bord)
       return vec4(u.uColor.mul(a).mul(1.6), 1);
     },
     options,

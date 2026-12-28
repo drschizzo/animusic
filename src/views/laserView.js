@@ -198,7 +198,7 @@ export class LaserView extends InstrumentView {
       const sheath = fx(new THREE.Mesh(beamGeo, sheathMat));
       // Le rayon écrit sa profondeur : sans elle, l'eau ou la brume l'absorbait comme s'il était au fond, et il
       // changeait de couleur selon ce qui passait derrière. (Le cœur d'abord, la gaine l'enveloppe.)
-      coreMat.depthWrite = sheathMat.depthWrite = true;
+      coreMat.depthWrite = true; // (la gaine, non : tout ce qui relit la profondeur, ombres et teintes, en découpait les bords)
       sheath.renderOrder = core.renderOrder + 1;
       for (const b of [core, sheath]) {
         b.position.copy(p);
