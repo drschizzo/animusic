@@ -125,6 +125,7 @@ const SETTINGS = {
   // the luma contrast against the neighbourhood's mean that locks a thin feature, whose history then stays unclipped:
   // it keeps wires and glints from flickering
   lockThreshold: 0.2,
+  lockSlack: 2, // how much wider than the clip box a locked history may stray
   // the strength of the reactive mask
   reactiveAmount: 1,
   // 1: the contrast test locks only luma ridges under two texels wide (FSR2's shape test); 0: any contrast, which
@@ -1192,7 +1193,11 @@ class TAAUNode extends Node {
       const inheritedLock = aux.b.mul(keepInherited.select(this.lockDecay, 0)).toVar()
       const lock = max(newLock, inheritedLock).saturate().toVar()
       const lockLuma = newLock.greaterThanEqual(inheritedLock).select(medianLuma, storedLuma)
-      const lockedHistoryColor = mix(clippedHistoryColor, historyColor, lock)
+      // (Animusic) A lock relaxes the clip, it no longer lifts it: from afar the depth test cannot tell a ball from the
+      // tube right behind it, and an unbounded history left its colour there as a stipple.
+      const slack = variance.mul(this.lockSlack)
+      const boundHistoryColor = clipAABB(mean, historyColor, mean.sub(slack), mean.add(slack))
+      const lockedHistoryColor = mix(clippedHistoryColor, boundHistoryColor, lock)
 
       // An edge keeps history the depth test rejected. When that edge moves
       // across what is behind it (the dilated surface's motion differs from

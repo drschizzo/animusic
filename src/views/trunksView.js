@@ -581,9 +581,7 @@ export class TrunksView {
           const y1 = o.stackTop + 0.03;
           const col = new THREE.Mesh(sweepGeometry([[0, y0, 0], [0, y1, 0]], R, 20), M.glass);
           col.applyMatrix4(m0);
-          col.renderOrder = 2;
-          col.name = 'colonne de réserve';
-          g.add(col);
+          self.panes.push(col);
           kit.add(M.brass, ring(R + 0.01, R - 0.002, 0.014).translate(0, y0 + 0.007, 0), m0);
           kit.add(M.brass, ring(R + 0.01, R - 0.002, 0.014).translate(0, y1 - 0.004, 0), m0);
           kit.add(M.steel, boltCircle(4, R + 0.006, y0 + 0.014, 0.0035, Math.PI / 4), m0);
@@ -633,9 +631,22 @@ export class TrunksView {
       return view;
     };
     this.lines = [];
+    this.panes = []; // bacs, vis, goulottes et colonnes de verre : un seul maillage (chacun demandait deux appels de rendu)
     for (const line of trunks.lines) {
       this.lines.push(yield* buildLine(line));
       yield;
+    }
+    if (this.panes.length) {
+      const panes = this.panes.map((p) => {
+        p.updateMatrix();
+        const geometry = (p.geometry.index ? p.geometry.toNonIndexed() : p.geometry.clone()).applyMatrix4(p.matrix);
+        for (const name of Object.keys(geometry.attributes)) if (name !== 'position' && name !== 'normal') geometry.deleteAttribute(name);
+        return geometry;
+      });
+      const merged = new THREE.Mesh(mergeGeometries(panes), M.glass);
+      merged.renderOrder = 2;
+      merged.name = 'bacs et colonnes de verre';
+      g.add(merged);
     }
     if (glassGeos.length) {
       const tubes = new THREE.Mesh(mergeGeometries(glassGeos), M.glass);
@@ -1052,9 +1063,7 @@ export class TrunksView {
     const [hw, hh, hd] = [0.065, 0.1, 0.09];
     const tank = new THREE.Mesh(new THREE.BoxGeometry(2 * hw - 0.008, hh - 0.012, 2 * hd - 0.008), M.glass);
     tank.position.set(xr, 0.012 + (hh - 0.012) / 2, zt);
-    tank.renderOrder = 2;
-    tank.name = 'bac de décapage';
-    g.add(tank);
+    this.panes.push(tank);
     const bath = new THREE.Mesh(new THREE.BoxGeometry(2 * hw - 0.012, 0.07, 2 * hd - 0.012), new THREE.MeshStandardMaterial({ color: tone(0x3fae7c), transparent: true, opacity: 0.4, roughness: 0.12, depthWrite: false }));
     bath.position.set(xr, 0.014 + 0.035, zt);
     bath.renderOrder = 1;
@@ -1078,9 +1087,7 @@ export class TrunksView {
     const R = r + 0.012;
     const yTop = o.liftTop + 0.02;
     const lift = new THREE.Mesh(sweepGeometry([[lx, 0.014, lz], [lx, yTop, lz]], R, 18), M.glass);
-    lift.renderOrder = 2;
-    lift.name = 'colonne de la vis';
-    g.add(lift);
+    this.panes.push(lift);
     kit.add(M.brass, ring(R + 0.008, R - 0.002, 0.012).translate(lx, hh + 0.016, lz));
     kit.add(M.brass, ring(R + 0.008, R - 0.002, 0.012).translate(lx, yTop - 0.006, lz));
     kit.add(M.paint, rbox(0.012, 0.01, Math.abs(zt + hd - lz) + 0.01, 0.002).translate(lx + R + 0.002, hh + 0.004, (zt + hd + lz) / 2));
@@ -1101,9 +1108,7 @@ export class TrunksView {
     // Goulotte de verre, brides de laiton à chaque bout.
     const route = fillet3([[lx, yTop + 0.01, lz], keys[5], [keys[6][0], keys[6][1] + 0.02, keys[6][2]]]);
     const tube = new THREE.Mesh(sweepGeometry(route, R, 14), M.glass);
-    tube.renderOrder = 2;
-    tube.name = 'goulotte';
-    g.add(tube);
+    this.panes.push(tube);
     // Bride centrée sur p, dans l'axe du tube (vers q).
     const flange = (p, q) => {
       const d = q.map((v, i) => v - p[i]);

@@ -174,12 +174,13 @@ export class PostFX {
       faint: uniform(0.8), // plan large : part de l'arrière-plan dans un fil plus fin que le grain
       spotHigh: uniform(1.45), // et donnée aux instruments
       spotTone: uniform(new Vector3(1, 1, 1)), // couleur de cette lumière (sous l'eau, le blanc ne reste pas blanc)
+      floorDim: uniform(0), // plan large : lumière que perd le plancher entre les estrades, hors des couleurs du vitrail
       hush: uniform(0), // plan large : le décor, derrière la machine, perd de sa couleur
       frame: uniform(new Vector4(0, 0, 0, 1)), // la machine : demi-largeur, hauteur, arrière, avant (0 : aucune)
       spots: uniformArray(Array.from({ length: SPOTS }, () => new Vector4(1e3, 0, 0, 0))), // instruments : centre et demi-côtés, de face
       spotFrom: uniformArray(Array.from({ length: SPOTS }, () => new Vector4())), // et leur arrière (z)
       spotDeep: uniformArray(Array.from({ length: SPOTS }, () => new Vector4(0, 50, 1, 0))), // leur milieu et demi-profondeur (z), et s'il joue (0..1)
-      spotRest: uniform(0.52), // lumière d'un instrument au repos, par rapport à celui qui joue
+      spotRest: uniform(0.38), // lumière d'un instrument au repos, par rapport à celui qui joue
       spotNear: uniform(3.2), // (z) au-delà, plus rien de la machine
       spotGain: uniform(0), // de près : 0 ; plan large : 1
       frameDim: uniform(0), // ce que perd de lumière son plan le plus reculé
@@ -423,7 +424,7 @@ export class PostFX {
       const aside = smoothstep(half.add(1), half.add(2.5), length(at.xz)).mul(smoothstep(0.1, 0.6, at.y));
       const [top, low] = [max(base.r, max(base.g, base.b)), min(base.r, min(base.g, base.b))];
       const plain = smoothstep(0.72, 0.42, top.sub(low).div(top.max(1e-4))).mul(smoothstep(0.12, 0.03, at.y));
-      base.rgb.mulAssign(max(max(behindRose, aside).mul(0.84), plain.mul(0.6)).mul(u.nightfall).oneMinus());
+      base.rgb.mulAssign(max(max(behindRose, aside).mul(0.84).mul(u.nightfall), plain.mul(max(u.nightfall.mul(0.6), u.floorDim.mul(u.spotGain)))).oneMinus());
       return vec4(base.rgb.add(bounce.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid.mul(shade)).mul(u.giIntensity)).add(near), base.a);
     });
 
@@ -1053,9 +1054,10 @@ export class PostFX {
     const u = this.uniforms;
     if (!tower && hall) return this.setHall(hall, look);
     u.spotNear.value = 3.2;
+    u.floorDim.value = 0;
     u.frameDim.value = tower ? (look?.sunk ?? 0.35) : 0; // (décor clair derrière : moins, l'ombre y paraîtrait sans cause)
     this.spotted = Boolean(tower);
-    u.spotLow.value = look?.low ?? 0.6;
+    u.spotLow.value = look?.low ?? 0.46;
     u.spotHigh.value = look?.high ?? 1.55;
     u.spotTone.value.set(...(look?.tone ?? [1, 1, 1]));
     u.hush.value = look?.hush ?? 0;
@@ -1086,7 +1088,8 @@ export class PostFX {
     const u = this.uniforms;
     this.spotted = true;
     u.frameDim.value = u.hush.value = 0;
-    u.spotLow.value = look?.hallLow ?? 0.34;
+    u.floorDim.value = 0.58;
+    u.spotLow.value = look?.hallLow ?? 0.2;
     u.spotHigh.value = look?.hallHigh ?? 4.6;
     u.spotTone.value.set(...(look?.tone ?? [1, 1, 1]));
     u.spotNear.value = R + 1;

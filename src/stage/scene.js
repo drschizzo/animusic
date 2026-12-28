@@ -841,8 +841,12 @@ export class Stage {
     if (this.rosaceView) {
       // Où en est la lampe dans le morceau qu'elle rejoue (conduite de l'image d'avant : elle n'est calculée qu'après les vues).
       const { u } = this.rosaceView;
-      const { x: veil, y: open, z: close, w: edge } = u.uVeil.value;
-      this.rosaceView.encore.update(veil, open, close, edge * 1.5);
+      const { x: veil, y: open, w: edge } = u.uVeil.value;
+      const { encore } = this.rosaceView;
+      const { close = 0 } = this.lights?.replay ?? {};
+      encore.update(veil, open, close, edge * 1.5);
+      // Sur l'accord final, tous les instruments sont en lumière ; puis chacun s'éteint à son tour, au-dessous même du repos.
+      if (veil > 0) this.spots.forEach((s, k) => (s.playing = THREE.MathUtils.lerp(s.playing, 1 - 1.4 * encore.gone(k, close), veil)));
     }
     noteLight.end();
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();
@@ -857,7 +861,7 @@ export class Stage {
       // (Seules dans le noir, à la finale, les billes percent la brume qu'elles colorent ; où elles sont déjà des lampes, elles suffisent.)
       // (Où tout est sombre, elle brûlait au blanc et la machine disparaissait dessous.)
       const calm = 1 - veil * ({ abysses: 0.55, neon: 0.35 }[theme().world] ?? 0);
-      if (this.post?.uniforms?.nightfall) this.post.uniforms.nightfall.value = veil * ({ papier: 0.45, neon: 0.6 }[theme().world] ?? 1);
+      if (this.post?.uniforms?.nightfall) this.post.uniforms.nightfall.value = veil * ({ papier: 0.8, neon: 0.6 }[theme().world] ?? 1);
       u.uRose.value = calm * (0.12 + 1.5 * (this.lights?.rose ?? 0.6)) * (theme().voice?.lights ? 1 : 1 + (this.ensemble?.tower ? 7 : 10) * veil);
       const edge = Math.max(0.4, (model.last - model.first) * 0.035);
       const at = (x) => model.first + (model.last - model.first + 2 * edge) * x;

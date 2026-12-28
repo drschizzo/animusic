@@ -30,7 +30,7 @@ const FOLLOW_HEADS = [7, 1];
 /** Le contre-jour derrière la rosace : son recul (m), son ouverture, et le point du sol qu'il vise à travers elle. */
 const ROSE_LAMP = { behind: 15, angle: 0.62, across: 0.1, ahead: 9, hall: 0.12, air: 8, power: 3, dusk: 0.62 };
 const NIGHT_RIM = 5; // force du liseré quand le plateau est éteint
-const MOON = 1.35; // finale : force de la clé posée sur la machine, rapportée à celle du jeu
+const MOON = { atelier: 0.3, abysses: 0.18, papier: 0.08, neon: 0.3, temple: 0.1 }; // finale : ce qui reste de la clé, rapporté à celle du jeu
 const HOLD = 2.5; // (s) une tête de poursuite garde son instrument au moins ce temps, s'il joue
 const SLEW = 3; // (m/s) vitesse maximale du point visé au sol par une tête
 // Machine unique : ses instruments sont empilés, les poursuites les prennent de face, depuis le balcon de la salle.
@@ -986,11 +986,11 @@ export class Environment {
   }
 
   /**
-   * Pendant que la rosace rejoue le morceau, la clé reste sur la machine : chaude, rasante, avec ses ombres, et presque pas
-   * d'ambiance. Le lieu, lui, est dans la nuit. (Un clair de lune froid et sans ombre laissait une machine grise.)
+   * Pendant que la rosace rejoue le morceau, il ne reste de la clé qu'un filet, qui dessine les bois. Le lieu est dans la nuit, et
+   * chaque instrument s'y voit à sa propre lumière (stage/encore.js). (Plus forte, elle voilait tout : ni noirs ni couleurs.)
    */
   moonlight(lit, look) {
-    const moon = this.slide.view ? (lit.replay?.veil ?? 0) * Math.min(1, lit.rose) * (this.theme.world === 'papier' ? 0.4 : MOON) : 0;
+    const moon = this.slide.view ? (lit.replay?.veil ?? 0) * Math.min(1, lit.rose) * (MOON[this.theme.world] ?? 0.3) : 0;
     if (!moon) return;
     this.key.intensity += look.key.power * moon * (this.filmed ? 1 : 1.9); // (dans la salle, la caméra est deux fois plus loin)
     this.scene.environmentIntensity += look.env * moon * 0.3;
@@ -1321,10 +1321,12 @@ export class Environment {
     this.keyArea.uFrame.value = n % 64;
     this.key.shadow.autoUpdate = false;
     this.key.shadow.needsUpdate = n % 3 === 0 || !this.key.shadow.map;
-    for (const f of this.follows) {
+    // (De loin, une bille avance de deux ou trois pixels par image : les deux poursuites se relaient, chacune une image sur deux.)
+    const relay = this.wide > 0.95 && !this.cut;
+    this.follows.forEach((f, i) => {
       f.light.shadow.autoUpdate = false;
-      f.light.shadow.needsUpdate = true;
-    }
+      f.light.shadow.needsUpdate = !relay || i % 2 === n % 2 || !f.light.shadow.map;
+    });
   }
 
   /**

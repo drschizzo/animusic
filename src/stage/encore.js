@@ -9,37 +9,47 @@ import { frameOf } from '../models/passes.js';
 import { noteLight } from '../render/noteLight.js';
 
 const SPARKS = 7; // notes visibles à la fois sur un instrument
-const HOLD = 0.26; // lumière qui reste sur un instrument une fois rejoué
-const SURGE = 0.1; // ce qu'y ajoutent ses notes, au plus dense
+const HOLD = 0.5; // lumière qui reste sur un instrument une fois rejoué
+const SURGE = 0.2; // ce qu'y ajoutent ses notes, au plus dense
 const HERE = new THREE.Object3D(); // (positions déjà dans le repère du monde)
 
 const shotsOf = ({ model }) => model.row?.shots ?? model.shots ?? model.kit?.shots ?? [];
 
 export class Encore {
   constructor(ensemble, trackColors) {
-    this.gain = ensemble.tower ? 1 : 1.9; // (l'orchestre se voit de bien plus loin)
-    this.parts = ensemble.instruments.flatMap((ins) => {
+    this.gain = ensemble.tower ? 1 : 4.5; // (l'orchestre se voit de bien plus loin)
+    // Extinction : du bas vers la rosace, un instrument après l'autre.
+    const high = ensemble.instruments.map((ins) => ins.focus.center[1] - 0.05 * Math.abs(ins.focus.center[0]));
+    const order = high.map((_, k) => k).sort((a, b) => high[a] - high[b]);
+    this.rank = high.map((_, k) => order.indexOf(k) / Math.max(1, high.length - 1));
+    this.parts = ensemble.instruments.flatMap((ins, k) => {
       const shots = shotsOf(ins).filter((s) => s.station?.hit);
       if (!shots.length) return [];
       const f = frameOf(ins);
       const notes = shots.map((s) => ({ time: s.time, at: f.toWorld(s.station.hit), color: trackColors[s.track], force: 0.5 + 0.5 * (s.velocity ?? 1) })).sort((a, b) => a.time - b.time);
       // L'instrument entier : d'un bout à l'autre de ce qu'il a joué.
       const byX = [...notes].sort((a, b) => a.at[0] - b.at[0]);
-      return [{ notes, times: notes.map((n) => n.time), from: byX[0].at, to: byX.at(-1).at }];
+      return [{ k, notes, times: notes.map((n) => n.time), from: byX[0].at, to: byX.at(-1).at }];
     });
+  }
+
+  /** Ce qui s'est éteint de l'instrument k quand l'extinction en est à `close` (0..1) : tous le sont à mi-chemin, la rosace finit seule. */
+  gone(k, close) {
+    return THREE.MathUtils.smoothstep(close, this.rank[k] * 0.42, this.rank[k] * 0.42 + 0.16);
   }
 
   /**
    * @param veil présence du rappel, 0..1
-   * @param open, close (s) où en sont, dans le temps du morceau, la lumière qui découvre les billes et celle qui les éteint
+   * @param open (s) où en est, dans le temps du morceau, la lumière qui découvre les billes
+   * @param close chemin parcouru par celle qui les éteint, 0..1
    * @param span (s) durée du morceau que l'œil voit d'un coup
    */
   update(veil, open, close, span) {
     if (veil < 0.01) return;
-    for (const { notes, times, from, to } of this.parts) {
+    for (const { k: part, notes, times, from, to } of this.parts) {
       const i = lowerBound(times, open);
       if (!i) continue;
-      const gone = THREE.MathUtils.smoothstep(close, times.at(-1) - span, times.at(-1));
+      const gone = this.gone(part, close);
       if (gone >= 1) continue;
       const lately = i - lowerBound(times, open - span);
       const last = notes[i - 1];
