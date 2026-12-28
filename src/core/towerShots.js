@@ -190,7 +190,10 @@ export function planTowerShots(ensemble) {
       const group = [newcomers[0]];
       for (const k of newcomers.slice(1)) if (group.length < 3 && Math.abs(first[k] - first[group[0]]) < 1.5 && fits(group.concat(k).map((i) => bayOf.get(i)))) group.push(k);
       // (Plus il en reste à présenter, plus on va vite.)
-      next = close(Math.max(2.6, WANT.debut - 0.7 * (newcomers.length - group.length)), 1.6);
+      // Une entrée d'un coup ou deux se montre, et on repart : le reste du plan filmerait un instrument muet.
+      const { onsets } = instruments[group[0]];
+      const slim = lowerBound(onsets, t + 6) - lowerBound(onsets, t - 0.3) < 4;
+      next = close(slim ? 2.4 : Math.max(2.6, WANT.debut - 0.7 * (newcomers.length - group.length)), 1.6);
       push(portrait(group, { debut: true }), t, next);
     } else if (solo) {
       // Le soliste d'un bout à l'autre : entier, puis de près, de l'autre côté ; une respiration de temps en temps.
