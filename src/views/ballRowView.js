@@ -205,7 +205,8 @@ export class BallRowView {
     if (!row.remote && row.stations.some((st) => st.kick)) this.buildPaddles(group, { brass, dark, chrome });
     if (row.kind === 'cups' && !row.ownCups) this.buildCups(group, { brass, chrome, dark }); // ownCups : l'instrument porte ses cuvettes (pistons des cors)
     this.pool = new BallPool(group, row.ballRadius, row.maxBalls, { plays: true });
-    this.strikeLamp = new StrikeLamp(group, row.shots, this.trackColors);
+    // (Des cordes serrées : à pleine force, la lampe en allumait cinq pour une seule note.)
+    this.strikeLamp = new StrikeLamp(group, row.shots, this.trackColors, row.stations.some((st) => st.target?.span !== undefined) ? 0.35 : 1);
     this.balls = this.pool.balls;
     this.trails = this.pool.trails;
     this._c = new THREE.Color();

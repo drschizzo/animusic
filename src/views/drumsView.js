@@ -500,7 +500,7 @@ export class DrumKitView {
       Object.assign(v, this.buildStation(p));
       return v;
     });
-    const pool = (this.pool = new BallPool(this.group, kit.options.ballRadius, kit.maxBalls, { plays: true }));
+    const pool = (this.pool = new BallPool(this.group, kit.options.ballRadius, kit.maxBalls, { plays: true, flash: 0.3 }));
     this.strikeLamp = new StrikeLamp(this.group, kit.shots, this.trackColors, 0.3);
     this.balls = pool.balls;
     this.trails = pool.trails;

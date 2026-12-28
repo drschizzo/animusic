@@ -48,8 +48,8 @@ export function sinceContact(dt, hops) {
   return dt - from;
 }
 
-/** Couleur d'une bille de station, dt secondes après sa frappe, écrite dans `out`. */
-export function strikeColor(out, color, shot, dt) {
+/** Couleur d'une bille de station, dt secondes après sa frappe, écrite dans `out`. `flash` : part de l'éclat (sur une peau blanche, il la rendait pâle). */
+export function strikeColor(out, color, shot, dt, flash = 1) {
   out.copy(color);
   if (dt < 0) return out;
   const last = lastHop(shot);
@@ -58,7 +58,7 @@ export function strikeColor(out, color, shot, dt) {
     const u = Math.min(1, (dt - leaves) / Math.min(COOL, shot.station.flightOut));
     out.lerp(RAW, u * u * (3 - 2 * u));
   }
-  return out.multiplyScalar(1 + FLASH * (shot.unlit ? CHORD : 1) * realism.flash * (0.5 + 0.5 * (shot.velocity ?? 1)) * Math.exp(-FADE * sinceContact(dt, shot.hops)));
+  return out.multiplyScalar(1 + flash * FLASH * (shot.unlit ? CHORD : 1) * realism.flash * (0.5 + 0.5 * (shot.velocity ?? 1)) * Math.exp(-FADE * sinceContact(dt, shot.hops)));
 }
 
 /** Marque, dans chaque accord, les frappes que la lampe laisse dans l'ombre : toutes, sauf la plus forte (voir StrikeLamp.update). */

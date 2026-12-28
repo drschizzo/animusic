@@ -495,7 +495,7 @@ export class StringsView extends InstrumentView {
         v.coreMat.emissive.copy(color);
         if (amp > glow) this._lit = color;
       }
-      v.coreMat.emissiveIntensity = amp * 0.4 * struck(); // (au-delà, un tube de néon : c'est la bille et sa lampe qui montrent la note)
+      v.coreMat.emissiveIntensity = amp * 0.7 * struck(); // (au-delà, un tube de néon : c'est la bille et sa lampe qui montrent la note)
       glow = Math.max(glow, amp);
     }
     // Le voyant garde la couleur de la dernière piste jouée : sa couleur par référence (elle suit le thème).

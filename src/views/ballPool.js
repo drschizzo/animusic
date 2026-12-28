@@ -26,9 +26,10 @@ export class BallPool {
   /**
    * @param options comet : traînée un peu plus longue que celle des billes ordinaires (billes de
    *   passe, vues de loin), mais discrète : la bille doit se lire, pas sa queue lumineuse ; creature : les billes sont des billotes
-   *   (creatureSkin.js) ; plays : ces billes jouent, leur note passe à l'instrument (strikes.js) ; limbs : avec houppe, bras et pieds
+   *   (creatureSkin.js) ; plays : ces billes jouent, leur note passe à l'instrument (strikes.js) ; flash : part de leur éclat au choc ; limbs : avec houppe, bras et pieds
    */
-  constructor(parent, radius, count, { comet = false, creature = creatures.on, limbs = true, plays = false } = {}) {
+  constructor(parent, radius, count, { comet = false, creature = creatures.on, limbs = true, plays = false, flash = 1 } = {}) {
+    this.flash = flash;
     this.plays = plays && !creature;
     this.trailStep = this.plays ? WAKE.step : comet ? 0.016 : TRAIL_STEP;
     this.trailGain = this.plays ? WAKE.gain : comet ? 0.45 : 0.22;
@@ -83,7 +84,7 @@ export class BallPool {
       if (stationBall(st, dt - VELOCITY_STEP, this._q, hold, shot.hops)) for (let c = 0; c < 3; c++) this._v[c] = (this._p[c] - this._q[c]) / VELOCITY_STEP;
       else this._v[0] = this._v[1] = this._v[2] = 0;
       const deform = this.stationDeform(st, dt, hold, shot.hops);
-      const paint = this.plays ? strikeColor((this._s ??= new THREE.Color()), color, shot, dt) : color;
+      const paint = this.plays ? strikeColor((this._s ??= new THREE.Color()), color, shot, dt, this.flash) : color;
       this.add(this._p, this._v, paint, 1, deform, this.skin && this.stationMood(shot, st, dt, hold, deform, this._p), t, shot);
       // Dans sa chute, elle éclaire déjà ce qu'elle frôle ; au contact, cette lumière passe à l'instrument.
       if (this.plays && dt < 0) noteLight.add(this.balls, this._p, this._p, 1.2 * this.radius, color, CARRY * (0.6 + 0.4 * (shot.velocity ?? 1)), 0);
