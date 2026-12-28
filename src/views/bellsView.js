@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { struck } from './strikes.js';
+import { sinceNote, sound, struck } from './strikes.js';
 import { InstrumentView } from './instrumentView.js';
 import { bellState } from '../models/bells.js';
 import { mat } from '../render/materials.js';
@@ -110,6 +110,10 @@ export class BellsView extends InstrumentView {
       v.pivot.rotation.x = angle;
       if (track >= 0) v.tubeMat.emissive.copy(this.trackColors[track]);
       v.tubeMat.emissiveIntensity = pulse * 0.55 * struck();
+      if (track >= 0) {
+        const top = v.pivot.position.y - m.options.cord;
+        sound(this.group, [v.b.x, top - v.b.length, 0], [v.b.x, top, 0], m.radius, this.trackColors[track], pulse, sinceNote(v.b.hits, t));
+      }
       glow = Math.max(glow, pulse);
     }
     this.led.emissiveIntensity = 0.25 + 3 * glow;

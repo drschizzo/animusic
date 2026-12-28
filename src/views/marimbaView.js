@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { barDip, barState } from '../models/marimba.js';
-import { struck } from './strikes.js';
+import { sinceNote, sound, struck } from './strikes.js';
 import { mat, instanceGlow } from '../render/materials.js';
 import { LUTHIER_WOODS, lathe, rod, roundedBox, V } from './parts.js';
 import { Kit, rod as bar, softCylinder, toX, turn } from './machineKit.js';
@@ -155,6 +155,7 @@ export class MarimbaView extends InstrumentView {
       this.bars.setMatrixAt(i, _m.compose(_p.set(b.x, b.top - Math.max(0, barDip(m, b, t)), b.z), _q.identity(), _s.set(b.width / this.ref.w, 1, b.length / this.ref.l)));
       const { pulse, track } = barState(m, b, t);
       const c = pulse > 0.003 && track >= 0 ? this.trackColors[track] : null;
+      if (c) sound(this.group, [b.x, b.top - 0.012, b.z - b.length / 2], [b.x, b.top - 0.012, b.z + b.length / 2], b.width / 2, c, pulse, sinceNote(b.hits, t));
       glow.setXYZ(i, ...(c ? [c.r, c.g, c.b].map((v) => v * 1.3 * pulse * struck()) : OFF));
     });
     this.bars.instanceMatrix.needsUpdate = true;

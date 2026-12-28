@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
+import { sinceNote, sound } from './strikes.js';
 import { boxState, devicePose } from '../models/foley.js';
 import { mat, fx } from '../render/materials.js';
 import { plinth, lamp, rod, roundedBox, V } from './parts.js';
@@ -163,6 +164,7 @@ export class FoleyView extends InstrumentView {
       if (level > 0.003 && track >= 0) {
         this._c.copy(this.trackColors[track]).multiplyScalar(0.4 + 2.4 * level);
         this._lit = this.trackColors[track];
+        sound(this.group, [b.x, m.options.floorY + 0.5 * m.options.height, 0.05], [b.x, m.options.floorY + 0.5 * m.options.height, 0.05], m.inner * 0.4, this._lit, level, sinceNote(b.notes, t), 0.5);
       } else this._c.setRGB(0.05, 0.04, 0.03);
       this.bulbs.setColorAt(i, this._c);
       energy += level;

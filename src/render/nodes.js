@@ -412,9 +412,9 @@ export function voiced(material) {
 /**
  * Prise de vue réaliste (machine unique, voir Environment) : réglages communs à toutes les
  * matières. uGlow : part gardée de ce qui luit (cordes, lames, filets : une vraie machine n'est
- * pas faite de néons) ; struck : ce que regagne la lueur d'une pièce frappée (views/strikes.js) ; flash : éclat de la bille au choc, plus vif en plein jour ; uBall : lumière propre d'une bille qui n'a pas encore joué, pour la suivre des yeux dans chaque décor ; uGlass : verre de laboratoire, aux bords épais ; uDust : poussière posée sur ce qui regarde le ciel.
+ * pas faite de néons) ; struck : ce que regagne la lueur d'une pièce frappée (views/strikes.js) ; flash : éclat de la bille au choc, plus vif en plein jour ; uBall : lumière propre d'une bille qui n'a pas encore joué, pour la suivre des yeux dans chaque décor ; uCarry : ce qu'on y ajoute en plan large, où elle ne fait plus que quelques pixels ; uGlass : verre de laboratoire, aux bords épais ; uDust : poussière posée sur ce qui regarde le ciel.
  */
-export const realism = { uFoot: uniform(new Vector4(0, -1, 1, 0)), uGlow: uniform(1), uDust: uniform(0), uGlass: uniform(0), uPane: uniform(new Color(1, 1, 1)), uBall: uniform(0), struck: 1, flash: 1 };
+export const realism = { uFoot: uniform(new Vector4(0, -1, 1, 0)), uGlow: uniform(1), uDust: uniform(0), uGlass: uniform(0), uPane: uniform(new Color(1, 1, 1)), uBall: uniform(0), uCarry: uniform(1), struck: 1, flash: 1 };
 
 /**
  * Assise de la machine sur son sol (uFoot : demi-largeur, arrière, avant, force). L'occlusion à l'écran ne porte qu'à
@@ -795,7 +795,7 @@ export const ballLight = () =>
     const alive = smoothstep(0.16, 0.3, float(1).sub(min(hue.r, min(hue.g, hue.b)))); // grise : elle a joué
     const deep = hue.max(1e-4).pow(2.3);
     const edge = positionViewDirection.dot(normalView).clamp(0, 1).oneMinus().pow(2);
-    const own = deep.mul(edge.mul(1.1).add(0.55)).mul(alive).mul(realism.uBall);
+    const own = deep.mul(edge.mul(1.1).add(0.55)).mul(alive).mul(realism.uBall).mul(realism.uCarry);
     // (Le cœur brûle, le bord garde sa couleur : d'un éclat égal, la sphère se lisait comme un disque découpé.)
     return own.add(mix(deep, hue, 0.25).mul(max(top.sub(1.2), 0)).mul(0.36).mul(hotCore()));
   });

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
+import { sinceNote, sound } from './strikes.js';
 import { laserState, laserExpression } from '../models/laser.js';
 import { mat, fx } from '../render/materials.js';
 import { nodes, shared } from '../render/gpu.js';
@@ -247,6 +248,8 @@ export class LaserView extends InstrumentView {
         const flicker = 0.9 + 0.1 * Math.sin(t * 47 + v.e.index * 1.7);
         v.coreMat.color.copy(color).lerp(WHITE, 0.42).multiplyScalar(6 * level * flicker);
         v.sheathMat.color.copy(color).multiplyScalar(0.55 * level * flicker);
+        // (Le rayon se voit déjà : il ne lui manquait que d'éclairer ce qu'il longe.)
+        sound(this.spill.parent, v.p.toArray(), this.focusAt.toArray(), 0.03, color, level * flicker, sinceNote(v.e.notes, t), 0.01);
         const w = 0.6 + 0.4 * level;
         v.sheath.scale.set(0.045 * w, v.len, 0.045 * w);
         // Courbure (en mètres, au milieu du rayon) ramenée à l'échelle locale de chaque gaine.

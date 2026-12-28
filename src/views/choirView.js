@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
+import { sinceNote, sound } from './strikes.js';
 import { voiceState, lipAngle } from '../models/choir.js';
 import { mat } from '../render/materials.js';
 import { plinth, lamp, rod, roundedBox, V } from './parts.js';
@@ -235,6 +236,7 @@ export class ChoirView extends InstrumentView {
       w.pallet.rotation.x = valve * 0.7;
       const color = track >= 0 ? this.trackColors[track] : null;
       const lit = level > 0.003 && color;
+      sound(this.group, [v.x, my, mz - 0.6 * m.options.pavLen], [v.x, my, mz], v.rb * 0.9, color, level, sinceNote(v.notes, t));
       const wide = v.rb * (0.55 + 0.35 * level);
       this.shine.setMatrixAt(v.index, this._m.makeScale(wide, wide, wide).setPosition(v.x, my, v.z + m.options.bend + w.len * 0.86));
       this.shine.setColorAt(v.index, lit ? this._f.copy(color).multiplyScalar(0.3 + 1.6 * level) : this._f.setRGB(0, 0, 0));

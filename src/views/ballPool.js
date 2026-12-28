@@ -5,6 +5,7 @@ import { stationBall } from '../models/ballistics.js';
 import { lowerBound, upperBound } from '../core/util.js';
 import { ballMatrix, elastic, flightEase, rolling, stationImpacts } from './squash.js';
 import { strikeColor } from './strikes.js';
+import { noteLight } from '../render/noteLight.js';
 import { CreatureSkin, creatures } from './creatureSkin.js';
 
 const TRAIL_STEP = 0.012; // écart (s) entre deux fantômes d'une bille
@@ -13,6 +14,8 @@ export const VELOCITY_STEP = 1 / 120; // pas (s) de la différence qui donne la 
 const TRAIL = 5; // fantômes lumineux derrière chaque bille (qualité moyenne et basse)
 // Une bille qui joue laisse, en toute qualité, un sillage court et continu : d'où elle vient, où elle repart.
 const WAKE = { count: 11, step: 0.0065, gain: 0.13 };
+
+const CARRY = 0.3; // lumière d'une bille qui va jouer, rapportée à celle d'une note
 
 /**
  * Réservoir de billes instanciées : chrome teinté par la couleur de la piste, vitesse
@@ -82,6 +85,8 @@ export class BallPool {
       const deform = this.stationDeform(st, dt, hold, shot.hops);
       const paint = this.plays ? strikeColor((this._s ??= new THREE.Color()), color, shot, dt) : color;
       this.add(this._p, this._v, paint, 1, deform, this.skin && this.stationMood(shot, st, dt, hold, deform, this._p), t, shot);
+      // Dans sa chute, elle éclaire déjà ce qu'elle frôle ; au contact, cette lumière passe à l'instrument.
+      if (this.plays && dt < 0) noteLight.add(this.balls, this._p, this._p, 1.2 * this.radius, color, CARRY * (0.6 + 0.4 * (shot.velocity ?? 1)), 0);
       // Pas de fantôme dans les tuyaux : il brillerait à travers le métal.
       if (dt >= hold + st.flightOut || (dt >= 0 && dt < hold && !st.spring)) continue;
       for (let j = 1; j <= this.trailLength; j++) {

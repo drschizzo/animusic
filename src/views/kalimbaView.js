@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
+import { sinceNote, sound } from './strikes.js';
 import { tineAngle, tineState } from '../models/kalimba.js';
 import { mat } from '../render/materials.js';
 import { LUTHIER_WOODS, plinth, lamp, rod, roundedBox, V } from './parts.js';
@@ -268,6 +269,7 @@ export class KalimbaView extends InstrumentView {
       if (pulse > 0.003 && track >= 0) {
         this._c.copy(this.trackColors[track]).multiplyScalar(1.5 * pulse);
         this._lit = this.trackColors[track];
+        sound(this.group, [tine.x, o.barY, 0], [tine.x, o.barY + tine.length, 0], tine.width / 2, this._lit, pulse, sinceNote(tine.hits ?? tine.notes, t));
       } else this._c.setRGB(0, 0, 0);
       this.glow.setColorAt(i, this._c);
       energy += pulse;

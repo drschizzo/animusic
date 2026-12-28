@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
+import { sinceNote, sound } from './strikes.js';
 import { pipeState, pipeCrest, PIPE_BASE } from '../models/pipes.js';
 import { cupLift } from '../models/ballistics.js';
 import { mat } from '../render/materials.js';
@@ -206,6 +207,7 @@ export class PipesView extends InstrumentView {
       const { level, valve, track } = pipeState(m, v.p, t);
       const color = track >= 0 ? this.trackColors[track] : null;
       const i = v.p.index;
+      sound(this.group, [v.p.x, v.y1 + 0.05, 0], [v.p.x, v.y1 + 0.9 * v.H, 0], v.r * 0.8, color, level, sinceNote(v.p.notes, t), 0.3);
       // La clé suit la vergette : le gaz s'ouvre.
       this.keys.setMatrixAt(i, this._m.makeRotationZ(-valve * 1.2).setPosition(v.p.x, this.tapY, this.keyZ));
       // Flamme : une veilleuse au repos ; la note la fait bondir, elle ondule et penche un peu.

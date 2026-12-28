@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
 import { keyDepth, keyHammerAngle, tineVibration, sustainPedal } from '../models/keys.js';
-import { struck } from './strikes.js';
+import { sound, struck } from './strikes.js';
 import { mat, instanceGlow } from '../render/materials.js';
 import { LUTHIER_WOODS, rod, roundedBox, lathe, Piston, V } from './parts.js';
 import { blade, curve, harpColumn, swell } from './luthier.js';
@@ -379,6 +379,7 @@ export class KeysView extends InstrumentView {
         v.keys.setColorAt(v.key, _w.copy(WHITE).lerp(color, Math.max(depth, blow) * TINT));
         v.keys.instanceColor.needsUpdate = true;
       }
+      if (!rest) sound(this.group, [v.tineAt.x, v.tineAt.y, v.tineAt.z], [v.tineAt.x, v.tineAt.y + v.k.tine, v.tineAt.z], 0.016, v.color, amp, since);
       glowAt(this.tines, v.slot, color, amp * 0.35 * lit);
       glowAt(this.tips, v.slot, color, amp * 1.1 * lit);
       // Lame : dressée à sa longueur, elle bat autour de son pied ; sa tête la suit.

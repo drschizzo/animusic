@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { lastHop } from '../models/ballistics.js';
 import { realism } from '../render/nodes.js';
+import { noteLight, ringing } from '../render/noteLight.js';
 import { upperBound } from '../core/util.js';
 import { lamp } from './parts.js';
 
@@ -20,10 +21,25 @@ const CHORD = 2.6; // cet éclat est multiplié pour les notes d'un accord que l
 const FADE = 20; // (1/s) il s'éteint
 const COOL = 0.3; // (s) la bille perd sa couleur en ce temps, au plus tard quand le cornet l'avale
 const POWER = 3.4; // lampe du contact
+const CONTACT = 1.1; // éclat du point de contact, pour chaque bille
 const REACH = 2.2; // (m) sa portée : l'instrument frappé, pas ses voisins
 
 /** Gain à donner à la lueur d'une pièce frappée (voir Environment.setPlace). */
 export const struck = () => realism.struck;
+
+/** Temps écoulé (s) depuis la dernière de ces notes ([{ start }] ou [{ time }], triées). */
+export function sinceNote(notes, t) {
+  const n = notes[upperBound(notes, t, (x) => x.start ?? x.time) - 1];
+  return n ? t - (n.start ?? n.time) : Infinity;
+}
+
+/**
+ * La pièce qui sonne devient une source de lumière, de `p` à `r` (repère de `object`), de rayon `radius` (voir
+ * render/noteLight.js). `since` : temps depuis l'attaque ; `tint` : part de sa matière qui prend la couleur.
+ */
+export function sound(object, p, r, radius, color, level, since, tint = 1) {
+  if (level > 0.004 && color) noteLight.add(object, p, r, radius, color, ringing(Math.min(1, level), since), tint);
+}
 
 /** Âge du dernier contact, dt secondes après la première frappe (sauts sur place compris). */
 export function sinceContact(dt, hops) {
@@ -74,6 +90,8 @@ export class StrikeLamp {
       const shot = shots[i];
       const since = sinceContact(t - shot.time, shot.hops);
       const power = POWER * (0.35 + 0.65 * (shot.velocity ?? 1)) * Math.exp(-10 * since);
+      // Toutes les frappes éclairent leur point de contact, pas seulement la plus forte : c'est là que l'œil voit la bille jouer.
+      if (since < 0.4) noteLight.add(light.parent, shot.station.hit, shot.station.hit, 0.6 * shot.station.ballRadius, this.trackColors[shot.track], CONTACT * (0.5 + 0.5 * (shot.velocity ?? 1)) * Math.exp(-14 * since), 0);
       if (power <= best) continue;
       best = power;
       const { hit, normal } = shot.station;

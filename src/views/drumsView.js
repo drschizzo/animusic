@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { hitPulse } from '../models/drums.js';
 import { creatures } from './creatureSkin.js';
 import { BallPool, VELOCITY_STEP } from './ballPool.js';
-import { RAW, StrikeLamp, struck } from './strikes.js';
+import { RAW, StrikeLamp, sound, struck } from './strikes.js';
 import { mat, twoSided } from '../render/materials.js';
 import { nodes, shared as uniforms } from '../render/gpu.js';
 import { lathe, LUTHIER_WOODS, ringOf, rod, roundedBox, V } from './parts.js';
@@ -839,6 +839,8 @@ export class DrumKitView {
       if (v.rockAxis && p.hits.length) this.rock(v, p, t);
       const { pulse, since, track } = hitPulse(this.kit, p, t);
       const color = track >= 0 ? this.trackColors[track] : null;
+      // Peau ou bronze : tout le dessus répond, à peine teinté (un fût reste un fût).
+      if (color) sound(this.group, p.station.hit, p.station.hit, 0.8 * p.radius, color, Math.min(1, 1.3 * pulse), since, 0.55);
       if (v.headMat) {
         if (color) v.headMat.emissive.copy(color);
         // La peau prend la couleur de la piste à l'impact, sans blanchir.

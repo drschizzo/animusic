@@ -8,6 +8,8 @@
 //  - `look` : l'objectif (courbe de tons, halo, grain, voir postfxNodes.js) ;
 //  - `notes` : couleurs des pistes ; `moods` et `script` : ambiances de section et rôle de
 //    chacune (colorScript.js) ;
+//    dans `look`, `note` : ce que le monde change à la lumière des notes (render/noteLight.js) — glow, body,
+//    tint, dusk (lumière du lieu qui se retire quand la musique monte), carry (lueur des billes en route) ;
 //  - `recolor` : les vues écrivent leurs couleurs d'origine, celles de l'atelier ; `tone(hex)`
 //    retraduit néons, laques, émaux et feutres.
 //
@@ -116,7 +118,7 @@ export const THEMES = {
       sat: 1.18,
     },
     hall: { env: 0.32, key: { power: 2.9 } },
-    look: { exposure: 0.84, bloom: 0.3, vignette: 0.4, contrast: 1.5, toe: 1.12, sunk: 0.26, low: 0.6, hush: 0.36, grime: { tint: [0.62, 0.5, 0.4], share: 0.45, rub: 0.16 } },
+    look: { exposure: 0.84, bloom: 0.3, vignette: 0.4, contrast: 1.5, toe: 1.12, sunk: 0.26, low: 0.6, hush: 0.36, note: { dusk: 0.62, body: 0.95, tint: 1.45, carry: 5.5 }, grime: { tint: [0.62, 0.5, 0.4], share: 0.45, rub: 0.16 } },
     recolor: {
       0x49d8ff: 0x3f9fb4, 0x3dc6ff: 0x2f86b8, 0xff4fa3: 0xe0538c, 0x8f7bff: 0x7a62b0, 0x5cff8f: 0x4fae7c, 0xffc46b: 0xf0a93a,
       0xff8a3d: 0xee7a3c, 0x3dff72: 0x4fae7c, 0xffbf3a: 0xf0b43a, 0xffb866: 0xf4c878,

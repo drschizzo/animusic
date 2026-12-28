@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from './merge.js';
-import { struck } from './strikes.js';
+import { sound, struck } from './strikes.js';
 import { InstrumentView } from './instrumentView.js';
 import { stringVibration, damperLift, DAMPER, STRING_FACE, stringRadius, harpFrame } from '../models/strings.js';
 import { upperBound } from '../core/util.js';
@@ -477,11 +477,16 @@ export class StringsView extends InstrumentView {
         // Cloche : elle s'illumine au coup et s'éteint lentement.
         if (color) v.coreMat.emissive.copy(color);
         v.coreMat.emissiveIntensity = amp * 2.2 * struck();
+        const b = v.s.bell;
+        const ends = b.flat ? [[b.x0, b.y, b.z], [b.x1, b.y, b.z]] : [[v.s.x, b.bottom, b.z], [v.s.x, b.top, b.z]];
+        sound(this.group, ends[0], ends[1], b.radius, color, amp, since);
         glow = Math.max(glow, amp);
         continue;
       }
       // Vibration visible : le voile d'une corde trop rapide pour l'œil, à peine teinté ; il oscille un peu en largeur.
       this.bendString(v, amp, since, t);
+      v.ends ??= [0.04, 0.96].map((u) => [v.foot.x + v.along.x * u * v.len, v.foot.y + v.along.y * u * v.len, v.axis]);
+      sound(this.group, v.ends[0], v.ends[1], 0.008, color, amp, since);
       const width = amp > 0.002 ? amp * (0.034 + 0.006 * Math.sin(since * 90)) : 0.001;
       v.blur.scale.x = v.blur.scale.z = width;
       v.blur.visible = amp > 0.002;

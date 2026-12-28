@@ -1,4 +1,5 @@
 import { spill } from '../render/spill.js';
+import { noteLight } from '../render/noteLight.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VIEWS } from '../views/instrumentViews.js';
@@ -785,6 +786,7 @@ export class Stage {
     if (this.voices) updateVoices(this.voices, t);
     this.edit.advance();
     spill.begin(this.camera);
+    noteLight.begin();
     (this.views ?? []).forEach((v, k) => {
       const d = this.edit.on ? 1 : deployAt(this.song, k, t);
       const lift = this.lifts[k];
@@ -821,6 +823,7 @@ export class Stage {
     this.towerView?.setWide(this.post?.uniforms?.spotGain?.value ?? 0);
     this.towerView?.update(t);
     spill.end();
+    noteLight.end();
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();
     this.assignLamps();
     if (this.song) this.mood = sectionAt(this.song, t);

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
+import { sinceNote, sound } from './strikes.js';
 import { glassState, fingerPose, leverLift, bowlRadius } from '../models/glass.js';
 import { mat, fx } from '../render/materials.js';
 import { plinth, lamp, rod, roundedBox, V } from './parts.js';
@@ -240,6 +241,7 @@ export class GlassView extends InstrumentView {
       a.arm.rotation.x = angle;
       a.pad.scale.y = 1 - press / m.options.felt;
       const { level, track } = glassState(m, b, t);
+      sound(this.group, [b.x - b.depth, m.options.axisY, 0], [b.x, m.options.axisY, 0], b.r, track >= 0 ? this.trackColors[track] : null, level, sinceNote(b.notes, t), 0.5);
       const [start, count] = this.glowRanges[i];
       const color = track >= 0 ? this.trackColors[track] : null;
       if (level > 0.003 && color) this._c.copy(color).lerp(WHITE, 0.1 * level).multiplyScalar(0.2 + 1.3 * level);

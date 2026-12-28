@@ -6,6 +6,7 @@ import { plinth, rod, lathe, V, lamp } from './parts.js';
 import { nodes } from '../render/gpu.js';
 import { Kit, between, turn, softCylinder, softTorus, rbox, ring, nut, toX, toZ, rod as bar } from './machineKit.js';
 import { glowInstances } from './glows.js';
+import { sinceNote, sound } from './strikes.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -172,7 +173,7 @@ export class WindsView extends InstrumentView {
         const glow = fx(new THREE.Mesh(softCylinder(r * 0.7, r * 0.7, L * 0.96, 16, 1, true), glowMat));
         glow.position.set(p.x, deck + L / 2, 0);
         g.add(plume, glow);
-        Object.assign(v, { nozzle, plume, plumeMat, glowMat, glow, tilt: -0.35 });
+        Object.assign(v, { nozzle, plume, plumeMat, glowMat, glow, tilt: -0.35, body: [[[p.x, deck + 0.05, 0], [p.x, deck + L, 0], r]] });
         if (p.key) {
           // Colonne à piston devant le tuyau, reliée à son pied.
           const [fx0, fy0, fz0] = p.key.foot;
@@ -269,7 +270,9 @@ export class WindsView extends InstrumentView {
       // Alimentation : de la nourrice à l'embouchure.
       const mouthWorld = new THREE.Vector3(0, -0.05, 0).applyQuaternion(horn.quaternion).add(horn.position);
       g.add(rod(V(p.x, manifoldY, -0.38), mouthWorld, 0.012, dark, 8));
-      Object.assign(v, { horn: true, plume, plumeMat });
+      // Ce qui s'éclaire : le tube sur sa longueur, puis le pavillon, bien plus large.
+      const on = (y) => base.map((c, i) => c + dir[i] * y);
+      Object.assign(v, { horn: true, plume, plumeMat, body: [[on(0), on(tubeLen), r0], [on(tubeLen + 0.55 * (L - tubeLen)), on(L), rb * 0.92]] });
       return v;
     });
 
@@ -356,6 +359,7 @@ export class WindsView extends InstrumentView {
         v.glowMat?.color.copy(color).multiplyScalar(1.4 * breath);
       } else v.glowMat?.color.setRGB(0, 0, 0);
       if (v.horn) this.shine.setColorAt(v.p.index, color ? this._f.copy(color).multiplyScalar(2.2 * breath) : this._f.setRGB(0, 0, 0));
+      if (level > 0.004 && color) for (const [p, r, radius] of v.body) sound(this.group, p, r, radius, color, breath, sinceNote(v.p.notes, t));
       v.plumeMat.uniforms.uLevel.value = 0.25 * breath;
       v.plumeMat.uniforms.uTime.value = t;
       // Effets additifs éteints : rien à ajouter à l'image, pas d'appel de rendu.

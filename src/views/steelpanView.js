@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
+import { sinceNote, sound } from './strikes.js';
 import { zoneState, dishZ } from '../models/steelpan.js';
 import { mat } from '../render/materials.js';
 import { LUTHIER_WOODS, plinth, lamp, rod, V } from './parts.js';
@@ -143,6 +144,7 @@ export class SteelpanView extends InstrumentView {
       if (pulse > 0.003 && track >= 0) {
         this._c.copy(this.trackColors[track]).multiplyScalar(2.2 * pulse);
         this._lit = this.trackColors[track];
+        sound(this.group, [z.x, z.y, 0], [z.x, z.y, 0], 1.1 * z.ry, this._lit, pulse, sinceNote(z.hits, t));
       } else this._c.setRGB(0, 0, 0);
       this.glow.setColorAt(i, this._c);
       energy += pulse;

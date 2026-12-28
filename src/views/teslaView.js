@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { InstrumentView } from './instrumentView.js';
+import { sinceNote, sound } from './strikes.js';
 import { coilState, arcPath } from '../models/tesla.js';
 import { mat, fx } from '../render/materials.js';
 import { plinth, lamp, rod, roundedBox, V } from './parts.js';
@@ -184,6 +185,7 @@ export class TeslaView extends InstrumentView {
       const path = arcPath(m, c, t, SEG, this._path);
       // Scintillement : chaque image de l'éclair a sa force.
       const flicker = 0.75 + 0.25 * Math.sin(Math.floor(t * 30) * 12.9898 + ci * 78.233) ** 2;
+      sound(this.group, path[0], path[SEG], 0.03, color, level * flicker, sinceNote(c.notes, t), 0.01);
       let v = base;
       LAYERS.forEach((layer) => {
         this._c.copy(color).lerp(this._w, layer.white).multiplyScalar(layer.gain * level * flicker);

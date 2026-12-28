@@ -96,7 +96,8 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ssr, ssrComposite, ssrGBuffer } from './vendor/three-advanced-techniques/rendering/screen-space-reflections/SSRNode.js';
 import { colorPyramid } from './vendor/three-advanced-techniques/rendering/screen-space-reflections/utils/ColorPyramidNode.js';
 import { leaves } from './bakery.js';
-import { behind, cookie, cookieAt, environmentShare, motion } from './nodes.js';
+import { noteLightPass, setNoteGain, wideness } from './noteLight.js';
+import { behind, cookie, cookieAt, environmentShare, motion, realism } from './nodes.js';
 
 const TILE = 16; // côté (pixels) des pavés du flou de mouvement
 const BLUR_SAMPLES = 16;
@@ -320,10 +321,14 @@ export class PostFX {
       return lit.mul(touch);
     });
     const grounded = (c) => vec4(contact(c.rgb), c.a);
-    this.shaded = () => grounded(sanitized(ssrComposite(color, reflections, scene.environment, {
+    // Les notes qui sonnent éclairent la machine (noteLight.js) : avant l'anticrénelage, comme toute lumière.
+    const notes = noteLightPass(camera, { depthAt, normalAt, albedoAt: (at) => scenePass.getTextureNode('albedo').sample(at).level(0).rgb, u });
+    this.noteLight = notes.node;
+    const sounding = (c) => Fn(() => vec4(notes.apply(c.rgb, uv()), c.a))();
+    this.shaded = () => sounding(grounded(sanitized(ssrComposite(color, reflections, scene.environment, {
       environmentIntensity: () => scene.environmentIntensity,
       environmentShare: (p) => solidNormal.load(ivec2(p)).a,
-    })));
+    }))));
     this.reflectedEnvironment = scene.environment;
     const beauty = (this.beauty = rtt(this.shaded(), null, null, { type: HalfFloatType, depthBuffer: false }));
     // Le verre lit cette image-ci à la suivante (nodes.bentGlass).
@@ -893,6 +898,7 @@ export class PostFX {
     u.contrast.value = look.contrast ?? (filmed ? 1.42 : 1.7);
     u.giNear.value = look.spill ?? 0;
     this.lampShare = look.lamps ?? 1;
+    this.noteLook = look.note;
     const { tint = [0.42, 0.31, 0.2], share = 0.7, rub = 0.35 } = look.grime ?? {};
     u.grime.value.set(...tint);
     u.grimeShare.value = share;
@@ -979,7 +985,7 @@ export class PostFX {
    * la reconstruit à la taille de sortie ; ce qui le suit travaille à cette taille.
    */
   setScale(scale) {
-    for (const pass of [this.scenePass, this.linearDepth, this.beauty]) pass.setResolutionScale(scale);
+    for (const pass of [this.scenePass, this.linearDepth, this.beauty, this.noteLight]) pass.setResolutionScale(scale);
   }
 
   /** Faisceaux de l'image : têtes du décor, et carte d'ombres de celles qui en ont une. */
@@ -1025,6 +1031,9 @@ export class PostFX {
     u.spotGain.value = this.spotted ? wide * wide * (3 - 2 * wide) : 0;
     // Plan large : des centaines de tiges d'un pixel ou deux. Reconstruites aussi net que de près, elles se crénellent.
     this.taa.kernelSigma = 0.47 + 0.14 * u.spotGain.value;
+    setNoteGain(u.focus.value, wall, this.noteLook);
+    // La bille porte la note : elle luit tout le long du trajet, un peu plus de loin (voir nodes.ballLight).
+    realism.uCarry.value = 1.25 + ((this.noteLook?.carry ?? 2.6) - 1.25) * wideness(u.focus.value);
     this.updateBeams();
     if (this.scene.environment !== this.reflectedEnvironment) {
       this.reflectedEnvironment = this.scene.environment;

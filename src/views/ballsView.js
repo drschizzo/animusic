@@ -3,6 +3,7 @@ import { activeBallRange, ballPosition, ballScale, barPulse, launcherPose, barFr
 import { ballMatrix, flightEase } from './squash.js';
 import { CreatureSkin, creatures } from './creatureSkin.js';
 import { lowerBound, upperBound } from '../core/util.js';
+import { sound } from './strikes.js';
 import { mat, fx, ballMaterial } from '../render/materials.js';
 import { roundedBox, lathe, rod, ringOf, footShadow, channelGeometry, V, lamp } from './parts.js';
 import { sweepGeometry } from './trunksView.js';
@@ -629,6 +630,7 @@ export class BallsView {
       mesh.position.y = bar.position[1] - 0.04 * pulse;
       mesh.rotation.z = 0.02 * wobble;
       if (track < 0) return;
+      sound(this.group ?? mesh.parent, bar.position, bar.position, 0.4 * bar.length, this.trackColors[track], pulse, since);
       const hit = { bar, pulse, track };
       if (!lit[0] || pulse > lit[0].pulse) {
         lit[1] = lit[0];
