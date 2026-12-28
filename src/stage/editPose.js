@@ -116,8 +116,8 @@ export class StageEdit {
     const { net, ensemble } = this.stage;
     if (!net || ensemble?.tower) return;
     const step = dt / (this.wantUp ? 1.5 : 0.7);
-    this.up = clamp(this.up + (this.wantUp > this.up ? step : -step), 0, 1);
-    if (this.wantUp === 1 && this.up > 0.999) this.up = 1;
+    // (Arrivé, il n'en bouge plus : un pas de trop en arrière, une image sur deux, faisait vibrer tout le réseau.)
+    this.up += clamp(this.wantUp - this.up, -step, step);
     net.visible = this.up > 0;
     net.position.y = -SINK * (1 - smoothstep(this.up));
     // Les tranchées se referment dès que le réseau s'en va.
