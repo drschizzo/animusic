@@ -652,6 +652,10 @@ propres billes, et ses dernières notes y courent là où elles ont été frapp�
 un instrument. La brume des rayons reste derrière la machine (`beamFront`, `render/postfxNodes.js`) : devant, elle la voilait.
 
 En orchestre, la roue se tient derrière le plateau, au pied de la conque, qui recule pour elle (`rosaceNiche`) ; son chevalet
-évite les rainures des conduites d'air.
+et son coffre évitent les rainures des conduites d'air, telles que la vue les a tracées. La finale se filme du côté de la
+roue et bas : le vitrail coule sur le plancher jusqu'à l'objectif (`director.js`, choix du point de vue le moins masqué).
+
+L'étagement des plans larges et la brume se calculent avant l'anticrénelage temporel : ils se décident sur une profondeur en
+escalier, et posés après ils recréaient les marches que le lissage venait d'effacer.
 
 `tools/collide.mjs` contrôle ses billes dans les tubes et sur le bras, et ses pièces contre toute la scène.

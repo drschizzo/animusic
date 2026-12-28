@@ -193,7 +193,11 @@ export class RosaceView {
     kit.add(steel, rod(back, [cx, cy + 0.22 * Math.sin(o.tilt), cz + 0.22], 0.085, 28));
     kit.add(iron, toZ(ring(0.27, 0.115, 0.3, 0.03, 40)).translate(...back));
     kit.add(brass, toZ(ring(0.3, 0.2, 0.08, 0.02, 40)).translate(back[0], back[1], back[2] + 0.13));
-    const { spread } = this.model;
+    // Pieds aussi écartés que possible, mais jamais sur la rainure d'une conduite d'air.
+    const wide = Math.min(2.6, R * 0.45);
+    const clear = (v) => Math.min(...[-1, 1].map((s) => this.offGrooves(cx + s * v, zb)));
+    const spreads = Array.from({ length: 12 }, (_, i) => wide - i * 0.1);
+    const spread = spreads.find((v) => clear(v) > 0.45) ?? spreads.reduce((a, b) => (clear(b) > clear(a) ? b : a));
     for (const s of [-1, 1]) {
       const foot = [cx + s * spread, 0.05, zb];
       kit.add(iron, rod([cx + s * 0.16, back[1] - 0.2, zb], foot, 0.075, 18));
@@ -291,19 +295,21 @@ export class RosaceView {
     const w = x1 - x0 + 0.62;
     base_.add(iron, rbox(w, o.foot + 0.08, 0.62, 0.03).translate(center[0] + mast[0], (o.foot + 0.16) / 2, zf - 0.04));
     // (Il enjambe une conduite d'air : chaque pied évite les rainures, telles que la vue les a tracées.)
-    const { site } = this.model;
-    const off = (x, z) => {
-      const p = [site.x + Math.cos(site.yaw) * x + Math.sin(site.yaw) * z, site.z - Math.sin(site.yaw) * x + Math.cos(site.yaw) * z];
-      return Math.min(9, ...this.grooves.map(([a, b]) => { const q = nearestOnSegment([a[0], a[2]], [b[0], b[2]], p); return Math.hypot(q[0] - p[0], q[1] - p[1]); }));
-    };
     for (const way of [1, -1])
       for (const z of [zf - 0.26, zf + 0.18]) {
         const inward = Array.from({ length: 16 }, (_, i) => center[0] + mast[0] - way * (w / 2 - 0.07 - i * 0.05));
-        const x = inward.find((q) => off(q, z) > 0.2) ?? inward.reduce((a, b) => (off(b, z) > off(a, z) ? b : a));
+        const x = inward.find((q) => this.offGrooves(q, z) > 0.2) ?? inward.reduce((a, b) => (this.offGrooves(b, z) > this.offGrooves(a, z) ? b : a));
         base_.add(dark, rod([x, 0, z], [x, 0.05, z], 0.045, 18));
       }
     base_.add(brass, rbox(w + 0.05, 0.03, 0.67, 0.008).translate(center[0] + mast[0], o.foot + 0.13, zf - 0.04));
     base_.build(this.frame, 'coffre');
+  }
+
+  /** Distance d'un point du plancher (repère de la roue) à la rainure la plus proche, telle que la vue l'a tracée. */
+  offGrooves(x, z) {
+    const { site } = this.model;
+    const p = [site.x + Math.cos(site.yaw) * x + Math.sin(site.yaw) * z, site.z - Math.sin(site.yaw) * x + Math.cos(site.yaw) * z];
+    return Math.min(9, ...this.grooves.map(([a, b]) => { const q = nearestOnSegment([a[0], a[2]], [b[0], b[2]], p); return Math.hypot(q[0] - p[0], q[1] - p[1]); }));
   }
 
   /** État à l'instant t : tout le reste s'en déduit dans les programmes. */
