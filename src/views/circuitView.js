@@ -169,12 +169,21 @@ export function buildMachines(row, group, { metal, dark, chrome, paint = dark })
       } else if (part.type === 'board') {
         const [x0, y0, z0] = part.min;
         const [x1, y1, z1] = part.max;
-        const panel = roundedBox(x1 - x0, y1 - y0, z1 - z0, 0.006, board);
-        panel.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-        panel.receiveShadow = true;
+        // Un cadre à lattes, pas une planche : pleine, elle faisait de loin un carré noir au milieu de l'orchestre.
+        const slat = 0.034;
+        const bar = (w, h, x, y) => {
+          const b = roundedBox(w, h, z1 - z0, 0.005, board);
+          b.position.set(x, y, (z0 + z1) / 2);
+          b.receiveShadow = true;
+          group.add(b);
+        };
+        const rows = Math.max(2, Math.round((y1 - y0) / 0.16) + 1);
+        for (let i = 0; i < rows; i++) bar(x1 - x0, slat, (x0 + x1) / 2, y0 + slat / 2 + ((y1 - y0 - slat) * i) / (rows - 1));
+        // (Montants au ras des lattes : derrière elles, ils se confondraient en une seule planche.)
+        for (const x of [x0 + slat / 2, x1 - slat / 2]) bar(slat * 0.98, y1 - y0 - slat, x, (y0 + y1) / 2);
         // Liseré de laiton en haut du panneau.
         const trim = rod(V(x0, y1, z1), V(x1, y1, z1), 0.008, chrome, 8);
-        group.add(panel, trim);
+        group.add(trim);
       } else if (part.type === 'screw') {
         // Vis sans âme dans la colonne : une spirale d'acier qui pousse la bille à la vitesse de montée.
         const h = part.height;

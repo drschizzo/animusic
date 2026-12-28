@@ -171,7 +171,7 @@ export class PostFX {
       giIntensity: uniform(0.2),
       spotLow: uniform(0.6), // part de lumière laissée à la structure
       nightfall: uniform(0), // finale : le décor s'enfonce dans la nuit derrière la machine, 0..1
-      faint: uniform(0.8), // plan large : part de l'arrière-plan dans un fil plus fin que le grain
+      faint: uniform(0.35), // plan large : part de l'arrière-plan dans un fil plus fin que le grain
       spotHigh: uniform(1.45), // et donnée aux instruments
       spotTone: uniform(new Vector3(1, 1, 1)), // couleur de cette lumière (sous l'eau, le blanc ne reste pas blanc)
       floorDim: uniform(0), // plan large : lumière que perd le plancher entre les estrades, hors des couleurs du vitrail
@@ -359,7 +359,9 @@ export class PostFX {
       const base = beauty.sample(uv()).toVar();
       // Hors des surfaces opaques (fond, vitres seules) : ni ombre ni lumière.
       const solid = step(depthAt(uv()), 0.9999999);
-      const bounce = min(pyramid.sample(uv(), float(5)), u.giClamp);
+      // (Lue en quatre points à un demi-pas : une seule lecture d'un niveau si grossier dessinait autour d'un point brûlant un carré aux bords droits.)
+      const half5 = vec2(16).div(u.size);
+      const bounce = [vec2(1, 1), vec2(-1, 1), vec2(1, -1), vec2(-1, -1)].map((d) => min(pyramid.sample(uv().add(d.mul(half5)), float(5)), u.giClamp)).reduce((a, b) => a.add(b)).mul(0.25);
       // Lumière ambiante comme une autre : l'occlusion l'éteint au fond des creux et au
       // contact des pièces (sans elle, ce voile uniforme aplatissait le modelé des contacts).
       const shade = mix(1, occlusion.getAONode().r.clamp(0, 1), u.ao);
@@ -417,7 +419,7 @@ export class PostFX {
         base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)), hold.mul(lead.oneMinus()).mul(0.45)));
         // (Jamais au-delà du blanc : un tuyau clair, dans la boîte d'un instrument, y brûlait et l'emportait sur ce qui joue.)
         const lift = mix(vec3(u.spotLow), u.spotTone.mul(u.spotHigh).mul(pale.mul(-0.5).add(1)).mul(mix(u.spotRest, float(1), live)), lead);
-        base.rgb.mulAssign(mix(vec3(1), min(lift, vec3(max(float(1), mix(float(0.55), float(0.2), pale).div(luminance(base.rgb).max(1e-3))))), hold));
+        base.rgb.mulAssign(mix(vec3(1), min(lift, vec3(max(float(1), mix(mix(float(0.55), float(0.95), step(0.001, u.floorDim)), float(0.2), pale).div(luminance(base.rgb).max(1e-3))))), hold));
         // Dans la salle, un rail poli renvoie la poursuite et devient la chose la plus blanche de l'image : son éclat est
         // plié sous celui des instruments. (Ce qui a une couleur, une note, une bille allumée, garde la sienne.)
         const glare = luminance(base.rgb).toVar();
@@ -437,7 +439,7 @@ export class PostFX {
       // (Une lampe derrière le mur brûle les vitres et les fers qu'elle touche : rien, là-bas, ne luit plus que le vitrail.)
       const dull = smoothstep(0.75, 0.5, top.sub(low).div(top.max(1e-4)));
       base.rgb.mulAssign(mix(float(1), min(float(0.3).div(luminance(base.rgb).max(1e-3)), 1), behindRose.mul(u.nightfall.min(1)).mul(dull)));
-      base.rgb.mulAssign(max(max(behindRose, aside).mul(0.74).mul(u.nightfall), plain.mul(max(u.nightfall.mul(0.6), u.floorDim.mul(u.spotGain)))).oneMinus());
+      base.rgb.mulAssign(max(max(behindRose, aside).mul(0.56).mul(u.nightfall), plain.mul(max(u.nightfall.mul(0.6), u.floorDim.mul(u.spotGain)))).oneMinus());
       return vec4(base.rgb.add(bounce.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid.mul(shade)).mul(u.giIntensity)).add(near), base.a);
     });
 
@@ -1134,9 +1136,10 @@ export class PostFX {
     const u = this.uniforms;
     this.spotted = true;
     u.frameDim.value = u.hush.value = 0;
-    u.floorDim.value = 0.58;
+    u.floorDim.value = 0.8;
+    u.spotRest.value = 0.62; // (de si loin, un instrument au repos au tiers de sa lumière se perdait dans ses propres pieds)
     u.spotLow.value = look?.hallLow ?? 0.2;
-    u.spotHigh.value = look?.hallHigh ?? 4.6;
+    u.spotHigh.value = look?.hallHigh ?? 7.5;
     u.spotTone.value.set(...(look?.tone ?? [1, 1, 1]));
     u.spotNear.value = R + 1;
     u.frame.value.set(R + 1, 7, -R - 1, R + 1);

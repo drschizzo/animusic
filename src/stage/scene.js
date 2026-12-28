@@ -845,8 +845,8 @@ export class Stage {
       const { encore } = this.rosaceView;
       const { close = 0 } = this.lights?.replay ?? {};
       encore.update(veil, open, close, edge * 1.5);
-      // Sur l'accord final, tous les instruments sont en lumière ; puis chacun s'éteint à son tour, au-dessous même du repos.
-      if (veil > 0) this.spots.forEach((s, k) => (s.playing = THREE.MathUtils.lerp(s.playing, 1 - 1.4 * encore.gone(k, close), veil)));
+      // Sur l'accord final, tous les instruments sont en lumière ; puis chacun s'éteint à son tour, sans jamais disparaître.
+      if (veil > 0) this.spots.forEach((s, k) => (s.playing = THREE.MathUtils.lerp(s.playing, 1 - 0.7 * encore.gone(k, close), veil)));
     }
     noteLight.end();
     for (const sync of this.trunkView?.group.afterPose ?? []) sync();

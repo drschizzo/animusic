@@ -807,14 +807,14 @@ export function planShots(ensemble, options = {}) {
       // plongeante : les gradins se lisent en terrasses et la conque ne mange plus le haut de
       // l'image.
       const dist = (0.54 * across) / tanH + 0.3 * spread.halfZ;
-      const elevation = place === 'low' ? 0.12 : place === 'top' ? 0.62 : place === 'side' ? 0.27 : 0.16 + random() * 0.08; // ≈ 9 à 14° de face
+      const elevation = place === 'low' ? 0.3 : place === 'top' ? 0.62 : place === 'side' ? 0.36 : 0.16 + random() * 0.08; // ≈ 9 à 14° de face (« low » était au ras du parterre : on n'y voyait que les pieds des estrades)
       if (place === 'group') {
         const now = inst.map((ins, k) => [power(k, t, t + 4), ins.focus.center]).filter(([p]) => p > 0).sort((a, b) => b[0] - a[0]).slice(0, 3);
         const sum = now.reduce((s, [p]) => s + p, 0);
         if (sum) {
           const c = [0, 1, 2].map((q) => now.reduce((s, [p, x]) => s + p * x[q], 0) / sum);
           const near = dist * 0.55;
-          return { type: 'wide', subject: -1, center: [c[0], Math.max(1.4, c[1] * 0.8), c[2]], dist: near, height: near * 0.24, angle, fov: LENS.wide };
+          return { type: 'wide', subject: -1, center: [c[0], Math.max(1.4, c[1] * 0.8), c[2]], dist: near, height: near * 0.42, angle, fov: LENS.wide }; // (par-dessus les voisins : plus bas, leurs potences floues barraient l'image)
         }
       }
       return { type: 'wide', subject: -1, center: [0, 1.6, spread.cz], dist, height: dist * Math.tan(elevation), angle, fov: LENS.wide };

@@ -9,7 +9,8 @@ import { frameOf } from '../models/passes.js';
 import { noteLight } from '../render/noteLight.js';
 
 const SPARKS = 9; // notes visibles à la fois sur un instrument
-const HOLD = 0.2; // lumière qui reste sur un instrument une fois rejoué : une braise, où chaque note se voit encore frapper
+const HOLD = 0.34; // lumière qui reste sur un instrument une fois rejoué : assez pour le lire, pas assez pour noyer ses notes
+const EMBER = 0.4; // ce qu'il en garde sous la rosace seule : la machine s'apaise, elle ne disparaît pas
 const SURGE = 0.16; // ce qu'y ajoutent ses notes, au plus dense
 const SPARK = 6.5; // éclat d'une note rejouée
 const HERE = new THREE.Object3D(); // (positions déjà dans le repère du monde)
@@ -51,16 +52,15 @@ export class Encore {
       const i = lowerBound(times, open);
       if (!i) continue;
       const gone = this.gone(part, close);
-      if (gone >= 1) continue;
       const lately = i - lowerBound(times, open - span);
       const last = notes[i - 1];
       const rise = THREE.MathUtils.clamp((open - times[0]) / span, 0, 1);
-      const level = this.gain * veil * rise * (1 - gone) * (HOLD + SURGE * (lately / (lately + 6)));
+      const level = this.gain * veil * rise * (1 - gone * (1 - EMBER)) * (HOLD + SURGE * (lately / (lately + 6)));
       noteLight.add(HERE, from, to, 0.05, last.color, level, 0);
       for (let k = i - 1; k >= Math.max(0, i - SPARKS); k--) {
         const age = (open - times[k]) / span;
         if (age > 1) break;
-        noteLight.add(HERE, notes[k].at, notes[k].at, 0.09, notes[k].color, this.gain * veil * notes[k].force * SPARK * (1 - age) ** 3, 0.5);
+        noteLight.add(HERE, notes[k].at, notes[k].at, 0.09, notes[k].color, this.gain * veil * (1 - gone) * notes[k].force * SPARK * (1 - age) ** 3, 0.5);
       }
     }
   }
