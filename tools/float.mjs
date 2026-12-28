@@ -183,7 +183,7 @@ async function check(name, song) {
   song.tracks.forEach((t, i) => (t.role = roles[i]));
   const ens = buildEnsemble(groupParts(song.tracks), song.tracks.map((t) => ({ sustain: t.sustain, bends: t.bends, mod: t.mod })), song.tracks.map((t) => t.program ?? -1), { presentation: process.env.PRESENTATION ?? 'orchestra', meter: song.meter });
   // (La machine tient toute au sol : ni cintres ni grille au-dessus d'elle.)
-  const layout = ens.tower ? { grilY: 1e3 } : riggingFor({ R: ens.radius, stage: Math.max(ens.radius + 6.2, ens.stageRadius), spread: spreadOf(ens), airTop: ens.air ? ens.air.headerY + ens.air.options.headerR : 0, wallGap: ens.air?.options.wallGap ?? 5 });
+  const layout = ens.tower ? { grilY: 1e3 } : riggingFor({ R: ens.radius, stage: Math.max(ens.radius + 6.2, ens.stageRadius), spread: spreadOf(ens), airTop: ens.air ? ens.air.headerY + ens.air.options.headerR : 0, wallGap: ens.air?.options.wallGap ?? 5, crown: ens.rosace ? ens.rosace.center[1] + ens.rosace.R : 0 });
   const scene = new THREE.Group();
   const mounted = mountInstruments(ens, song.tracks.map(() => new THREE.Color(1, 1, 1)), scene, { freeze: false, ceiling: layout.grilY });
   const rest = ens.start + 0.35 * (ens.end - ens.start);

@@ -430,38 +430,69 @@ async function check(name, song) {
       for (const [name, at] of found) problems.push(`bille ${l.kind} de ${views[k].inst.kind}#${k} ↔ ${name}, ex. ${at}`);
     }
   }
+  // Toute la scène : les instruments (leurs triangles, partagés avec leurs relevés) et tout le reste.
+  const whole = (grid) => {
+    const lifts = views.map((v) => [v.lift, v.lift.parent]);
+    for (const [lift] of lifts) lift.removeFromParent();
+    collectTriangles(scene, 'scène', grid, []);
+    for (const [lift, parent] of lifts) parent.add(lift);
+    for (const s of solids) sow(s.list, grid);
+    return grid;
+  };
+  const every = solids.map((x) => x.grid);
+  const walk = (points, r, grids, label, skip = null, step = 0.012) => {
+    const found = new Map();
+    for (let i = 1; i < points.length; i++) {
+      const [a, b] = [points[i - 1], points[i]];
+      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / step));
+      for (let q = 0; q < n; q++) {
+        p.set(...a.map((v, c) => v + ((b[c] - v) * q) / n));
+        for (const g of grids) {
+          const hit = sphereHit(g, p, r, skip);
+          if (!hit) continue;
+          const f = found.get(hit.e.name) ?? { depth: 0 };
+          if (r - hit.d > Math.max(f.depth, 0.001)) found.set(hit.e.name, { depth: r - hit.d, at: fmt(p) });
+        }
+      }
+    }
+    for (const [name, f] of found) problems.push(`${label} ↔ ${name} : ${(f.depth * 100).toFixed(1)} cm, ex. ${f.at}`);
+  };
+  // La rosace (models/rosace.js) : ses billes dans les tubes et sur le bras, contre toute la scène sauf la roue où elles
+  // se posent ; puis chacune de ses pièces contre le reste.
+  if (ens.rosace) {
+    const { site, center, lanes: slots, arm, ball, inner, options: o } = ens.rosace;
+      const grid = whole(new Map());
+    const place = new THREE.Matrix4().makeRotationY(site.yaw).setPosition(site.x, 0, site.z).multiply(new THREE.Matrix4().makeRotationX(-o.tilt).setPosition(...center));
+    const at = (x, y, z) => new THREE.Vector3(x, y, z).applyMatrix4(place).toArray();
+    const z = o.face + 0.17;
+    const wheel = (e) => /plateau|dos|plombs|alvéoles|roue \(/.test(e.name);
+    slots.forEach((l, i) => {
+      const on = (s) => [Math.cos(arm) * s - Math.sin(arm) * l.off, Math.sin(arm) * s + Math.cos(arm) * l.off];
+      const [x, y] = on(l.start);
+      walk([at(x, (o.foot + 0.3 - center[1]) / Math.cos(o.tilt), z), at(x, y, z), at(...on(inner + 0.1), z)], ball * 0.95, [grid], `bille de la rosace, rigole ${i}`, wheel);
+    });
+    const roots = [];
+    scene.traverse((q) => (q.name === 'Rosace' || q.name === 'chevalet') && q.isGroup && roots.push([q, q.parent]));
+    const own = [];
+    for (const [q] of roots) collectTriangles(q, 'rosace', new Map(), own);
+    for (const [q] of roots) q.removeFromParent();
+    const rest = whole(new Map());
+    for (const [q, parent] of roots) parent.add(q);
+    const found = new Map();
+    const dot = new THREE.Vector3();
+    for (const e of own)
+      for (const [a, b] of [[0, 0], [1, 0], [0, 1], [0.33, 0.33], [0.5, 0.5], [0.5, 0], [0, 0.5]]) {
+        dot.copy(e.tri.a).multiplyScalar(1 - a - b).addScaledVector(e.tri.b, a).addScaledVector(e.tri.c, b);
+        const hit = sphereHit(rest, dot, 0.012);
+        if (hit && !found.has(`${e.name} ↔ ${hit.e.name}`)) found.set(`${e.name} ↔ ${hit.e.name}`, fmt(dot));
+      }
+    for (const [who, where] of found) problems.push(`rosace : ${who}, ex. ${where}`);
+  }
   // Machine unique (models/tower.js) : chaque bille, tout le long de sa voie, contre toute la scène ; puis les
   // tubes, le bâti et les planchers contre les instruments.
   if (ens.tower) {
     const { lanes, frame } = ens.tower;
-    // Toute la scène : les instruments (leurs triangles, partagés avec leurs relevés) et tout le reste.
-    const whole = (grid) => {
-      const lifts = views.map((v) => [v.lift, v.lift.parent]);
-      for (const [lift] of lifts) lift.removeFromParent();
-      collectTriangles(scene, 'scène', grid, []);
-      for (const [lift, parent] of lifts) parent.add(lift);
-      for (const s of solids) sow(s.list, grid);
-      return grid;
-    };
     const grid = whole(new Map());
-    const every = solids.map((x) => x.grid);
-    const walk = (points, r, grids, label, skip = null, step = 0.012) => {
-      const found = new Map();
-      for (let i = 1; i < points.length; i++) {
-        const [a, b] = [points[i - 1], points[i]];
-        const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / step));
-        for (let q = 0; q < n; q++) {
-          p.set(...a.map((v, c) => v + ((b[c] - v) * q) / n));
-          for (const g of grids) {
-            const hit = sphereHit(g, p, r, skip);
-            if (!hit) continue;
-            const f = found.get(hit.e.name) ?? { depth: 0 };
-            if (r - hit.d > Math.max(f.depth, 0.001)) found.set(hit.e.name, { depth: r - hit.d, at: fmt(p) });
-          }
-        }
-      }
-      for (const [name, f] of found) problems.push(`${label} ↔ ${name} : ${(f.depth * 100).toFixed(1)} cm, ex. ${f.at}`);
-    };
     // Les billes d'une même voie entre elles : elles se suivent dans les godets, les goulottes, derrière les trappes.
     for (const l of lanes) {
       let worst = { d: 0 };
@@ -538,36 +569,6 @@ async function check(name, song) {
       for (let s = 0.3; s <= path.length - 0.3; s += 0.012) inner.push(path.pointAt(s));
       walk(inner, from.ballRadius * 0.95, [grid], `bille en duo ${who}`);
       walk(inner, from.tube, every, `tube en duo ${who}`, null, 0.03);
-    }
-    // La rosace (models/rosace.js) : ses billes dans les tubes et sur le bras, contre toute la scène sauf la roue où elles
-    // se posent ; puis chacune de ses pièces contre le reste.
-    if (ens.rosace) {
-      const { center, lanes: slots, arm, ball, inner, options: o } = ens.rosace;
-      const place = new THREE.Matrix4().makeRotationX(-o.tilt).setPosition(...center);
-      const at = (x, y, z) => new THREE.Vector3(x, y, z).applyMatrix4(place).toArray();
-      const z = o.face + 0.17;
-      const wheel = (e) => /plateau|dos|plombs|alvéoles|roue \(/.test(e.name);
-      slots.forEach((l, i) => {
-        const on = (s) => [Math.cos(arm) * s - Math.sin(arm) * l.off, Math.sin(arm) * s + Math.cos(arm) * l.off];
-        const [x, y] = on(l.start);
-        walk([at(x, (o.foot + 0.3 - center[1]) / Math.cos(o.tilt), z), at(x, y, z), at(...on(inner + 0.1), z)], ball * 0.95, [grid], `bille de la rosace, rigole ${i}`, wheel);
-      });
-      const roots = [];
-      scene.traverse((q) => (q.name === 'Rosace' || q.name === 'chevalet') && q.isGroup && roots.push([q, q.parent]));
-      const own = [];
-      for (const [q] of roots) collectTriangles(q, 'rosace', new Map(), own);
-      for (const [q] of roots) q.removeFromParent();
-      const rest = whole(new Map());
-      for (const [q, parent] of roots) parent.add(q);
-      const found = new Map();
-      const dot = new THREE.Vector3();
-      for (const e of own)
-        for (const [a, b] of [[0, 0], [1, 0], [0, 1], [0.33, 0.33], [0.5, 0.5], [0.5, 0], [0, 0.5]]) {
-          dot.copy(e.tri.a).multiplyScalar(1 - a - b).addScaledVector(e.tri.b, a).addScaledVector(e.tri.c, b);
-          const hit = sphereHit(rest, dot, 0.012);
-          if (hit && !found.has(`${e.name} ↔ ${hit.e.name}`)) found.set(`${e.name} ↔ ${hit.e.name}`, fmt(dot));
-        }
-      for (const [who, where] of found) problems.push(`rosace : ${who}, ex. ${where}`);
     }
     // Les tringles de commande (models/command.js), contre les instruments.
     for (const c of ens.tower.command) walk(c.points, 0.012, every, `tringle de ${ens.instruments[c.instrument].kind}#${c.instrument}`, null, 0.02);

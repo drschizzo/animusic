@@ -31,7 +31,11 @@ export class RosaceView {
     this.group.name = 'Rosace';
     this.group.position.set(...center);
     this.group.rotation.x = -o.tilt;
-    parent.add(this.group);
+    this.site = new THREE.Group();
+    this.site.position.set(rosace.site.x, 0, rosace.site.z);
+    this.site.rotation.y = rosace.site.yaw;
+    this.site.add(this.group);
+    parent.add(this.site);
     this.wheel = new THREE.Group();
     this.wheel.name = 'roue';
     this.group.add(this.wheel);
@@ -175,7 +179,7 @@ export class RosaceView {
     const { iron, steel, brass, dark } = this.look;
     const kit = new Kit();
     const [cx, cy, cz] = center;
-    const zb = -5.42;
+    const zb = cz - 0.97;
     // (Le chevalet est d'aplomb : il est construit dans le repère du plateau de scène, pas dans celui de la roue.)
     const frame = (this.frame = new THREE.Group());
     frame.name = 'chevalet';
@@ -301,7 +305,6 @@ export class RosaceView {
   }
 
   dispose() {
-    this.group.removeFromParent();
-    this.frame.removeFromParent();
+    this.site.removeFromParent();
   }
 }

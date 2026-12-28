@@ -28,7 +28,7 @@ const HAZE_TINT = 0.2; // part de la couleur d'horizon de la section dans la bru
 /** Têtes du pont qui portent une vraie lumière (les deux de face) et rang de l'instrument suivi par chaque tête. */
 const FOLLOW_HEADS = [7, 1];
 /** Le contre-jour derrière la rosace : son recul (m), son ouverture, et le point du sol qu'il vise à travers elle. */
-const ROSE_LAMP = { behind: 15, angle: 0.62, across: 0.1, ahead: 9, air: 10, power: 3, dusk: 0.62 };
+const ROSE_LAMP = { behind: 15, angle: 0.62, across: 0.1, ahead: 9, hall: 0.12, air: 10, power: 3, dusk: 0.62 };
 const HOLD = 2.5; // (s) une tête de poursuite garde son instrument au moins ce temps, s'il joue
 const SLEW = 3; // (m/s) vitesse maximale du point visé au sol par une tête
 // Machine unique : ses instruments sont empilés, les poursuites les prennent de face, depuis le balcon de la salle.
@@ -770,7 +770,7 @@ export class Environment {
     // Au-dessus des conduites d'air suspendues (voir air.js). Conque à 5 m du
     // bord du plateau ; gril au-dessus du pont et des plus hautes grues de la caméra. Les
     // dimensions sont calculées par rigging.js (d'autres modules en ont besoin hors rendu).
-    const layout = (this.layout = riggingFor({ R, stage: stageR, spread, airTop: this.airTop ?? 0, wallGap: this.wallGap ?? 5 }));
+    const layout = (this.layout = riggingFor({ R, stage: stageR, spread, airTop: this.airTop ?? 0, wallGap: this.wallGap ?? 5, crown: this.rosed && !this.facade ? this.rosed.center[1] + this.rosed.R : 0 }));
     const { cz, ax, az } = layout;
     const rigY = (this.rigY = layout.rigY);
     this.rig.position.set(0, rigY, cz);
@@ -833,7 +833,7 @@ export class Environment {
     for (const l of [this.fill, this.sky, ...this.rims, ...this.washes]) l.visible = false;
     this.workshop.group.visible = film && !elsewhere;
     nodes.cookie.uBays.value.set(-HALL.half, HALL.back, (HALL.front - HALL.back) / BAYS, film && !elsewhere ? 0.6 : 0);
-    this.place?.layout({ film, half: this.facade?.half ?? this.stageRadius, feet: this.facade?.feet ?? [], crest: this.facade?.height ?? 9, ceiling: this.grilY, wallR: this.wallRadius, stageR: this.stageRadius, sun: _s.set(...(film ? this.shot : this.salle).key.from).normalize().clone() });
+    this.place?.layout({ film, half: this.facade?.half ?? this.stageRadius, feet: this.facade?.feet ?? [], crest: this.facade?.height ?? 9, ceiling: this.grilY, wallR: this.wallRadius, stageR: this.stageRadius, rose: Boolean(this.rosed), sun: _s.set(...(film ? this.shot : this.salle).key.from).normalize().clone() });
     this.softbox.visible = true;
     // (Dans la salle, elle se mire aussi dans le parquet : moins vive, sinon il blanchit face à elle.)
     this.softbox.material.color.setHex((film ? this.shot : this.salle).key.color).multiplyScalar(film ? 13 : 2.5);
@@ -898,27 +898,7 @@ export class Environment {
    */
   backlight(f, h, dt, jump) {
     const near = f.light.shadow.camera;
-    // Quand le plan montre la rosace, la lampe passe derrière elle, très haut, au-delà du mur : elle la projette sur la
-    // machine et loin sur le sol. Sinon elle suit le sujet. On passe de l'une à l'autre à la coupe, ou lampe éteinte.
-    const rose = this.slide.view?.model;
-    const want = Boolean(rose) && (this.wide > 0.3 || this.roseShot || Math.abs(h.target.x - rose.center[0]) < rose.R + 1);
-    if (jump || this.cut || this._rose === undefined) [this._rose, this._dip] = [want, 1];
-    else if (want !== this._rose) {
-      this._dip = Math.max(0, this._dip - dt * 1.6);
-      if (this._dip === 0) this._rose = want;
-    } else this._dip = Math.min(1, this._dip + dt * 1.6);
-    if (this._rose) {
-      const [cx, cy, cz] = rose.center;
-      const to = _s.set(cx * ROSE_LAMP.across, 0, this.facade.front + ROSE_LAMP.ahead);
-      const from = f.light.position.set(cx, cy, cz).sub(to).normalize().multiplyScalar(ROSE_LAMP.behind);
-      from.x += cx;
-      from.y += cy;
-      from.z += cz;
-      f.light.target.position.copy(to);
-      f.light.angle = ROSE_LAMP.angle;
-      near.near = ROSE_LAMP.behind - 2.4; // (le mur et ses poteaux, entre elle et la roue, ne comptent pas)
-      return;
-    }
+    if (this.roseLamp(f, h, dt, jump)) return;
     near.near = 2;
     const x = THREE.MathUtils.clamp(h.target.x * 0.75 + this.facade.half * 0.42, -HALL.half + 2, HALL.half - 2);
     const from = (this._back ??= new THREE.Vector3(x, 0, 0));
@@ -928,9 +908,35 @@ export class Environment {
     f.light.target.position.set(h.target.x, h.target.y, Math.max(0, h.target.z));
   }
 
+  /** Place la lampe derrière la rosace, s'il le faut pour ce plan. @returns vrai si elle y est */
+  roseLamp(f, h, dt, jump) {
+    // Quand le plan montre la rosace, la lampe passe derrière elle, très haut, au-delà du mur : elle la projette sur la
+    // machine et loin sur le sol. Sinon elle suit le sujet. On passe de l'une à l'autre à la coupe, ou lampe éteinte.
+    const rose = this.slide.view?.model;
+    const want = Boolean(rose) && (this.wide > 0.3 || this.roseShot || (this.filmed && Math.abs(h.target.x - rose.hub[0]) < rose.R + 1));
+    if (jump || this.cut || this._rose === undefined) [this._rose, this._dip] = [want, 1];
+    else if (want !== this._rose) {
+      this._dip = Math.max(0, this._dip - dt * 1.6);
+      if (this._dip === 0) this._rose = want;
+    } else this._dip = Math.min(1, this._dip + dt * 1.6);
+    if (!this._rose || !rose) return false;
+    const [cx, cy, cz] = rose.hub;
+    // (Dans la salle, elle vise un peu en avant du milieu du plateau : le vitrail se couche sur tout l'orchestre.)
+    const to = _s.set(cx * ROSE_LAMP.across, 0, this.filmed ? this.facade.front + ROSE_LAMP.ahead : this.stageRadius * ROSE_LAMP.hall);
+    const from = f.light.position.set(cx, cy, cz).sub(to).normalize().multiplyScalar(ROSE_LAMP.behind);
+    from.x += cx;
+    from.y += cy;
+    from.z += cz;
+    f.light.target.position.copy(to);
+    f.light.angle = ROSE_LAMP.angle;
+    f.light.shadow.camera.near = ROSE_LAMP.behind - 2.4; // (le mur et ses poteaux, entre elle et la roue, ne comptent pas)
+    return true;
+  }
+
   /** Le contre-jour de la salle : pendu au fond du gril, un peu à cour, il vise ce que la caméra regarde. */
   hallBacklight(f, h, dt, jump) {
-    f.light.shadow.camera.near = 2; // (la rosace l'avait reculé : voir backlight)
+    if (this.roseLamp(f, h, dt, jump)) return;
+    f.light.shadow.camera.near = 2; // (la rosace l'avait reculé)
     const goal = _s.set(h.target.x * 0.5 + this.stageRadius * 0.3, this.grilY - 1.4, -this.wallRadius * 0.8);
     const from = (this._hallBack ??= goal.clone());
     from.lerp(goal, jump ? 1 : 1 - Math.exp(-dt * 1.2));
@@ -941,10 +947,11 @@ export class Environment {
 
   /** Éclairage de la salle, en lumières de tournage : tout ce qui éclaire une pièce peut être caché par une autre. */
   concert(lit, mood) {
-    const on = 0.12 + 0.88 * lit.base;
+    const { rose, dusk } = this.dusk(lit);
+    const on = (0.12 + 0.88 * lit.base) * dusk;
     this.key.color.setHex(this.salle.key.color);
     this.key.intensity = this.salle.key.power * on * (1 - 0.12 * this.wide);
-    this.scene.environmentIntensity = this.salle.env * (0.25 + 0.75 * lit.base);
+    this.scene.environmentIntensity = this.salle.env * (0.25 + 0.75 * lit.base) * (0.25 + 0.75 * dusk);
     nodes.rimLight.uColor.value.setRGB(0, 0, 0);
     this.follows[0].light.intensity *= this.salle.face.power;
     this.follows[0].light.color.lerp(_c2.setHex(this.salle.face.color), 0.6);
@@ -952,7 +959,13 @@ export class Environment {
     back.color.setHex(0xb8d0ff).lerp(_c2.setHex(this.theme.rimCool), 1 - this.salle.back.cool);
     if (mood) back.color.lerp(this._tmpColor.setHex(moodFor(this.theme, mood.role).accent), 0.12);
     back.intensity = this.salle.back.power * on;
-    this.shell.uniforms.uWash.value *= this.salle.wash;
+    back.intensity *= this.slide.view ? this._dip ?? 1 : 1;
+    if (this._rose && this.slide.view) {
+      back.color.setHex(this.shot.back.color);
+      const power = this.theme.world === 'papier' ? ROSE_LAMP.power * 2.6 : ROSE_LAMP.power;
+      back.intensity = this.shot.back.power * (0.25 * lit.base + power * rose) * (this._dip ?? 1);
+    }
+    this.shell.uniforms.uWash.value *= this.salle.wash * dusk;
     this.edgeMat.emissiveIntensity *= this.salle.edge;
     if (!mood) return;
     // (Repris de la section à chaque image, voir update : ces réductions ne se cumulent pas.)
@@ -968,15 +981,20 @@ export class Environment {
     g.sat = (0.86 + 0.1 * g.sat) * (this.salle.sat ?? 1);
   }
 
-  /** Éclairage de l'atelier : même conduite que la salle (allumage, extinction, éclats), en lumières de tournage. */
-  film(lit, mood) {
-    // Le jour cède à la rosace : plus elle s'embrase, plus la halle s'assombrit autour d'elle.
+  /** Le jour cède à la rosace. @returns { rose : force de sa lampe, dusk : part du jour qui reste } */
+  dusk(lit) {
     const rose = this.slide.view ? lit.rose : 0;
     this._roseAir = lit.air ?? 1;
     const deep = this.theme.world === 'papier' ? ROSE_LAMP.dusk * 0.85 : ROSE_LAMP.dusk;
     // (Quand elle s'éteint, le jour ne revient pas : la nuit tient tant que le plateau est éteint.)
     const night = this.slide.view ? Math.max(Math.min(1, rose), 1 - lit.base) : 0;
-    const dusk = 1 - deep * night * (this.roseShot ? 1 : 0.3 + 0.7 * this.wide); // (de près, la frappe garde son jour)
+    return { rose, dusk: 1 - deep * night * (this.roseShot ? 1 : 0.3 + 0.7 * this.wide) }; // (de près, la frappe garde son jour)
+  }
+
+  /** Éclairage de l'atelier : même conduite que la salle (allumage, extinction, éclats), en lumières de tournage. */
+  film(lit, mood) {
+    // Le jour cède à la rosace : plus elle s'embrase, plus la halle s'assombrit autour d'elle.
+    const { rose, dusk } = this.dusk(lit);
     const on = (0.1 + 0.9 * lit.base) * dusk;
     this.key.color.setHex(this.shot.key.color);
     this.key.intensity = this.shot.key.power * on;
@@ -1113,7 +1131,7 @@ export class Environment {
         continue;
       }
       if (f === this.follows[1]) {
-        this.hallBacklight(f, this.heads[FOLLOW_HEADS[0]], dt, false);
+        this.hallBacklight(f, this.heads[FOLLOW_HEADS[0]], dt, this.cut);
         continue;
       }
       if (this.facade && h.spot) {
@@ -1239,16 +1257,16 @@ export class Environment {
       beam.intensity = (this.filmed ? (follow ? this.shot.volume : 0) : 1) * this.volumeGain * (follow && this.facade ? BALCONY.beam : 1) * (follow ? follow.light.intensity / (this.followGain * atScale('follow', this.wide)) : 0.3 * breath);
       beam.angle = follow ? follow.light.angle : 0.13;
       if (follow === this.follows[1]) {
-        const look = this.filmed ? this.shot : this.salle;
+        const look = this.filmed || this._rose ? this.shot : this.salle;
         beam.apex.copy(follow.light.position);
         beam.axis.subVectors(follow.light.target.position, follow.light.position).normalize();
         beam.color = follow.light.color;
         beam.intensity = look.volume * this.volumeGain * BALCONY.beam * 4 * (follow.light.intensity / look.back.power);
         beam.length = 34;
         // (La brume dilue un faisceau dès sa lentille ; celui-ci n'y entre qu'après la rosace, loin de la lampe.)
-        if (this.filmed && this._rose) [beam.length, beam.intensity] = [70, beam.intensity * ROSE_LAMP.air * (this._roseAir ?? 1)];
+        if (this._rose) [beam.length, beam.intensity] = [70, beam.intensity * (this.filmed ? 1 : 0.75) * ROSE_LAMP.air * (this._roseAir ?? 1)];
         beam.shadow = follow.light.castShadow ? follow.light.shadow : null;
-        beam.pane = this.filmed ? this.slide.plane : null;
+        beam.pane = this.slide.plane;
         return beam;
       }
       beam.length = h.throw * 1.3;

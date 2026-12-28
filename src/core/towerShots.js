@@ -5,13 +5,14 @@
 // — voir models/mint.js —, une bille suivie jusqu'à sa note) et les vues d'ensemble viennent entre deux, jamais
 // pendant une entrée, et un plan s'interrompt quand un instrument va entrer.
 
+import { rosePose } from './roseShots.js';
 import { queueAt, returnAt } from '../models/tower.js';
 import { frameOf } from '../models/passes.js';
 import { findSolos } from './director.js';
 import { listen } from './listen.js';
 import { lowerBound, clamp, lerp, smoothstep } from './util.js';
 
-const LENS = { wide: 34, bay: 30, ride: 34, heart: 32, mint: 38, beat: 30, duo: 36, leap: 46, hops: 34, rose: 36, arm: 34, finale: 40 };
+const LENS = { wide: 34, bay: 30, ride: 34, heart: 32, mint: 38, beat: 30, duo: 36, leap: 46, hops: 34, finale: 40 };
 const tan = (fov) => Math.tan((fov * Math.PI) / 360);
 // Entre les entrées et les solos : un ou deux instruments, puis autre chose.
 const ROUND = ['bay', 'circuit', 'bay', 'wide', 'bay', 'circuit', 'circuit'];
@@ -459,21 +460,8 @@ function frameShot(plan, shot, t, aspect) {
     const dist = lerp(5.2, 6.4, u) * Math.max(1, 1.6 / aspect);
     return { position: [target[0] + Math.sin(a) * dist, target[1] - 0.7, target[2] + Math.cos(a) * dist], target, aperture: 0.25, fov: LENS.beat };
   }
-  if (shot.type === 'arm') {
-    // Par-dessus le linteau, au ras du bras : les billes descendent leurs rigoles et se posent, l'une après l'autre.
-    const { center: c, arm, R, side } = plan.rosace;
-    const along = lerp(0.92, 0.5, u) * R;
-    const target = [c[0] + Math.cos(arm) * along, c[1] + Math.sin(arm) * along + 0.15, c[2] + 0.2];
-    return { position: [target[0] + side * lerp(1.9, 0.9, u), Math.max(tower.summit + 2.6, target[1] + 6.6), target[2] + lerp(6.4, 5.8, u)], target, aperture: 0.22, fov: LENS.arm, rose: true };
-  }
-  if (shot.type === 'rose') {
-    // Le vitrail entier, du côté libre de la machine, un peu plus haut qu'elle : on s'en approche.
-    const { center: c, R, side } = plan.rosace;
-    const dist = ((R + 0.7) / tan(LENS.rose)) * lerp(1.12, 0.98, u) * Math.max(1, 1.2 / aspect);
-    const a = side * lerp(0.42, 0.2, u);
-    const target = [c[0], c[1] - R * 0.12, c[2]];
-    return { position: [target[0] + Math.sin(a) * dist, c[1] + 0.9, target[2] + Math.cos(a) * dist], target, aperture: 0.14, fov: LENS.rose, rose: true };
-  }
+  // (Par-dessus le linteau.)
+  if (ROSES.includes(shot.type)) return rosePose(plan.rosace, shot.type, u, aspect, { least: tower.summit + 2.6 });
   const half = tower.half + 0.4;
   const high = Math.max(tower.summit, plan.rosace ? plan.rosace.center[1] + plan.rosace.R : 0) + 0.2;
   if (shot.type === 'finale') {

@@ -7,7 +7,7 @@
 // instrument (pistes doublées) ou si la scène serait trop chargée.
 
 import { placeOnTower, planTowerSteps } from '../models/tower.js';
-import { rosaceOf } from '../models/rosace.js';
+import { rosaceNiche, rosaceOf } from '../models/rosace.js';
 import { buildChoreography } from '../models/choreography.js';
 import { buildDrumKit } from '../models/drums.js';
 import { planPassSteps } from '../models/passes.js';
@@ -1167,7 +1167,9 @@ export function* ensembleSteps(parts, controls = [], programs = [], { plan = nul
     ensemble.passes = yield* planPassSteps(ensemble, passOptions);
     yield;
     // Réseau d'air (voir air.js) : les cuves d'abord, au sol ; le réseau de tapis les contourne.
-    ensemble.air = planAir(ensemble);
+    // (La conque recule : la rosace se tient entre elle et le plateau.)
+    ensemble.air = planAir(ensemble, { wallGap: rosaceNiche(ensemble.stageRadius) });
+    ensemble.rosace = rosaceOf(ensemble);
     yield;
     ensemble.trunks = yield* planTrunkSteps(ensemble, passOptions.trunkOptions);
     addCompressors(ensemble.air, ensemble.trunks, ensemble);

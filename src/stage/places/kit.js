@@ -305,7 +305,7 @@ export class Place {
    */
   layout(o) {
     this.u.sun.value.copy(o.sun);
-    const key = [o.film, o.half, o.crest, o.ceiling, o.wallR, o.stageR, ...(o.feet ?? []).flat().map((v) => v.toFixed(2))].join();
+    const key = [o.film, o.half, o.crest, o.ceiling, o.wallR, o.stageR, o.rose, ...(o.feet ?? []).flat().map((v) => v.toFixed(2))].join();
     if (this.key === key) return;
     this.key = key;
     this.movers.length = 0;

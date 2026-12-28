@@ -271,7 +271,7 @@ export class Neon extends Place {
     lampDay.value = o.day;
   }
 
-  build({ film, half }) {
+  build({ film, half, rose }) {
     const d = dice(37);
     const { span, front, tall } = this;
     const { day, accent, pulse } = this.u;
@@ -443,8 +443,8 @@ export class Neon extends Place {
     this.add(fuse(gases), gas(day, accent), { receive: false, name: 'enseignes' });
     this.add(mergeGeometries(halos), spill(day), { receive: false, name: 'halos' });
 
-    // Un cercle de lumière au-dessus de l'avenue, qui bat avec la grosse caisse. (La machine unique a mieux : sa rosace.)
-    if (!film) {
+    // Un cercle de lumière au-dessus de l'avenue, qui bat avec la grosse caisse. (Avec la rosace, c'est elle.)
+    if (!film && !rose) {
       const halo = nodes.basic({ fog: true });
       // Un vrai tube : cœur de gaz presque blanc, paroi qui s'assombrit au bord ; les électrodes noircissent ses bouts.
       const heart = positionViewDirection.dot(normalView).abs().clamp(0, 1);

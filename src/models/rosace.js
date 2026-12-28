@@ -34,7 +34,53 @@ export const ROSACE = {
   lift: 1.6, // (m/s) vitesse dans les tubes qui montent au bras, et à l'entrée du bras
   foot: 0.35, // hauteur où les tubes sortent du sol
   crowd: 24000, // billes, au plus
+  // Dans l'orchestre : derrière le plateau, au pied de la conque.
+  hall: {
+    part: 0.33, // rayon, au plus, en part de celui du plateau
+    most: 6.8,
+    ahead: 0.75, // (m) du bord du plateau au plan de l'axe
+    above: [2.4, 5], // (m) bas de la roue, entre ces hauteurs…
+    over: 0.42, // … en part de celle du plus haut instrument : elle se lève derrière eux (le pont des projecteurs monte avec elle)
+    asides: [0.06, 0.12, 0.18, 0.24, 0.3, 0.36, 0.42], // (rad) écarts à l'axe de la salle, d'un côté ou de l'autre : le moins masqué
+  },
 };
+
+const hallRadius = (stageR, { hall, least }) => Math.max(least, Math.min(hall.most, stageR * hall.part));
+
+/** Orchestre : place (m) à laisser entre le bord du plateau et la conque, pour la roue, son bras, son chevalet et les cuves d'air derrière. */
+export function rosaceNiche(stageR, options = {}) {
+  const o = { ...ROSACE, ...options };
+  const R = hallRadius(stageR, o);
+  const front = stageR + o.hall.ahead;
+  return Math.max(Math.hypot(front, R + 3), Math.hypot(front + 0.35, R), Math.hypot(front + 1.25, 2.9)) + 1.2 - stageR;
+}
+
+/** Orchestre : où la poser. { site : { x, z, yaw } autour du centre du plateau, side, R, y : hauteur de l'axe }. */
+function hallPlace(ensemble, o) {
+  const { instruments, stageRadius: stageR, edits } = ensemble;
+  const site = (aside) => ({ x: (stageR + o.hall.ahead) * Math.sin(aside), z: -(stageR + o.hall.ahead) * Math.cos(aside), yaw: -aside });
+  const kept = edits?.stage?.rose; // (une scène retouchée la garde où elle était)
+  if (kept) return { site: site(kept[0]), aside: kept[0], side: Math.sign(kept[0]) || 1, R: kept[1], y: kept[2] };
+  const R = hallRadius(stageR, o);
+  const topOf = (f) => Math.max(f.top, f.ride?.top ?? 0);
+  const y = R + clamp(o.hall.over * Math.max(0, ...instruments.map((i) => (i.footprint ? topOf(i.footprint) : 0))), ...o.hall.above);
+  // Vue du balcon : la part de la roue que cachent les instruments qui passent devant elle.
+  const eye = [0, 9, stageR + 12];
+  const hidden = (aside) => {
+    const { x, z } = site(aside);
+    let sum = 0;
+    for (const { footprint: f } of instruments) {
+      if (!f) continue;
+      const k = (eye[2] - z) / (eye[2] - f.center[1]);
+      const reach = Math.hypot(f.halfW, f.halfD) * k;
+      const across = Math.max(0, Math.min(x + R, f.center[0] * k + reach) - Math.max(x - R, f.center[0] * k - reach));
+      sum += across * Math.max(0, eye[1] + (topOf(f) - eye[1]) * k - (y - R));
+    }
+    return sum / (4 * R * R);
+  };
+  const aside = o.hall.asides.flatMap((a) => [a, -a]).map((a) => ({ a, cost: hidden(a) + 0.3 * Math.abs(a) })).reduce((p, q) => (q.cost < p.cost - 1e-9 ? q : p)).a;
+  return { site: site(aside), aside, side: Math.sign(aside), R, y };
+}
 
 /** Le temps compté en mesures ; `bars` : temps de chaque première mesure. */
 function barClock(bars, fallback) {
@@ -55,24 +101,30 @@ function barClock(bars, fallback) {
 
 /**
  * @param ensemble { instruments: [{ loud: [{ time, end, energy, midi, track }], mainTrack }], tower, meter }
- * @returns null sans notes, sinon { options, center, R, inner, outer, reach, side, arm, lanes: [{ off, start }], bars, angle(t),
+ * @returns null sans notes, sinon { options, site : { x, z, yaw } du repère où tout est posé, center, hub : l'axe dans la scène, R, inner, outer, reach, side, arm, lanes: [{ off, start }], bars, angle(t),
  *   voices: [{ track, band(mesures) → [extérieur, intérieur] }], seats: [{ time, end, r, a, ball, lane, off, release, track, force, along }] } ;
  *   `a` angle dans le repère du disque, `off` écart de la rigole à l'axe du bras.
  */
 export function rosaceOf(ensemble, options = {}) {
   const o = { ...ROSACE, ...options };
-  const { tower, instruments, meter = [] } = ensemble;
+  const { tower, air, instruments, meter = [] } = ensemble;
   let notes = instruments.flatMap((ins) => (ins.loud ?? []).map((n) => ({ time: n.time, end: n.end, energy: n.energy, midi: n.midi ?? 60, drum: ins.kind === 'drums', track: n.track ?? ins.mainTrack })));
-  if (!notes.length || !tower) return null;
+  if (!notes.length || !(tower || air)) return null;
   // (Au-delà, les notes les plus faibles restent sans bille : elles seraient plus fines qu'un pixel.)
   if (notes.length > o.crowd) notes = notes.sort((a, b) => b.energy - a.energy).slice(0, o.crowd);
   notes.sort((a, b) => a.time - b.time || a.midi - b.midi);
 
   // Du côté où les colonnes sont les plus basses : on la voit mieux.
-  const topOf = (s) => Math.max(0, ...tower.bays.filter((b) => b.ring >= 0 && b.side === s).map((b) => b.y + b.height));
-  const side = topOf(1) < topOf(-1) - 0.3 ? 1 : -1;
-  const R = clamp(tower.crest * o.size, o.least, o.most);
-  const center = [side * Math.min(o.far, tower.half * o.aside), Math.max(tower.crest * o.rise, R + 1.6), o.z];
+  const inTower = () => {
+    const topOf = (s) => Math.max(0, ...tower.bays.filter((b) => b.ring >= 0 && b.side === s).map((b) => b.y + b.height));
+    const side = topOf(1) < topOf(-1) - 0.3 ? 1 : -1;
+    const R = clamp(tower.crest * o.size, o.least, o.most);
+    return { site: { x: 0, z: 0, yaw: 0 }, side, R, center: [side * Math.min(o.far, tower.half * o.aside), Math.max(tower.crest * o.rise, R + 1.6), o.z] };
+  };
+  const place = tower ? inTower() : hallPlace(ensemble, o);
+  const { site, side, R } = place;
+  const center = place.center ?? [0, place.y, 0];
+  const hub = [site.x + Math.cos(site.yaw) * center[0] + Math.sin(site.yaw) * center[2], center[1], site.z - Math.sin(site.yaw) * center[0] + Math.cos(site.yaw) * center[2]];
   const [outer, inner] = [R - o.rim, Math.max(0.8, R * o.hub + 0.18)];
   // Le bras descend du milieu de la machine vers le moyeu.
   const arm = side < 0 ? o.arm : Math.PI - o.arm;
@@ -193,5 +245,5 @@ export function rosaceOf(ensemble, options = {}) {
     released[l].push([release, size]);
     return { time: n.time, end: n.end, r, a: Math.atan2(y, x), ball: size, lane: l, off, release, track: n.track, force, along };
   });
-  return { options: o, center, R, inner, outer, reach, side, arm, up, lanes, ball, step, bars, angle, voices: voices.map((v) => ({ track: v.track, band: (m) => band(v, m) })), seats, first, last, end: Math.max(...notes.map((n) => n.end)) };
+  return { options: o, site, aside: place.aside, center, hub, R, inner, outer, reach, side, arm, up, lanes, ball, step, bars, angle, voices: voices.map((v) => ({ track: v.track, band: (m) => band(v, m) })), seats, first, last, end: Math.max(...notes.map((n) => n.end)) };
 }

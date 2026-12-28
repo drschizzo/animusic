@@ -29,6 +29,7 @@
 // (arranger.js), la caméra le survole si son chemin y passe, et chaque plan choisit un
 // angle d'où le sujet n'est pas masqué par un autre instrument.
 
+import { fromSite, rosePose } from './roseShots.js';
 import { countOnsets, smoothstep, lerp, clamp, lowerBound, spreadOf } from './util.js';
 import { ballPosition } from '../models/choreography.js';
 import { strikesOf, hearStrikes, strikeAim, strikeSpot, strikeZone, operate, trackAt, plumbingOf, veil, flightsOf, planFlight, flightPose } from './shots.js';
@@ -42,6 +43,7 @@ import { TRUNK_DEFAULTS } from '../models/trunks.js';
 
 export const DIRECTOR_DEFAULTS = {
   heroChance: 0.24, // part des plans au ras de l'estrade, au grand-angle
+  detailShare: 0.075, // … et au plus cette part du morceau
   detailChance: 0.35, // part des gros plans sur la frappe, dans un solo ou un moment fort (voir detailHeat)
   detailHeat: 0.62, // intensité de la musique à partir de laquelle un gros plan est permis hors d'un solo
   detailField: 0.72, // (m) demi-hauteur du champ, au moins : ≈ 2,6 m de large
@@ -78,6 +80,7 @@ export const DIRECTOR_DEFAULTS = {
   // Partage de l'écran : chaque instrument a droit à un temps d'écran en rapport avec ce qu'il joue.
   fairness: 0.35, // poids du temps d'écran dû (par seconde due) dans le choix du sujet
   maxRepeat: 2, // plans consécutifs au plus sur un même sujet, s'il y a quelqu'un d'autre à montrer
+  roseRest: 30, // (s) entre deux plans sur la rosace
   wideEvery: 6, // un plan d'ensemble tous les n plans cadrés
   // Ping-pong : revenir au sujet d'il y a deux plans (A, B, A) divise son score d'autant. Deux
   // instruments qui alternaient en plans semblables donnaient un montage en boucle.
@@ -184,7 +187,7 @@ const GEAR = new Set(['mic', 'wedge', 'amp', 'stagebox']);
  * réglées pour 40° ; un plan à l'objectif plus long recule d'autant (même cadrage du
  * sujet, arrière-plan écrasé et plus flou), un plan au grand-angle s'approche.
  */
-export const LENS = { reveal: 30, wide: 30, close: 30, low: 48, dolly: 35, crane: 40, duo: 34, follow: 40, machine: 32, through: 30, detail: 14, hero: 44 };
+export const LENS = { reveal: 30, wide: 30, close: 30, low: 48, dolly: 35, crane: 40, duo: 34, follow: 40, machine: 32, through: 30, detail: 14, hero: 44, finale: 40 };
 const REFERENCE_FOV = 40;
 const half = (fov) => Math.tan((fov * Math.PI) / 360);
 /** Facteur de recul pour garder le cadrage de référence avec l'objectif d'un type de plan. */
@@ -200,6 +203,10 @@ const MELODIC = new Set(['balls', 'marimba', 'keys', 'plucked', 'bowed', 'winds'
 export function obstaclesOf(ensemble) {
   const out = [];
   // Coulisses posées sur le plateau : des boîtes, comme les estrades.
+  if (ensemble.rosace && !ensemble.tower) {
+    const { site, center, R } = ensemble.rosace;
+    out.push({ type: 'box', cx: site.x, cz: site.z, c: Math.cos(site.yaw), s: Math.sin(site.yaw), hw: R + 2.5, hd: 0.9, top: center[1] + R });
+  }
   for (const f of ensemble.props ?? []) out.push({ type: 'box', cx: f.center[0], cz: f.center[1], c: Math.cos(f.yaw), s: Math.sin(f.yaw), hw: f.halfW, hd: f.halfD, top: f.top });
   // Batteries de tubes, plantées dans le plancher (voir passes.js).
   for (const b of ensemble.passes?.batteries ?? []) {
@@ -731,6 +738,7 @@ export function planShots(ensemble, options = {}) {
   // Rythme moyen de chaque instrument, pour repérer ses moments forts.
   const rate = inst.map((i) => i.onsets.length / Math.max(1, t1 - t0));
   // Un instrument joué par des billes se regarde, quel qu'il soit (batterie, basse, orgue compris).
+  let detailTime = 0; // (s) déjà passées en très gros plan
   const showy = inst.map((i) => Boolean(i.model.row || i.kind === 'drums' || i.kind === 'balls'));
   /** Part du temps où l'instrument joue dans [a, b) : fenêtres de 2 s qui contiennent une attaque. */
   const playing = (k, a, b) => {
@@ -883,7 +891,7 @@ export function planShots(ensemble, options = {}) {
     const height = Math.max(cam.minHeight, radius * 0.45 + 0.8);
     const front = ins.front ?? 0;
     // Gros plan : au téléobjectif depuis le pied de l'estrade, sur l'endroit où les billes frappent.
-    if (!whole && (solo || drive(t) >= o.detailHeat) && prev?.type !== 'detail' && lastType !== 'detail' && random() < o.detailChance * (solo ? 1.4 : 1)) {
+    if (!whole && (solo || drive(t) >= o.detailHeat) && prev?.type !== 'detail' && lastType !== 'detail' && detailTime < o.detailShare * (t1 - t0) && random() < o.detailChance * (solo ? 1.4 : 1)) {
       const spot = strikeSpot(strikes(k), t, t + duration);
       if (spot) {
         const reach = clamp(framing * 0.85, 4, 7);
@@ -1456,6 +1464,9 @@ export function planShots(ensemble, options = {}) {
   // Finale : le dernier plan commence juste avant la dernière note ; la caméra s'élève et
   // recule pendant que la machine s'éteint.
   const finaleAt = show.lastNote - 1;
+  // La rosace (models/rosace.js) : de temps en temps, le vitrail entier ou le bras d'où tombent les billes.
+  const { rosace } = ensemble;
+  let [roses, roseSeen] = [0, t0 - 6];
   let drop = 0;
   while (t < t1) {
     const cut = cutPending && shots.length > 0;
@@ -1470,6 +1481,13 @@ export function planShots(ensemble, options = {}) {
     if (t >= finaleAt - 0.05) {
       shot = reveal((w) => ({ dist: w.dist * 0.9, height: w.height }), (w) => ({ dist2: w.dist * 1.45, height2: w.height * 2 + 3 }));
       end = t1;
+      if (rosace) {
+        // Elle reste seule allumée, tout près ; puis la caméra recule et découvre le plateau où elle se projette.
+        const w = wide();
+        const a = -rosace.side * 0.2;
+        shot.rosace = 'finale';
+        shot.far = { position: [Math.sin(a) * w.dist * 1.1, 8.5, w.center[2] + Math.cos(a) * w.dist * 1.1], target: [rosace.hub[0] * 0.45, rosace.hub[1] * 0.62, w.center[2] - 3] };
+      }
     } else if (drops[drop] !== undefined && Math.abs(drops[drop] - t) < 0.05) {
       // Coup de lumière : on coupe sur toute la machine qui s'embrase.
       shot = wide();
@@ -1612,6 +1630,11 @@ export function planShots(ensemble, options = {}) {
       if (best < 0 || (!debut && !booked && ((sinceWide >= o.wideEvery && !onSoloist) || (sectionTurn && sinceWide >= o.sectionWide && !onSoloist) || (shots.length === 0 && inst.length > 1)))) {
         shot = wide();
         sinceWide = 0;
+      } else if (rosace && !debut && !booked && !onSoloist && !imminent && t - roseSeen > o.roseRest && t > t0 + 12) {
+        shot = { type: 'rose', rosace: roses++ % 2 ? 'arm' : 'rose', subject: -1 };
+        end = Math.min(t1, Math.max(end, t + 5));
+        roseSeen = end;
+        cutPending = true;
       } else if (insert?.type === 'flight') {
         // La bille part, vole, frappe ; on reste sur l'instrument qui sonne, puis on coupe sur un temps.
         shot = insert;
@@ -1755,9 +1778,10 @@ export function planShots(ensemble, options = {}) {
     }
     shot.start = t;
     shot.end = end;
+    if (shot.type === 'detail') detailTime += end - t;
     motion(shot);
     compose(shot);
-    shot.cut = cut || shot.type === 'machine' || shot.type === 'flight';
+    shot.cut = cut || Boolean(shot.rosace) || shot.type === 'machine' || shot.type === 'flight';
     if (shot.whole) wholeAt[shot.subject] = end;
     shots.push(shot);
     if (shot.subject >= 0 && shot.partner === undefined && shot.type !== 'follow' && shot.type !== 'flight') lastFramed[shot.subject] = shot;
@@ -1779,7 +1803,7 @@ export function planShots(ensemble, options = {}) {
     prev.end = cur.end;
     shots.splice(i, 1);
   }
-  const plan = { shots, solos, options: o, balls: ballsModel, obstacles };
+  const plan = { shots, solos, options: o, balls: ballsModel, obstacles, rosace };
   // Plancher à l'échelle du plan : la hauteur qu'il faut gagner pour survoler les instruments
   // sur tout le trajet du plan s'ajoute dès la première image, au lieu d'un saut en cours de
   // route. Marge pour le bougé de la caméra.
@@ -2120,8 +2144,24 @@ function smoothBall(ch, b, t, out) {
   return out;
 }
 
+/** Finale de l'orchestre : le vitrail de près, où la lampe rejoue le morceau, puis tout le plateau. */
+function finalePose(rosace, shot, t, aspect) {
+  const { center: c, R, side, last } = rosace;
+  const w = smoothstep(clamp((t - last - 2.4) / 6.2, 0, 1));
+  const near = ((R + 0.9) / half(LENS.finale)) * 1.12 * Math.max(1, 1.2 / aspect);
+  const position = fromSite(rosace, [c[0] - side * near * 0.42, c[1] + 0.4, c[2] + near * 0.92]);
+  const target = fromSite(rosace, [c[0], c[1] - R * 0.1, c[2]]);
+  return { position: position.map((v, k) => lerp(v, shot.far.position[k], w)), target: target.map((v, k) => lerp(v, shot.far.target[k], w)), aperture: 0.1, fov: LENS.finale };
+}
+
 function shotPose(plan, shot, t, aspect = 16 / 9) {
   const u = clamp((t - shot.start) / Math.max(1e-3, shot.end - shot.start), 0, 1);
+  if (shot.rosace === 'finale') return finalePose(plan.rosace, shot, t, aspect);
+  if (shot.rosace) {
+    const pose = rosePose(plan.rosace, shot.rosace, smoothstep(u) * 0.5 + u * 0.5, aspect, { rise: 1.5, back: 6, high: 2.4 });
+    pose.position[1] += (shot.lift ?? 0) + (shot.duck ?? 0);
+    return pose;
+  }
   if (shot.type === 'follow' && plan.balls) {
     const ch = plan.balls;
     const b = ch.balls[shot.ball];
@@ -2270,5 +2310,5 @@ export function cameraAt(plan, t, aspect = 16 / 9) {
   }
   // Instruments mis en avant par le plan : la régie lumière leur garde une poursuite.
   const featured = [shots[i].subject, shots[i].partner].filter((k) => k !== undefined && k >= 0);
-  return { ...pose, focus, aperture: pose.aperture * (options.depthOfField ?? 1), featured };
+  return { ...pose, focus, aperture: pose.aperture * (options.depthOfField ?? 1), featured, rose: Boolean(shots[i].rosace) };
 }

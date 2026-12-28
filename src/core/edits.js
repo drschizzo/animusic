@@ -59,7 +59,8 @@ export function heirs(kept, present) {
 export function captureStage(ensemble) {
   const seats = {};
   for (const i of ensemble.instruments) if (i.footprint) seats[i.key] = [i.footprint.center[0], i.footprint.center[1], i.footprint.yaw, i.riser, i.footprint.halfW, i.footprint.halfD];
-  return { seats, halls: (ensemble.halls ?? []).map((h) => [...h.center]), radius: ensemble.stageRadius };
+  const { rosace } = ensemble;
+  return { seats, halls: (ensemble.halls ?? []).map((h) => [...h.center]), radius: ensemble.stageRadius, ...(rosace && { rose: [rosace.aside, rosace.R, rosace.center[1]] }) };
 }
 
 /** Étages actuels d'une machine unique. */

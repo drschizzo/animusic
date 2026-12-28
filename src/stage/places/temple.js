@@ -238,7 +238,7 @@ export class Temple extends Place {
     this.floor = flagstones();
   }
 
-  build({ film, wallR }) {
+  build({ film, wallR, rose }) {
     const d = dice(53);
     const { span, front, tall } = this;
     const { day, sun, accent } = this.u;
@@ -298,8 +298,8 @@ export class Temple extends Place {
     // Il est porté par deux pylônes qui descendent jusqu'au sol, devant le premier degré.
     for (const s of [-1, 1]) for (let y = -0.2; y < gy - 1.4; y += 1.7) gate.push(block(d, 1.9, Math.min(1.7, gy - 1.2 - y), 1.7, s * 4.3, y, -gz - 1, 0.5));
     this.add(this.bend(fuse(gate)), carvedStone(0x4c4938, { size: 0.8, moss: 0.9 }), { cast: true, name: 'portail' });
-    // (La machine unique a son propre soleil : la rosace.)
-    if (!film) {
+    // (Avec la rosace, c'est elle le soleil.)
+    if (!film && !rose) {
       const gold = mat.gold();
       const disc = [new THREE.CylinderGeometry(1.35, 1.45, 0.4, 48).rotateX(Math.PI / 2), new THREE.TorusGeometry(1.75, 0.13, 10, 60), new THREE.TorusGeometry(2.55, 0.1, 10, 72)];
       for (let i = 0; i < 24; i++) disc.push(new THREE.ConeGeometry(i % 2 ? 0.13 : 0.2, i % 2 ? 0.75 : 1.15, 4).translate(0, i % 2 ? 2.15 : 2.35, 0).rotateZ((i / 24) * 6.283));

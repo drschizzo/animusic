@@ -78,6 +78,7 @@ import {
   sin,
   cos,
   dot,
+  floor,
   fract,
   length,
   luminance,
@@ -530,7 +531,11 @@ export class PostFX {
         const world = u.cameraWorld.mul(vec4(viewAt(uv(), depthAt(uv())), 1)).xyz;
         const reach = length(world.sub(u.eye)).toVar();
         const dir = world.sub(u.eye).div(max(reach, 1e-4)).toVar();
-        const noise = interleavedGradientNoise(screenCoordinate.xy).toVar();
+        // Départ de la marche : seize décalages en trame de quatre sur quatre, que l'agrandissement moyenne exactement (voir
+        // `hazed`). Un bruit sans période laissait des croisillons sur les grands faisceaux de la finale.
+        const cell = (a) => fract(a.x.mul(0.5).add(a.y.mul(a.y).mul(0.75)));
+        const at = floor(screenCoordinate.xy).toVar();
+        const noise = cell(floor(at.mul(0.5))).mul(0.25).add(cell(at)).add(1 / 32).toVar();
         const sum = vec3(0).toVar();
         If(u.airSun.greaterThan(0), () => {
           const far = min(reach, u.airFar).toVar();
@@ -649,8 +654,9 @@ export class PostFX {
       const reach = reachAt(uv()).toVar();
       const sum = vec3(0).toVar();
       const total = float(0).toVar();
-      Loop(3, 3, ({ i, j }) => {
-        const beam = marched.sample(uv().add(vec2(float(i), float(j)).sub(1).div(u.size.mul(0.25)))).level(0);
+      // (Quatre lectures par côté, à un texel l'une de l'autre : une période de la trame, jamais un morceau.)
+      Loop(4, 4, ({ i, j }) => {
+        const beam = marched.sample(uv().add(vec2(float(i), float(j)).sub(1.5).div(u.size.mul(0.25)))).level(0);
         const w = float(1).div(reach.mul(0.02).add(beam.a.sub(reach).abs()));
         sum.addAssign(beam.rgb.mul(w));
         total.addAssign(w);

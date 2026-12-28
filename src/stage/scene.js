@@ -482,6 +482,7 @@ export class Stage {
     // Style « billes » : le mur du fond porte le réseau d'air, juste derrière le dernier gradin.
     this.environment.wallGap = ensemble.air ? ensemble.air.options.wallGap : 5;
     this.environment.airTop = ensemble.air ? ensemble.air.headerY + ensemble.air.options.headerR : ensemble.tower ? ensemble.tower.summit : 0;
+    this.environment.rosed = ensemble.rosace;
     const tower = ensemble.tower;
     // Filmé comme un objet réel : des pigments au lieu de lumières, des billes rigides (les billotes, elles, restent souples).
     elastic.on = !tower && creatures.on;
@@ -837,8 +838,9 @@ export class Stage {
     this.edit.light(this.lights);
     if (this.rosaceView) {
       const { u, model } = this.rosaceView;
-      u.uRose.value = 0.12 + 1.5 * (this.lights?.rose ?? 0.6);
       const { veil = 0, open = 1, close = 0 } = this.lights?.replay ?? {};
+      // (Seules dans le noir, à la finale, les billes percent la brume qu'elles colorent ; où elles sont déjà des lampes, elles suffisent.)
+      u.uRose.value = (0.12 + 1.5 * (this.lights?.rose ?? 0.6)) * (theme().voice?.lights ? 1 : 1 + 1.3 * veil);
       const edge = Math.max(0.4, (model.last - model.first) * 0.035);
       const at = (x) => model.first + (model.last - model.first + 2 * edge) * x;
       u.uVeil.value.set(veil, open > 0 ? at(open) : -1e4, close > 0 ? at(close) : -1e4, edge);

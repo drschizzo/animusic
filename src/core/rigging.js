@@ -23,11 +23,12 @@ export function riggingLayout(ensemble) {
     spread: spreadOf(ensemble),
     airTop: air ? air.headerY + air.options.headerR : 0,
     wallGap: air ? air.options.wallGap : 5,
+    crown: ensemble.rosace ? ensemble.rosace.center[1] + ensemble.rosace.R : 0,
   });
 }
 
 /** Même calcul, à partir des grandeurs que reçoit Environment.setRadius. */
-export function riggingFor({ R, stage, spread, airTop = 0, wallGap = 5 }) {
+export function riggingFor({ R, stage, spread, airTop = 0, wallGap = 5, crown = 0 }) {
   const stageR = Math.max(R + 6.2, stage);
   // Pont des projecteurs : une ellipse au-dessus de tout l'ensemble.
   const base = R * 0.95 + 2;
@@ -35,7 +36,7 @@ export function riggingFor({ R, stage, spread, airTop = 0, wallGap = 5 }) {
   const ax = spread ? Math.max(base * 0.7, spread.halfX * 0.8) : base;
   const az = spread ? Math.max(base * 0.7, spread.halfZ * 0.8) : base;
   // Plus le pont est grand, plus il monte ; au-dessus des conduites d'air suspendues.
-  const rigY = Math.max(R * 0.55 + 6.5, Math.max(ax, az) * 0.45 + 5, airTop + 1.3);
+  const rigY = Math.max(R * 0.55 + 6.5, Math.max(ax, az) * 0.45 + 5, airTop + 1.3, crown - 0.6); // (`crown` : sommet de la rosace, qu'il ne doit pas barrer)
   const wallR = stageR + wallGap;
   const grilY = Math.max(rigY + 4, stageR * 0.42 + 6);
   // Perches : tous les 3 m environ, du fond de la conque jusqu'en avant du pont.
