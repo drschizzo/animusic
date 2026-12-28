@@ -109,7 +109,7 @@ export function buildLink(x, kit, M) {
   }
   // Suspentes : une tige du gril, son œil, et un bras coudé sous la poutre.
   for (const h of hangers) {
-    kit.add(M.steel, rod(h.eye, [h.eye[0], h.top, h.eye[2]], 0.0075, 10));
+    kit.add(M.iron, rod(h.eye, [h.eye[0], h.top, h.eye[2]], 0.011, 10)); // (sombre : claire et plus fine qu'un pixel, elle se hachait)
     kit.add(M.iron, rod(h.eye, h.low, 0.011, 12));
     kit.add(M.brass, new THREE.SphereGeometry(0.019, 18, 12).translate(...h.eye));
   }

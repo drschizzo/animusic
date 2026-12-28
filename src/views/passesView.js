@@ -263,7 +263,7 @@ export class PassesView {
         const knot = new THREE.Mesh(shackle, brass);
         knot.position.copy(p);
         group.add(knot);
-        group.add(rod(p, new THREE.Vector3(p.x, top, p.z), 0.007, steel, 6, { exact: true }));
+        group.add(rod(p, new THREE.Vector3(p.x, top, p.z), 0.011, dark, 6, { exact: true }));
       }
     b.bridge.hangers = placed.map((s) => [at(s, 0, 0).x, at(s, 0, 0).z]);
   }

@@ -418,7 +418,12 @@ export class PostFX {
       // (Moins de couleur et de lumière, jamais un voile : un décor laiteux ne ressemble plus à du carton éclairé.)
       base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)).mul(0.62), beyond));
       // À la finale, tout ce qui est derrière la roue s'éteint : aussi clair que la machine, le mur l'avalait.
-      base.rgb.mulAssign(smoothstep(u.rosePlane.w, u.rosePlane.w.sub(1.2), at.dot(u.rosePlane.xyz)).mul(u.nightfall).mul(0.72).oneMinus());
+      // (De même les murs de côté ; et le sol, sauf là où le vitrail s'y pose : sa couleur est vive, celle du sol ne l'est pas.)
+      const behindRose = smoothstep(u.rosePlane.w, u.rosePlane.w.sub(1.2), at.dot(u.rosePlane.xyz));
+      const aside = smoothstep(half.add(1), half.add(2.5), length(at.xz)).mul(smoothstep(0.1, 0.6, at.y));
+      const [top, low] = [max(base.r, max(base.g, base.b)), min(base.r, min(base.g, base.b))];
+      const plain = smoothstep(0.72, 0.42, top.sub(low).div(top.max(1e-4))).mul(smoothstep(0.12, 0.03, at.y));
+      base.rgb.mulAssign(max(max(behindRose, aside).mul(0.84), plain.mul(0.6)).mul(u.nightfall).oneMinus());
       return vec4(base.rgb.add(bounce.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid.mul(shade)).mul(u.giIntensity)).add(near), base.a);
     });
 
@@ -649,13 +654,20 @@ export class PostFX {
       const pool = mix(float(1), exp(dot(off, off).mul(-1.7)).mul(1.35), u.airPool).toVar();
       const beyond = smoothstep(u.airClear, u.airClear.add(5), reach);
       const seen = base.rgb.mul(through).mul(mix(float(1), pool.min(1).mul(0.6).add(0.4), beyond)).add(u.airGlow.mul(through.oneMinus()).mul(pool));
-      return vec4(sanitized(vec4(seen.add(sum.div(max(total, 1e-6))), 1)).rgb, base.a);
+      // (Comprimée pour l'anticrénelage, voir `lit` : il moyenne ce que l'œil verra. Moyenné tel quel, un reflet cent fois plus
+      // clair que son voisin l'emportait à lui seul, et tout bord brillant redevenait un escalier, ou une file de tirets.)
+      const clean = sanitized(vec4(seen.add(sum.div(max(total, 1e-6))), 1)).rgb.toVar();
+      return vec4(clean.div(max(clean.r, max(clean.g, clean.b)).add(1)), base.a);
     })();
     // (Avant la mise au point : l'objectif photographie la brume avec le reste. Ajoutée après le flou, elle suivait
     // une profondeur restée nette et cernait d'un trait clair tout ce qui se découpait sur le lointain.)
     // (Et avant l'anticrénelage : comme l'étagement, elle se décide sur une profondeur en escalier.)
     const airy = (this.airy = rtt(hazed, null, null, { type: HalfFloatType, depthBuffer: false }));
-    const lit = (this.taa = taau(airy, depth, speed, camera)).getTextureNode();
+    const smoothed = (this.taa = taau(airy, depth, speed, camera)).getTextureNode();
+    const lit = rtt(Fn(() => {
+      const c = smoothed.sample(uv()).toVar();
+      return vec4(c.rgb.div(max(c.r, max(c.g, c.b)).oneMinus().max(1 / 64)), c.a);
+    })(), null, null, { type: HalfFloatType, depthBuffer: false });
 
     // --- Flou de mouvement. Vitesse en pixels pendant le temps de pose.
     const pixels = (v) => v.xy.mul(vec2(0.5, -0.5)).mul(u.shutter).mul(u.size);
@@ -1190,6 +1202,9 @@ export class PostFX {
     u.spotGain.value = this.spotted ? wide * wide * (3 - 2 * wide) : 0;
     // Plan large : des centaines de tiges d'un pixel ou deux. Reconstruites aussi net que de près, elles se crénellent.
     this.taa.kernelSigma = 0.47 + 0.14 * u.spotGain.value;
+    // (Il garde sans la borner l'image d'avant de tout détail plus fin que le grain : utile de loin seulement. De près, il laissait
+    // derrière chaque bille rapide une trame de points de sa couleur.)
+    this.taa.lockThreshold = 0.2 / Math.max(u.spotGain.value, 1e-4);
     setNoteGain(u.focus.value, wall, this.noteLook);
     // La bille porte la note : elle luit tout le long du trajet, un peu plus de loin (voir nodes.ballLight).
     realism.uCarry.value = 1.25 + ((this.noteLook?.carry ?? 2.6) - 1.25) * wideness(u.focus.value);

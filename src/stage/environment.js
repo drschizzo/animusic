@@ -30,7 +30,7 @@ const FOLLOW_HEADS = [7, 1];
 /** Le contre-jour derrière la rosace : son recul (m), son ouverture, et le point du sol qu'il vise à travers elle. */
 const ROSE_LAMP = { behind: 15, angle: 0.62, across: 0.1, ahead: 9, hall: 0.12, air: 8, power: 3, dusk: 0.62 };
 const NIGHT_RIM = 5; // force du liseré quand le plateau est éteint
-const MOON = 0.6; // part de la clé qui veille sur la machine pendant la finale
+const MOON = 1.35; // finale : force de la clé posée sur la machine, rapportée à celle du jeu
 const HOLD = 2.5; // (s) une tête de poursuite garde son instrument au moins ce temps, s'il joue
 const SLEW = 3; // (m/s) vitesse maximale du point visé au sol par une tête
 // Machine unique : ses instruments sont empilés, les poursuites les prennent de face, depuis le balcon de la salle.
@@ -952,7 +952,7 @@ export class Environment {
     const { rose, dusk } = this.dusk(lit);
     const on = (0.22 + 0.78 * lit.base) * dusk;
     this.key.color.setHex(this.salle.key.color);
-    this.key.intensity = this.salle.key.power * on * (1 + 0.9 * this.wide);
+    this.key.intensity = this.salle.key.power * on * (1 + 2.4 * this.wide);
     this.scene.environmentIntensity = this.salle.env * (0.36 + 0.64 * lit.base + 0.9 * (lit.dawn ?? 0)) * (0.25 + 0.75 * dusk);
     this.moonlight(lit, this.salle);
     this.nightRim(lit, on);
@@ -986,15 +986,14 @@ export class Environment {
   }
 
   /**
-   * Pendant que la rosace rejoue le morceau, un clair de lune tient la machine : froid, faible, dans l'axe de la clé. On
-   * reconnaît encore chaque instrument, et la couleur reste à la lampe de la rosace.
+   * Pendant que la rosace rejoue le morceau, la clé reste sur la machine : chaude, rasante, avec ses ombres, et presque pas
+   * d'ambiance. Le lieu, lui, est dans la nuit. (Un clair de lune froid et sans ombre laissait une machine grise.)
    */
   moonlight(lit, look) {
-    const moon = this.slide.view ? (lit.replay?.veil ?? 0) * Math.min(1, lit.rose) * (this.theme.world === 'papier' ? 0.08 : MOON) : 0;
+    const moon = this.slide.view ? (lit.replay?.veil ?? 0) * Math.min(1, lit.rose) * (this.theme.world === 'papier' ? 0.4 : MOON) : 0;
     if (!moon) return;
-    this.key.intensity += look.key.power * moon;
-    this.key.color.lerp(_c2.setHex(this.theme.rimCool), 0.7);
-    this.scene.environmentIntensity += look.env * moon * 1.3;
+    this.key.intensity += look.key.power * moon * (this.filmed ? 1 : 1.9); // (dans la salle, la caméra est deux fois plus loin)
+    this.scene.environmentIntensity += look.env * moon * 0.3;
   }
 
   /**
