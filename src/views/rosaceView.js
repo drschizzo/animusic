@@ -41,6 +41,8 @@ export class RosaceView {
     this.group.add(this.wheel);
     const look = LOOKS[theme().world] ?? LOOKS.atelier;
     this.u = rosaceUniforms();
+    const paper = theme().world === 'papier'; // (rien n'y brille : ses billes sont peintes, comme celles qui jouent)
+    this.u.uMatte.value = paper ? 1 : 0;
     this.look = { brass: mat.brass(), dark: mat.gunmetal(), steel: mat.machined(), iron: mat.castIron(), glass: mat.glass(), gold: mat.gold() };
 
     this.teeth = Math.round((2 * Math.PI * R) / TOOTH);
@@ -96,7 +98,7 @@ export class RosaceView {
     const fine = n < 3500 ? [18, 8] : n < 9000 ? [14, 6] : [10, 4];
     const dome = new THREE.SphereGeometry(1, fine[0], fine[1], 0, Math.PI * 2, 0, Math.PI * 0.62).rotateX(Math.PI / 2);
     const arm = { arm: rosace.arm, lift: o.lift, fall: o.fall, depth: face + 0.17, face: face + 0.35 * rosace.ball, foot: (o.foot - center[1]) / Math.cos(o.tilt) };
-    this.beads = new THREE.InstancedMesh(dome, rosaceBeads(base.physical({ color: 0xffffff, roughness: 0.08, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03 }), this.u, { seat, when, color }, arm), n);
+    this.beads = new THREE.InstancedMesh(dome, rosaceBeads(base.physical({ color: 0xffffff, roughness: paper ? 0.82 : 0.08, metalness: 0, clearcoat: paper ? 0 : 1, clearcoatRoughness: 0.03 }), this.u, { seat, when, color }, arm), n);
     const one = new THREE.Matrix4();
     for (let i = 0; i < n; i++) this.beads.setMatrixAt(i, one);
     this.beads.frustumCulled = false;

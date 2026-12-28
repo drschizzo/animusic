@@ -141,7 +141,7 @@ export function planTowerShots(ensemble) {
       const zone = view.close || view.macro ? playedZone(ensemble, bay, a, b) : null;
       if ((view.close || view.macro) && !zone) continue;
       // (De très près, tout ce qui joue doit tenir dans l'image : une frappe hors champ ne raconte rien.)
-      if (view.macro && (zone.path || zone.half > MACRO.half || instruments[bay.instrument]?.kind === 'drums')) continue;
+      if (view.macro && (zone.path || zone.tall || zone.half > MACRO.half || instruments[bay.instrument]?.kind === 'drums')) continue;
       const above = TOPS.has(instruments[bay.instrument]?.kind);
       const slopes = above ? ABOVE : (view.slopes ?? SLOPES);
       const seen = clearView(tower, s.bays, -been.side, zone, slopes, view.turn);
@@ -231,12 +231,13 @@ function playedZone({ instruments }, bay, a, b) {
   const ins = instruments[bay.instrument];
   const shots = (ins.model.row?.shots ?? ins.model.shots ?? []).filter((q) => q.time >= a && q.time < b && q.station?.hit);
   if (!shots.length) return null;
+  const tall = Boolean(ins.model.archets); // (le consort : la bille frappe en bas, l'archet frotte en haut, il faut les deux)
   const f = frameOf(ins);
   const at = shots.map((q) => f.toWorld(q.station.hit));
   const mid = (k) => (Math.min(...at.map((p) => p[k])) + Math.max(...at.map((p) => p[k]))) / 2;
   const half = Math.max(...at.map((p) => Math.abs(p[0] - mid(0)))) + 0.5;
   // Trop étendu pour un plan serré : la caméra suit les notes.
-  return { x: mid(0), y: mid(1), half: Math.min(half, 1.6), path: half > 1.6 ? shots.map((q, i) => [q.time, at[i][0]]) : null };
+  return { x: mid(0), y: mid(1), half: Math.min(half, 1.6), tall, path: half > 1.6 ? shots.map((q, i) => [q.time, at[i][0]]) : null };
 }
 
 /** Le même cadre à l'instant t : il glisse avec les notes, lissées sur quelques secondes. */
@@ -286,9 +287,9 @@ function bayFrame(bays, aspect, close = null, macro = false) {
     const far = Math.max(close.half / aspect, 0.62) / tan(MACRO.fov) * 1.12;
     return { target: [close.x, lerp(target[1], close.y, 0.8), target[2]], dist: far + deep };
   }
-  const near = clamp(close.half / aspect / tan(LENS.bay), dist * 0.55, dist * 0.9);
+  const near = clamp(close.half / aspect / tan(LENS.bay), dist * (close.tall ? 0.84 : 0.55), dist * 0.9);
   const k = 1 - near / dist;
-  return { target: [lerp(target[0], close.x, Math.min(1, k * 2.6)), lerp(target[1], close.y, Math.min(1, k * 1.6)), target[2]], dist: near + deep };
+  return { target: [lerp(target[0], close.x, Math.min(1, k * 2.6)), lerp(target[1], close.y, close.tall ? 0 : Math.min(1, k * 1.6)), target[2]], dist: near + deep };
 }
 
 function bayEye({ target, dist }, side, slope, u, turn = VIEWS[0].turn) {

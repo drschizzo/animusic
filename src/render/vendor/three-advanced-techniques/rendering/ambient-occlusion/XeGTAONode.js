@@ -605,7 +605,9 @@ class XeGTAONode extends Node {
       _quadMesh.render(renderer)
     }
     this.#resultTexNode.value = passes.at(-1)[1].texture
-    if (temporal) this.#parity ^= 1
+    // Animusic : le résultat reste dans la même texture, et sa copie sert d'histoire. Alternées, les deux cibles faisaient
+    // refaire à chaque image les liaisons (bind groups) de toutes les matières qui lisent l'occlusion : 600 par image, 4 ms.
+    if (temporal) renderer.copyTextureToTexture(this.#resultTargets[0].texture, this.#resultTargets[1].texture)
     this.#hasHistory = temporal
 
     // the next frame reprojects into this one

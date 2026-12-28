@@ -10,6 +10,7 @@ export const rosaceUniforms = () => ({
   uBefore: uniform(new Vector2()), // les mêmes à l'image précédente
   uRose: uniform(0.4), // lumière qui la traverse par derrière
   uVeil: uniform(new Vector4(0, 0, 0, 1)), // finale : l'obturateur agit (0..1), instants découvert et recouvert, largeur de son bord (s)
+  uMatte: uniform(0), // 1 : billes de papier peint, mates et franches, au lieu du verre
   uSky: uniform(new Color(1, 0.86, 0.66)), // sa couleur, par une alvéole encore vide
 });
 
@@ -106,8 +107,8 @@ export function rosaceBeads(material, u, lists, arm) {
   const hue = varying(color.xyz.max(1e-4).pow(vec3(1.7)));
   const through = positionViewDirection.dot(normalView).clamp(0, 1);
   // Verre dans la masse : la couleur s'épaissit au bord, la lumière de derrière se concentre au cœur.
-  material.colorNode = hue.mul(0.16).add(0.004);
-  material.emissiveNode = mix(hue, hue.sqrt(), pow(through, 5).mul(0.5)).mul(heat).mul(pow(through, 1.6).mul(0.95).add(0.14));
+  material.colorNode = mix(hue.mul(0.16).add(0.004), varying(color.xyz).mul(0.85), u.uMatte);
+  material.emissiveNode = mix(hue, hue.sqrt(), pow(through, 5).mul(0.5)).mul(heat).mul(pow(through, 1.6).mul(0.95).add(0.14)).mul(u.uMatte.mul(-0.55).add(1));
   return material;
 }
 
@@ -121,7 +122,7 @@ export function rosaceSlide(u) {
     const filled = step(s.z, u.uNow.x);
     const glass = pow(attribute('tint', 'vec3').max(1e-4), vec3(1.5)).mul(2.4);
     const lit = unveiled(u, s.z);
-    return vec4(mix(vec3(1.6, 1.4, 1.1).mul(step(rho, 0.6)), glass, filled).mul(lit), mix(float(0.1), 1, filled).mul(lit));
+    return vec4(mix(vec3(0.42, 0.42, 0.44).mul(step(rho, 0.6)), glass, filled).mul(lit), mix(float(0.1), 1, filled).mul(lit));
   })();
   return material;
 }

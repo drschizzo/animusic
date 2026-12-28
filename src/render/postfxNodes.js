@@ -1030,8 +1030,8 @@ export class PostFX {
     const u = this.uniforms;
     this.spotted = true;
     u.frameDim.value = u.hush.value = 0;
-    u.spotLow.value = look?.hallLow ?? 0.72;
-    u.spotHigh.value = look?.hallHigh ?? 2.3;
+    u.spotLow.value = look?.hallLow ?? 0.85;
+    u.spotHigh.value = look?.hallHigh ?? 2.6;
     u.spotTone.value.set(...(look?.tone ?? [1, 1, 1]));
     u.spotNear.value = R + 1;
     u.frame.value.set(R + 1, 7, -R - 1, R + 1);

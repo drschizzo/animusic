@@ -330,10 +330,10 @@ class StageShell {
   }
 
   /**
-   * Essence des lattes (couleur linéaire, noyer), chaque latte
+   * Essence des lattes (couleur linéaire, chêne fumé, froid : l'orchestre, en bois chaud, s'y détache), chaque latte
    * d'une nuance un peu différente (tirage fixe : même décor à chaque fois).
    */
-  paint(wood = [0.14, 0.082, 0.046]) {
+  paint(wood = [0.092, 0.08, 0.082]) {
     const [r, g, b] = wood.map((v) => v * SALLE.shell);
     const slats = this.slats;
     this.uniforms.uSlat.value.setRGB(r, g, b);
@@ -951,7 +951,7 @@ export class Environment {
     const { rose, dusk } = this.dusk(lit);
     const on = (0.12 + 0.88 * lit.base) * dusk;
     this.key.color.setHex(this.salle.key.color);
-    this.key.intensity = this.salle.key.power * on * (1 - 0.12 * this.wide);
+    this.key.intensity = this.salle.key.power * on * (1 + 0.5 * this.wide);
     this.scene.environmentIntensity = this.salle.env * (0.36 + 0.64 * lit.base + 0.25 * (lit.dawn ?? 0)) * (0.25 + 0.75 * dusk);
     this.nightRim(lit, on);
     this.follows[0].light.intensity *= this.salle.face.power;
