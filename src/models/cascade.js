@@ -405,7 +405,10 @@ export function simulateCascade({ tris, start, bounds, round = 0 }, options = {}
       V[k + 1] += y * jn * s * m;
       V[k + 2] += z * jn * s * m;
     }
-    if (vn < -0.8) heat[i] = Math.max(heat[i], Math.min(1, -vn / 9));
+    if (vn < -0.8) {
+      heat[i] = Math.max(heat[i], Math.min(1, -vn / 9));
+      hits.push(now, P[a], P[a + 1], P[a + 2], -vn, i);
+    }
   };
 
   const h = o.step;

@@ -160,6 +160,7 @@ export class Player {
     this.stop();
     this.parts.forEach((p) => p.dispose());
     this.lead = lead;
+    this.setRain(null);
 
     // Enregistrement original : calé sur le transport (pause, saut et vidéo suivent).
     this.original?.dispose();
@@ -203,6 +204,22 @@ export class Player {
       }),
     ];
     this.setListenOriginal(!!audio);
+  }
+
+  /**
+   * Bande des billes qui tombent à la fin, calée sur le transport comme l'enregistrement original.
+   * @param sound { rate, left, right } (models/tinkle.js), ou null ; at : instant musical (s) de son début
+   */
+  setRain(sound, at) {
+    this.rain?.dispose();
+    this.rain = null;
+    if (!sound) return;
+    const buffer = this.rawContext.createBuffer(2, sound.left.length, sound.rate);
+    buffer.copyToChannel(sound.left, 0);
+    buffer.copyToChannel(sound.right, 1);
+    this.rain = new Tone.Player(buffer).connect(this.reverb);
+    this.rain.volume.value = -6; // sous la musique : dans l'aigu, à niveau égal, l'averse la couvrirait
+    this.rain.sync().start(at + this.lead);
   }
 
   soundfontPart() {

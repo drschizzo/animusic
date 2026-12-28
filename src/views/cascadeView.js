@@ -6,6 +6,7 @@ import { rosaceRain } from '../render/rosaceNodes.js';
 import { VOLUMES, rainGain, rainLight } from '../render/rainLight.js';
 import { noteLight } from '../render/noteLight.js';
 import { cascadeStart, fallingSeats, sizeAt } from '../models/cascade.js';
+import { pitchesOf } from '../models/tinkle.js';
 import { clamp, smoothstep } from '../core/util.js';
 
 const NEAR = 380; // billes dont la lumière proche est calculée au pixel
@@ -52,11 +53,12 @@ export class CascadeView {
       if (data.progress !== undefined) return void (this.progress = data.progress);
       this.seconds = (performance.now() - asked) / 1000;
       rainLight.setMachine(data.dense, volume);
+      this.sound = data.sound; // les tintements (models/tinkle.js)
       this.run = data.run;
       this.dispose();
     };
     worker.onerror = (e) => (console.warn('Chute finale non calculée :', e.message), this.dispose());
-    worker.postMessage({ tris, start: this.start, bounds, round, volume }, [tris.buffer]);
+    worker.postMessage({ tris, start: this.start, bounds, round, volume, pitches: pitchesOf(this.rosace.seats, this.start) }, [tris.buffer]);
   }
 
   dispose() {

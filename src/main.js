@@ -49,6 +49,7 @@ await new Promise((resolve) => {
 });
 const stage = new Stage($('stage'));
 const player = new Player();
+stage.onFall = (sound, at) => player.setRain(sound, at);
 const recorder = new VideoRecorder(stage.renderer.domElement, player);
 const playlist = new Playlist({ onPlay: (i, autoplay) => playFromPlaylist(i, autoplay), loop: () => $('loop')?.checked });
 const library = new Library({ onPlay: (piece) => playPiece(piece), onConsider: () => prepareConsidered() });

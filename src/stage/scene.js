@@ -522,6 +522,12 @@ export class Stage {
   /** La chute a lieu si elle est prête avant que la finale ne soit engagée ; décidé une fois pour toutes. */
   updateFall(t) {
     const { cascadeView: c, showPlan } = this;
+    // Les tintements n'accompagnent que la chute : retirés dès que la finale redevient celle d'avant.
+    const ringing = c?.run && showPlan.fall ? c : null;
+    if (this._ringing !== ringing) {
+      this._ringing = ringing;
+      this.onFall?.(ringing && ringing.sound, ringing && this.ensemble.rosace.last + ringing.run.from);
+    }
     if (!c) return;
     if (c.run && !showPlan.fall && t < showPlan.lastNote + 5) {
       setFall(showPlan, true);

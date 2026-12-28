@@ -243,7 +243,7 @@ export function rosaceOf(ensemble, options = {}) {
     if (!grid.has(k)) grid.set(k, []);
     grid.get(k).push([x, y, size]);
     released[l].push([release, size]);
-    return { time: n.time, end: n.end, r, a: Math.atan2(y, x), ball: size, lane: l, off, release, track: n.track, force, along };
+    return { time: n.time, end: n.end, r, a: Math.atan2(y, x), ball: size, lane: l, off, release, track: n.track, midi: n.drum ? null : n.midi, force, along };
   });
   return { options: o, site, aside: place.aside, center, hub, R, inner, outer, reach, side, arm, up, lanes, ball, step, bars, angle, voices: voices.map((v) => ({ track: v.track, band: (m) => band(v, m) })), seats, first, last, end: Math.max(...notes.map((n) => n.end)) };
 }

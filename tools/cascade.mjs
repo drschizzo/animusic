@@ -3,7 +3,7 @@
 //
 //   PRESENTATION=machine node tools/cascade.mjs [fichier.mid]
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import * as THREE from 'three';
 
 globalThis.document ??= {
@@ -114,3 +114,22 @@ console.log(`contre la machine : ${tested} positions, ${bad} enfoncées de plus 
 for (const [deep, age, r, , , ...p] of cases.sort((a, b) => b[0] - a[0]).slice(0, 10)) console.log(`  ${(deep * 1000).toFixed(1)} mm, ${age.toFixed(2)} s après le départ, rayon ${(r * 1000).toFixed(0)}, en ${p.map((v) => v.toFixed(2))}`);
 const ages = cases.map((c) => c[1]);
 console.log('  dont', ages.filter((a) => a < 0.35).length, 'dans les 0,35 s du départ');
+
+// La bande des tintements ; WAV=fichier.wav pour l'écouter.
+const { tinkle, pitchesOf, lastChord } = await import('../src/models/tinkle.js');
+const t2 = performance.now();
+const pitches = pitchesOf(r.seats, start);
+const sound = tinkle({ hits: run.hits, from: run.from, length: (run.frames - 1) / run.rate, pitches, radius: start.grown, half: (room.bounds[1] - room.bounds[0]) / 2 });
+const rms = (k) => {
+  const part = sound.left.subarray(k * sound.rate, (k + 1) * sound.rate);
+  return (10 * Math.log10(part.reduce((m, v) => m + v * v, 1e-9) / part.length)).toFixed(0);
+};
+console.log(`tintements : accord ${lastChord(r.seats)}, notes ${Math.min(...pitches)}…${Math.max(...pitches)}, mixés en ${Math.round(performance.now() - t2)} ms ; niveau par seconde (dB) ${Array.from({ length: Math.floor(sound.left.length / sound.rate) }, (_, k) => rms(k)).join(' ')}`);
+if (process.env.WAV) {
+  const n = sound.left.length;
+  const wav = Buffer.alloc(44 + n * 4);
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + n * 4, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(2, 22);
+  wav.writeUInt32LE(sound.rate, 24); wav.writeUInt32LE(sound.rate * 4, 28); wav.writeUInt16LE(4, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(n * 4, 40);
+  for (let i = 0; i < n; i++) (wav.writeInt16LE(Math.round(sound.left[i] * 32767), 44 + i * 4), wav.writeInt16LE(Math.round(sound.right[i] * 32767), 46 + i * 4));
+  writeFileSync(process.env.WAV, wav);
+}
