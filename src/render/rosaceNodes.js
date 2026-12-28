@@ -108,7 +108,7 @@ export function rosaceBeads(material, u, lists, arm) {
   const through = positionViewDirection.dot(normalView).clamp(0, 1);
   // Verre dans la masse : la couleur s'épaissit au bord, la lumière de derrière se concentre au cœur.
   material.colorNode = mix(hue.mul(0.16).add(0.004), varying(color.xyz).mul(0.85), u.uMatte);
-  material.emissiveNode = mix(hue, hue.sqrt(), pow(through, 5).mul(0.5)).mul(heat).mul(pow(through, 1.6).mul(0.95).add(0.14)).mul(u.uMatte.mul(-0.55).add(1));
+  material.emissiveNode = mix(hue, hue.sqrt(), pow(through, 5).mul(0.5)).mul(heat).mul(pow(through, 1.6).mul(0.95).add(0.14)).mul(u.uMatte.mul(u.uVeil.x.mul(-0.95).add(0.55)).negate().add(1));
   return material;
 }
 

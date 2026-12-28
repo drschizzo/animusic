@@ -67,7 +67,7 @@ export const THEMES = {
     studio: { top: 0xc8fff4, sides: 0x2f9ab8, back: 0x1c6a90 },
     film: {
       key: { from: [-0.34, 0.9, 0.42], power: 12.4, spread: 0.13, color: 0xb8f2f4 },
-      env: 0.3, day: 1, tint: 0.2, glow: 0.8, ball: 0.55, dust: 0, haze: 0x083c55, fog: 0.006, volume: 0.2,
+      env: 0.3, day: 1, tint: 0.2, glow: 0.8, ball: 0.55, dust: 0, haze: 0x083c55, fog: 0.006, volume: 0.13, rim: 26,
       face: { power: 1.3, color: 0xd8e6d0 },
       back: { power: 9, color: 0xa8ecff, angle: 0.5, rise: 2.2 },
       sat: 1.12,
@@ -153,7 +153,7 @@ export const THEMES = {
     studio: { top: 0x8a7cff, sides: 0x2fdcff, back: 0xff3fa0 },
     film: {
       key: { from: [-0.9, 0.55, 0.35], power: 6.4, spread: 0.022, color: 0xc4d6ff },
-      env: 0.78, day: 1, tint: 0.3, glow: 1, ball: 0.6, dust: 0, haze: 0x070814, fog: 0.005, volume: 0.14,
+      env: 0.78, day: 1, tint: 0.3, glow: 1, ball: 0.6, dust: 0, haze: 0x070814, fog: 0.005, volume: 0.12, rim: 16,
       face: { power: 1.2, color: 0xffd8f0 },
       air: { loss: [0.06, 0.065, 0.048], glow: [0.009, 0.006, 0.02], sun: 0.0004, phase: 0.6, pool: 0.9 },
       back: { power: 12, color: 0xff6ec0, angle: 0.55, rise: 1.8 },

@@ -952,7 +952,7 @@ export class Environment {
     const on = (0.12 + 0.88 * lit.base) * dusk;
     this.key.color.setHex(this.salle.key.color);
     this.key.intensity = this.salle.key.power * on * (1 + 0.5 * this.wide);
-    this.scene.environmentIntensity = this.salle.env * (0.36 + 0.64 * lit.base + 0.25 * (lit.dawn ?? 0)) * (0.25 + 0.75 * dusk);
+    this.scene.environmentIntensity = this.salle.env * (0.36 + 0.64 * lit.base + 0.9 * (lit.dawn ?? 0)) * (0.25 + 0.75 * dusk);
     this.nightRim(lit, on);
     this.follows[0].light.intensity *= this.salle.face.power;
     this.follows[0].light.color.lerp(_c2.setHex(this.salle.face.color), 0.6);
@@ -966,7 +966,7 @@ export class Environment {
       const power = this.theme.world === 'papier' ? ROSE_LAMP.power * 2.6 : ROSE_LAMP.power;
       back.intensity = this.shot.back.power * (0.25 * lit.base + power * rose) * (this._dip ?? 1);
     }
-    this.shell.uniforms.uWash.value *= this.salle.wash * dusk * (1 + 1.5 * (lit.dawn ?? 0));
+    this.shell.uniforms.uWash.value *= this.salle.wash * dusk * (1 + 4 * (lit.dawn ?? 0));
     this.edgeMat.emissiveIntensity *= this.salle.edge;
     if (!mood) return;
     // (Repris de la section à chaque image, voir update : ces réductions ne se cumulent pas.)
@@ -989,7 +989,9 @@ export class Environment {
   nightRim(lit, on) {
     const dark = THREE.MathUtils.smoothstep(1 - on, 0.35, 0.95);
     const hold = Math.max(Math.min(1, lit.rims), this.slide.view ? Math.min(1, lit.rose) : 0);
-    nodes.rimLight.uColor.value.setHex(this.theme.rimCool).multiplyScalar(dark * hold * (this.theme.nightRim ?? NIGHT_RIM));
+    // (Le papier, sans brume pendant le jeu, prend celle d'une lanterne de théâtre à la finale : ses rayons se voient enfin.)
+    this.finaleAir = this.theme.world === 'papier' ? 0.09 * (lit.replay?.veil ?? 0) : 0;
+    nodes.rimLight.uColor.value.setHex(this.theme.world === 'papier' ? this.theme.rimWarm : this.theme.rimCool).multiplyScalar(dark * hold * (this.theme.film?.rim ?? NIGHT_RIM));
   }
 
   /** Le jour cède à la rosace. @returns { rose : force de sa lampe, dusk : part du jour qui reste } */
@@ -1273,10 +1275,10 @@ export class Environment {
         beam.apex.copy(follow.light.position);
         beam.axis.subVectors(follow.light.target.position, follow.light.position).normalize();
         beam.color = follow.light.color;
-        beam.intensity = look.volume * this.volumeGain * BALCONY.beam * 4 * (follow.light.intensity / look.back.power);
+        beam.intensity = Math.max(look.volume, this._rose ? this.finaleAir ?? 0 : 0) * this.volumeGain * BALCONY.beam * 4 * (follow.light.intensity / look.back.power);
         beam.length = 34;
         // (La brume dilue un faisceau dès sa lentille ; celui-ci n'y entre qu'après la rosace, loin de la lampe.)
-        if (this._rose) [beam.length, beam.intensity] = [70, beam.intensity * (this.filmed ? 1 : 0.75) * ROSE_LAMP.air * (this._roseAir ?? 1)];
+        if (this._rose) [beam.length, beam.intensity] = [70, beam.intensity * (this.filmed ? 1 : 0.5) * ROSE_LAMP.air * (this._roseAir ?? 1)];
         beam.shadow = follow.light.castShadow ? follow.light.shadow : null;
         beam.pane = this.slide.plane;
         beam.hub = this._rose ? this.slide.view?.model : null;

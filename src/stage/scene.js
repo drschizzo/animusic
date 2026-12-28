@@ -844,7 +844,7 @@ export class Stage {
       const { u, model } = this.rosaceView;
       const { veil = 0, open = 1, close = 0 } = this.lights?.replay ?? {};
       // (Seules dans le noir, à la finale, les billes percent la brume qu'elles colorent ; où elles sont déjà des lampes, elles suffisent.)
-      u.uRose.value = (0.12 + 1.5 * (this.lights?.rose ?? 0.6)) * (theme().voice?.lights ? 1 : 1 + 1.3 * veil);
+      u.uRose.value = (0.12 + 1.5 * (this.lights?.rose ?? 0.6)) * (theme().voice?.lights ? 1 : 1 + (this.ensemble?.tower ? 1.3 : 3) * veil);
       const edge = Math.max(0.4, (model.last - model.first) * 0.035);
       const at = (x) => model.first + (model.last - model.first + 2 * edge) * x;
       u.uVeil.value.set(veil, open > 0 ? at(open) : -1e4, close > 0 ? at(close) : -1e4, edge);

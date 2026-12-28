@@ -455,15 +455,15 @@ export function minCameraHeight(obstacles, x, z, margin = 0.6) {
   return h;
 }
 
-/** Le segment p → q passe-t-il à travers un obstacle (en ignorant les derniers 15 %) ? */
-function blocked(obstacles, p, q, skip) {
+/** Le segment p → q passe-t-il à travers un obstacle (sur sa première part, `upto`) ? */
+function blocked(obstacles, p, q, skip, upto = 0.85) {
   const L = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
   for (const o of obstacles) {
     if (o.type === 'pillar' && pillarDistance(o, p) < PILLAR_GAP) return true;
     if (o.type === 'pipe' && pipeDistance(o, p) < PILLAR_GAP) return true;
   }
   for (let k = 1; k <= 20; k++) {
-    const u = (k / 20) * 0.85;
+    const u = (k / 20) * upto;
     const x = p[0] + (q[0] - p[0]) * u;
     const y = p[1] + (q[1] - p[1]) * u;
     const z = p[2] + (q[2] - p[2]) * u;
@@ -839,7 +839,7 @@ export function planShots(ensemble, options = {}) {
    */
   const clearAngle = (k, center, angle, dist, height, duration) => {
     let best = null;
-    for (const da of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9]) {
+    for (const da of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.15, -1.15]) {
       const a = angle + da;
       const from = [a - 0.06 * duration, a, a + 0.06 * duration].map((b) => {
         const p = eye(center, b, dist, height);
@@ -850,8 +850,12 @@ export function planShots(ensemble, options = {}) {
       // Aucun angle tout à fait dégagé : le moins gêné, plutôt que celui qu'on voulait.
       const barred = from.filter((p) => blocked(obstacles, p, center, own[k])).length;
       const w = (inst[k].focus.radius ?? 2) * 0.6;
-      const hidden = [-1, -0.5, 0.5, 1].filter((x) => blocked(obstacles, from[1], [center[0] + Math.cos(a) * w * x, center[1], center[2] - Math.sin(a) * w * x], own[k])).length;
-      const cost = barred * 1.5 + hidden * 0.22 + Math.abs(da);
+      // (Au milieu de l'instrument, et là où les billes le frappent, plus bas : une rampe du voisin y cachait tout.)
+      const hidden = [0, -0.8].flatMap((y) => [-1, -0.5, y ? 0 : null, 0.5, 1].filter((x) => x !== null && blocked(obstacles, from[1], [center[0] + Math.cos(a) * w * x, Math.max(0.4, center[1] + y), center[2] - Math.sin(a) * w * x], own[k]))).length;
+      // Avant-plan : une potence ou une rampe tout près de l'objectif, sous l'axe, ne coupe pas la visée mais mange le bas de l'image.
+      const low = center[1] - 0.14 * dist;
+      const crowd = [-0.7, 0, 0.7].filter((x) => blocked(obstacles, from[1], [center[0] + Math.cos(a) * w * x, low, center[2] - Math.sin(a) * w * x], own[k], 0.6)).length;
+      const cost = barred * 1.5 + crowd * 0.4 + hidden * 0.16 + Math.abs(da);
       if (!best || cost < best.cost - 1e-9) best = { a, cost };
       if (best.cost <= Math.abs(da)) break;
     }

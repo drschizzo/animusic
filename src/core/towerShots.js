@@ -431,7 +431,7 @@ function frameShot(plan, shot, t, aspect) {
     // Arrivée à sa goulotte, la bille n'est plus seule en cause : le cadre s'ouvre sur l'instrument qu'elle va jouer.
     const bay = tower.bays.find((b) => b.instrument === shot.subject);
     const frame = bayFrame([bay], aspect);
-    const open = smoothstep(clamp((t - shot.ball.time + 1.2) / 2, 0, 1)) * 0.6;
+    const open = smoothstep(clamp((t - shot.ball.time + 3.4) / 3, 0, 1)) * 0.85;
     for (let k = 0; k < 3; k++) target[k] = lerp(target[k], frame.target[k], open);
     const dist = lerp(4.6, Math.max(5.6, frame.dist), open);
     return { position: [target[0] + shot.side * 1.1, target[1] + 0.7, Math.max(target[2], 0) + dist], target, aperture: 0.4, fov: LENS.ride };
