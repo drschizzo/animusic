@@ -239,7 +239,7 @@ export class RosaceView {
     // Un rail sous chaque file, un devant qui la tient contre la roue ; le côté de la roue reste ouvert.
     lanes.forEach((l, i) => {
       const h = (i - (lanes.length - 1) / 2) * step;
-      kit.add(brass, rod(at(inner - 0.05, h - ball - r * 1.4), at(l.start, h - ball - r * 1.4), r, 8));
+      kit.add(brass, rod(at(inner - 0.05, h - ball - r * 1.4), at(l.start - ball * 2.1, h - ball - r * 1.4), r, 8)); // (la bille monte juste après son bout)
     });
     const [low, high] = [-half - ball - 0.05, half + ball + 0.05];
     const front = depth + ball + 0.035;
@@ -251,7 +251,7 @@ export class RosaceView {
       kit.add(steel, rod(at(s, low * 1.15, front), at(s, high * 1.15, front), 0.009, 8));
       lanes.forEach((l, k) => {
         const h = (k - (lanes.length - 1) / 2) * step - ball - r * 1.4;
-        if (s < l.start) kit.add(steel, rod(at(s, h, front), at(s, h, depth), 0.0055, 6));
+        if (s < l.start - ball * 2.2) kit.add(steel, rod(at(s, h, front), at(s, h, depth), 0.0055, 6));
       });
     }
     // La tête du bras : un disque fixe, sur le bout de l'axe.
@@ -261,17 +261,19 @@ export class RosaceView {
     const foot = floor + o.foot;
     const R = ball * 1.3 + 0.004;
     const tops = lanes.map((l, i) => at(l.start, (i - (lanes.length - 1) / 2) * step));
+    const drop = ball * 1.06 + (R + 0.022) * Math.tan(arm > Math.PI / 2 ? Math.PI - arm : arm) + 0.045; // la collerette reste sous la bille qui part sur le bras
     for (const p of tops) {
-      kit.add(glass, new THREE.CylinderGeometry(R, R, p[1] - 0.12 - foot, 20, 1, true).translate(p[0], (p[1] - 0.12 + foot) / 2, depth));
-      kit.add(brass, toZ(ring(R + 0.022, R - 0.001, 0.05, 0.008, 28)).rotateX(-Math.PI / 2).translate(p[0], p[1] - 0.13, depth));
+      kit.add(glass, new THREE.CylinderGeometry(R, R, p[1] - drop + 0.01 - foot, 20, 1, true).translate(p[0], (p[1] - drop + 0.01 + foot) / 2, depth));
+      kit.add(brass, toZ(ring(R + 0.022, R - 0.001, 0.05, 0.008, 28)).rotateX(-Math.PI / 2).translate(p[0], p[1] - drop, depth));
       for (let y = foot + 1.4; y < p[1] - 0.6; y += 1.9) kit.add(brass, toZ(ring(R + 0.014, R + 0.0005, 0.03, 0.006, 24)).rotateX(-Math.PI / 2).translate(p[0], y, depth));
     }
     const [x0, x1] = [Math.min(...tops.map((p) => p[0])), Math.max(...tops.map((p) => p[0]))];
     const mast = [(x0 + x1) / 2, depth - R - 0.12];
-    kit.add(iron, rod([mast[0], foot - 0.2, mast[1]], [mast[0], tops[2][1] + 0.35, mast[1]], 0.05, 18));
+    const over = tops[2][1] + (2 * step) / Math.abs(dir[0]) + ball * 1.1 + 0.05; // la traverse enjambe les deux files du haut
+    kit.add(iron, rod([mast[0], foot - 0.2, mast[1]], [mast[0], over + 0.05, mast[1]], 0.05, 18));
     for (let y = foot + 1.4; y < tops[0][1] - 0.6; y += 1.9) kit.add(iron, rbox(x1 - x0 + 0.3, 0.05, 0.03, 0.008).translate(mast[0], y, depth - R - 0.045));
-    kit.add(dark, rod([mast[0], tops[2][1] + 0.3, mast[1]], [mast[0], tops[2][1] + 0.3, front], 0.024, 12));
-    kit.add(dark, rod([mast[0], tops[2][1] + 0.3, front], at((mast[0] - 0) / dir[0], high * 1.15, front), 0.02, 12));
+    kit.add(dark, rod([mast[0], over, mast[1]], [mast[0], over, front], 0.024, 12));
+    kit.add(dark, rod([mast[0], over, front], at((mast[0] - 0) / dir[0], high * 1.15, front), 0.02, 12));
     for (const m of kit.build(this.group, 'bras')) if (m.material !== glass) m.castShadow = true;
     // Le coffre, d'aplomb au sol.
     const base_ = new Kit();

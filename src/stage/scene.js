@@ -735,7 +735,8 @@ export class Stage {
   }
 
   /** Place la caméra (pose calculée par le réalisateur) ; `fov` = champ vertical de l'objectif. */
-  setCamera({ position, target, focus, aperture = 0.5, fov = BASE_FOV, featured = null }) {
+  setCamera({ position, target, focus, aperture = 0.5, fov = BASE_FOV, featured = null, rose = false }) {
+    this.environment.roseShot = rose; // le plan montre la rosace : sa lampe passe derrière elle
     this.camera.position.set(...position);
     {
       // Tenue par un opérateur : la caméra respire, d'une fraction de degré, sans jamais trembler.
@@ -926,6 +927,7 @@ export class Stage {
     last.wall = wall;
     last.time = this.time;
     last.eye.copy(this.camera.position);
+    this.environment.cut = !steady;
     this.environment.update(wall, this.pulse, this.mood, this.spots, this.lights);
     this.environment.followCamera(this.camera);
     this.post.setGrade?.(this.environment.grade);

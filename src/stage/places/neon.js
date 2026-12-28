@@ -443,33 +443,35 @@ export class Neon extends Place {
     this.add(fuse(gases), gas(day, accent), { receive: false, name: 'enseignes' });
     this.add(mergeGeometries(halos), spill(day), { receive: false, name: 'halos' });
 
-    // Un cercle de lumière au-dessus de l'avenue, qui bat avec la grosse caisse.
-    const halo = nodes.basic({ fog: true });
-    // Un vrai tube : cœur de gaz presque blanc, paroi qui s'assombrit au bord ; les électrodes noircissent ses bouts.
-    const heart = positionViewDirection.dot(normalView).abs().clamp(0, 1);
-    const ends = smoothstep(0, 0.035, uv().x).mul(smoothstep(1, 0.965, uv().x)).mul(0.85).add(0.15);
-    const gasLight = accent.mul(pow(heart, 1.6).mul(1.25).add(0.12)).add(vec3(1).mul(pow(heart, 7).mul(0.3)));
-    halo.colorNode = gasLight.mul(pulse.mul(1.3).add(0.62)).mul(ends).mul(day);
-    // (Il tient dans la largeur de l'avenue : plus grand, les immeubles lui coupaient les flancs.)
-    // Des sections soufflées de longueurs inégales, portées par un caisson d'acier, avec leurs manchons noirs.
-    const ring = [];
-    const cradle = [];
-    [0.86, 0.77].forEach((r, k) => {
-      const [R, thick, n] = [r * avenue, k ? 0.055 : 0.1, k ? 7 : 9];
-      cradle.push(new THREE.TorusGeometry(R, thick * 1.5, 4, 120).scale(1, 1, 0.8).translate(0, 0, -thick * 3));
-      for (let i = 0; i < n; i++) {
-        const a0 = ((i + 0.16 * Math.sin(i * 2.4 + k)) / n) * Math.PI * 2 + 0.3 * k;
-        const a1 = ((i + 1 + 0.16 * Math.sin((i + 1 === n ? 0 : i + 1) * 2.4 + k)) / n) * Math.PI * 2 + 0.3 * k;
-        const gap = 0.45 / R;
-        ring.push(new THREE.TorusGeometry(R, thick, 12, 26, a1 - a0 - gap).rotateZ(a0 + gap / 2));
-        for (const a of [a0 + gap / 2, a1 - gap / 2]) cradle.push(new THREE.CylinderGeometry(thick * 1.35, thick * 1.35, 0.26, 12).translate(R, 0, 0).rotateZ(a), new THREE.CylinderGeometry(0.03, 0.03, thick * 3, 6).rotateX(Math.PI / 2).translate(R, 0, -thick * 1.5).rotateZ(a));
-      }
-    });
-    this.add(fuse(cradle).applyMatrix4(this.spot(0, tall * 0.98, 9)), iron, { name: 'caisson' });
-    this.add(mergeGeometries(ring).applyMatrix4(this.spot(0, tall * 0.98, 9)), halo, { receive: false, name: 'anneau' });
-    // Il pend entre les deux façades.
-    const stays = [-1, 1].flatMap((s) => [0.4, 1.1].map((a) => tube([[s * 7.2 * Math.cos(a) * (film ? 1 : 1.2), 7.2 * Math.sin(a) * (film ? 1 : 1.2), 0], [s * (avenue + 9), 7.2 * Math.sin(a) + 1.5, 0]], () => 0.03, { segments: 2, sides: 5 })));
-    this.add(fuse(stays).applyMatrix4(this.spot(0, tall * 0.98, 9)), iron, { name: 'haubans' });
+    // Un cercle de lumière au-dessus de l'avenue, qui bat avec la grosse caisse. (La machine unique a mieux : sa rosace.)
+    if (!film) {
+      const halo = nodes.basic({ fog: true });
+      // Un vrai tube : cœur de gaz presque blanc, paroi qui s'assombrit au bord ; les électrodes noircissent ses bouts.
+      const heart = positionViewDirection.dot(normalView).abs().clamp(0, 1);
+      const ends = smoothstep(0, 0.035, uv().x).mul(smoothstep(1, 0.965, uv().x)).mul(0.85).add(0.15);
+      const gasLight = accent.mul(pow(heart, 1.6).mul(1.25).add(0.12)).add(vec3(1).mul(pow(heart, 7).mul(0.3)));
+      halo.colorNode = gasLight.mul(pulse.mul(1.3).add(0.62)).mul(ends).mul(day);
+      // (Il tient dans la largeur de l'avenue : plus grand, les immeubles lui coupaient les flancs.)
+      // Des sections soufflées de longueurs inégales, portées par un caisson d'acier, avec leurs manchons noirs.
+      const ring = [];
+      const cradle = [];
+      [0.86, 0.77].forEach((r, k) => {
+        const [R, thick, n] = [r * avenue, k ? 0.055 : 0.1, k ? 7 : 9];
+        cradle.push(new THREE.TorusGeometry(R, thick * 1.5, 4, 120).scale(1, 1, 0.8).translate(0, 0, -thick * 3));
+        for (let i = 0; i < n; i++) {
+          const a0 = ((i + 0.16 * Math.sin(i * 2.4 + k)) / n) * Math.PI * 2 + 0.3 * k;
+          const a1 = ((i + 1 + 0.16 * Math.sin((i + 1 === n ? 0 : i + 1) * 2.4 + k)) / n) * Math.PI * 2 + 0.3 * k;
+          const gap = 0.45 / R;
+          ring.push(new THREE.TorusGeometry(R, thick, 12, 26, a1 - a0 - gap).rotateZ(a0 + gap / 2));
+          for (const a of [a0 + gap / 2, a1 - gap / 2]) cradle.push(new THREE.CylinderGeometry(thick * 1.35, thick * 1.35, 0.26, 12).translate(R, 0, 0).rotateZ(a), new THREE.CylinderGeometry(0.03, 0.03, thick * 3, 6).rotateX(Math.PI / 2).translate(R, 0, -thick * 1.5).rotateZ(a));
+        }
+      });
+      this.add(fuse(cradle).applyMatrix4(this.spot(0, tall * 0.98, 9)), iron, { name: 'caisson' });
+      this.add(mergeGeometries(ring).applyMatrix4(this.spot(0, tall * 0.98, 9)), halo, { receive: false, name: 'anneau' });
+      // Il pend entre les deux façades.
+      const stays = [-1, 1].flatMap((s) => [0.4, 1.1].map((a) => tube([[s * 7.2 * Math.cos(a) * (film ? 1 : 1.2), 7.2 * Math.sin(a) * (film ? 1 : 1.2), 0], [s * (avenue + 9), 7.2 * Math.sin(a) + 1.5, 0]], () => 0.03, { segments: 2, sides: 5 })));
+      this.add(fuse(stays).applyMatrix4(this.spot(0, tall * 0.98, 9)), iron, { name: 'haubans' });
+    }
 
     // --- Avant-plan : bornes à liseré, caisses mouillées, plaques d'égout, gravillons et tracts détrempés.
     if (film) {

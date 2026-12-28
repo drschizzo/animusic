@@ -139,7 +139,7 @@ export function rosaceOf(ensemble, options = {}) {
   const ball = notes.reduce((m, n) => Math.max(m, n.ball), 0);
 
   // Places : au plus près de l'idéal, sans toucher une bille déjà posée ni en suivre une de trop près sur le bras.
-  const step = 2 * ball * 1.12;
+  const step = 2 * ball * 1.24; // (la place du rail qui passe entre deux files)
   const cell = 2.05 * ball;
   const grid = new Map();
   const key = (x, y) => Math.floor(x / cell) * 4096 + Math.floor(y / cell);
@@ -151,7 +151,8 @@ export function rosaceOf(ensemble, options = {}) {
   const half = (o.lanes - 1) / 2;
   // Rigoles : `off` compte vers le haut. La plus haute part de plus loin : chaque tube monte à la sienne sans couper les autres.
   const up = Math.sign(Math.cos(arm));
-  const apart = Math.max(0.17, 3.1 * ball);
+  // (D'aplomb, deux tubes voisins et leurs collerettes doivent tenir côte à côte : views/rosaceView.js, buildArm.)
+  const apart = (2.6 * ball + 0.07 + Math.abs(Math.sin(arm)) * step) / Math.abs(Math.cos(arm));
   const lanes = Array.from({ length: o.lanes }, (_, i) => ({ off: (i - half) * step * up, start: reach + i * apart }));
   /** Temps de descente jusqu'à `along` (m du centre), depuis le haut de la rigole. */
   const descent = (start, along) => (Math.sqrt(o.lift ** 2 + 2 * o.fall * (start - along)) - o.lift) / o.fall;

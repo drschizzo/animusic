@@ -54,7 +54,7 @@ export function rosaceCups(material, u) {
   // Vide, elle laisse passer un point de la lumière de derrière ; elle garde la teinte de la voix qu'elle attend.
   const empty = step(u.uNow.x, s.z);
   const hole = smoothstep(0.5, 0.2, rho);
-  material.emissiveNode = mix(u.uSky, attribute('tint', 'vec3'), 0.35).mul(hole).mul(empty).mul(u.uRose).mul(0.28);
+  material.emissiveNode = mix(u.uSky, attribute('tint', 'vec3'), 0.35).mul(hole).mul(empty).mul(u.uRose).mul(0.8);
   return material;
 }
 
@@ -91,7 +91,7 @@ export function rosaceBeads(material, u, lists, arm) {
   const flash = exp(max(t.sub(when.x), 0).mul(-6)).mul(2.2);
   const held = exp(max(t.sub(when.y), 0).mul(-1.8)).mul(1.1);
   const again = exp(max(t.sub(when.x), 0).mul(-0.35)).mul(0.6);
-  const seated = flash.add(held).mul(color.w).add(again).add(u.uRose.mul(1.4));
+  const seated = flash.add(held).mul(color.w).add(again).add(u.uRose.mul(1.7));
   const heat = varying(mix(float(0.5), seated, now.down));
   const hue = varying(color.xyz.max(1e-4).pow(vec3(1.7)));
   const through = positionViewDirection.dot(normalView).clamp(0, 1);
@@ -110,7 +110,7 @@ export function rosaceSlide(u) {
     Discard(rho.greaterThan(1));
     const filled = step(s.z, u.uNow.x);
     const glass = pow(attribute('tint', 'vec3').max(1e-4), vec3(1.5)).mul(2.4);
-    return vec4(mix(vec3(0.35).mul(step(rho, 0.6)), glass, filled), 1);
+    return vec4(mix(vec3(1.6, 1.4, 1.1).mul(step(rho, 0.6)), glass, filled), mix(float(0.1), 1, filled));
   })();
   return material;
 }

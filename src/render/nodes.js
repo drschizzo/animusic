@@ -114,6 +114,7 @@ import {
   materialReference,
   property,
   varyingProperty,
+  velocity,
 } from 'three/tsl';
 
 import { VOICE, VOICES, voiceLevels } from '../core/voices.js';
@@ -610,6 +611,8 @@ function detailNodes(map, { scale, bump, rough, tarnish, tint, wear }) {
   return out;
 }
 
+export const glassFocus = uniform(new Vector2(10, 0)); // mise au point (m) et ouverture de l'image en cours (postfxNodes.js)
+
 /**
  * Verre (materials.js, `rimmed`). L'opacité ne règle que ce que la paroi retient du décor : un
  * voile à peine teinté de face, un bord plus dense (on y traverse plus de matière). Les reflets,
@@ -623,10 +626,16 @@ export function rimmed(material, edge, fine = false) {
     // Un vrai tube se lit à ses bords : on y traverse la paroi dans sa longueur, elle y fonce et verdit.
     const thick = realism.uGlass.mul(edge / 0.7);
     const opacity = mix(materialOpacity.mul(mix(float(0.35), float(0.5), thick)), mix(float(edge * 0.62), float(edge * 1.15), thick), glance.pow(mix(float(4), float(fine ? 2.1 : 1.7), thick)));
-    return { opacity: opacity.clamp(0, 1), color: mix(materialColor, mix(vec3(0.62, 0.74, 0.7), vec3(0.8, 0.95, 0.9), glance.pow(1.5)).mul(smoothstep(0.62, 0.97, glance).mul(-0.82).add(1)).mul(fine ? 0.62 : 0.9), thick) };
+    // Le verre n'écrit pas la profondeur : la mise au point le croyait aussi loin que le mur, et floutait un tube net. Il dit
+    // lui-même, dans le canal de la vitesse que lit le flou, combien sa paroi couvre le décor et si elle est dans le plan net.
+    const away = positionView.z.negate();
+    const blurred = glassFocus.y.mul(away.sub(glassFocus.x).abs()).div(max(away, 0.1)).mul(18);
+    const kept = smoothstep(3.2, 0.8, blurred).mul(smoothstep(0.12, 0.42, opacity));
+    return { velocity: mrt({ velocity: vec4(velocity, kept, 1) }), opacity: opacity.clamp(0, 1), color: mix(materialColor, mix(vec3(0.62, 0.74, 0.7), vec3(0.8, 0.95, 0.9), glance.pow(1.5)).mul(smoothstep(0.62, 0.97, glance).mul(-0.82).add(1)).mul(fine ? 0.62 : 0.9), thick) };
   });
   material.opacityNode = r.opacity;
   material.colorNode = r.color;
+  if (!Object.getOwnPropertyDescriptor(material, 'mrtNode')?.get) overrideVelocity(material, r.velocity);
   material.clearGlass = 1; // propriété propre : elle entre dans la clé de cache du programme
   material.blending = CustomBlending;
   material.blendSrc = material.blendSrcAlpha = OneFactor;

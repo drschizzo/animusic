@@ -6,8 +6,9 @@
 // après la scène : une boîte autour de chacune, qui relit la profondeur et le relief de l'image et n'éclaire que les
 // pixels à sa portée (éclairage différé). Un seul appel de rendu, quel que soit le nombre de notes.
 //
-// Deux effets, tenus à part :
+// Trois effets, tenus à part :
 //   - ce qui entoure la pièce reçoit sa lumière, selon la distance, l'orientation et la matière ;
+//   - un métal poli en renvoie le reflet, long comme la pièce : le laiton d'à côté s'allume d'un trait de sa couleur ;
 //   - la pièce elle-même se teinte (alpha) : en plein jour, une lueur ajoutée à du papier blanc ou à du laiton au soleil
 //     ne se voit pas ; sa couleur, elle, se voit partout, et garde les ombres et les reflets de la matière.
 
@@ -18,6 +19,7 @@ const COUNT = 256; // notes éclairées à la fois
 const REACH = 0.95; // (m) portée
 const SIZE = 0.13; // (m) distance à laquelle la source perd la moitié de sa force
 const ATTACK = 9; // (1/s) l'éclat de l'attaque s'éteint, la note tenue reste
+const GLINT = 1.1; // force du reflet dans les métaux
 const PURE = 1.35; // saturation
 const THIN = 0.02; // (m) rayon sous lequel la pièce est une corde ou une lame : de loin, on n'en voit que la vibration
 const HELD = 0.42; // part de lumière d'une note tenue, une fois l'attaque passée
@@ -123,9 +125,9 @@ export const noteLight = {
 
 /**
  * Passe des sources. Rend { node, apply } : `apply(couleur)` donne l'image éclairée par les notes.
- * @param depthAt, normalAt, albedoAt lectures de la passe de scène ; `u` uniformes de la caméra (postfxNodes.js)
+ * @param depthAt, normalAt, albedoAt, glossAt (reflet, rugosité) lectures de la passe de scène ; `u` uniformes de la caméra (postfxNodes.js)
  */
-export function noteLightPass(camera, { depthAt, normalAt, albedoAt, u }) {
+export function noteLightPass(camera, { depthAt, normalAt, albedoAt, glossAt, u }) {
   const material = new NodeMaterial();
   Object.assign(material, { side: BackSide, depthTest: false, depthWrite: false, transparent: true, fog: false, lights: false, toneMapped: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor });
   const [A, B, C] = [from, to, hue].map((buffer) => instancedDynamicBufferAttribute(buffer, 'vec4').toVarying());
@@ -148,14 +150,26 @@ export function noteLightPass(camera, { depthAt, normalAt, albedoAt, u }) {
     // (Une source longue enveloppe ce qu'elle éclaire : l'incidence n'y tombe jamais d'un coup à zéro.)
     const turned = dot(facing, way.div(max(far, 1e-4))).mul(0.62).add(0.38).max(0);
     const around = C.rgb.mul(fall).mul(turned).mul(albedo.add(0.07)).mul(noteGain.glow).mul(own.oneMinus());
+    // Reflet : le point de la source le plus proche du rayon réfléchi, élargi par la rugosité (une source longue fait un trait).
+    const eye = normalize(u.eye.sub(p)).toVar();
+    const gloss = glossAt(at).toVar();
+    const r = facing.mul(dot(facing, eye).mul(2)).sub(eye).toVar();
+    const near = A.xyz.sub(p).toVar();
+    const rd = dot(r, along).toVar();
+    const slide = clamp(dot(r, near).mul(rd).sub(dot(near, along)).div(max(dot(along, along).sub(rd.mul(rd)), 1e-5)), 0, 1);
+    const seen_ = near.add(along.mul(slide)).toVar();
+    const aside = r.mul(dot(seen_, r)).sub(seen_).toVar();
+    const hit = normalize(seen_.add(aside.mul(clamp(A.w.div(max(length(aside), 1e-5)), 0, 1))));
+    const soft = max(gloss.a.mul(gloss.a), 0.03).toVar();
+    const shine = exp(dot(r, hit).oneMinus().div(soft.mul(soft).mul(0.9)).negate()).div(soft.mul(5).add(0.25));
+    const mirrored = C.rgb.mul(gloss.rgb).mul(shine).mul(edge).mul(noteGain.glow).mul(GLINT).mul(own.oneMinus());
     // La pièce : plus vive de face que sur ses bords, comme une lanterne ou une ampoule dépolie, pas un aplat.
-    const eye = normalize(u.eye.sub(p));
     const front = dot(facing, eye).max(0).mul(0.65).add(0.35);
     // (Une grande pièce, pavillon ou peau, rayonne moins par surface et reste vive en son cœur : toute égale, c'était une pastille.)
     const large = smoothstep(0.03, 0.11, A.w).toVar();
     const heart = mix(float(1), exp(far.div(A.w.max(0.01)).pow(2).mul(-2.2)).mul(0.75).add(0.16), large).toVar();
     const body = C.rgb.mul(front).mul(luminance(albedo).mul(0.6).add(0.4)).mul(noteGain.body).mul(own).mul(heart);
-    const solid = vec4(around.add(body), own.mul(B.w).mul(noteGain.tint).mul(large.mul(-0.3).add(1))).mul(step(z, 0.9999999)).toVar();
+    const solid = vec4(around.add(mirrored).add(body), own.mul(B.w).mul(noteGain.tint).mul(large.mul(-0.3).add(1))).mul(step(z, 0.9999999)).toVar();
     // Corde qui vibre : l'œil en voit le fuseau, large au milieu. Il est là où le regard passe au plus près d'elle, si rien
     // ne la cache, et ne descend pas sous deux pixels : plus fine, elle disparaissait à l'image avec sa note.
     If(A.w.lessThan(THIN), () => {

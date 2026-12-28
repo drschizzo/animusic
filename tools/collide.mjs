@@ -539,6 +539,36 @@ async function check(name, song) {
       walk(inner, from.ballRadius * 0.95, [grid], `bille en duo ${who}`);
       walk(inner, from.tube, every, `tube en duo ${who}`, null, 0.03);
     }
+    // La rosace (models/rosace.js) : ses billes dans les tubes et sur le bras, contre toute la scène sauf la roue où elles
+    // se posent ; puis chacune de ses pièces contre le reste.
+    if (ens.rosace) {
+      const { center, lanes: slots, arm, ball, inner, options: o } = ens.rosace;
+      const place = new THREE.Matrix4().makeRotationX(-o.tilt).setPosition(...center);
+      const at = (x, y, z) => new THREE.Vector3(x, y, z).applyMatrix4(place).toArray();
+      const z = o.face + 0.17;
+      const wheel = (e) => /plateau|dos|plombs|alvéoles|roue \(/.test(e.name);
+      slots.forEach((l, i) => {
+        const on = (s) => [Math.cos(arm) * s - Math.sin(arm) * l.off, Math.sin(arm) * s + Math.cos(arm) * l.off];
+        const [x, y] = on(l.start);
+        walk([at(x, (o.foot + 0.3 - center[1]) / Math.cos(o.tilt), z), at(x, y, z), at(...on(inner + 0.1), z)], ball * 0.95, [grid], `bille de la rosace, rigole ${i}`, wheel);
+      });
+      const roots = [];
+      scene.traverse((q) => (q.name === 'Rosace' || q.name === 'chevalet') && q.isGroup && roots.push([q, q.parent]));
+      const own = [];
+      for (const [q] of roots) collectTriangles(q, 'rosace', new Map(), own);
+      for (const [q] of roots) q.removeFromParent();
+      const rest = whole(new Map());
+      for (const [q, parent] of roots) parent.add(q);
+      const found = new Map();
+      const dot = new THREE.Vector3();
+      for (const e of own)
+        for (const [a, b] of [[0, 0], [1, 0], [0, 1], [0.33, 0.33], [0.5, 0.5], [0.5, 0], [0, 0.5]]) {
+          dot.copy(e.tri.a).multiplyScalar(1 - a - b).addScaledVector(e.tri.b, a).addScaledVector(e.tri.c, b);
+          const hit = sphereHit(rest, dot, 0.012);
+          if (hit && !found.has(`${e.name} ↔ ${hit.e.name}`)) found.set(`${e.name} ↔ ${hit.e.name}`, fmt(dot));
+        }
+      for (const [who, where] of found) problems.push(`rosace : ${who}, ex. ${where}`);
+    }
     // Les tringles de commande (models/command.js), contre les instruments.
     for (const c of ens.tower.command) walk(c.points, 0.012, every, `tringle de ${ens.instruments[c.instrument].kind}#${c.instrument}`, null, 0.02);
     for (const q of ens.tower.bridges) for (const e of q.arms) walk(cropped([q.at, e], 0.03), 0.026, every, `pont d'une roue`, null, 0.01);

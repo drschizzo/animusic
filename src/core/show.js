@@ -37,7 +37,7 @@ export const SHOW_DEFAULTS = {
   dip: 0.45, // part de la face retirée au plus bas d'une montée
   finale: 4.5, // (s) après la dernière note : l'extinction, jusqu'au noir
   fadeAfter: 0.9, // (s) après la dernière note, la face commence à baisser
-  rose: { finale: 10, low: 0.18, high: 0.78, glide: 5, hold: 3.4 }, // finale plus longue ; force dans la section la plus calme, la plus intense ; (s) fondu entre elles, extinction
+  rose: { finale: 10, low: 0.18, high: 0.78, glide: 5, hold: 3.4, last: 1.7 }, // finale plus longue ; force dans la section la plus calme, la plus intense ; (s) fondu entre elles, extinction
 };
 
 /** Temps forts : grosse caisse et caisse claire s'il y a une batterie, sinon toutes les attaques. */
@@ -100,7 +100,7 @@ export function planShow(ensemble, song, options = {}) {
 /** Rampe 0 → 1 en `d` secondes à partir de `t0`, adoucie. */
 const ramp = (t, t0, d) => smoothstep(clamp((t - t0) / Math.max(1e-3, d), 0, 1));
 
-/** Lampe de la rosace, 0..1. */
+/** Lampe de la rosace, 0..1 ; davantage quand elle reste seule. */
 function roseAt(plan, t, tension, surge) {
   if (!plan.rose) return 0;
   const { rimsAt, baseAt, baseRise, rose: r } = plan.options;
@@ -110,14 +110,14 @@ function roseAt(plan, t, tension, surge) {
   // Au lever, elle est seule dans le noir ; le jour qui monte la ramène à son niveau.
   level = lerp(0.95 * ramp(t, plan.start + rimsAt, 0.7), level, ramp(t, plan.start + baseAt, baseRise + 0.8));
   const L = plan.lastNote;
-  if (t > L) level = lerp(level, 1, ramp(t, L, 1.6)) * (1 - ramp(t, L + plan.options.finale - r.hold, r.hold - 0.2));
+  if (t > L) level = lerp(level, r.last, ramp(t, L, 1.6)) * (1 - ramp(t, L + plan.options.finale - r.hold, r.hold - 0.2));
   return level;
 }
 
 /**
  * Niveaux à l'instant t : { base (face, lumière principale, ambiance), rims (contre-jours),
  * beams (têtes et poursuites), house (conque et fond), flash (surcroît d'exposition),
- * tension (0..1, montée en cours), surge (surcroît des faisceaux), rose (lampe de la rosace, 0..1) }.
+ * tension (0..1, montée en cours), surge (surcroît des faisceaux), rose (lampe de la rosace, 0..1, davantage à la finale) }.
  */
 export function showAt(plan, t, out = {}) {
   const o = plan.options;

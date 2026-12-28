@@ -97,7 +97,7 @@ import { ssr, ssrComposite, ssrGBuffer } from './vendor/three-advanced-technique
 import { colorPyramid } from './vendor/three-advanced-techniques/rendering/screen-space-reflections/utils/ColorPyramidNode.js';
 import { leaves } from './bakery.js';
 import { noteLightPass, setNoteGain, wideness } from './noteLight.js';
-import { behind, cookie, cookieAt, environmentShare, motion, realism } from './nodes.js';
+import { behind, cookie, cookieAt, environmentShare, glassFocus, motion, realism } from './nodes.js';
 
 const TILE = 16; // côté (pixels) des pavés du flou de mouvement
 const BLUR_SAMPLES = 16;
@@ -213,6 +213,7 @@ export class PostFX {
       airBroad: uniform(2.6), // les rayons viennent de plus grandes trouées que les taches au sol
       airFar: uniform(40), // (m) portée des rayons
       airSky: uniform(90), // épaisseur d'air (m) devant le ciel du lieu, qui porte déjà sa brume
+      rosePlane: uniform(new Vector4(0, 0, 0, -1)), // plan de la rosace : normale, distance (rosaceSlide.js)
       airClumps: uniform(0), // part des bancs de brume : 0, un voile égal partout
       airPool: uniform(0), // le fond s'éteint vers les bords du cadre : la lumière est derrière le sujet
       beamBirth: uniform(0.3), // (m) un faisceau naît peu à peu : vu de face, sa lampe n'est pas dans le champ
@@ -322,7 +323,7 @@ export class PostFX {
     });
     const grounded = (c) => vec4(contact(c.rgb), c.a);
     // Les notes qui sonnent éclairent la machine (noteLight.js) : avant l'anticrénelage, comme toute lumière.
-    const notes = noteLightPass(camera, { depthAt, normalAt, albedoAt: (at) => scenePass.getTextureNode('albedo').sample(at).level(0).rgb, u });
+    const notes = noteLightPass(camera, { depthAt, normalAt, albedoAt: (at) => scenePass.getTextureNode('albedo').sample(at).level(0).rgb, glossAt: (at) => scenePass.getTextureNode('ssrSpecular').sample(at).level(0), u });
     this.noteLight = notes.node;
     const sounding = (c) => Fn(() => vec4(notes.apply(c.rgb, uv()), c.a))();
     this.shaded = () => sounding(grounded(sanitized(ssrComposite(color, reflections, scene.environment, {
@@ -495,7 +496,7 @@ export class PostFX {
             // (Le contre-jour, première tête à ombre, a traversé la rosace : lue floue, une couleur par plage de billes.)
             if (index === 0 && slide) {
               const pane = slide.sample(sh.xy).level(3).toVar();
-              visible.mulAssign(pane.rgb.mul(pane.a));
+              visible.mulAssign(pane.rgb.mul(pane.a).mul(smoothstep(-0.1, 0.25, dot(p, u.rosePlane.xyz).sub(u.rosePlane.w)))); // (rien derrière la roue : la lumière y est encore blanche)
             }
             else if (gobo) visible.mulAssign(gobo.sample(sh.xy).level(0).r);
           });
@@ -684,6 +685,7 @@ export class PostFX {
       // Les points lumineux pèsent plus lourd : hors du point, une source devient un disque net.
       const glint = (c) => min(luminance(c), 8).add(1);
       const z = viewDist(uv()).toVar();
+      // (Le verre fait de même là où sa paroi se voit et tombe dans le plan net : voir nodes.rimmed.)
       // Poussières (canal z de la vitesse, voir nodes.dust) : elles n'écrivent pas la profondeur,
       // leur flou serait celui du décor derrière elles, nettes ici et effacées là. Elles restent
       // nettes, et n'entrent pas dans le flou de leurs voisins.
@@ -984,6 +986,7 @@ export class PostFX {
     const u = this.uniforms;
     u.focus.value += (distance - u.focus.value) * (snap ? 1 : 0.12);
     u.aperture.value += (aperture - u.aperture.value) * (snap ? 1 : 0.1);
+    glassFocus.value.set(u.focus.value, u.aperture.value);
   }
 
   /**
@@ -1012,6 +1015,7 @@ export class PostFX {
       const slot = map && shadows < SHADOWED ? shadows++ : -1;
       if (slot >= 0) {
         this.shadows[slot].map.value = map;
+        if (slot === 0) beam.pane ? this.uniforms.rosePlane.value.copy(beam.pane) : this.uniforms.rosePlane.value.set(0, 0, 0, -1);
         this.shadows[slot].matrix.value.copy(beam.shadow.matrix);
       }
       shape[i].set(Math.cos(beam.angle), beam.length, slot);

@@ -30,7 +30,12 @@ export class RoseSlide {
     this.blank = false;
     this.scene.clear();
     this.plate = this.beads = null;
+    /** Plan de la roue, face à la salle : normale et distance (monde). */
+    this.plane = null;
     if (!view) return;
+    view.group.updateWorldMatrix(true, false);
+    const n = new THREE.Vector3(0, 0, 1).transformDirection(view.group.matrixWorld);
+    this.plane = new THREE.Vector4(n.x, n.y, n.z, n.dot(new THREE.Vector3().setFromMatrixPosition(view.group.matrixWorld)));
     const { R, options: o } = view.model;
     this.plate = new THREE.Mesh(new THREE.CircleGeometry(R + 0.04, 160).translate(0, 0, o.face), this.black);
     this.beads = new THREE.Mesh(view.cups.geometry, rosaceSlide(view.u));

@@ -298,18 +298,21 @@ export class Temple extends Place {
     // Il est porté par deux pylônes qui descendent jusqu'au sol, devant le premier degré.
     for (const s of [-1, 1]) for (let y = -0.2; y < gy - 1.4; y += 1.7) gate.push(block(d, 1.9, Math.min(1.7, gy - 1.2 - y), 1.7, s * 4.3, y, -gz - 1, 0.5));
     this.add(this.bend(fuse(gate)), carvedStone(0x4c4938, { size: 0.8, moss: 0.9 }), { cast: true, name: 'portail' });
-    const gold = mat.gold();
-    const disc = [new THREE.CylinderGeometry(1.35, 1.45, 0.4, 48).rotateX(Math.PI / 2), new THREE.TorusGeometry(1.75, 0.13, 10, 60), new THREE.TorusGeometry(2.55, 0.1, 10, 72)];
-    for (let i = 0; i < 24; i++) disc.push(new THREE.ConeGeometry(i % 2 ? 0.13 : 0.2, i % 2 ? 0.75 : 1.15, 4).translate(0, i % 2 ? 2.15 : 2.35, 0).rotateZ((i / 24) * 6.283));
-    for (const x of [-0.45, 0.45]) disc.push(new THREE.TorusGeometry(0.2, 0.06, 8, 18).translate(x, 0.25, 0.2));
-    disc.push(new THREE.TorusGeometry(0.34, 0.075, 8, 32).scale(1, 0.42, 1).translate(0, -0.55, 0.2), ...[-1, 1].map((x) => new THREE.TorusGeometry(0.42, 0.06, 8, 18, 1.5).rotateZ(0.82).scale(1, 0.6, 1).translate(x * 0.45, 0.3, 0.2)), new THREE.CylinderGeometry(0.08, 0.16, 0.5, 4).rotateX(0.2).translate(0, 0.05, 0.28));
-    const relief = this.add(new THREE.Mesh(fuse(disc), gold), gold, { cast: true, name: 'disque' });
-    this.spot(0, gy + 2.7, gz + 0.9).decompose(relief.position, relief.quaternion, relief.scale);
-    const axle = mat.steel();
-    this.add(fuse([new THREE.BoxGeometry(7.4, 0.24, 0.24).translate(0, 0, -0.5), new THREE.CylinderGeometry(0.14, 0.14, 0.9, 10).rotateX(Math.PI / 2).translate(0, 0, -0.3)]).applyMatrix4(this.spot(0, gy + 2.7, gz + 0.9)), axle, { name: 'essieu' });
-    const face = relief.quaternion.clone();
-    const q = new THREE.Quaternion();
-    this.move(relief, (o, t) => o.quaternion.copy(face).multiply(q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.12 * Math.sin(t * 0.12))));
+    // (La machine unique a son propre soleil : la rosace.)
+    if (!film) {
+      const gold = mat.gold();
+      const disc = [new THREE.CylinderGeometry(1.35, 1.45, 0.4, 48).rotateX(Math.PI / 2), new THREE.TorusGeometry(1.75, 0.13, 10, 60), new THREE.TorusGeometry(2.55, 0.1, 10, 72)];
+      for (let i = 0; i < 24; i++) disc.push(new THREE.ConeGeometry(i % 2 ? 0.13 : 0.2, i % 2 ? 0.75 : 1.15, 4).translate(0, i % 2 ? 2.15 : 2.35, 0).rotateZ((i / 24) * 6.283));
+      for (const x of [-0.45, 0.45]) disc.push(new THREE.TorusGeometry(0.2, 0.06, 8, 18).translate(x, 0.25, 0.2));
+      disc.push(new THREE.TorusGeometry(0.34, 0.075, 8, 32).scale(1, 0.42, 1).translate(0, -0.55, 0.2), ...[-1, 1].map((x) => new THREE.TorusGeometry(0.42, 0.06, 8, 18, 1.5).rotateZ(0.82).scale(1, 0.6, 1).translate(x * 0.45, 0.3, 0.2)), new THREE.CylinderGeometry(0.08, 0.16, 0.5, 4).rotateX(0.2).translate(0, 0.05, 0.28));
+      const relief = this.add(new THREE.Mesh(fuse(disc), gold), gold, { cast: true, name: 'disque' });
+      this.spot(0, gy + 2.7, gz + 0.9).decompose(relief.position, relief.quaternion, relief.scale);
+      const axle = mat.steel();
+      this.add(fuse([new THREE.BoxGeometry(7.4, 0.24, 0.24).translate(0, 0, -0.5), new THREE.CylinderGeometry(0.14, 0.14, 0.9, 10).rotateX(Math.PI / 2).translate(0, 0, -0.3)]).applyMatrix4(this.spot(0, gy + 2.7, gz + 0.9)), axle, { name: 'essieu' });
+      const face = relief.quaternion.clone();
+      const q = new THREE.Quaternion();
+      this.move(relief, (o, t) => o.quaternion.copy(face).multiply(q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.12 * Math.sin(t * 0.12))));
+    }
 
     // --- Piliers aux visages, et blocs tombés.
     const carved = [];

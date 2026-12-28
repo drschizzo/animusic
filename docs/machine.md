@@ -631,3 +631,16 @@ comme une estrade, ils sont contournés : un plan dont l'objectif serait à moin
 d'un tuyau, ou dont un tuyau proche barrerait l'axe, est écarté ; à la lecture, l'objectif
 s'écarte encore de tout tuyau (`clearOfPillars`). Un tuyau peut passer dans le champ, pas
 contre l'objectif. Mesure : `node tools/pillars.mjs [morceau.mid]`.
+
+### La rosace : le morceau gravé en billes
+
+Derrière la machine unique, une grande roue fait un seul tour pendant tout le morceau (`models/rosace.js`,
+`views/rosaceView.js`). Chaque note y pose une bille de verre, à l'instant où elle sonne : la bille monte du coffre par un
+tube, descend sur le bras et tombe dans son alvéole. Chaque voix a sa bande, plus large quand elle joue davantage ;
+la batterie est au bord. À la fin, le disque plein est la partition entière.
+
+Une lampe placée derrière la traverse. Son image, reprise à chaque image par `render/rosaceSlide.js`, sert de diapositive à
+cette lampe : au sol comme dans l'air, la couleur vient des billes réellement posées. Le réalisateur la montre
+(plans `rose`, `arm`, `finale` de `core/towerShots.js`) et finit toujours sur elle, lumières baissées.
+
+`tools/collide.mjs` contrôle ses billes dans les tubes et sur le bras, et ses pièces contre toute la scène.

@@ -28,7 +28,7 @@ const HAZE_TINT = 0.2; // part de la couleur d'horizon de la section dans la bru
 /** Têtes du pont qui portent une vraie lumière (les deux de face) et rang de l'instrument suivi par chaque tête. */
 const FOLLOW_HEADS = [7, 1];
 /** Le contre-jour derrière la rosace : son recul (m), son ouverture, et le point du sol qu'il vise à travers elle. */
-const ROSE_LAMP = { behind: 15, angle: 0.62, across: 0.1, ahead: 9, air: 14, power: 3, dusk: 0.62 };
+const ROSE_LAMP = { behind: 15, angle: 0.62, across: 0.1, ahead: 9, air: 10, power: 3, dusk: 0.62 };
 const HOLD = 2.5; // (s) une tête de poursuite garde son instrument au moins ce temps, s'il joue
 const SLEW = 3; // (m/s) vitesse maximale du point visé au sol par une tête
 // Machine unique : ses instruments sont empilés, les poursuites les prennent de face, depuis le balcon de la salle.
@@ -69,7 +69,7 @@ export const ROSE_LAYER = 2;
 const PROBE_BLEND = 0.35; // part de la face nouvelle dans la sonde (le reste : l'ancienne)
 
 /** La poussière de la halle, entre les étages : ce qui est derrière pâlit un peu, et la machine a une profondeur. */
-const HALL_AIR = { loss: [0.021, 0.022, 0.025], glow: [0.05, 0.056, 0.064], clear: 0.84, clumps: 0.25 };
+const HALL_AIR = { loss: [0.021, 0.022, 0.025], glow: [0.05, 0.056, 0.064], clear: 0.84, clumps: 0.25, sun: 0.0003 };
 
 /**
  * Machine unique : elle est filmée dans un atelier (workshop.js), éclairée comme un tournage. Une grande boîte à
@@ -902,7 +902,7 @@ export class Environment {
     // machine et loin sur le sol. Sinon elle suit le sujet. On passe de l'une à l'autre à la coupe, ou lampe éteinte.
     const rose = this.slide.view?.model;
     const want = Boolean(rose) && (this.wide > 0.3 || this.roseShot || Math.abs(h.target.x - rose.center[0]) < rose.R + 1);
-    if (jump || this._rose === undefined) [this._rose, this._dip] = [want, 1];
+    if (jump || this.cut || this._rose === undefined) [this._rose, this._dip] = [want, 1];
     else if (want !== this._rose) {
       this._dip = Math.max(0, this._dip - dt * 1.6);
       if (this._dip === 0) this._rose = want;
@@ -971,7 +971,8 @@ export class Environment {
   film(lit, mood) {
     // Le jour cède à la rosace : plus elle s'embrase, plus la halle s'assombrit autour d'elle.
     const rose = this.slide.view ? lit.rose : 0;
-    const dusk = 1 - ROSE_LAMP.dusk * rose;
+    const deep = this.theme.world === 'papier' ? ROSE_LAMP.dusk * 0.6 : ROSE_LAMP.dusk; // (sans rayons dans l'air, le papier a besoin de son jour)
+    const dusk = 1 - deep * Math.min(1, rose) * (this.roseShot ? 1 : 0.3 + 0.7 * this.wide); // (de près, la frappe garde son jour)
     const on = (0.1 + 0.9 * lit.base) * dusk;
     this.key.color.setHex(this.shot.key.color);
     this.key.intensity = this.shot.key.power * on;
@@ -1241,6 +1242,7 @@ export class Environment {
         // (La brume dilue un faisceau dès sa lentille ; celui-ci n'y entre qu'après la rosace, loin de la lampe.)
         if (this.filmed && this._rose) [beam.length, beam.intensity] = [70, beam.intensity * ROSE_LAMP.air];
         beam.shadow = follow.light.castShadow ? follow.light.shadow : null;
+        beam.pane = this.filmed ? this.slide.plane : null;
         return beam;
       }
       beam.length = h.throw * 1.3;

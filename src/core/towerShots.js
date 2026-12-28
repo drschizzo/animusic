@@ -11,14 +11,17 @@ import { findSolos } from './director.js';
 import { listen } from './listen.js';
 import { lowerBound, clamp, lerp, smoothstep } from './util.js';
 
-const LENS = { wide: 34, bay: 30, ride: 34, heart: 32, mint: 38, beat: 30, duo: 36, leap: 46, hops: 34 };
+const LENS = { wide: 34, bay: 30, ride: 34, heart: 32, mint: 38, beat: 30, duo: 36, leap: 46, hops: 34, rose: 36, arm: 34, finale: 40 };
 const tan = (fov) => Math.tan((fov * Math.PI) / 360);
 // Entre les entrées et les solos : un ou deux instruments, puis autre chose.
-const ROUND = ['bay', 'bay', 'circuit', 'bay', 'wide', 'bay', 'circuit'];
+const ROUND = ['bay', 'circuit', 'bay', 'wide', 'bay', 'circuit', 'circuit'];
 const CIRCUITS = ['heart', 'leap', 'duo', 'mint', 'hops', 'ride', 'leap', 'beat', 'duo', 'heart', 'ride', 'mint', 'hops'];
+// Avec la rosace (models/rosace.js) : le bras d'où tombent les billes, et le vitrail entier.
+const ROSES = ['rose', 'arm'];
+const REST = 26; // (s) au plus sans la voir : c'est le morceau qui s'y grave
 const WIDES = ['oblique', 'wide', 'three', 'low'];
 const PUSH = 0.75; // part du chemin parcourue vers la zone frappée pendant un portrait
-const WANT = { bay: 6, solo: 6.5, debut: 5, ride: 9, heart: 6, mint: 7, beat: 5.5, leap: 6.5, hops: 6, duo: 8, wide: 6, oblique: 6.5, three: 6, low: 6 }; // (s) durées visées
+const WANT = { bay: 6, solo: 6.5, debut: 5, ride: 9, heart: 6, mint: 7, beat: 5.5, leap: 6.5, hops: 6, duo: 8, rose: 7, arm: 6.5, wide: 6, oblique: 6.5, three: 6, low: 6 }; // (s) durées visées
 const LEAD = 0.9; // (s) avance du plan sur une première note
 const LATE = 16; // (s) passé ce délai, une entrée n'en est plus une
 const LEAST = 2.2; // (s) plan le plus court
@@ -28,7 +31,9 @@ export function planTowerShots(ensemble) {
   const bars = meter.filter((m) => m.bar).map((m) => m.time);
   const beats = meter.map((m) => m.time);
   const start = Math.min(0, ensemble.start) - 6;
-  const end = ensemble.end + 6;
+  const { rosace } = ensemble;
+  // (La rosace reste allumée seule après la dernière note : voir show.js.)
+  const end = ensemble.end + (rosace ? 11 : 6);
   const ear = earOf(ensemble);
   const bayOf = new Map(tower.bays.map((b) => [b.instrument, b]));
   const solos = findSolos(ensemble).filter((s) => bayOf.has(s.k));
@@ -38,7 +43,8 @@ export function planTowerShots(ensemble) {
   const shots = [];
   const shown = new Map(); // instrument → fin de son dernier plan
   const rode = new Map();
-  const turn = { round: 0, circuit: 0, wide: 0, solo: 0 };
+  const turn = { round: 0, circuit: 0, wide: 0, solo: 0, rose: 0 };
+  let seen = start; // fin du dernier plan qui montrait la rosace de près
 
   /** Une coupe sur la mesure, ou à défaut sur le temps, aux environs de t + want. */
   const cutAfter = (t, want) => {
@@ -109,7 +115,7 @@ export function planTowerShots(ensemble) {
     };
     for (const k of fresh) if (first[k] < t - LATE) fresh.delete(k);
     if (t >= last - 0.01) {
-      push({ type: 'wide' }, t, end);
+      push({ type: rosace ? 'finale' : 'wide' }, t, end);
       break;
     }
     const newcomers = [...fresh].filter((k) => first[k] <= t + LEAD + 0.6 && plays(k, t - 0.3, t + LEAD + 2.5)).sort((a, b) => ear(b, t, t + 5) - ear(a, t, t + 5));
@@ -127,28 +133,31 @@ export function planTowerShots(ensemble) {
       next = close(WANT.solo);
       if (next > solo.end - LEAST && next < solo.end + 4) next = Math.min(last, Math.max(t + LEAST, solo.end), Math.max(t + LEAST, event));
       const breath = turn.solo % 5 === 4 && solo.end - next > 5;
-      push(breath ? { type: WIDES[turn.wide++ % WIDES.length] } : portrait([solo.k], { solo: true, close: turn.solo % 2 === 1 }), t, next);
+      if (breath && rosace) [turn.rose, seen] = [turn.rose + 1, next];
+      push(breath ? { type: rosace ? 'rose' : WIDES[turn.wide++ % WIDES.length] } : portrait([solo.k], { solo: true, close: turn.solo % 2 === 1 }), t, next);
       turn.solo++;
     } else {
       let kind = ROUND[turn.round++ % ROUND.length];
       if (kind === 'circuit') kind = CIRCUITS[turn.circuit++ % CIRCUITS.length];
       else if (kind === 'wide') kind = WIDES[turn.wide++ % WIDES.length];
+      if (rosace && t - seen > REST) kind = ROSES[turn.rose % ROSES.length];
       let shot = null;
       if (kind !== 'bay') {
         next = close(WANT[kind]);
         // (Trop court pour raconter un circuit : mieux vaut un instrument.)
-        shot = next - t < 4.5 ? null : kind === 'ride' || kind === 'duo' ? ((kind === 'duo' || !shots.some((s) => s.type === 'duo')) && duoShot(tower, t, next, rode, ear)) || rideShot(tower, t, next, rode, ear) : { type: kind };
+        shot = next - t < (ROSES.includes(kind) ? 3.4 : 4.5) ? null : kind === 'ride' || kind === 'duo' ? ((kind === 'duo' || !shots.some((s) => s.type === 'duo')) && duoShot(tower, t, next, rode, ear)) || rideShot(tower, t, next, rode, ear) : { type: kind };
       }
       if (!shot) {
         next = close(WANT.bay);
         const k = listenTo(t, next);
         shot = k < 0 ? { type: 'wide' } : portrait([k], { close: shots.at(-1)?.type === 'bay' && !shots.at(-1).close });
       }
+      if (ROSES.includes(shot.type)) [turn.rose, seen] = [turn.rose + 1, next];
       push(shot, t, next);
     }
     t = next;
   }
-  const plan = { shots, solos, options: {}, tower, instruments };
+  const plan = { shots, solos, options: {}, tower, instruments, rosace };
   plan.poseAt = (time, aspect) => towerPose(plan, time, aspect);
   return plan;
 }
@@ -449,8 +458,30 @@ function frameShot(plan, shot, t, aspect) {
     const dist = lerp(5.2, 6.4, u) * Math.max(1, 1.6 / aspect);
     return { position: [target[0] + Math.sin(a) * dist, target[1] - 0.7, target[2] + Math.cos(a) * dist], target, aperture: 0.25, fov: LENS.beat };
   }
+  if (shot.type === 'arm') {
+    // Par-dessus le linteau, au ras du bras : les billes descendent leurs rigoles et se posent, l'une après l'autre.
+    const { center: c, arm, R, side } = plan.rosace;
+    const along = lerp(0.92, 0.5, u) * R;
+    const target = [c[0] + Math.cos(arm) * along, c[1] + Math.sin(arm) * along - 0.25, c[2] + 0.2];
+    return { position: [target[0] + side * lerp(1.9, 0.9, u), Math.max(tower.summit + 1.4, target[1] + 5), target[2] + lerp(6.4, 5.8, u)], target, aperture: 0.22, fov: LENS.arm, rose: true };
+  }
+  if (shot.type === 'rose') {
+    // Le vitrail entier, du côté libre de la machine, un peu plus haut qu'elle : on s'en approche.
+    const { center: c, R, side } = plan.rosace;
+    const dist = ((R + 0.7) / tan(LENS.rose)) * lerp(1.12, 0.98, u) * Math.max(1, 1.2 / aspect);
+    const a = side * lerp(0.42, 0.2, u);
+    const target = [c[0], c[1] - R * 0.12, c[2]];
+    return { position: [target[0] + Math.sin(a) * dist, c[1] + 0.9, target[2] + Math.cos(a) * dist], target, aperture: 0.14, fov: LENS.rose, rose: true };
+  }
   const half = tower.half + 0.4;
-  const high = tower.summit + 0.2;
+  const high = Math.max(tower.summit, plan.rosace ? plan.rosace.center[1] + plan.rosace.R : 0) + 0.2;
+  if (shot.type === 'finale') {
+    // La dernière note, puis la nuit : la caméra s'élève au-dessus du sol où le morceau entier se projette en couleurs.
+    const { center: c, side } = plan.rosace;
+    const dist = (Math.max((half * 0.86) / aspect, high / 2) / tan(LENS.finale)) * 1.05 + 3;
+    const w = smoothstep(clamp((t - shot.start - 2) / (shot.end - shot.start - 3), 0, 1));
+    return { position: [-side * lerp(half * 0.62, half * 0.3, w), lerp(2, 8.5, w), dist], target: [c[0] * lerp(0.35, 0.55, w), high * lerp(0.45, 0.27, w), lerp(0, 2, w)], aperture: 0.1, fov: LENS.finale, rose: true };
+  }
   const fit = Math.max(half / aspect, high / 2) / tan(LENS.wide) + 5;
   if (shot.type === 'oblique') {
     // De biais, à hauteur d'homme et tout près : la machine déborde du cadre. C'est le plan d'un cadreur sur place, pas celui
