@@ -46,7 +46,7 @@ test('état des contrôleurs à un instant donné', () => {
   const notes = [{ track: 0, midi: 60, time: 0, held: 2 }, { track: 1, midi: 60, time: 0, held: 2 }];
   const { frames } = buildSynthEvents(notes, [], tracks);
   const state = controllerStateAt(frames, 0.7);
-  assert.deepEqual(state, [['cc', 0, 7, 100], ['bend', 1, 16383]]);
+  assert.deepEqual(state, [['cc', 0, 7, 100], ['bend', 1, 16383], ['cc', 0, 64, 0]]);
   assert.equal(bendValue(0), 8192);
   assert.equal(bendValue(-1), 0);
 });
@@ -65,4 +65,17 @@ test('notesSoundingAt : relance les touches encore enfoncées, pas les notes fin
   assert.equal(on[0][0], 'on');
   assert.equal(on[0][3], Math.round(0.5 * 127));
   assert.deepEqual(notesSoundingAt(frames, 0), []);
+});
+
+test('retour en arrière : volume et expression reprennent leur valeur de départ', () => {
+  const ccs = [{ time: 5, number: 11, value: 30 }, { time: 6, number: 7, value: 40 }];
+  const { frames } = buildSynthEvents([{ track: 0, midi: 60, time: 0, held: 8 }], [], [{ program: 0, ccs }]);
+  assert.deepEqual(new Set(controllerStateAt(frames, 1).map(String)), new Set(['cc,0,11,127', 'cc,0,7,100']));
+  assert.deepEqual(new Set(controllerStateAt(frames, 7).map(String)), new Set(['cc,0,11,30', 'cc,0,7,40']));
+});
+
+test('la batterie suit le volume écrit dans le fichier', () => {
+  const drums = [{ program: 0, percussion: true, ccs: [{ time: 0, number: 7, value: 60 }] }];
+  const { frames } = buildSynthEvents([], [{ midi: 36, time: 0, velocity: 1, track: 0 }], drums);
+  assert.deepEqual(frames[0].msgs[0], ['cc', DRUM_CHANNEL, 7, 60]);
 });

@@ -1,4 +1,5 @@
 import * as midiPkg from '@tonejs/midi';
+import { parseMidi as readMidi } from 'midi-file';
 import { meterOf } from './listen.js';
 
 // Vite charge la version ES module (export nommé), Node la version CommonJS (export par défaut).
@@ -11,9 +12,11 @@ const Midi = midiPkg.Midi ?? midiPkg.default?.Midi;
  */
 export function parseMidi(arrayBuffer, fileName = 'MIDI') {
   const midi = new Midi(arrayBuffer);
+  const controlsFor = channelControls(arrayBuffer, midi);
   const tracks = midi.tracks
-    .filter((t) => t.notes.length > 0)
-    .map((t, i) => {
+    .map((t, k) => ({ t, k }))
+    .filter(({ t }) => t.notes.length > 0)
+    .map(({ t, k }, i) => {
       const percussion = t.instrument.percussion || t.channel === 9;
       return {
         name: t.name || t.instrument.name || `Piste ${i + 1}`,
@@ -25,7 +28,7 @@ export function parseMidi(arrayBuffer, fileName = 'MIDI') {
           duration: n.duration,
           velocity: n.velocity,
         })),
-        ...controlsOf(t),
+        ...controlsOf(controlsFor(k)),
       };
     });
   // (Les tempos et les mesures d'origine : la grille de l'éditeur, et l'export.)
@@ -34,26 +37,69 @@ export function parseMidi(arrayBuffer, fileName = 'MIDI') {
 }
 
 /**
+ * Contrôleurs et bends de chaque piste, lus par canal MIDI. Dans un fichier MIDI, un réglage de
+ * volume vaut pour tout le canal jusqu'au suivant, quels que soient l'instrument en cours et la
+ * piste qui l'envoie. @tonejs/midi découpe chaque piste par (instrument, canal) et range chaque
+ * réglage dans un seul morceau : les autres restaient bloqués sur une ancienne valeur, et les
+ * réglages envoyés avant le choix de l'instrument étaient perdus.
+ * @returns (k) → { controlChanges: [{time, number, value 0..1}], pitchBends: [{time, value}] } de midi.tracks[k]
+ */
+function channelControls(arrayBuffer, midi) {
+  const raw = readMidi(new Uint8Array(arrayBuffer));
+  const channels = new Map(); // 'port:canal' → événements
+  const owners = []; // canal de chaque piste de @tonejs/midi, dans son ordre de découpage
+  const none = { controlChanges: [], pitchBends: [] };
+  raw.tracks.forEach((events) => {
+    let ticks = 0;
+    let port = 0;
+    const programs = Array(16).fill(0);
+    const split = new Map(); // (instrument, canal) → canal
+    for (const e of events) {
+      ticks += e.deltaTime;
+      // (Format 0 : une seule piste pour tous les canaux, l'annonce de port n'y a pas de sens.)
+      if (e.type === 'portPrefix' && raw.header.format !== 0) port = e.port;
+      if (e.channel === undefined) continue;
+      if (e.type === 'programChange') programs[e.channel] = e.programNumber;
+      const id = `${port}:${e.channel}`;
+      const part = `${programs[e.channel]} ${e.channel}`;
+      if (!split.has(part)) split.set(part, id);
+      if (e.type !== 'controller' && e.type !== 'pitchBend') continue;
+      if (!channels.has(id)) channels.set(id, { controlChanges: [], pitchBends: [] });
+      const c = channels.get(id);
+      if (e.type === 'controller') c.controlChanges.push({ ticks, number: e.controllerType, value: e.value / 127 });
+      else c.pitchBends.push({ ticks, value: e.value / 8192 });
+    }
+    if (events.length) owners.push(...(split.size ? split.values() : [null]));
+  });
+  // Tri stable : à instant égal, l'ordre du fichier est gardé (le dernier réglage l'emporte).
+  for (const c of channels.values()) {
+    for (const list of [c.controlChanges, c.pitchBends]) {
+      list.sort((a, b) => a.ticks - b.ticks);
+      for (const e of list) e.time = midi.header.ticksToSeconds(e.ticks);
+    }
+  }
+  // Format 1 : @tonejs/midi retire la première piste quand elle n'a aucune note.
+  const removed = owners.length - midi.tracks.length;
+  return (k) => channels.get(owners[k + removed]) ?? none;
+}
+
+/**
  * Contrôleurs expressifs d'une piste : pédale de sustain (CC64), molette de
  * modulation (CC1, 0..1) et pitch bend (−1..1), en événements triés par temps,
  * plus la liste brute de tous les contrôleurs.
  */
-function controlsOf(t) {
-  const cc = t.controlChanges ?? {};
-  const byTime = (a, b) => a.time - b.time;
+function controlsOf({ controlChanges, pitchBends }) {
+  const only = (number) => controlChanges.filter((e) => e.number === number);
   const sustain = [];
-  for (const e of [...(cc[64] ?? [])].sort(byTime)) {
+  for (const e of only(64)) {
     const on = e.value >= 0.5;
     if (!sustain.length || sustain[sustain.length - 1].on !== on) sustain.push({ time: e.time, on });
   }
-  const mod = (cc[1] ?? []).map((e) => ({ time: e.time, value: e.value })).sort(byTime);
-  const bends = (t.pitchBends ?? []).map((e) => ({ time: e.time, value: e.value })).sort(byTime);
+  const mod = only(1).map((e) => ({ time: e.time, value: e.value }));
+  const bends = pitchBends.map((e) => ({ time: e.time, value: e.value }));
   // Tous les contrôleurs bruts (0..127), rejoués tels quels par le lecteur SoundFont :
   // volume, panoramique, expression, pédale, réglages RPN (étendue du bend)…
-  const ccs = Object.values(cc)
-    .flat()
-    .map((e) => ({ time: e.time, number: e.number, value: Math.round(e.value * 127) }))
-    .sort(byTime);
+  const ccs = controlChanges.map((e) => ({ time: e.time, number: e.number, value: Math.round(e.value * 127) }));
   return { sustain, mod, bends, ccs };
 }
 
