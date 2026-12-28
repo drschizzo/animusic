@@ -341,8 +341,6 @@ export class PostFX {
     // Le verre lit cette image-ci à la suivante (nodes.bentGlass).
     behind.map.value = beauty.renderTarget.texture;
     behind.uShare.value = 1;
-    const resolve = (this.taa = taau(beauty, depth, speed, camera));
-    const steady = resolve.getTextureNode();
 
     // --- Lumière indirecte, « triche » gratuite : la pyramide de flous de l'image (celle que
     // construisent déjà les reflets), lue à son niveau le plus grossier (1/32 de la résolution),
@@ -353,133 +351,74 @@ export class PostFX {
     // les recoins) ; une version décalée selon la normale, ou qui ne gardait que les voisins plus
     // clairs, s'en éloignait davantage.
     const pyramid = colorPyramid(color, { levels: 5 });
-    const lit = rtt(
-      Fn(() => {
-        const base = steady.sample(uv()).toVar();
-        // Hors des surfaces opaques (fond, vitres seules) : ni ombre ni lumière.
-        const solid = step(depthAt(uv()), 0.9999999);
-        const bounce = min(pyramid.sample(uv(), float(5)), u.giClamp);
-        // Lumière ambiante comme une autre : l'occlusion l'éteint au fond des creux et au
-        // contact des pièces (sans elle, ce voile uniforme aplatissait le modelé des contacts).
-        const shade = mix(1, occlusion.getAONode().r.clamp(0, 1), u.ao);
-        // (Plafonnée : le sol porte sa couleur dans son graphe et passerait ici pour du blanc.)
-        const near = min(pyramid.sample(uv(), float(3)), 2).mul(min(scenePass.getTextureNode('albedo').sample(uv()).rgb.add(0.03), 0.14)).mul(solid.mul(shade)).mul(u.giNear);
-        // Étagement : au fond d'une machine aussi dense, douze plans de rouages se cachent le jour les uns aux autres.
-        // L'occlusion à l'écran n'en voit rien (elle ne porte qu'à un mètre) : le fond y était aussi clair que le
-        // devant, et de loin tout se confondait en un treillis. Ce qui luit par soi-même n'y perd rien.
-        const at = u.cameraWorld.mul(vec4(viewAt(uv(), depthAt(uv())), 1)).xyz.toVar();
-        const { x: half, y: high, z: back, w: ahead } = u.frame;
-        const inside = smoothstep(half.add(0.5), half, at.x.abs()).mul(smoothstep(high.add(0.6), high, at.y)).mul(smoothstep(0.02, 0.5, at.y)).mul(step(back.sub(0.4), at.z));
-        const sunk = smoothstep(ahead, back, at.z).mul(inside).mul(u.frameDim).mul(smoothstep(0.5, 1.6, luminance(base.rgb)).oneMinus()).mul(solid);
-        base.rgb.mulAssign(sunk.oneMinus());
-        // Plan large : le chef opérateur pose sa lumière sur les instruments et la retire à ce qui les porte. À valeur
-        // égale, rails, montants et cordes ne font qu'une dentelle où l'œil ne trouve rien.
-        // (Distance au plus proche instrument, chacun une boîte : quelques opérations par boîte, et rien hors de la machine.)
-        const body = smoothstep(half.add(0.5), half, at.x.abs()).mul(smoothstep(high.add(2.4), high.add(1.8), at.y)).mul(smoothstep(0.02, 0.4, at.y)).mul(step(back.sub(1.4), at.z)).mul(smoothstep(u.spotNear.add(0.3), u.spotNear.sub(0.3), at.z)).mul(solid).mul(u.spotGain).toVar();
-        If(body.greaterThan(0.004), () => {
-          const off = float(1).toVar();
-          // Là où deux boîtes se touchent, leurs réglages se fondent : choisir la plus proche traçait à leur jonction des
-          // triangles sombres aux bords nets, sur le cylindre à picots.
-          const blend = vec4(0, 0, 0, 1e-4).toVar(); // (qui joue, lumière d'en haut, peaux blanches déjà en pleine lumière) × poids, poids
-          for (let i = 0; i < SPOTS; i++) {
-            const b = u.spots.element(i);
-            const q = at.xy.sub(b.xy).abs().sub(b.zw);
-            const from = u.spotFrom.element(i);
-            const deep = u.spotDeep.element(i);
-            const gap = max(max(q.x, q.y), at.z.sub(deep.x).abs().sub(deep.y)).toVar();
-            blend.addAssign(vec4(deep.z, from.y, from.z, 1).mul(smoothstep(0.3, -0.25, gap)));
-            off.assign(min(off, gap));
-          }
-          const live = blend.x.div(blend.w).toVar();
-          const fall = blend.y.div(blend.w).toVar();
-          const pale = blend.z.div(blend.w).toVar();
-          // (`fall` : une lumière qui vient d'en haut et se perd vers le bas, le long de l'élévateur.)
-          const lead = smoothstep(0.14, -0.06, off).mul(mix(float(1), smoothstep(-1, high, at.y).mul(0.95).add(0.05), fall)).toVar();
-          const calm = smoothstep(0.45, 1.55, luminance(base.rgb)).oneMinus(); // ce qui brille déjà n'en a pas besoin
-          const hold = body.mul(calm).toVar();
-          // Un fil plus fin que le grain de l'image s'y fond dans ce qu'il cache, au lieu de s'y découper en pointillé
-          // noir : vide des deux côtés, à moins de deux pixels, il prend pour part la couleur de ses voisins.
-          // (Une bille, trois fois plus large, garde la sienne ; les cordes des instruments aussi.)
-          const depthOf = (p) => viewAt(p, depthAt(p)).z.negate();
-          const here = depthOf(uv()).add(0.3).toVar();
-          const reach = u.size.y.mul(0.0021).div(u.size);
-          const ghost = vec4(0).toVar();
-          for (const way of [vec2(1, 0), vec2(0, 1)]) {
-            const [a, b] = [uv().add(way.mul(reach)), uv().sub(way.mul(reach))];
-            const alone = step(here, depthOf(a)).mul(step(here, depthOf(b)));
-            ghost.addAssign(vec4(steady.sample(a).rgb.add(steady.sample(b).rgb).mul(0.5), 1).mul(alone));
-          }
-          base.rgb.assign(mix(base.rgb, ghost.rgb.div(ghost.w.max(1)), ghost.w.min(1).mul(lead.oneMinus()).mul(body).mul(u.faint)));
-          // Ce qui porte passe derrière : moins de lumière et moins de couleur, sauf les billes et les tubes allumés.
-          base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)), hold.mul(lead.oneMinus()).mul(0.45)));
-          base.rgb.mulAssign(mix(vec3(1), mix(vec3(u.spotLow), u.spotTone.mul(u.spotHigh).mul(pale.mul(-0.5).add(1)).mul(mix(u.spotRest, float(1), live)), lead), hold));
-        });
-        const beyond = smoothstep(back.sub(1), back.sub(5), at.z).mul(u.hush).mul(u.spotGain).mul(solid);
-        // (Moins de couleur et de lumière, jamais un voile : un décor laiteux ne ressemble plus à du carton éclairé.)
-        base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)).mul(0.62), beyond));
-        return vec4(base.rgb.add(bounce.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid.mul(shade)).mul(u.giIntensity)).add(near), base.a);
-      })(),
-    );
-
-    // --- Flou de mouvement. Vitesse en pixels pendant le temps de pose.
-    const pixels = (v) => v.xy.mul(vec2(0.5, -0.5)).mul(u.shutter).mul(u.size);
-    const fastest = (source, step, count, centre) =>
-      Fn(() => {
-        const best = vec2(0).toVar();
-        const bestLength = float(0).toVar();
-        Loop(count, count, ({ i, j }) => {
-          const v = source.sample(uv().add(vec2(float(i), float(j)).sub(centre).mul(step))).level(0).xy;
-          const l = dot(v, v);
-          If(l.greaterThan(bestLength), () => {
-            bestLength.assign(l);
-            best.assign(v);
-          });
-        });
-        return vec4(best, 0, 1);
-      })();
-    const nearest = { minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false };
-    // Par pavé, la plus grande vitesse ; puis le maximum des pavés voisins.
-    const tiles = (this.tiles = rtt(fastest(speed, u.tileTexel.div(TILE / 2), 8, 3.5), 1, 1, nearest));
-    const spread = (this.spread = rtt(fastest(tiles, u.tileTexel, 3, 1), 1, 1, nearest));
-    const blurred = Fn(() => {
-      const base = lit.sample(uv());
-      const result = base.toVar();
-      // (Le tirage change à chaque image : figé, il laissait une trame sur ce qui file.)
-      const noise = interleavedGradientNoise(screenCoordinate.xy.add(fract(u.time.mul(9.7)).mul(64).floor().mul(5.588238)));
-      // Portée d'un pixel le long de la direction du flou : sa vitesse projetée sur cette
-      // direction, pas sa longueur. Un disque qui tourne sur son axe a, au bord, une vitesse
-      // tangente à sa silhouette : comptée en longueur, elle l'étalait hors du disque.
-      const reach = (at, dir) => min(dot(pixels(speed.sample(at).level(0)), dir).abs().mul(0.5), u.maxBlur);
-      const within = (d, r) => r.sub(d).add(0.5).clamp(0, 1);
-      // Pavé lu avec un léger décalage aléatoire : pas de frontière visible entre pavés.
-      const around = pixels(spread.sample(uv().add(vec2(noise, fract(noise.mul(7.13))).sub(0.5).mul(u.tileTexel))).level(0));
-      const span = length(around).mul(0.5).toVar();
-      If(span.greaterThanEqual(0.75), () => {
-        const dir = around.div(span.mul(2));
-        span.assign(min(span, u.maxBlur));
-        const mine = reach(uv(), dir).toVar();
-        const z = viewDist(uv()).toVar();
-        const extent = z.mul(0.02).add(0.08);
-        // Chaque prélèvement est un instant de la pose. Une bille qui file ne couvre un point qu'une part de
-        // ce temps : le reste revient à ce qu'il y a derrière elle. (Pondérée par les seuls prélèvements
-        // retenus, elle gardait son opacité sur toute sa traînée : une capsule pleine.)
-        const total = float(0).toVar();
-        const sum = vec3(0).toVar();
-        Loop(BLUR_SAMPLES, ({ i }) => {
-          const along = mix(-1, 1, float(i).add(noise).div(BLUR_SAMPLES)).mul(span);
-          const at = uv().add(dir.mul(along).div(u.size));
-          const d = along.abs();
-          const theirs = reach(at, dir);
-          const zs = viewDist(at);
-          const inFront = z.sub(zs).div(extent).add(0.5).clamp(0, 1);
-          const w = mix(within(d, mine), within(d, theirs), inFront);
-          sum.addAssign(lit.sample(at).level(0).rgb.mul(w));
-          total.addAssign(w);
-        });
-        result.assign(vec4(sum.add(base.rgb.mul(float(BLUR_SAMPLES).sub(total))).div(BLUR_SAMPLES), base.a));
+    // (Avant l'anticrénelage temporel : tout ceci se décide sur une profondeur en escalier, décalée à chaque image. Posé après,
+    // il recréait les marches que le lissage venait d'effacer, et les plans larges se hachaient.)
+    const staged = Fn(() => {
+      const base = beauty.sample(uv()).toVar();
+      // Hors des surfaces opaques (fond, vitres seules) : ni ombre ni lumière.
+      const solid = step(depthAt(uv()), 0.9999999);
+      const bounce = min(pyramid.sample(uv(), float(5)), u.giClamp);
+      // Lumière ambiante comme une autre : l'occlusion l'éteint au fond des creux et au
+      // contact des pièces (sans elle, ce voile uniforme aplatissait le modelé des contacts).
+      const shade = mix(1, occlusion.getAONode().r.clamp(0, 1), u.ao);
+      // (Plafonnée : le sol porte sa couleur dans son graphe et passerait ici pour du blanc.)
+      const near = min(pyramid.sample(uv(), float(3)), 2).mul(min(scenePass.getTextureNode('albedo').sample(uv()).rgb.add(0.03), 0.14)).mul(solid.mul(shade)).mul(u.giNear);
+      // Étagement : au fond d'une machine aussi dense, douze plans de rouages se cachent le jour les uns aux autres.
+      // L'occlusion à l'écran n'en voit rien (elle ne porte qu'à un mètre) : le fond y était aussi clair que le
+      // devant, et de loin tout se confondait en un treillis. Ce qui luit par soi-même n'y perd rien.
+      const at = u.cameraWorld.mul(vec4(viewAt(uv(), depthAt(uv())), 1)).xyz.toVar();
+      const { x: half, y: high, z: back, w: ahead } = u.frame;
+      const inside = smoothstep(half.add(0.5), half, at.x.abs()).mul(smoothstep(high.add(0.6), high, at.y)).mul(smoothstep(0.02, 0.5, at.y)).mul(step(back.sub(0.4), at.z));
+      const sunk = smoothstep(ahead, back, at.z).mul(inside).mul(u.frameDim).mul(smoothstep(0.5, 1.6, luminance(base.rgb)).oneMinus()).mul(solid);
+      base.rgb.mulAssign(sunk.oneMinus());
+      // Plan large : le chef opérateur pose sa lumière sur les instruments et la retire à ce qui les porte. À valeur
+      // égale, rails, montants et cordes ne font qu'une dentelle où l'œil ne trouve rien.
+      // (Distance au plus proche instrument, chacun une boîte : quelques opérations par boîte, et rien hors de la machine.)
+      const body = smoothstep(half.add(0.5), half, at.x.abs()).mul(smoothstep(high.add(2.4), high.add(1.8), at.y)).mul(smoothstep(0.02, 0.4, at.y)).mul(step(back.sub(1.4), at.z)).mul(smoothstep(u.spotNear.add(0.3), u.spotNear.sub(0.3), at.z)).mul(solid).mul(u.spotGain).toVar();
+      If(body.greaterThan(0.004), () => {
+        const off = float(1).toVar();
+        // Là où deux boîtes se touchent, leurs réglages se fondent : choisir la plus proche traçait à leur jonction des
+        // triangles sombres aux bords nets, sur le cylindre à picots.
+        const blend = vec4(0, 0, 0, 1e-4).toVar(); // (qui joue, lumière d'en haut, peaux blanches déjà en pleine lumière) × poids, poids
+        for (let i = 0; i < SPOTS; i++) {
+          const b = u.spots.element(i);
+          const q = at.xy.sub(b.xy).abs().sub(b.zw);
+          const from = u.spotFrom.element(i);
+          const deep = u.spotDeep.element(i);
+          const gap = max(max(q.x, q.y), at.z.sub(deep.x).abs().sub(deep.y)).toVar();
+          blend.addAssign(vec4(deep.z, from.y, from.z, 1).mul(smoothstep(0.3, -0.25, gap)));
+          off.assign(min(off, gap));
+        }
+        const live = blend.x.div(blend.w).toVar();
+        const fall = blend.y.div(blend.w).toVar();
+        const pale = blend.z.div(blend.w).toVar();
+        // (`fall` : une lumière qui vient d'en haut et se perd vers le bas, le long de l'élévateur.)
+        const lead = smoothstep(0.14, -0.06, off).mul(mix(float(1), smoothstep(-1, high, at.y).mul(0.95).add(0.05), fall)).toVar();
+        const calm = smoothstep(0.45, 1.55, luminance(base.rgb)).oneMinus(); // ce qui brille déjà n'en a pas besoin
+        const hold = body.mul(calm).toVar();
+        // Un fil plus fin que le grain de l'image s'y fond dans ce qu'il cache, au lieu de s'y découper en pointillé
+        // noir : vide des deux côtés, à moins de deux pixels, il prend pour part la couleur de ses voisins.
+        // (Une bille, trois fois plus large, garde la sienne ; les cordes des instruments aussi.)
+        const depthOf = (p) => viewAt(p, depthAt(p)).z.negate();
+        const here = depthOf(uv()).add(0.3).toVar();
+        const reach = u.size.y.mul(0.0021).div(u.size);
+        const ghost = vec4(0).toVar();
+        for (const way of [vec2(1, 0), vec2(0, 1)]) {
+          const [a, b] = [uv().add(way.mul(reach)), uv().sub(way.mul(reach))];
+          const alone = step(here, depthOf(a)).mul(step(here, depthOf(b)));
+          ghost.addAssign(vec4(beauty.sample(a).rgb.add(beauty.sample(b).rgb).mul(0.5), 1).mul(alone));
+        }
+        base.rgb.assign(mix(base.rgb, ghost.rgb.div(ghost.w.max(1)), ghost.w.min(1).mul(lead.oneMinus()).mul(body).mul(u.faint)));
+        // Ce qui porte passe derrière : moins de lumière et moins de couleur, sauf les billes et les tubes allumés.
+        base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)), hold.mul(lead.oneMinus()).mul(0.45)));
+        base.rgb.mulAssign(mix(vec3(1), mix(vec3(u.spotLow), u.spotTone.mul(u.spotHigh).mul(pale.mul(-0.5).add(1)).mul(mix(u.spotRest, float(1), live)), lead), hold));
       });
-      return result;
-    })();
+      const beyond = smoothstep(back.sub(1), back.sub(5), at.z).mul(u.hush).mul(u.spotGain).mul(solid);
+      // (Moins de couleur et de lumière, jamais un voile : un décor laiteux ne ressemble plus à du carton éclairé.)
+      base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)).mul(0.62), beyond));
+      return vec4(base.rgb.add(bounce.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid.mul(shade)).mul(u.giIntensity)).add(near), base.a);
+    });
+
 
     // --- Faisceaux des projecteurs dans la brume, au quart de la résolution.
     const vectors = () => Array.from({ length: BEAMS }, () => new Vector3());
@@ -642,7 +581,9 @@ export class PostFX {
             If(shape.z.greaterThanEqual(0), () => {
               visible.assign(litBy(shape.z, p));
             });
-            gathered.addAssign(visible.mul(radial.mul(spread).mul(fade)));
+            // (La lampe de la rosace : pas de brume dans le volume de la machine ni devant elle, elle la noyait jusque dans ses vides.)
+            const own = step(shape.z.abs(), 0.5).mul(smoothstep(u.frame.x.add(1.2), u.frame.x.sub(0.6), length(p.xz))).mul(smoothstep(u.frame.y.add(1), u.frame.y.sub(0.5), p.y)).mul(smoothstep(u.frame.z.sub(1.2), u.frame.z.add(0.4), p.z));
+            gathered.addAssign(visible.mul(radial.mul(spread).mul(fade)).mul(mix(float(1), u.beamFront, own)));
           });
           // Le vitrail reste net : la brume s'écarte de la ligne qui va de l'œil à la roue, et se densifie autour.
           If(shape.z.abs().lessThan(0.5), () => {
@@ -677,7 +618,7 @@ export class PostFX {
     );
     // Agrandissement : seuls comptent les voisins qui ont marché jusqu'à la même distance.
     const hazed = Fn(() => {
-      const base = blurred.toVar(); // (dans la même passe : personne d'autre ne lit l'image d'avant la brume)
+      const base = staged().toVar(); // (dans la même passe : personne d'autre ne lit l'image d'avant la brume)
       const reach = reachAt(uv()).toVar();
       const sum = vec3(0).toVar();
       const total = float(0).toVar();
@@ -706,7 +647,70 @@ export class PostFX {
     })();
     // (Avant la mise au point : l'objectif photographie la brume avec le reste. Ajoutée après le flou, elle suivait
     // une profondeur restée nette et cernait d'un trait clair tout ce qui se découpait sur le lointain.)
-    const veiled = rtt(hazed);
+    // (Et avant l'anticrénelage : comme l'étagement, elle se décide sur une profondeur en escalier.)
+    const airy = (this.airy = rtt(hazed, null, null, { type: HalfFloatType, depthBuffer: false }));
+    const lit = (this.taa = taau(airy, depth, speed, camera)).getTextureNode();
+
+    // --- Flou de mouvement. Vitesse en pixels pendant le temps de pose.
+    const pixels = (v) => v.xy.mul(vec2(0.5, -0.5)).mul(u.shutter).mul(u.size);
+    const fastest = (source, step, count, centre) =>
+      Fn(() => {
+        const best = vec2(0).toVar();
+        const bestLength = float(0).toVar();
+        Loop(count, count, ({ i, j }) => {
+          const v = source.sample(uv().add(vec2(float(i), float(j)).sub(centre).mul(step))).level(0).xy;
+          const l = dot(v, v);
+          If(l.greaterThan(bestLength), () => {
+            bestLength.assign(l);
+            best.assign(v);
+          });
+        });
+        return vec4(best, 0, 1);
+      })();
+    const nearest = { minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false };
+    // Par pavé, la plus grande vitesse ; puis le maximum des pavés voisins.
+    const tiles = (this.tiles = rtt(fastest(speed, u.tileTexel.div(TILE / 2), 8, 3.5), 1, 1, nearest));
+    const spread = (this.spread = rtt(fastest(tiles, u.tileTexel, 3, 1), 1, 1, nearest));
+    const blurred = Fn(() => {
+      const base = lit.sample(uv());
+      const result = base.toVar();
+      // (Le tirage change à chaque image : figé, il laissait une trame sur ce qui file.)
+      const noise = interleavedGradientNoise(screenCoordinate.xy.add(fract(u.time.mul(9.7)).mul(64).floor().mul(5.588238)));
+      // Portée d'un pixel le long de la direction du flou : sa vitesse projetée sur cette
+      // direction, pas sa longueur. Un disque qui tourne sur son axe a, au bord, une vitesse
+      // tangente à sa silhouette : comptée en longueur, elle l'étalait hors du disque.
+      const reach = (at, dir) => min(dot(pixels(speed.sample(at).level(0)), dir).abs().mul(0.5), u.maxBlur);
+      const within = (d, r) => r.sub(d).add(0.5).clamp(0, 1);
+      // Pavé lu avec un léger décalage aléatoire : pas de frontière visible entre pavés.
+      const around = pixels(spread.sample(uv().add(vec2(noise, fract(noise.mul(7.13))).sub(0.5).mul(u.tileTexel))).level(0));
+      const span = length(around).mul(0.5).toVar();
+      If(span.greaterThanEqual(0.75), () => {
+        const dir = around.div(span.mul(2));
+        span.assign(min(span, u.maxBlur));
+        const mine = reach(uv(), dir).toVar();
+        const z = viewDist(uv()).toVar();
+        const extent = z.mul(0.02).add(0.08);
+        // Chaque prélèvement est un instant de la pose. Une bille qui file ne couvre un point qu'une part de
+        // ce temps : le reste revient à ce qu'il y a derrière elle. (Pondérée par les seuls prélèvements
+        // retenus, elle gardait son opacité sur toute sa traînée : une capsule pleine.)
+        const total = float(0).toVar();
+        const sum = vec3(0).toVar();
+        Loop(BLUR_SAMPLES, ({ i }) => {
+          const along = mix(-1, 1, float(i).add(noise).div(BLUR_SAMPLES)).mul(span);
+          const at = uv().add(dir.mul(along).div(u.size));
+          const d = along.abs();
+          const theirs = reach(at, dir);
+          const zs = viewDist(at);
+          const inFront = z.sub(zs).div(extent).add(0.5).clamp(0, 1);
+          const w = mix(within(d, mine), within(d, theirs), inFront);
+          sum.addAssign(lit.sample(at).level(0).rgb.mul(w));
+          total.addAssign(w);
+        });
+        result.assign(vec4(sum.add(base.rgb.mul(float(BLUR_SAMPLES).sub(total))).div(BLUR_SAMPLES), base.a));
+      });
+      return result;
+    })();
+    const veiled = rtt(blurred);
 
     // --- Profondeur de champ.
     // Première passe : le disque de flou, tourné au hasard d'un pixel à l'autre ; elle laisse un
@@ -1129,7 +1133,7 @@ export class PostFX {
    * la reconstruit à la taille de sortie ; ce qui le suit travaille à cette taille.
    */
   setScale(scale) {
-    for (const pass of [this.scenePass, this.linearDepth, this.beauty, this.noteLight]) pass.setResolutionScale(scale);
+    for (const pass of [this.scenePass, this.linearDepth, this.beauty, this.airy, this.noteLight]) pass.setResolutionScale(scale);
   }
 
   /** Faisceaux de l'image : têtes du décor, et carte d'ombres de celles qui en ont une. */

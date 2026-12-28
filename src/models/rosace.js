@@ -16,9 +16,9 @@ export const ROSACE = {
   size: 0.43, // rayon, en part de la hauteur de la machine…
   least: 4.4, // … entre ces bornes (m)
   most: 6.1,
-  rise: 0.9, // hauteur de l'axe, en part de celle de la machine
-  aside: 0.33, // … et son écart au milieu, en part de sa demi-largeur (au plus `far`)
-  far: 5.4,
+  rise: 1.02, // hauteur de l'axe, en part de celle de la machine
+  aside: 0.5, // … et son écart au milieu, en part de sa demi-largeur (au plus `far`)
+  far: 6.4,
   z: -4.45, // plan de l'axe : derrière les rouages (−2,85), devant les poteaux du fond (−5,85)
   tilt: 0.07, // (rad) penchée en arrière : une bille posée reste dans son alvéole
   rim: 0.3, // (m) de la denture au premier anneau

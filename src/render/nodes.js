@@ -731,13 +731,14 @@ export function lathed(material, u) {
   const sharp = smoothstep(0.8, 2.4, fwidth(phase)).oneMinus();
   const out = unit(varying(axisView(vec3(positionGeometry.x, 0, positionGeometry.z)), 'vLatheOut'), 1e-5);
   const around = unit(varying(axisView(vec3(positionGeometry.z.negate(), 0, positionGeometry.x)), 'vLatheAround'), 1e-5);
-  // (Le tirage change à chaque image, et l'anticrénelage le moyenne : figé, il laissait un quadrillage sur le bronze.)
-  const dither = fract(fract(screenCoordinate.xy.add(fract(time.mul(9.7)).mul(64).floor().mul(5.588238)).dot(vec2(0.06711056, 0.00583715))).mul(52.9829189)).mul(2).sub(1);
+  // De loin, un sillon passe sous le pixel : ses pentes deviennent du satiné. (Tirées au hasard d'un pixel à l'autre, elles
+  // faisaient un semis de points noirs le long de chaque reflet.)
+  material.roughnessNode = material.roughnessNode.pow(4).add(sharp.oneMinus().mul(u.uLathe.y.mul(u.uLathe.y)).mul(0.5)).pow(0.25).clamp(0.05, 1);
   const angle = atan(p.z, p.x);
   const t = u.uShimmer.y;
   const wave = sin(angle.mul(5).add(t)).mul(sin(r.mul(38).sub(t.mul(0.6)))).add(sin(angle.mul(3).sub(t.mul(1.7))).mul(0.6));
   const bent = normalView
-    .sub(out.mul(mix(dither, cos(phase), sharp)).mul(u.uLathe.y))
+    .sub(out.mul(cos(phase).mul(sharp)).mul(u.uLathe.y))
     .add(out.mul(0.5).add(around).mul(wave.mul(u.uShimmer.x).mul(0.22).mul(smoothstep(0.03, 0.3, r))));
   material.normalNode = unit(bent);
   // L'éventail d'une cymbale : chaque sillon renvoie la lumière principale tout au long d'un rayon, pas en un point. (Les

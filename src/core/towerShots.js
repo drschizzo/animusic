@@ -567,8 +567,9 @@ function frameShot(plan, shot, t, aspect) {
     const dist = (Math.max((half * 0.86) / aspect, high / 2) / tan(LENS.finale)) * 1.02 + 1.4;
     const w = smoothstep(clamp((t - plan.rosace.last - 2.4) / 6.2, 0, 1));
     const near = ((R + 0.9) / tan(LENS.finale)) * 1.12 * Math.max(1, 1.2 / aspect);
-    const from = [c[0] - side * near * 0.42, c[1] + 0.4, c[2] + near * 0.92];
-    const [eye, aim] = [[-side * half * 0.62, 5.6, dist], [c[0] * 0.1, high * 0.42, 0.6]];
+    // (Du côté de la roue : de l'autre, le portique du cylindre, qui est devant elle, la barrait.)
+    const from = [c[0] + side * near * 0.42, c[1] + 0.4, c[2] + near * 0.92];
+    const [eye, aim] = [[side * half * 0.62, 8.2, dist * 1.04], [c[0] * 0.2, high * 0.4, 1]];
     return { position: from.map((v, k) => lerp(v, eye[k], w)), target: c.map((v, k) => lerp(v - (k === 1 ? R * 0.1 : 0), aim[k], w)), aperture: 0.1, fov: LENS.finale, rose: true };
   }
   const fit = Math.max(half / aspect, high / 2) / tan(LENS.wide) + 5;
