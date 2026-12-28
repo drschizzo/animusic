@@ -18,7 +18,7 @@ export const RAW = new THREE.Color(0x9ba0a8); // une bille qui a joué : de l'ac
 // (Au-delà, la bille sature : un disque blanc, sans volume ni couleur. C'est la lampe qui porte le choc autour d'elle.)
 const FLASH = 2.4; // surcroît d'éclat de la bille au contact
 const CHORD = 2.6; // cet éclat est multiplié pour les notes d'un accord que la lampe, seule par instrument, n'éclaire pas
-const FADE = 20; // (1/s) il s'éteint
+const FADE = 12; // (1/s) il s'éteint
 const COOL = 0.3; // (s) la bille perd sa couleur en ce temps, au plus tard quand le cornet l'avale
 const POWER = 3.4; // lampe du contact
 const CONTACT = 1.1; // éclat du point de contact, pour chaque bille

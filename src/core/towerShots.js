@@ -26,8 +26,8 @@ const WIDES = ['oblique', 'wide', 'three', 'low'];
 // début à la fin du plan. Sans cela, un instrument revenait trois fois dans le même cadre.
 const VIEWS = [
   { turn: [0.3, 0.12] },
-  { turn: [0.52, 0.36], close: true, slopes: [-0.2, -0.08, 0.13, 0] },
   { turn: [0.2, 0.42], macro: true, slopes: [0.24, 0.1, -0.1] },
+  { turn: [0.52, 0.36], close: true, slopes: [-0.2, -0.08, 0.13, 0] },
   { turn: [0.92, 0.72], close: true, slopes: [0.16, 0.02, 0.3] },
   { turn: [0.14, 0.34], slopes: [0.3, 0.13, 0] },
 ];
@@ -39,7 +39,7 @@ const DEBUTS = [
   { turn: [0.58, 0.4], slopes: [0.34, 0.2, 0.13] },
 ];
 const FULL = 0.5; // part de l'image que la machine occupe au moins dans un plan de circuit ; en dessous, on filme surtout un mur
-const MACRO = { fov: 21, half: 1.25 };
+const MACRO = { fov: 21, half: 1.25, share: 0.6 }; // (share : part des frappes du plan qui doit tomber dans l'image)
 const PUSH = 0.6; // part du chemin parcourue vers la zone frappée pendant un portrait
 const WANT = { bay: 6, solo: 6.5, debut: 5, ride: 9, heart: 6, mint: 7, beat: 5.5, leap: 6.5, hops: 6, duo: 8, rose: 7, arm: 6.5, wide: 6, oblique: 6.5, three: 6, low: 6 }; // (s) durées visées
 const LEAD = 0.9; // (s) avance du plan sur une première note
@@ -138,10 +138,8 @@ export function planTowerShots(ensemble) {
     const from = been.n || visits.size;
     for (let i = 0; i < list.length; i++) {
       const view = list[(from + i) % list.length];
-      const zone = view.close || view.macro ? playedZone(ensemble, bay, a, b) : null;
+      const zone = view.macro ? hotZone(ensemble, bay, a, b) : view.close ? playedZone(ensemble, bay, a, b) : null;
       if ((view.close || view.macro) && !zone) continue;
-      // (De très près, tout ce qui joue doit tenir dans l'image : une frappe hors champ ne raconte rien.)
-      if (view.macro && (zone.path || zone.tall || zone.half > MACRO.half || instruments[bay.instrument]?.kind === 'drums')) continue;
       const above = TOPS.has(instruments[bay.instrument]?.kind);
       const slopes = above ? ABOVE : (view.slopes ?? SLOPES);
       const seen = clearView(tower, s.bays, -been.side, zone, slopes, view.turn);
@@ -238,6 +236,22 @@ function playedZone({ instruments }, bay, a, b) {
   const half = Math.max(...at.map((p) => Math.abs(p[0] - mid(0)))) + 0.5;
   // Trop étendu pour un plan serré : la caméra suit les notes.
   return { x: mid(0), y: mid(1), half: Math.min(half, 1.6), tall, path: half > 1.6 ? shots.map((q, i) => [q.time, at[i][0]]) : null };
+}
+
+/** Très gros plan : la fenêtre où tombent le plus de billes, si elle porte l'essentiel des notes ; sinon null. */
+function hotZone({ instruments }, bay, a, b) {
+  const ins = instruments[bay.instrument];
+  if (ins.model.archets || ins.kind === 'drums') return null;
+  const f = frameOf(ins);
+  const at = (ins.model.row?.shots ?? ins.model.shots ?? []).filter((q) => q.time >= a && q.time < b && q.station?.hit).map((q) => f.toWorld(q.station.hit));
+  let best = [];
+  for (const p of at) {
+    const inside = at.filter((q) => q[0] >= p[0] && q[0] <= p[0] + 2 * (MACRO.half - 0.3));
+    if (inside.length > best.length) best = inside;
+  }
+  if (best.length < 3 || best.length < MACRO.share * at.length) return null;
+  const mid = (k) => (Math.min(...best.map((p) => p[k])) + Math.max(...best.map((p) => p[k]))) / 2;
+  return { x: mid(0), y: mid(1), half: Math.min(MACRO.half, Math.max(...best.map((p) => Math.abs(p[0] - mid(0)))) + 0.5), tall: false, path: null };
 }
 
 /** Le même cadre à l'instant t : il glisse avec les notes, lissées sur quelques secondes. */

@@ -190,7 +190,7 @@ export class RosaceView {
     kit.add(steel, rod(back, [cx, cy + 0.22 * Math.sin(o.tilt), cz + 0.22], 0.085, 28));
     kit.add(iron, toZ(ring(0.27, 0.115, 0.3, 0.03, 40)).translate(...back));
     kit.add(brass, toZ(ring(0.3, 0.2, 0.08, 0.02, 40)).translate(back[0], back[1], back[2] + 0.13));
-    const spread = Math.min(2.6, R * 0.45);
+    const { spread } = this.model;
     for (const s of [-1, 1]) {
       const foot = [cx + s * spread, 0.05, zb];
       kit.add(iron, rod([cx + s * 0.16, back[1] - 0.2, zb], foot, 0.075, 18));

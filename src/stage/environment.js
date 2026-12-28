@@ -100,10 +100,10 @@ export const FILM = {
  * léchée par sa rampe (`wash`), et la couleur de la section n'y est plus qu'une nuance.
  */
 export const SALLE = {
-  key: { from: [-0.7, 0.66, 0.5], power: 5.6, spread: 0.06, color: 0xffd9ae },
+  key: { from: [-0.7, 0.66, 0.5], power: 6.2, spread: 0.06, color: 0xffe6cb },
   env: 0.44,
   face: { power: 0.42, color: 0xffe6c8 },
-  back: { power: 3.4, angle: 0.4, cool: 0.55 },
+  back: { power: 4.4, angle: 0.4, cool: 0.8 },
   volume: 0.32,
   wash: 1.5,
   shell: 0.3, // les lattes, foncées : la salle recule, l'orchestre s'en détache
@@ -291,8 +291,8 @@ const SHELL_SPAN = (210 * Math.PI) / 180; // ouverture de la conque, centrée su
 const SLAT_TIERS = 3;
 const SLAT_MAX = 420; // lattes par étage
 const PLINTH_H = 1;
-/** Plancher d'origine : chêne fumé, assez clair pour porter les flaques de lumière ; un thème peut le teinter (`floor`). */
-const FLOOR = 0x4a3626;
+/** Plancher d'origine : chêne fumé, froid, plus sombre que les estrades : les instruments s'en détachent ; un thème peut le teinter (`floor`). */
+const FLOOR = 0x35302d;
 
 /**
  * Conque de scène : paroi courbe derrière l'orchestre, habillée de lattes de bois sur
@@ -334,7 +334,7 @@ class StageShell {
    * Essence des lattes (couleur linéaire, chêne fumé, froid : l'orchestre, en bois chaud, s'y détache), chaque latte
    * d'une nuance un peu différente (tirage fixe : même décor à chaque fois).
    */
-  paint(wood = [0.092, 0.08, 0.082]) {
+  paint(wood = [0.062, 0.078, 0.108]) {
     const [r, g, b] = wood.map((v) => v * SALLE.shell);
     const slats = this.slats;
     this.uniforms.uSlat.value.setRGB(r, g, b);
@@ -950,13 +950,14 @@ export class Environment {
   /** Éclairage de la salle, en lumières de tournage : tout ce qui éclaire une pièce peut être caché par une autre. */
   concert(lit, mood) {
     const { rose, dusk } = this.dusk(lit);
-    const on = (0.12 + 0.88 * lit.base) * dusk;
+    const on = (0.22 + 0.78 * lit.base) * dusk;
     this.key.color.setHex(this.salle.key.color);
-    this.key.intensity = this.salle.key.power * on * (1 + 0.5 * this.wide);
+    this.key.intensity = this.salle.key.power * on * (1 + 0.9 * this.wide);
     this.scene.environmentIntensity = this.salle.env * (0.36 + 0.64 * lit.base + 0.9 * (lit.dawn ?? 0)) * (0.25 + 0.75 * dusk);
     this.moonlight(lit, this.salle);
     this.nightRim(lit, on);
-    this.follows[0].light.intensity *= this.salle.face.power;
+    // (De près, la rosace a sa poursuite : sans elle, seules les billes sortaient du noir.)
+    this.follows[0].light.intensity *= this.salle.face.power * (this.roseShot ? 3 : 1);
     this.follows[0].light.color.lerp(_c2.setHex(this.salle.face.color), 0.6);
     const back = this.follows[1].light;
     back.color.setHex(0xb8d0ff).lerp(_c2.setHex(this.theme.rimCool), 1 - this.salle.back.cool);
@@ -1015,7 +1016,7 @@ export class Environment {
     const deep = this.theme.world === 'papier' ? ROSE_LAMP.dusk * 0.85 : ROSE_LAMP.dusk;
     // (Quand elle s'éteint, le jour ne revient pas : la nuit tient tant que le plateau est éteint.)
     const night = this.slide.view ? Math.max(Math.min(1, rose), 1 - lit.base) : 0;
-    return { rose, dusk: 1 - deep * night * (1 - 0.8 * (lit.dawn ?? 0)) * (this.roseShot ? 1 : 0.3 + 0.7 * this.wide) }; // (de près, la frappe garde son jour)
+    return { rose, dusk: 1 - deep * night * (1 - 0.8 * (lit.dawn ?? 0)) * (this.roseShot ? (this.filmed ? 1 : 0.35) : 0.3 + 0.7 * this.wide) }; // (de près, la frappe garde son jour)
   }
 
   /** Éclairage de l'atelier : même conduite que la salle (allumage, extinction, éclats), en lumières de tournage. */

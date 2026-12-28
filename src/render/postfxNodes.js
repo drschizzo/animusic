@@ -178,7 +178,7 @@ export class PostFX {
       spots: uniformArray(Array.from({ length: SPOTS }, () => new Vector4(1e3, 0, 0, 0))), // instruments : centre et demi-côtés, de face
       spotFrom: uniformArray(Array.from({ length: SPOTS }, () => new Vector4())), // et leur arrière (z)
       spotDeep: uniformArray(Array.from({ length: SPOTS }, () => new Vector4(0, 50, 1, 0))), // leur milieu et demi-profondeur (z), et s'il joue (0..1)
-      spotRest: uniform(0.62), // lumière d'un instrument au repos, par rapport à celui qui joue
+      spotRest: uniform(0.52), // lumière d'un instrument au repos, par rapport à celui qui joue
       spotNear: uniform(3.2), // (z) au-delà, plus rien de la machine
       spotGain: uniform(0), // de près : 0 ; plan large : 1
       frameDim: uniform(0), // ce que perd de lumière son plan le plus reculé
@@ -1038,8 +1038,8 @@ export class PostFX {
     const u = this.uniforms;
     this.spotted = true;
     u.frameDim.value = u.hush.value = 0;
-    u.spotLow.value = look?.hallLow ?? 0.85;
-    u.spotHigh.value = look?.hallHigh ?? 2.6;
+    u.spotLow.value = look?.hallLow ?? 0.72;
+    u.spotHigh.value = look?.hallHigh ?? 3.1;
     u.spotTone.value.set(...(look?.tone ?? [1, 1, 1]));
     u.spotNear.value = R + 1;
     u.frame.value.set(R + 1, 7, -R - 1, R + 1);

@@ -43,9 +43,9 @@ import { TRUNK_DEFAULTS } from '../models/trunks.js';
 
 export const DIRECTOR_DEFAULTS = {
   heroChance: 0.24, // part des plans au ras de l'estrade, au grand-angle
-  detailShare: 0.075, // … et au plus cette part du morceau
-  detailChance: 0.35, // part des gros plans sur la frappe, dans un solo ou un moment fort (voir detailHeat)
-  detailHeat: 0.62, // intensité de la musique à partir de laquelle un gros plan est permis hors d'un solo
+  detailShare: 0.09, // … et au plus cette part du morceau
+  detailChance: 0.5, // part des gros plans sur la frappe, dans un solo ou un moment fort (voir detailHeat)
+  detailHeat: 0.55, // intensité de la musique à partir de laquelle un gros plan est permis hors d'un solo
   detailField: 0.72, // (m) demi-hauteur du champ, au moins : ≈ 2,6 m de large
   wholeEvery: 35, // (s) un instrument pas vu en entier depuis ce temps-là l'est d'abord
   whole: 1.12, // largeur du champ d'un plan entier, en largeurs apparentes de l'instrument

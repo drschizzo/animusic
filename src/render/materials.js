@@ -653,7 +653,7 @@ export const mat = {
   lacquer: (color, metalness = 0.55) =>
     detail(P({ color: tone(color), roughness: 0.42, metalness, clearcoat: 1, clearcoatRoughness: 0.06 }), { scale: 2.5, bump: 0.03, rough: 0.12, wear: WEAR.lacquer }),
   /** Parquet verni des estrades et des socles (voir nodes.deckBoards) ; `planks` : les lames sont de vraies pièces (machineKit, `board`), pas un dessin. */
-  deck: (color = 0x6a4630, planks = false) => {
+  deck: (color = 0x5e4635, planks = false) => {
     if (planks) color = 0x614733; // chêne fumé : moins rouge que le parquet des estrades
     const m = P({ color, roughness: 0.6, metalness: 0, clearcoat: 0.22, clearcoatRoughness: 0.36 }); // vernis satiné : un projecteur s'y étale, il n'y brûle pas
     m.userData.freezable = true;
