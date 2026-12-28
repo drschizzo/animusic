@@ -117,7 +117,6 @@ import {
   varyingProperty,
   velocity,
   screenSize,
-  positionPrevious,
 } from 'three/tsl';
 
 import { VOICE, VOICES, voiceLevels } from '../core/voices.js';
@@ -654,7 +653,6 @@ export function rimmed(material, edge, fine = false) {
  * Corde ou fil : à trois pixels de large, un cylindre éclairé de partout devient un trait plat. Le flanc, qui ne voit que
  * les pièces voisines, s'y assombrit franchement, et l'axe garde un filet de lumière : la corde reste ronde.
  */
-const STRAND_PIXELS = 1.5;
 const strands = new WeakMap();
 const plainStrand = {};
 export function strung(material) {
@@ -665,19 +663,7 @@ export function strung(material) {
     strands.set(base ?? plainStrand, (node = (base ?? materialColor).mul(mix(float(0.2), float(1), smoothstep(0.3, 0.98, facing)))));
   }
   material.colorNode = node;
-  // De loin, une corde passe sous le pixel : l'image, qui n'a qu'un échantillon par point, la découpait en tirets. Elle y
-  // garde une largeur d'un pixel et demi. (Repère du cylindre : son axe est y, sa normale est radiale.)
-  const setupPosition = material.setupPosition;
-  material.setupPosition = function (builder) {
-    setupPosition.call(this, builder);
-    const r = length(positionGeometry.xz);
-    const away = modelViewMatrix.mul(vec4(positionLocal, 1)).z.negate().max(0.1);
-    const pixel = away.mul(2).div(cameraProjectionMatrix.element(1).element(1).mul(screenSize.y));
-    const more = normalLocal.mul(pixel.mul(STRAND_PIXELS / 2).sub(r).clamp(0, 0.012)).toVar();
-    positionLocal.addAssign(more);
-    positionPrevious.addAssign(more); // (sans quoi l'épaississement passait pour une vitesse)
-    return positionLocal;
-  };
+  material.strand = true; // épaissie de loin, une fois fusionnée (slotPose)
   return material;
 }
 
@@ -1217,15 +1203,23 @@ export function poseSlots(count) {
  * Pièce mobile d'un maillage fusionné : sommet et normale passés par la matrice de sa
  * case (attribut `poseSlot`), vitesse à l'écran tirée de la matrice de l'image précédente.
  * Les sommets restent dans le repère de leur pièce : grain et relief collent à la pièce.
+ * Une corde (`strand`, voir strung) garde de loin un pixel et demi de large : plus fine que le grain de l'image, qui n'a
+ * qu'un échantillon par point, elle s'y découpait en tirets. (Son cylindre est debout dans son repère.)
  */
+const STRAND_PIXELS = 1.5;
 export function slotPose(material) {
-  const r = recipe('slotPose', () => {
+  const strand = Boolean(material.strand);
+  const r = recipe(`slotPose|${strand}`, () => {
     const slot = floor(attribute('poseSlot', 'float').add(0.5));
     const row = (k) => {
       const i = slot.mul(POSE_TEXELS).add(k);
       return textureLoad(poseAtlas.texture, ivec2(mod(i, POSE_W).toInt(), floor(i.div(POSE_W)).toInt()));
     };
     const apply = (k, p) => vec3(row(k).dot(p), row(k + 1).dot(p), row(k + 2).dot(p));
+    const radius = length(positionGeometry.xz);
+    const away = strand ? modelViewMatrix.mul(vec4(apply(0, vec4(positionGeometry, 1)), 1)).z.negate().max(0.1) : null;
+    const pixel = strand ? away.mul(2).div(cameraProjectionMatrix.element(1).element(1).mul(screenSize.y)) : null;
+    const wider = strand ? vec3(positionGeometry.x, 0, positionGeometry.z).div(radius.max(1e-5)).mul(pixel.mul(STRAND_PIXELS / 2).sub(radius).clamp(0, 0.012)) : vec3(0);
     const position = Fn(() => {
       const a = row(0);
       const b = row(1);
@@ -1238,10 +1232,10 @@ export function slotPose(material) {
       const n = normalLocal;
       const turned = c1.cross(c2).mul(n.x).add(c2.cross(c0).mul(n.y)).add(c0.cross(c1).mul(n.z));
       normalLocal.assign(unit(turned.mul(sign(c0.dot(c1.cross(c2)))), 1e-12));
-      const p = vec4(positionLocal, 1);
+      const p = vec4(positionLocal.add(wider), 1);
       return vec3(a.dot(p), b.dot(p), c.dot(p));
     })();
-    const before = modelWorldMatrix.mul(vec4(apply(3, vec4(positionGeometry, 1)), 1)).xyz;
+    const before = modelWorldMatrix.mul(vec4(apply(3, vec4(positionGeometry.add(wider), 1)), 1)).xyz;
     return { position, velocity: mrt({ velocity: screenVelocity(positionWorld, before) }) };
   });
   material.positionNode = r.position;
