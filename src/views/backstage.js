@@ -153,7 +153,9 @@ function workbench(add, balls, m) {
   for (const sx of [-1, 1])
     for (const sz of [-1, 1]) add(roundedBox(0.05, H - 0.05, 0.05, 0.006, m.green), sx * (W / 2 - 0.05), (H - 0.05) / 2, sz * (D / 2 - 0.05));
   add(roundedBox(W - 0.1, 0.03, D - 0.1, 0.006, m.green), 0, 0.18, 0); // étagère basse
-  add(roundedBox(W, 0.7, 0.02, 0.006, m.green), 0, H + 0.35, -D / 2 + 0.01); // panneau à outils
+  // Râtelier à outils, ajouré : un panneau plein n'était, vu de dos, qu'un grand carré noir devant l'orchestre.
+  for (const y of [0.3, 0.44, 0.58]) add(roundedBox(W, 0.035, 0.02, 0.005, m.green), 0, H + y, -D / 2 + 0.01);
+  for (const x of [-W / 2 + 0.03, W / 2 - 0.03]) add(roundedBox(0.04, 0.62, 0.024, 0.005, m.green), x, H + 0.3, -D / 2 + 0.01);
   // Outils accrochés : clés, marteau, tournevis (barres et têtes simples).
   for (let k = 0; k < 6; k++) {
     const x = -0.6 + k * 0.17;

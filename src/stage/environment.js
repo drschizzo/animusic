@@ -30,7 +30,7 @@ const FOLLOW_HEADS = [7, 1];
 /** Le contre-jour derrière la rosace : son recul (m), son ouverture, et le point du sol qu'il vise à travers elle. */
 const ROSE_LAMP = { behind: 15, angle: 0.62, across: 0.1, ahead: 9, hall: 0.12, air: 8, power: 3, dusk: 0.62 };
 const NIGHT_RIM = 5; // force du liseré quand le plateau est éteint
-const MOON = { atelier: 0.3, abysses: 0.18, papier: 0.08, neon: 0.3, temple: 0.1 }; // finale : ce qui reste de la clé, rapporté à celle du jeu
+const MOON = { atelier: 0.3, abysses: 0.34, papier: 0.12, neon: 0.6, temple: 0.18 }; // finale : ce qui reste de la clé, rapporté à celle du jeu
 const HOLD = 2.5; // (s) une tête de poursuite garde son instrument au moins ce temps, s'il joue
 const SLEW = 3; // (m/s) vitesse maximale du point visé au sol par une tête
 // Machine unique : ses instruments sont empilés, les poursuites les prennent de face, depuis le balcon de la salle.

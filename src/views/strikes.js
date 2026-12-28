@@ -20,9 +20,9 @@ const FLASH = 2.4; // surcroît d'éclat de la bille au contact
 const CHORD = 2.6; // cet éclat est multiplié pour les notes d'un accord que la lampe, seule par instrument, n'éclaire pas
 const FADE = 12; // (1/s) il s'éteint
 const COOL = 0.3; // (s) la bille perd sa couleur en ce temps, au plus tard quand le cornet l'avale
-const POWER = 3.4; // lampe du contact
+const POWER = 2.6; // lampe du contact
 const CONTACT = 1.1; // éclat du point de contact, pour chaque bille
-const REACH = 2.2; // (m) sa portée : l'instrument frappé, pas ses voisins
+const REACH = 1.3; // (m) sa portée : la pièce frappée ; plus loin, dix cordes voisines semblaient sonner avec elle
 
 /** Gain à donner à la lueur d'une pièce frappée (voir Environment.setPlace). */
 export const struck = () => realism.struck;

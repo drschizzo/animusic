@@ -412,7 +412,7 @@ export class PostFX {
           const alone = step(here, depthOf(a)).mul(step(here, depthOf(b)));
           ghost.addAssign(vec4(beauty.sample(a).rgb.add(beauty.sample(b).rgb).mul(0.5), 1).mul(alone));
         }
-        base.rgb.assign(mix(base.rgb, ghost.rgb.div(ghost.w.max(1)), ghost.w.min(1).mul(lead.oneMinus()).mul(body).mul(u.faint)));
+        base.rgb.assign(mix(base.rgb, ghost.rgb.div(ghost.w.max(1)), ghost.w.min(1).mul(lead.oneMinus()).mul(body).mul(u.faint).mul(smoothstep(u.focus.mul(0.6), u.focus.mul(0.9), here))));
         // Ce qui porte passe derrière : moins de lumière et moins de couleur, sauf les billes et les tubes allumés.
         base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)), hold.mul(lead.oneMinus()).mul(0.45)));
         // (Jamais au-delà du blanc : un tuyau clair, dans la boîte d'un instrument, y brûlait et l'emportait sur ce qui joue.)
@@ -422,7 +422,7 @@ export class PostFX {
         // plié sous celui des instruments. (Ce qui a une couleur, une note, une bille allumée, garde la sienne.)
         const glare = luminance(base.rgb).toVar();
         const tinted = smoothstep(0.35, 0.65, max(base.r, max(base.g, base.b)).sub(min(base.r, min(base.g, base.b))).div(max(base.r, max(base.g, base.b)).max(1e-3)));
-        const folded = min(glare, float(0.3).add(glare.sub(0.3).max(0).mul(0.18)));
+        const folded = min(glare, float(0.06).add(glare.sub(0.06).max(0).mul(0.14)));
         base.rgb.mulAssign(mix(float(1), folded.div(glare.max(1e-3)), body.mul(tinted.oneMinus()).mul(step(0.001, u.floorDim))));
       });
       const beyond = smoothstep(back.sub(1), back.sub(5), at.z).mul(u.hush).mul(u.spotGain).mul(solid);
@@ -434,7 +434,10 @@ export class PostFX {
       const aside = smoothstep(half.add(1), half.add(2.5), length(at.xz)).mul(smoothstep(0.1, 0.6, at.y));
       const [top, low] = [max(base.r, max(base.g, base.b)), min(base.r, min(base.g, base.b))];
       const plain = smoothstep(0.72, 0.42, top.sub(low).div(top.max(1e-4))).mul(smoothstep(0.12, 0.03, at.y));
-      base.rgb.mulAssign(max(max(behindRose, aside).mul(0.84).mul(u.nightfall), plain.mul(max(u.nightfall.mul(0.6), u.floorDim.mul(u.spotGain)))).oneMinus());
+      // (Une lampe derrière le mur brûle les vitres et les fers qu'elle touche : rien, là-bas, ne luit plus que le vitrail.)
+      const dull = smoothstep(0.75, 0.5, top.sub(low).div(top.max(1e-4)));
+      base.rgb.mulAssign(mix(float(1), min(float(0.3).div(luminance(base.rgb).max(1e-3)), 1), behindRose.mul(u.nightfall.min(1)).mul(dull)));
+      base.rgb.mulAssign(max(max(behindRose, aside).mul(0.74).mul(u.nightfall), plain.mul(max(u.nightfall.mul(0.6), u.floorDim.mul(u.spotGain)))).oneMinus());
       return vec4(base.rgb.add(bounce.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid.mul(shade)).mul(u.giIntensity)).add(near), base.a);
     });
 
@@ -865,7 +868,40 @@ export class PostFX {
       return result;
     })();
 
-    const sharp = rtt(focused);
+    // Derniers escaliers. La mise au point tranche d'après une profondeur que rien ne lisse : là où un objet se découpe sur un
+    // fond flou, on suit le bord et on le fond le long de sa pente (FXAA, version courte). Ailleurs, l'image reste telle quelle.
+    const cut = rtt(focused);
+    const sharp = rtt(
+      Fn(() => {
+        const px = vec2(1).div(u.size);
+        const result = vec4(cut.sample(uv()).rgb, 1).toVar();
+        const here = coc(lensAt(uv()).x).toVar();
+        const [low, high] = [here.toVar(), here.toVar()];
+        for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const c = coc(lensAt(uv().add(vec2(x, y).mul(px))).x).toVar();
+          low.assign(min(low, c));
+          high.assign(max(high, c));
+        }
+        If(high.greaterThan(0.8).and(high.sub(low).greaterThan(0.4)), () => {
+          const tone = (c) => { const l = luminance(c); return l.div(l.add(0.4)); };
+          const at = (x, y) => cut.sample(uv().add(vec2(x, y).mul(px))).level(0).rgb;
+          const [nw, ne, sw, se, m] = [tone(at(-1, -1)), tone(at(1, -1)), tone(at(-1, 1)), tone(at(1, 1)), tone(result.rgb)].map((v) => v.toVar());
+          const least = min(m, min(min(nw, ne), min(sw, se))).toVar();
+          const most_ = max(m, max(max(nw, ne), max(sw, se))).toVar();
+          If(most_.sub(least).greaterThan(most_.mul(0.08).max(0.015)), () => {
+            const way = vec2(sw.add(se).sub(nw.add(ne)), nw.add(sw).sub(ne.add(se))).toVar();
+            const small = float(1).div(min(way.x.abs(), way.y.abs()).add(max(nw.add(ne).add(sw).add(se).mul(0.03), 0.008)));
+            way.assign(clamp(way.mul(small), vec2(-6), vec2(6)));
+            const along = (k) => cut.sample(uv().add(way.mul(k).mul(px))).level(0).rgb;
+            const near = along(-1 / 6).add(along(1 / 6)).mul(0.5).toVar();
+            const wide = near.mul(0.5).add(along(-0.5).add(along(0.5)).mul(0.25)).toVar();
+            const l = tone(wide).toVar();
+            result.rgb.assign(select(l.lessThan(least).or(l.greaterThan(most_)), near, wide));
+          });
+        });
+        return result;
+      })(),
+    );
 
     // --- Halo, puis objectif.
     const halo = (image) => {

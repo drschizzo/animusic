@@ -49,8 +49,11 @@ const LEAD = 0.9; // (s) avance du plan sur une première note
 const LATE = 16; // (s) passé ce délai, une entrée n'en est plus une
 const LEAST = 2.2; // (s) plan le plus court
 
+const frames = new WeakMap(); // étage → repère de son instrument
+
 export function planTowerShots(ensemble) {
   const { tower, instruments, meter = [] } = ensemble;
+  for (const b of tower.bays) if (instruments[b.instrument]) frames.set(b, frameOf(instruments[b.instrument]));
   const bars = meter.filter((m) => m.bar).map((m) => m.time);
   const beats = meter.map((m) => m.time);
   const start = Math.min(0, ensemble.start) - 6;
@@ -354,11 +357,32 @@ export function clearView(tower, bays, side, close = null, slopes = SLOPES, turn
   for (const [i, slope] of slopes.entries())
     for (const way of [side, -side]) {
       const eyes = [0, 1].map((u) => bayEye(frame, way, slope, u, turn));
-      const hidden = bays.reduce((sum, bay) => sum + eyes.reduce((q, eye) => q + hiddenPart(tower, bay, eye, close), 0) / 2, 0) / bays.length;
+      const hidden = bays.reduce((sum, bay) => sum + eyes.reduce((q, eye) => q + hiddenPart(tower, bay, eye, close) + 0.3 * barred(tower, bay, eye, close), 0) / 2, 0) / bays.length;
       const cost = hidden + i * 0.05 + (way === side ? 0 : 0.02);
       if (!best || cost < best.cost) best = { cost, hidden, side: way, slope };
     }
   return { side: best.side, slope: best.slope, hidden: best.hidden };
+}
+
+/** Part de la zone de frappe (du contact à la course de la bille au-dessus) que barre la poutre à billes de l'instrument lui-même. */
+function barred(tower, bay, eye, close) {
+  const row = tower.lanes?.find((l) => l.instrument === bay.instrument)?.row;
+  if (!row?.ramps?.length || !frames.has(bay)) return 0;
+  const { toWorld } = frames.get(bay);
+  const beams = row.ramps.map(([y, z]) => toWorld([0, y, z]));
+  const hits = row.stations.filter((s) => s.shots.length).map((s) => toWorld(s.hit)).filter((p) => !close || Math.abs(p[0] - close.x) <= close.half);
+  let count = 0;
+  for (const p of hits)
+    for (const up of [0, 0.25, 0.5])
+      for (const [, y, z] of beams) {
+        const u = (z - p[2]) / (eye[2] - p[2]);
+        if (u <= 0 || u >= 1) continue;
+        if (Math.abs(lerp(p[1] + up, eye[1], u) - y) < 0.11) {
+          count++;
+          break;
+        }
+      }
+  return hits.length ? count / (3 * hits.length) : 0;
 }
 
 /** Part d'un étage cachée par ses voisins, vue de `eye` (0 : tout se voit). */
