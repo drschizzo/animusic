@@ -174,6 +174,7 @@ export class PostFX {
       eye: uniform(new Vector3()),
       giIntensity: uniform(0.2),
       spotLow: uniform(0.6), // part de lumière laissée à la structure
+      wheel: uniform(new Vector4(0, -1e4, 0, 1)), // orchestre : la rosace (centre, rayon)
       wallDim: uniform(0), // orchestre, plan large : ce que les murs perdent de lumière
       nightfall: uniform(0), // finale : le décor s'enfonce dans la nuit derrière la machine, 0..1
       faint: uniform(0.35), // plan large : part de l'arrière-plan dans un fil plus fin que le grain
@@ -397,6 +398,8 @@ export class PostFX {
       const body = smoothstep(half.add(0.5), half, at.x.abs()).mul(smoothstep(high.add(2.4), high.add(1.8), at.y)).mul(smoothstep(0.02, 0.4, at.y)).mul(step(back.sub(1.4), at.z)).mul(smoothstep(u.spotNear.add(0.3), u.spotNear.sub(0.3), at.z)).mul(solid).mul(u.spotGain).toVar();
       // (L'orchestre est rond : la boîte y mordait sur la conque, et y découpait un grand panneau noir.)
       body.mulAssign(mix(float(1), smoothstep(half.sub(0.1), half.sub(0.7), length(at.xz)), step(0.001, u.floorDim)));
+      // (La rosace n'est la boîte de personne : prise pour un support, elle perdait les quatre cinquièmes de sa lumière.)
+      body.mulAssign(smoothstep(u.wheel.w.add(0.35), u.wheel.w.add(0.9), length(at.sub(u.wheel.xyz))));
       If(body.greaterThan(0.004), () => {
         const off = float(1).toVar();
         // Là où deux boîtes se touchent, leurs réglages se fondent : choisir la plus proche traçait à leur jonction des
@@ -1121,6 +1124,7 @@ export class PostFX {
     if (!tower && hall) return this.setHall(hall, look);
     u.spotNear.value = 3.2;
     u.floorDim.value = u.wallDim.value = 0;
+    u.wheel.value.set(0, -1e4, 0, 1);
     u.frameDim.value = tower ? (look?.sunk ?? 0.35) : 0; // (décor clair derrière : moins, l'ombre y paraîtrait sans cause)
     this.spotted = Boolean(tower);
     u.spotLow.value = look?.low ?? 0.46;
@@ -1150,14 +1154,16 @@ export class PostFX {
   }
 
   /** L'orchestre : même conduite dans un plan d'ensemble. Chaque instrument est une boîte posée sur son estrade ; pieds, rails et tapis reculent. */
-  setHall({ instruments, stageRadius: R }, look) {
+  setHall({ instruments, stageRadius: R, rosace }, look) {
     const u = this.uniforms;
+    if (rosace) u.wheel.value.set(...rosace.hub, rosace.R);
+    else u.wheel.value.set(0, -1e4, 0, 1);
     this.spotted = true;
     u.frameDim.value = u.hush.value = 0;
     u.floorDim.value = 0.8;
     u.wallDim.value = 0.5;
-    u.spotRest.value = 0.48; // (de si loin, un instrument au repos au tiers de sa lumière se perdait dans ses propres pieds)
-    u.spotLow.value = look?.hallLow ?? 0.2;
+    u.spotRest.value = 0.3; // (de si loin, un instrument au repos au tiers de sa lumière se perdait dans ses propres pieds)
+    u.spotLow.value = look?.hallLow ?? 0.13;
     u.spotHigh.value = look?.hallHigh ?? 7.5;
     u.spotTone.value.set(...(look?.tone ?? [1, 1, 1]));
     u.spotNear.value = R + 1;
@@ -1190,7 +1196,7 @@ export class PostFX {
     const u = this.uniforms;
     if (air?.clumps) this.mistMap.value = leaves();
     u.airLoss.value.set(...(air?.loss ?? [0, 0, 0]));
-    u.airGlow.value.set(...(air?.glow ?? [0, 0, 0])).multiplyScalar(day);
+    u.airGlow.value.set(...(air?.glow ?? [0, 0, 0])).multiplyScalar(day * (1 - 0.7 * u.nightfall.value)); // (la nuit tombée, la brume n'a plus de jour à renvoyer : elle voilait la machine de gris)
     u.airTint.value.set(...(air?.tint ?? [1, 1, 1]));
 
     u.airPhase.value = air?.phase ?? 0.55;

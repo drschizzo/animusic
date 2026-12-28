@@ -113,7 +113,7 @@ export function planTowerShots(ensemble) {
       if (!n || !plays(k, a, a + 1.2)) continue;
       const rest = clamp((a - (shown.get(k) ?? -60)) / 36, 0, 1);
       // (Deux harpes, deux rangées de pavillons à la suite : pour l'œil, c'est deux fois le même plan.)
-      const again = kindBack(1) === instruments[k].kind ? 0.45 : kindBack(2) === instruments[k].kind ? 0.6 : kindBack(3) === instruments[k].kind ? 0.8 : 1;
+      const again = kindBack(1) === instruments[k].kind ? 0.25 : kindBack(2) === instruments[k].kind ? 0.4 : kindBack(3) === instruments[k].kind ? 0.65 : 1;
       const score = Math.sqrt(n) * (0.12 + rest) * again;
       if (!best || score > best.score) best = { score, k };
     }
@@ -246,7 +246,13 @@ export function planTowerShots(ensemble) {
   }
   for (const kind of ROSES) shots.filter((s) => s.type === kind).forEach((s, i) => (s.take = i));
   const at = rosace ? apexOf(ensemble) : null;
-  insertApex(shots, at, { type: 'finale', side: 1 }, apexCuts(ensemble, at), instruments);
+  const pick = (a, b, not) => {
+    const k = [...bayOf.keys()].filter((i) => !not.includes(i) && plays(i, a, a + 1)).sort((x, y) => ear(y, a, b) - ear(x, a, b))[0];
+    if (k === undefined) return null;
+    push(portrait([k], { close: true }), a, b);
+    return shots.pop();
+  };
+  insertApex(shots, at, { type: 'finale', side: 1 }, apexCuts(ensemble, at), instruments, pick);
   const plan = { shots, solos, options: {}, tower, instruments, rosace };
   plan.poseAt = (time, aspect) => towerPose(plan, time, aspect);
   return plan;
@@ -360,7 +366,7 @@ export function clearView(tower, bays, side, close = null, slopes = SLOPES, turn
   for (const [i, slope] of slopes.entries())
     for (const way of [side, -side]) {
       const eyes = [0, 1].map((u) => bayEye(frame, way, slope, u, turn));
-      const hidden = bays.reduce((sum, bay) => sum + eyes.reduce((q, eye) => q + hiddenPart(tower, bay, eye, close) + 0.3 * barred(tower, bay, eye, close), 0) / 2, 0) / bays.length;
+      const hidden = bays.reduce((sum, bay) => sum + eyes.reduce((q, eye) => q + hiddenPart(tower, bay, eye, close) + 0.8 * barred(tower, bay, eye, close), 0) / 2, 0) / bays.length;
       const cost = hidden + i * 0.05 + (way === side ? 0 : 0.02);
       if (!best || cost < best.cost) best = { cost, hidden, side: way, slope };
     }

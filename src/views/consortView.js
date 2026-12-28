@@ -417,7 +417,7 @@ export class ConsortView extends InstrumentView {
         k.add(look.brass, toZ(cylinder(0.014, 0.007, 0.002, 20)).translate(x, 0, RAIL + 0.018));
       }
       // Cordon sans fin, d'une poulie à l'autre ; il tire le chariot.
-      for (const s of [-1, 1]) k.add(look.dark, rod([from, s * 0.0135, RAIL + 0.018], [to, s * 0.0135, RAIL + 0.018], 0.0009, 5));
+      for (const s of [-1, 1]) k.add(look.dark, rod([from, s * 0.0135, RAIL + 0.018], [to, s * 0.0135, RAIL + 0.018], 0.0018, 6));
       k.add(look.dark, softBox(0.03, 0.036, 0.018, 0.003).translate(0, 0, RAIL + 0.0035));
       k.add(look.steel, cylinder(0.0065, 2 * DROP - 0.012, 0.002, 12).translate(0, 0, RAIL + 0.0035));
     }), 'potences');

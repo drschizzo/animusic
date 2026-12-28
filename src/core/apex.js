@@ -82,8 +82,9 @@ export function apexCuts({ rosace }, at) {
  * @param shots [{ start, end }] qui se suivent, modifié sur place ; @param shot ce que le réalisateur y montre
  * @param cuts instants des deux coupes (voir apexCuts) ; sans elles, un seul plan
  * @param instruments [{ onsets }] : on ne revient pas du sommet sur un instrument qui se tait
+ * @param pick (a, b, sauf) → plan d'un instrument qui joue sur [a, b), autre que ceux de `sauf` ; null : ceux du découpage
  */
-export function insertApex(shots, at, shot, cuts = [], instruments = null) {
+export function insertApex(shots, at, shot, cuts = [], instruments = null, pick = null) {
   if (at === null) return;
   // (À défaut d'un instrument montré là, le premier qui vient ensuite.)
   const heard = cuts.length && shots.find((s) => s.end > cuts[0] && s.start < cuts[1] + 14 && !isRose(s) && !BRIEF.has(s.type) && !s.debut && !s.entry && (s.subject >= 0 || s.subjects?.length));
@@ -116,6 +117,14 @@ export function insertApex(shots, at, shot, cuts = [], instruments = null) {
     const ks = s.subjects ?? (s.subject >= 0 ? [s.subject] : []);
     return instruments && ks.length > 0 && !ks.some((k) => lowerBound(instruments[k].onsets, end + 1.2) > lowerBound(instruments[k].onsets, end - 0.2));
   };
+  // (Et pas trois fois de suite le même : avant, pendant et après le sommet, trois instruments.)
+  const seen = [before.at(-1), ...(pick ? [] : [heard])].filter(Boolean).map((s) => s.subject).filter((k) => k >= 0);
+  const middle = pick && cuts.length ? pick(cuts[0], cuts[1], seen) : null;
+  if (middle) seen.push(middle.subject);
+  if (pick && rest.length > 1 && (mute(rest[0]) || seen.includes(rest[0].subject))) {
+    const other = pick(end, rest[0].end, [...seen, rest[1].subject]);
+    if (other) rest[0] = { ...other, start: end, end: rest[0].end };
+  }
   while (rest.length > 2 && mute(rest[0]) && !mute(rest[1]) && rest[1].start - end < 10) {
     rest[1].start = end;
     rest.shift();
@@ -124,8 +133,8 @@ export function insertApex(shots, at, shot, cuts = [], instruments = null) {
   const whole = { ...shot, start: at, end, at, cut: true, struck: true }; // (`struck` : coupe déjà sur une attaque, à ne plus déplacer)
   const parts = !cuts.length || end - cuts[1] < 2 ? [whole] : [
     { ...whole, end: cuts[0], part: 'near' },
-    ...(heard ? [{ ...heard, start: cuts[0], end: cuts[1], cut: true, struck: true }] : []),
-    { ...whole, start: heard ? cuts[1] : cuts[0], part: 'far' },
+    ...(middle || heard ? [{ ...(middle || heard), start: cuts[0], end: cuts[1], cut: true, struck: true }] : []),
+    { ...whole, start: middle || heard ? cuts[1] : cuts[0], part: 'far' },
   ];
   shots.splice(0, shots.length, ...before, ...parts, ...rest);
 }
