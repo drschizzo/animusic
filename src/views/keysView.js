@@ -11,7 +11,7 @@ const KEY_TOP = 0.92; // hauteur du dessus des touches blanches
 const WHITE_LEN = 0.62;
 const BLACK_LEN = 0.39;
 const TRAVEL = 0.055; // rotation (rad) d'une touche enfoncée
-const TINT = 0.45; // part de la couleur de la bille que garde une touche d'ivoire tenue
+const TINT = 0.78; // part de la couleur de la bille que garde une touche d'ivoire tenue
 
 const _m = new THREE.Matrix4();
 const _r = new THREE.Matrix4();
@@ -379,6 +379,9 @@ export class KeysView extends InstrumentView {
         v.keys.setColorAt(v.key, _w.copy(WHITE).lerp(color, Math.max(depth, blow) * TINT));
         v.keys.instanceColor.needsUpdate = true;
       }
+      // Et elle éclaire ses voisines : dans un clavier vu de loin, c'est elle qu'on cherche des yeux.
+      const press = Math.max(0.55 * depth, blow);
+      if (press > 0.02) sound(this.group, [v.at.x, v.at.y - 0.01, v.at.z + 0.2], [v.at.x, v.at.y - 0.01, v.at.z + (v.k.black ? 0.34 : 0.56)], v.k.black ? 0.014 : 0.022, color, press, since, 0.85);
       if (!rest) sound(this.group, [v.tineAt.x, v.tineAt.y, v.tineAt.z], [v.tineAt.x, v.tineAt.y + v.k.tine, v.tineAt.z], 0.016, v.color, amp, since);
       glowAt(this.tines, v.slot, color, amp * 0.35 * lit);
       glowAt(this.tips, v.slot, color, amp * 1.1 * lit);

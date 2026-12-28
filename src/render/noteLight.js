@@ -171,7 +171,7 @@ export function noteLightPass(camera, { depthAt, normalAt, albedoAt, glossAt, u 
     const body = C.rgb.mul(front).mul(luminance(albedo).mul(0.6).add(0.4)).mul(noteGain.body).mul(own).mul(heart)
       // (Une peau, une cymbale : grandes et claires, elles prennent déjà la teinte ; ajoutée en plein, leur lueur les brûlait au blanc.)
       .mul(mix(float(1), float(1).div(luminance(albedo).mul(2.2).add(1)), large));
-    const solid = vec4(around.add(mirrored).add(body), own.mul(B.w).mul(noteGain.tint).mul(large.mul(-0.3).add(1))).mul(step(z, 0.9999999)).toVar();
+    const solid = vec4(around.add(mirrored).add(body), own.mul(B.w).mul(noteGain.tint).mul(large.mul(-0.42).add(1))).mul(step(z, 0.9999999)).toVar();
     // Corde qui vibre : l'œil en voit le fuseau, large au milieu. Il est là où le regard passe au plus près d'elle, si rien
     // ne la cache, et ne descend pas sous deux pixels : plus fine, elle disparaissait à l'image avec sa note.
     If(A.w.lessThan(THIN), () => {
@@ -219,7 +219,7 @@ export function noteLightPass(camera, { depthAt, normalAt, albedoAt, glossAt, u 
     const voice = l.rgb.div(max(top, 1e-4)).pow(1.5);
     // Teinte par produit : la pièce garde son modelé. (À clarté presque égale : un bleu ou un violet la noircirait.)
     const dyed = image.mul(voice.add(0.06)).mul(float(1).div(luminance(voice).add(0.35)).min(1.7));
-    return mix(image.mul(noteGain.room), dyed, l.a.min(1).mul(0.92)).add(l.rgb);
+    return mix(image.mul(noteGain.room), dyed, l.a.min(1).mul(0.8)).add(l.rgb);
   };
   return { node, apply };
 }

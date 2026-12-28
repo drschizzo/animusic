@@ -8,6 +8,7 @@ import { rod, plinth, lathe, V, lamp } from './parts.js';
 import { mergeGeometries } from './merge.js';
 import { softCylinder, softBox, softTorus } from './machineKit.js';
 
+const SHEATH = 0.085; // rayon de la gaine lumineuse du rayon, qui se fond dans l'air
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** Rendu de la harpe laser (voir laser.js). */
@@ -192,7 +193,7 @@ export class LaserView extends InstrumentView {
       g.add(head, ball, stem);
 
       const coreMat = bendable(mat.light(0x000000));
-      const sheathMat = bendable(mat.light(0x000000));
+      const sheathMat = nodes.sheathed(bendable(mat.light(0x000000)));
       const core = fx(new THREE.Mesh(beamGeo, coreMat));
       const sheath = fx(new THREE.Mesh(beamGeo, sheathMat));
       // Le rayon écrit sa profondeur : sans elle, l'eau ou la brume l'absorbait comme s'il était au fond, et il
@@ -206,7 +207,7 @@ export class LaserView extends InstrumentView {
         g.add(b);
       }
       core.scale.set(0.0065, len, 0.0065);
-      sheath.scale.set(0.045, len, 0.045);
+      sheath.scale.set(SHEATH, len, SHEATH);
       return { e, irisMat, core, sheath, coreMat, sheathMat, len, p, s };
     });
     // La tige de chaque coupelle tire une vergette jusqu'au déclencheur de son
@@ -251,7 +252,7 @@ export class LaserView extends InstrumentView {
         // (Le rayon se voit déjà : il ne lui manquait que d'éclairer ce qu'il longe.)
         sound(this.spill.parent, v.p.toArray(), this.focusAt.toArray(), 0.03, color, level * flicker, sinceNote(v.e.notes, t), 0.01);
         const w = 0.6 + 0.4 * level;
-        v.sheath.scale.set(0.045 * w, v.len, 0.045 * w);
+        v.sheath.scale.set(SHEATH * w, v.len, SHEATH * w);
         // Courbure (en mètres, au milieu du rayon) ramenée à l'échelle locale de chaque gaine.
         const { bend, mod } = laserExpression(m, track, t);
         const arc = bend * 0.45;

@@ -840,11 +840,11 @@ export class DrumKitView {
       const { pulse, since, track } = hitPulse(this.kit, p, t);
       const color = track >= 0 ? this.trackColors[track] : null;
       // Peau ou bronze : tout le dessus répond, à peine teinté (un fût reste un fût).
-      if (color) sound(this.group, p.station.hit, p.station.hit, 0.8 * p.radius, color, Math.min(1, 1.3 * pulse), since, 0.55);
+      if (color) sound(this.group, p.station.hit, p.station.hit, 0.8 * p.radius, color, Math.min(1, 1.3 * pulse), since, 0.4);
       if (v.headMat) {
         if (color) v.headMat.emissive.copy(color);
         // La peau prend la couleur de la piste à l'impact, sans blanchir.
-        v.headMat.emissiveIntensity = pulse * 0.45 * struck();
+        v.headMat.emissiveIntensity = pulse * 0.26 * struck();
         const mem = v.headMat.userData.membrane;
         if (mem) {
           // Seule la peau bouge (le fût ne se déforme pas) : 2 % du rayon au plus fort,

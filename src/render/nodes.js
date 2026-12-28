@@ -87,6 +87,7 @@ import {
   normalGeometry,
   normalLocal,
   normalView,
+  time,
   modelScale,
   modelWorldMatrix,
   modelNormalMatrix,
@@ -726,7 +727,8 @@ export function lathed(material, u) {
   const sharp = smoothstep(0.8, 2.4, fwidth(phase)).oneMinus();
   const out = unit(varying(axisView(vec3(positionGeometry.x, 0, positionGeometry.z)), 'vLatheOut'), 1e-5);
   const around = unit(varying(axisView(vec3(positionGeometry.z.negate(), 0, positionGeometry.x)), 'vLatheAround'), 1e-5);
-  const dither = fract(fract(screenCoordinate.xy.dot(vec2(0.06711056, 0.00583715))).mul(52.9829189)).mul(2).sub(1);
+  // (Le tirage change à chaque image, et l'anticrénelage le moyenne : figé, il laissait un quadrillage sur le bronze.)
+  const dither = fract(fract(screenCoordinate.xy.add(fract(time.mul(9.7)).mul(64).floor().mul(5.588238)).dot(vec2(0.06711056, 0.00583715))).mul(52.9829189)).mul(2).sub(1);
   const angle = atan(p.z, p.x);
   const t = u.uShimmer.y;
   const wave = sin(angle.mul(5).add(t)).mul(sin(r.mul(38).sub(t.mul(0.6)))).add(sin(angle.mul(3).sub(t.mul(1.7))).mul(0.6));
@@ -1258,6 +1260,13 @@ export function bendable(material, u) {
     }
   }
   material.positionNode = bendNode(u);
+  return material;
+}
+
+/** Gaine d'un rayon : dense de face, elle s'évanouit vers ses bords. D'une seule couleur, c'était un ruban de plastique. */
+export function sheathed(material) {
+  material.opacityNode = recipe('gaine', () => pow(normalView.dot(positionViewDirection).abs().clamp(0, 1), 2.6));
+  material.alphaTest = 0.06; // (elle écrit sa profondeur : là seulement où on la voit)
   return material;
 }
 

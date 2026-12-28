@@ -304,12 +304,15 @@ export function batchStage(content, entries) {
     // Une matière que la vue garde peut changer à tout moment : seule la lueur est suivie
     // (case de lueur) ; une matière sans émissif qu'elle garde reste à part. Les poses
     // d'essai écartent aussi ce que la vue change par d'autres chemins (couleur, opacité).
-    const before = new Map(list.map((o) => [o, look(o.material, false)]));
+    // (De même une pièce dont la vue refait la forme : ses sommets ne sont recopiés qu'une fois.)
+    const shape = (o) => Object.values(o.geometry.attributes).map((a) => a.version ?? a.data?.version).join() + '|' + o.geometry.index?.version + '|' + o.geometry.drawRange.start + '|' + o.geometry.drawRange.count + '|' + o.geometry.uuid;
+    const seen = (o) => look(o.material, false) + '|' + shape(o);
+    const before = new Map(list.map((o) => [o, seen(o)]));
     const unstable = new Set();
     if (probe) {
       for (const t of times) {
         probe(t);
-        for (const o of list) if (look(o.material, false) !== before.get(o)) unstable.add(o);
+        for (const o of list) if (seen(o) !== before.get(o)) unstable.add(o);
       }
       probe(-1e6);
     }
@@ -450,8 +453,6 @@ function accepts(o) {
   if (Array.isArray(m) || !m.isNodeMaterial || m.isShaderMaterial || m.transparent || m.userData.freezable === false) return false;
   // Graphes déjà déformés ou à vitesse propre (peaux, rayons, billes) : gardés tels quels.
   if (m.positionNode || Object.getOwnPropertyDescriptor(m, 'mrtNode')?.get || m.setupPosition !== Object.getPrototypeOf(m).setupPosition) return false;
-  // Pièce nommée : gardée telle quelle, sauf les fusions (pièces fixes, coulisses).
-  if (o.name && o.name !== 'pièces fixes' && !o.userData.mergeable) return false;
   return o.renderOrder === 0 && !o.morphTargetInfluences;
 }
 

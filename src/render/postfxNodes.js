@@ -377,20 +377,21 @@ export class PostFX {
         const body = smoothstep(half.add(0.5), half, at.x.abs()).mul(smoothstep(high.add(2.4), high.add(1.8), at.y)).mul(smoothstep(0.02, 0.4, at.y)).mul(step(back.sub(1.4), at.z)).mul(smoothstep(u.spotNear.add(0.3), u.spotNear.sub(0.3), at.z)).mul(solid).mul(u.spotGain).toVar();
         If(body.greaterThan(0.004), () => {
           const off = float(1).toVar();
-          const fall = float(0).toVar();
-          const live = float(1).toVar();
-          const pale = float(0).toVar(); // (la batterie : peaux blanches en avant de tout, déjà en pleine lumière)
+          // Là où deux boîtes se touchent, leurs réglages se fondent : choisir la plus proche traçait à leur jonction des
+          // triangles sombres aux bords nets, sur le cylindre à picots.
+          const blend = vec4(0, 0, 0, 1e-4).toVar(); // (qui joue, lumière d'en haut, peaux blanches déjà en pleine lumière) × poids, poids
           for (let i = 0; i < SPOTS; i++) {
             const b = u.spots.element(i);
             const q = at.xy.sub(b.xy).abs().sub(b.zw);
             const from = u.spotFrom.element(i);
             const deep = u.spotDeep.element(i);
             const gap = max(max(q.x, q.y), at.z.sub(deep.x).abs().sub(deep.y)).toVar();
-            live.assign(select(gap.lessThan(off), deep.z, live));
-            fall.assign(select(gap.lessThan(off), from.y, fall));
-            pale.assign(select(gap.lessThan(off), from.z, pale));
+            blend.addAssign(vec4(deep.z, from.y, from.z, 1).mul(smoothstep(0.3, -0.25, gap)));
             off.assign(min(off, gap));
           }
+          const live = blend.x.div(blend.w).toVar();
+          const fall = blend.y.div(blend.w).toVar();
+          const pale = blend.z.div(blend.w).toVar();
           // (`fall` : une lumière qui vient d'en haut et se perd vers le bas, le long de l'élévateur.)
           const lead = smoothstep(0.14, -0.06, off).mul(mix(float(1), smoothstep(-1, high, at.y).mul(0.95).add(0.05), fall)).toVar();
           const calm = smoothstep(0.45, 1.55, luminance(base.rgb)).oneMinus(); // ce qui brille déjà n'en a pas besoin
