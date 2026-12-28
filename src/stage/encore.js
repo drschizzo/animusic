@@ -9,8 +9,8 @@ import { frameOf } from '../models/passes.js';
 import { noteLight } from '../render/noteLight.js';
 
 const SPARKS = 7; // notes visibles à la fois sur un instrument
-const HOLD = 0.5; // lumière qui reste sur un instrument une fois rejoué
-const SURGE = 0.22; // ce qu'y ajoutent ses notes, au plus dense
+const HOLD = 0.26; // lumière qui reste sur un instrument une fois rejoué
+const SURGE = 0.1; // ce qu'y ajoutent ses notes, au plus dense
 const HERE = new THREE.Object3D(); // (positions déjà dans le repère du monde)
 
 const shotsOf = ({ model }) => model.row?.shots ?? model.shots ?? model.kit?.shots ?? [];
@@ -49,7 +49,7 @@ export class Encore {
       for (let k = i - 1; k >= Math.max(0, i - SPARKS); k--) {
         const age = (open - times[k]) / span;
         if (age > 1) break;
-        noteLight.add(HERE, notes[k].at, notes[k].at, 0.09, notes[k].color, this.gain * veil * notes[k].force * 2.4 * (1 - age) ** 2, 0.5);
+        noteLight.add(HERE, notes[k].at, notes[k].at, 0.09, notes[k].color, this.gain * veil * notes[k].force * 3.4 * (1 - age) ** 2, 0.5);
       }
     }
   }

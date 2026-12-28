@@ -1654,7 +1654,7 @@ export function planShots(ensemble, options = {}) {
         shot = wide();
         sinceWide = 0;
       } else if (rosace && !debut && !booked && !onSoloist && !imminent && t - roseSeen > o.roseRest && t > t0 + 12) {
-        shot = { type: 'rose', rosace: roses++ % 2 ? 'arm' : 'rose', subject: -1 };
+        shot = { type: 'rose', rosace: roses % 2 ? 'arm' : 'rose', take: roses++ >> 1, subject: -1 };
         end = Math.min(t1, Math.max(end, t + 5));
         roseSeen = end;
         cutPending = true;
@@ -2187,7 +2187,7 @@ function shotPose(plan, shot, t, aspect = 16 / 9) {
   const u = clamp((t - shot.start) / Math.max(1e-3, shot.end - shot.start), 0, 1);
   if (shot.rosace === 'finale') return finalePose(plan.rosace, shot, t, aspect);
   if (shot.rosace) {
-    const pose = rosePose(plan.rosace, shot.rosace, smoothstep(u) * 0.5 + u * 0.5, aspect, { rise: 1.5, back: 6, high: 2.4 });
+    const pose = rosePose(plan.rosace, shot.rosace, smoothstep(u) * 0.5 + u * 0.5, aspect, { rise: 1.5, back: 6, high: 2.4, take: shot.take });
     pose.position[1] += (shot.lift ?? 0) + (shot.duck ?? 0);
     return pose;
   }

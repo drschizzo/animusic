@@ -19,7 +19,7 @@ const ROUND = ['bay', 'circuit', 'bay', 'wide', 'bay', 'circuit', 'circuit'];
 const CIRCUITS = ['heart', 'leap', 'duo', 'mint', 'hops', 'ride', 'leap', 'beat', 'duo', 'heart', 'ride', 'mint', 'hops'];
 // Avec la rosace (models/rosace.js) : le bras d'où tombent les billes, et le vitrail entier.
 const ROSES = ['rose', 'arm'];
-const REST = 32; // (s) au plus sans la voir : c'est le morceau qui s'y grave
+const REST = 42; // (s) au plus sans la voir : c'est le morceau qui s'y grave
 const WIDES = ['oblique', 'wide', 'three', 'low'];
 // Façons de cadrer un instrument, dans l'ordre où on le retrouve : entier puis approché ; de l'autre côté, d'en dessous, sur
 // ce qui joue ; à la frappe même, en longue focale ; en enfilade, le long de la rangée. `turn` : écart à la face (rad), du
@@ -208,8 +208,9 @@ export function planTowerShots(ensemble) {
       next = close(WANT.solo);
       if (next > solo.end - LEAST && next < solo.end + 4) next = Math.min(last, Math.max(t + LEAST, solo.end), Math.max(t + LEAST, event));
       const breath = turn.solo % 5 === 4 && solo.end - next > 5;
-      if (breath && rosace) [turn.rose, seen] = [turn.rose + 1, next];
-      push(breath ? { type: rosace ? 'rose' : WIDES[turn.wide++ % WIDES.length] } : portrait([solo.k], { solo: true, close: turn.solo % 2 === 1 }), t, next);
+      const glance = breath && rosace && t - seen > REST * 0.6;
+      push(breath ? { type: glance ? 'rose' : WIDES[turn.wide++ % WIDES.length] } : portrait([solo.k], { solo: true, close: turn.solo % 2 === 1 }), t, next);
+      if (glance) [turn.rose, seen] = [turn.rose + 1, next];
       turn.solo++;
     } else {
       let kind = ROUND[turn.round++ % ROUND.length];
@@ -234,6 +235,7 @@ export function planTowerShots(ensemble) {
     }
     t = next;
   }
+  for (const kind of ROSES) shots.filter((s) => s.type === kind).forEach((s, i) => (s.take = i));
   const plan = { shots, solos, options: {}, tower, instruments, rosace };
   plan.poseAt = (time, aspect) => towerPose(plan, time, aspect);
   return plan;
@@ -557,7 +559,7 @@ function frameShot(plan, shot, t, aspect) {
     return { position: [target[0] + Math.sin(a) * dist, target[1] - 0.7, target[2] + Math.cos(a) * dist], target, aperture: 0.25, fov: LENS.beat };
   }
   // (Par-dessus le linteau.)
-  if (ROSES.includes(shot.type)) return rosePose(plan.rosace, shot.type, u, aspect, { least: tower.summit + 2.6 });
+  if (ROSES.includes(shot.type)) return rosePose(plan.rosace, shot.type, u, aspect, { least: tower.summit + 2.6, take: shot.take });
   const half = tower.half + 0.4;
   const high = Math.max(tower.summit, plan.rosace ? plan.rosace.center[1] + plan.rosace.R : 0) + 0.2;
   if (shot.type === 'finale') {

@@ -13,7 +13,7 @@ export const VELOCITY_STEP = 1 / 120; // pas (s) de la différence qui donne la 
 
 const TRAIL = 5; // fantômes lumineux derrière chaque bille (qualité moyenne et basse)
 // Une bille qui joue laisse, en toute qualité, un sillage court et continu : d'où elle vient, où elle repart.
-const WAKE = { count: 11, step: 0.0065, gain: 0.13 };
+const WAKE = { count: 5, step: 0.0065, gain: 0.11 };
 
 const CARRY = 0.3; // lumière d'une bille qui va jouer, rapportée à celle d'une note
 

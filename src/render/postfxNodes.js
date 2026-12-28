@@ -170,6 +170,7 @@ export class PostFX {
       eye: uniform(new Vector3()),
       giIntensity: uniform(0.2),
       spotLow: uniform(0.6), // part de lumière laissée à la structure
+      nightfall: uniform(0), // finale : le décor s'enfonce dans la nuit derrière la machine, 0..1
       faint: uniform(0.8), // plan large : part de l'arrière-plan dans un fil plus fin que le grain
       spotHigh: uniform(1.45), // et donnée aux instruments
       spotTone: uniform(new Vector3(1, 1, 1)), // couleur de cette lumière (sous l'eau, le blanc ne reste pas blanc)
@@ -416,6 +417,8 @@ export class PostFX {
       const beyond = smoothstep(back.sub(1), back.sub(5), at.z).mul(u.hush).mul(u.spotGain).mul(solid);
       // (Moins de couleur et de lumière, jamais un voile : un décor laiteux ne ressemble plus à du carton éclairé.)
       base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)).mul(0.62), beyond));
+      // À la finale, tout ce qui est derrière la roue s'éteint : aussi clair que la machine, le mur l'avalait.
+      base.rgb.mulAssign(smoothstep(u.rosePlane.w, u.rosePlane.w.sub(1.2), at.dot(u.rosePlane.xyz)).mul(u.nightfall).mul(0.72).oneMinus());
       return vec4(base.rgb.add(bounce.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid.mul(shade)).mul(u.giIntensity)).add(near), base.a);
     });
 
@@ -582,8 +585,11 @@ export class PostFX {
               visible.assign(litBy(shape.z, p));
             });
             // (La lampe de la rosace : pas de brume dans le volume de la machine ni devant elle, elle la noyait jusque dans ses vides.)
-            const own = step(shape.z.abs(), 0.5).mul(smoothstep(u.frame.x.add(1.2), u.frame.x.sub(0.6), length(p.xz))).mul(smoothstep(u.frame.y.add(1), u.frame.y.sub(0.5), p.y)).mul(smoothstep(u.frame.z.sub(1.2), u.frame.z.add(0.4), p.z));
-            gathered.addAssign(visible.mul(radial.mul(spread).mul(fade)).mul(mix(float(1), u.beamFront, own)));
+            const lamp = shape.z.abs().lessThan(0.5).and(u.roseHub.y.greaterThan(-1000));
+            const own = select(lamp, 1, 0).mul(smoothstep(u.frame.x.add(1.2), u.frame.x.sub(0.6), length(p.xz))).mul(smoothstep(u.frame.y.add(1), u.frame.y.sub(0.5), p.y)).mul(smoothstep(u.frame.z.sub(1.2), u.frame.z.add(0.4), p.z));
+            // Ses rayons naissent à la roue et meurent avant le sol : égaux partout, ils n'étaient que des nappes sans origine.
+            const born = select(lamp, exp(max(length(p.sub(u.roseHub.xyz)).sub(u.roseHub.w), 0).div(u.roseHub.w).mul(-0.5)).mul(1.9), float(1));
+            gathered.addAssign(visible.mul(radial.mul(spread).mul(fade)).mul(mix(float(1), u.beamFront, own)).mul(born));
           });
           // Le vitrail reste net : la brume s'écarte de la ligne qui va de l'œil à la roue, et se densifie autour.
           If(shape.z.abs().lessThan(0.5), () => {
@@ -693,10 +699,12 @@ export class PostFX {
         // Chaque prélèvement est un instant de la pose. Une bille qui file ne couvre un point qu'une part de
         // ce temps : le reste revient à ce qu'il y a derrière elle. (Pondérée par les seuls prélèvements
         // retenus, elle gardait son opacité sur toute sa traînée : une capsule pleine.)
+        // (Tirage seulement où les prélèvements s'écartent de plus d'un pixel : ailleurs, il ne laissait que du poivre et sel.)
+        const jitter = mix(float(0.5), noise, smoothstep(0.4, 1.4, span.mul(2 / BLUR_SAMPLES)));
         const total = float(0).toVar();
         const sum = vec3(0).toVar();
         Loop(BLUR_SAMPLES, ({ i }) => {
-          const along = mix(-1, 1, float(i).add(noise).div(BLUR_SAMPLES)).mul(span);
+          const along = mix(-1, 1, float(i).add(jitter).div(BLUR_SAMPLES)).mul(span);
           const at = uv().add(dir.mul(along).div(u.size));
           const d = along.abs();
           const theirs = reach(at, dir);
@@ -1066,8 +1074,8 @@ export class PostFX {
     const u = this.uniforms;
     this.spotted = true;
     u.frameDim.value = u.hush.value = 0;
-    u.spotLow.value = look?.hallLow ?? 0.72;
-    u.spotHigh.value = look?.hallHigh ?? 3.1;
+    u.spotLow.value = look?.hallLow ?? 0.34;
+    u.spotHigh.value = look?.hallHigh ?? 4.6;
     u.spotTone.value.set(...(look?.tone ?? [1, 1, 1]));
     u.spotNear.value = R + 1;
     u.frame.value.set(R + 1, 7, -R - 1, R + 1);

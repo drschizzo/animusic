@@ -27,6 +27,19 @@ const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
 
+/** Trappe d'une goulotte, de côté 1 : une palette ronde du bas, chanfreinée, un ajour, et le canon de sa charnière. */
+function flapGeometry() {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.46, -0.03);
+  shape.lineTo(0.46, -0.03);
+  shape.lineTo(0.46, -0.5);
+  shape.absarc(0, -0.5, 0.46, 0, -Math.PI, true);
+  shape.lineTo(-0.46, -0.03);
+  shape.holes.push(new THREE.Path().absarc(0, -0.5, 0.17, 0, 2 * Math.PI, false));
+  const blade = new THREE.ExtrudeGeometry(shape, { depth: 0.03, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.02, bevelSegments: 2, curveSegments: 14 }).translate(0, 0, -0.015);
+  return mergeGeometries([blade, new THREE.CylinderGeometry(0.045, 0.045, 0.96, 12).rotateZ(Math.PI / 2)].map((g) => (g.index ? g.toNonIndexed() : g)));
+}
+
 /**
  * Vue de la machine unique (voir tower.js) : châssis de chêne fumé, élévateur à godets, cylindre à picots,
  * engrenages, voies, goulottes et leurs trappes. Tout ce qui bouge est une fonction de t.
@@ -380,7 +393,7 @@ export class TowerView {
     for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) - Math.sign(pos.getX(i)) * (0.5 - (long - 0.0115)));
     this.jawMesh = this.instanced(jaw, this.look.brace, 2 * this.jaws.length, 'mâchoires');
     this.jawLong = long;
-    this.flapMesh = this.instanced(new THREE.BoxGeometry(1, 1, 1).translate(0, -0.5, 0), this.look.brace, n, 'trappes');
+    this.flapMesh = this.instanced(flapGeometry(), this.look.brace, n, 'trappes');
   }
 
   /** Une trappe s'ouvre d'un coup sec quand vient la note, et retombe devant la bille suivante. */
@@ -397,7 +410,7 @@ export class TowerView {
       this._p.x += f.at[0];
       this._p.y += f.at[1];
       this._p.z += f.at[2];
-      this.flapMesh.setMatrixAt(i, this._m.compose(this._p, this._q.setFromAxisAngle(X, a), s.set(1.7 * f.r, 1.7 * f.r, 0.006)));
+      this.flapMesh.setMatrixAt(i, this._m.compose(this._p, this._q.setFromAxisAngle(X, a), s.setScalar(1.7 * f.r)));
     });
     this.flapMesh.instanceMatrix.needsUpdate = true;
     this.jaws.forEach((j, i) => {

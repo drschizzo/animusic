@@ -40,6 +40,14 @@ function merged(geos, material, shadow = true) {
   return mesh;
 }
 
+/** Palette tournée : un bord franc, une gorge, un fond en cuvette et son téton, le tout dans l'épaisseur de la plaque. */
+function paddleGeometry() {
+  const [R, h] = [RELAY.paddle, RELAY.plate / 2];
+  const face = [[0, 0.96], [0.1, 0.9], [0.14, 0.3], [0.34, 0.12], [0.62, 0.42], [0.74, 0.8], [0.77, 0.35], [0.81, 0.35], [0.84, 1], [0.96, 1], [1, 0.7]];
+  const outline = [...face.map(([r, y]) => [r * R, -y * h]), ...face.map(([r, y]) => [r * R, y * h]).reverse()];
+  return lathe(outline, 32).geometry;
+}
+
 /**
  * Batteries (voir passes.js) : devant chaque rang du fond, des gerbes de tubes, un tube par
  * cible de l'instrument, chacun pointé une fois pour toutes sur sa cible : un mât planté dans
@@ -487,7 +495,7 @@ export class PassesView {
   /**
    * Relais en vol (voir relay.js) : potence plantée derrière la tourelle, bras et jambe de force,
    * moyeu de laiton cerclé d'un liseré ; de lui, un rayon par palette, et une tige qui descend à
-   * l'attache de la palette. Les palettes, disques chromés tournés vers la trajectoire, ont un
+   * l'attache de la palette. Les palettes, disques de laiton tournés vers la trajectoire, ont un
    * liseré qui s'allume à la couleur de la piste quand la bille les frappe.
    */
   makeRelay(b, group, { dark, steel, brass, chrome }, stripMat) {
@@ -519,9 +527,9 @@ export class PassesView {
       }
     }
     group.add(merged(struct, dark), merged(fine, steel), merged(gold, brass), merged(rings, stripMat, false));
-    // Palettes : disque et liseré, instanciés.
+    // Palettes : disque et liseré, instanciés. (Plates et chromées, elles renvoyaient les lampes en pastilles blanches.)
     const n = all.length;
-    const plates = new THREE.InstancedMesh(softCylinder(RELAY.paddle, RELAY.paddle, RELAY.plate, 28), chrome, n);
+    const plates = new THREE.InstancedMesh(paddleGeometry(), brass, n);
     const rims = fx(new THREE.InstancedMesh(softTorus(RELAY.paddle, 0.006, 6, 28).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), n));
     rims.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
     const m = new THREE.Matrix4();

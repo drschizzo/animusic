@@ -501,7 +501,7 @@ export class DrumKitView {
       return v;
     });
     const pool = (this.pool = new BallPool(this.group, kit.options.ballRadius, kit.maxBalls, { plays: true }));
-    this.strikeLamp = new StrikeLamp(this.group, kit.shots, this.trackColors, 0.45);
+    this.strikeLamp = new StrikeLamp(this.group, kit.shots, this.trackColors, 0.3);
     this.balls = pool.balls;
     this.trails = pool.trails;
     // Matériaux de construction : jamais modifiés ensuite (les pièces fixes peuvent être fusionnées).
