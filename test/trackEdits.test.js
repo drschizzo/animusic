@@ -118,3 +118,13 @@ test('retoucher une piste ne regroupe pas les autres instruments', () => {
     assert.deepEqual(names(after), [...names(before), `${cut.index} ${ins.kind}`].sort(), `${file} : un de plus, les autres intacts`);
   }
 });
+
+test('export MIDI : au-delà de quinze pistes, celles qui partagent un canal ont les mêmes réglages', () => {
+  const note = [{ midi: 60, time: 0, duration: 1, velocity: 0.5 }];
+  const cc = (value) => [{ time: 0, number: 7, value }];
+  const volumes = [...Array(14).fill(0).map((_, i) => 40 + i), 90, 90, 90, 40];
+  const tracks = volumes.map((v, i) => ({ name: `p${i}`, program: 48, percussion: false, notes: note, ccs: cc(v), bends: [] }));
+  const bytes = writeMidi({ ...load(), tracks });
+  const back = parseMidi(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), 'x');
+  assert.deepEqual(back.tracks.map((t) => t.ccs.find((e) => e.number === 7).value), volumes);
+});
