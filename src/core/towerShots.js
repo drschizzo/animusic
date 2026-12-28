@@ -12,16 +12,24 @@ import { findSolos } from './director.js';
 import { apexCuts, apexOf, insertApex } from './apex.js';
 import { listen } from './listen.js';
 import { lowerBound, clamp, lerp, smoothstep } from './util.js';
+import { arcOf } from './arc.js';
 
 const LENS = { wide: 34, bay: 30, ride: 34, heart: 32, mint: 38, beat: 30, duo: 36, leap: 46, hops: 34, finale: 40 };
 const tan = (fov) => Math.tan((fov * Math.PI) / 360);
 // Entre les entrées et les solos : un ou deux instruments, puis autre chose.
-const ROUND = ['bay', 'circuit', 'bay', 'wide', 'bay', 'circuit', 'circuit'];
+const ROUND = ['bay', 'circuit', 'bay', 'wide', 'bay', 'circuit', 'wide', 'circuit'];
 const CIRCUITS = ['heart', 'leap', 'duo', 'mint', 'hops', 'ride', 'leap', 'beat', 'duo', 'heart', 'ride', 'mint', 'hops'];
 // Avec la rosace (models/rosace.js) : le bras d'où tombent les billes, et le vitrail entier.
 const ROSES = ['rose', 'arm'];
 const REST = 42; // (s) au plus sans la voir : c'est le morceau qui s'y grave
-const WIDES = ['oblique', 'wide', 'three', 'low'];
+const WIDES = ['oblique', 'three', 'low'];
+// Plan large : le meneur et ses voisins d'étage qui jouent, de biais. La machine entière ne se voit qu'à l'ouverture, une fois au
+// début (WIDES), au sommet et à la finale.
+const COMPANY = [
+  { turn: [0.62, 0.44], slopes: [0.16, 0.04, -0.1] },
+  { turn: [0.34, 0.54], slopes: [-0.16, -0.04, 0.1] },
+  { turn: [0.86, 0.68], slopes: [0.06, -0.08, 0.2] },
+];
 // Façons de cadrer un instrument, dans l'ordre où on le retrouve : entier puis approché ; de l'autre côté, d'en dessous, sur
 // ce qui joue ; à la frappe même, en longue focale ; en enfilade, le long de la rangée. `turn` : écart à la face (rad), du
 // début à la fin du plan. Sans cela, un instrument revenait trois fois dans le même cadre.
@@ -64,6 +72,7 @@ export function planTowerShots(ensemble) {
   // Le dernier plan commence avec la dernière note, même si elle résonne longtemps : la lumière, elle, n'attend pas.
   const last = rosace ? Math.min(ensemble.end - 2, rosace.last - 0.8) : ensemble.end - 2;
   const ear = earOf(ensemble);
+  const arc = arcOf(ensemble);
   const bayOf = new Map(tower.bays.map((b) => [b.instrument, b]));
   const solos = findSolos(ensemble).filter((s) => bayOf.has(s.k));
   const first = instruments.map((ins) => ins.onsets[0] ?? Infinity);
@@ -104,7 +113,7 @@ export function planTowerShots(ensemble) {
   const busy = (t) => lowerBound(all, t + 4) - lowerBound(all, t - 1);
   let peak = 1;
   for (let s = 0; s < last; s += 2) peak = Math.max(peak, busy(s));
-  const pace = (t) => lerp(1.22, 0.68, clamp((busy(t) / peak - 0.15) / 0.7, 0, 1));
+  const pace = (t) => lerp(1.22, 0.68, clamp((busy(t) / peak - 0.15) / 0.7, 0, 1)) * lerp(1.12, 0.84, arc(t));
   /** Le plus à entendre sur [a, b), et le moins vu ces derniers temps. */
   const listenTo = (a, b) => {
     let best = null;
@@ -132,8 +141,8 @@ export function planTowerShots(ensemble) {
       if (single) visits.set(s.subject, { n: been.n + 1, side });
       // Serré sur ce qui joue, si rien ne le cache ; sinon l'instrument entier.
       if (s.close) s.close = playedZone(ensemble, s.bays[0], t, next);
-      const slopes = s.bays.every((b) => TOPS.has(instruments[b.instrument]?.kind)) ? ABOVE : SLOPES;
-      let view = clearView(tower, s.bays, side, s.close, slopes);
+      const slopes = s.bays.every((b) => TOPS.has(instruments[b.instrument]?.kind)) ? ABOVE : (s.slopes ?? SLOPES);
+      let view = clearView(tower, s.bays, side, s.close, slopes, s.turn);
       if (s.close && view.hidden > 0.2) {
         s.close = null;
         view = clearView(tower, s.bays, side, null, slopes);
@@ -149,7 +158,7 @@ export function planTowerShots(ensemble) {
   };
   const done = (s, next) => {
     for (const k of s.subjects ?? (s.subject >= 0 ? [s.subject] : [])) {
-      shown.set(k, next);
+      if (!s.company) shown.set(k, next);
       if (first[k] < next - 0.8) fresh.delete(k);
     }
     shots.push(s);
@@ -163,7 +172,9 @@ export function planTowerShots(ensemble) {
     const turned = list.map((_, i) => list[(from + i) % list.length]);
     const before = shots.at(-1);
     const tight = (v) => Boolean(v.close || v.macro);
-    const order = been.n && before ? [...turned].sort((a, b) => (tight(a) === Boolean(before.close || before.macro)) - (tight(b) === Boolean(before.close || before.macro))) : turned;
+    // (À l'approche du sommet, on ne recule plus.)
+    const wanted = arc(a) > 0.72 ? true : !Boolean(before?.close || before?.macro);
+    const order = been.n && before ? [...turned].sort((a, b) => (tight(a) === wanted ? 0 : 1) - (tight(b) === wanted ? 0 : 1)) : turned;
     for (let i = 0; i < list.length; i++) {
       const view = order[i];
       const zone = view.macro ? hotZone(ensemble, bay, a, b) : view.close ? playedZone(ensemble, bay, a, b) : null;
@@ -181,6 +192,44 @@ export function planTowerShots(ensemble) {
   };
   const portrait = (ks, extra = {}) => ({ type: 'bay', subject: ks[0], subjects: ks, bays: ks.map((k) => bayOf.get(k)), bay: bayOf.get(ks[0]), ...extra });
 
+  let wideShown = 0;
+  const parties = new Map(); // compagnies déjà montrées
+  /** Plan large sur [a, b) : ceux qui jouent, voisins, dans un même cadre ; la machine entière si personne ne s'y prête. */
+  const largeAt = (a, b) => {
+    if (arc(a) < 0.35 && wideShown === 0) return { type: WIDES[turn.wide++ % WIDES.length], n: wideShown++ };
+    const playing = [...bayOf.keys()].map((k) => [ear(k, a, b), k]).filter(([e, k]) => e > 0 && plays(k, a, a + 2)).sort((p, q) => q[0] - p[0]);
+    const most = arc(a) < 0.6 ? 4 : 3;
+    let best = null;
+    for (const [e, lead] of playing.slice(0, 3)) {
+      const group = [lead];
+      for (const near of [2.1, 2.6]) {
+        const own = bayFrame([bayOf.get(lead)], 16 / 9).dist;
+        const near2 = playing.map(([, k]) => k).filter((k) => !group.includes(k)).sort((p, q) => apart(bayOf.get(p), bayOf.get(lead)) - apart(bayOf.get(q), bayOf.get(lead)));
+        for (const k of near2) if (group.length < most && bayFrame(group.concat(k).map((i) => bayOf.get(i)), 16 / 9).dist < near * own) group.push(k);
+        if (group.length > 1) break;
+      }
+      if (group.length < 2) continue;
+      const key = [...group].sort((p, q) => p - q).join();
+      const score = (e / playing[0][0]) * (0.7 + 0.15 * group.length) * 0.45 ** (parties.get(key) ?? 0) * (shots.at(-1)?.subject === lead ? 0.6 : 1);
+      if (!best || score > best.score) best = { score, group, key };
+    }
+    if (!best) return { type: WIDES[turn.wide++ % WIDES.length] };
+    parties.set(best.key, (parties.get(best.key) ?? 0) + 1);
+    const view = COMPANY[turn.wide++ % COMPANY.length];
+    return portrait(best.group, { company: true, turn: view.turn, slopes: view.slopes });
+  };
+  /** La fin a la forme de la musique : un ou deux qui finissent, on part du dernier ; elle s'éteint, on va vers la roue ; elle éclate, on recule. */
+  const ending = () => {
+    const close = [...bayOf.keys()].map((k) => [ear(k, last - 3, last + 1), k]).filter(([e]) => e > 0).sort((p, q) => q[0] - p[0]);
+    if (!close.length) return { type: 'finale', side: 1 };
+    const all = (a, b) => [...bayOf.keys()].reduce((e, k) => e + ear(k, a, b), 0) / (b - a);
+    if (close.filter(([e]) => e > close[0][0] * 0.12).length <= 2) {
+      const bay = bayOf.get(close[0][1]);
+      const { slope, side, hidden } = clearView(tower, [bay], rosace.side);
+      if (hidden < 0.2) return { type: 'finale', side: 1, style: 'last', last: { bay, slope, side } };
+    }
+    return { type: 'finale', side: 1, style: all(last - 3, last + 1) < 0.7 * all(last - 16, last - 3) ? 'toward' : 'away' };
+  };
   // Ouverture : toute la machine, jusqu'à la première note.
   let t = start;
   const opening = Math.min(...[...fresh].map((k) => first[k]), end) - LEAD;
@@ -195,7 +244,7 @@ export function planTowerShots(ensemble) {
     };
     for (const k of fresh) if (first[k] < t - LATE) fresh.delete(k);
     if (t >= last - 0.01) {
-      push({ type: rosace ? 'finale' : 'wide' }, t, end);
+      push(rosace ? ending() : { type: 'wide' }, t, end);
       break;
     }
     const newcomers = [...fresh].filter((k) => first[k] <= t + LEAD + 0.6 && plays(k, t - 0.3, t + LEAD + 2.5)).sort((a, b) => ear(b, t, t + 5) - ear(a, t, t + 5));
@@ -218,25 +267,24 @@ export function planTowerShots(ensemble) {
       if (next > solo.end - LEAST && next < solo.end + 4) next = Math.min(last, Math.max(t + LEAST, solo.end), Math.max(t + LEAST, event));
       const breath = turn.solo % 5 === 4 && solo.end - next > 5;
       const glance = breath && rosace && t - seen > REST * 0.6;
-      push(breath ? { type: glance ? 'rose' : WIDES[turn.wide++ % WIDES.length] } : portrait([solo.k], { solo: true, close: turn.solo % 2 === 1 }), t, next);
+      push(breath ? (glance ? { type: 'rose' } : largeAt(t, next)) : portrait([solo.k], { solo: true, close: turn.solo % 2 === 1 }), t, next);
       if (glance) [turn.rose, seen] = [turn.rose + 1, next];
       turn.solo++;
     } else {
       let kind = ROUND[turn.round++ % ROUND.length];
       if (kind === 'circuit') kind = CIRCUITS[turn.circuit++ % CIRCUITS.length];
-      else if (kind === 'wide') kind = WIDES[turn.wide++ % WIDES.length];
       if (rosace && t - seen > REST) kind = ROSES[turn.rose % ROSES.length];
       let shot = null;
       if (kind !== 'bay') {
         next = close(WANT[kind]);
         // (Trop court pour raconter un circuit : mieux vaut un instrument.)
-        shot = next - t < (ROSES.includes(kind) ? 3.4 : 4.5) ? null : kind === 'ride' || kind === 'duo' ? ((kind === 'duo' || !shots.some((s) => s.type === 'duo')) && duoShot(tower, t, next, rode, ear)) || rideShot(tower, t, next, rode, ear) : { type: kind };
+        shot = next - t < (ROSES.includes(kind) || kind === 'wide' ? 3.4 : 4.5) ? null : kind === 'wide' ? largeAt(t, next) : kind === 'ride' || kind === 'duo' ? ((kind === 'duo' || !shots.some((s) => s.type === 'duo')) && duoShot(tower, t, next, rode, ear)) || rideShot(tower, t, next, rode, ear) : { type: kind };
       }
       if (shot && CIRCUITS.includes(shot.type) && fullness({ tower, instruments, rosace }, { side: shots.length % 2 ? 1 : -1, ...shot, start: t, end: next }) < FULL) shot = null;
       if (!shot) {
         next = close(WANT.bay);
         const k = listenTo(t, next);
-        shot = k < 0 ? { type: 'wide' } : portrait([k], { close: shots.at(-1)?.type === 'bay' && !shots.at(-1).close });
+        shot = k < 0 ? largeAt(t, next) : portrait([k], { close: shots.at(-1)?.type === 'bay' && !shots.at(-1).close });
       }
       if (shot.type === 'bay') next = hush(shot.subjects, t, next);
       if (ROSES.includes(shot.type)) [turn.rose, seen] = [turn.rose + 1, next];
@@ -365,6 +413,9 @@ function bayEye({ target, dist }, side, slope, u, turn = VIEWS[0].turn) {
   const a = side * lerp(turn[0], turn[1], u);
   return [target[0] + Math.sin(a) * dist, Math.max(0.7, target[1] + dist * slope), target[2] + Math.cos(a) * dist];
 }
+
+/** Écart entre deux étages, de centre à centre (m). */
+const apart = (p, q) => Math.hypot((p.x0 + p.x1 - q.x0 - q.x1) / 2, p.y + p.height / 2 - q.y - q.height / 2);
 
 /** Le côté et la hauteur d'où les voisins, qui avancent parfois au-dessus d'un étage, le cachent le moins. */
 export function clearView(tower, bays, side, close = null, slopes = SLOPES, turn = VIEWS[0].turn) {
@@ -621,8 +672,20 @@ function frameShot(plan, shot, t, aspect) {
     // (Du côté de la roue : de l'autre, le portique du cylindre, qui est devant elle, la barrait.)
     const from = [c[0] + side * near * 0.42, c[1] + 0.4, c[2] + near * 0.92];
     // Une fois tout découvert, elle revient vers la machine, tant que la lumière y est : la fin se joue de près, pas au loin.
-    const back = shot.part ? lerp(1.1, 1.02, u) : shot.at !== undefined ? 0.97 : 1.04 - 0.1 * smoothstep(clamp((t - plan.rosace.last - 7.6) / 5, 0, 1));
-    const [eye, aim] = [[side * half * 0.62 * back, 8.2 * back, dist * back], [c[0] * 0.2, high * 0.4, 1]];
+    // (Au sommet, elle est bien plus près : la roue touche le haut de l'image, les étages d'en bas y descendent jusqu'au bord.)
+    const back = shot.part ? lerp(0.82, 0.74, u) : shot.at !== undefined ? 0.97 : 0.95 - 0.13 * smoothstep(clamp((t - plan.rosace.last - 7.6) / 5, 0, 1));
+    const [eye, aim] = [[side * half * 0.62 * back, (shot.part ? 5 : 8.2) * back, dist * back], [c[0] * (shot.part ? 0.42 : 0.3), high * (shot.part ? 0.47 : 0.42), 1]];
+    if (shot.style === 'last') {
+      // Le dernier à jouer garde l'image jusqu'à sa note ; puis la caméra le quitte et découvre la roue qui l'a écrit.
+      const frame = bayFrame([shot.last.bay], aspect);
+      const start = bayEye(frame, shot.last.side, shot.last.slope, 0.5);
+      return { position: start.map((v, k) => lerp(v, eye[k], w)), target: frame.target.map((v, k) => lerp(v, aim[k], w)), aperture: lerp(0.4, 0.1, w), fov: LENS.finale, rose: true };
+    }
+    if (shot.style === 'toward') {
+      // La musique s'éteint : on va vers la roue, seule lampe encore allumée.
+      const x = 1 - 0.9 * w;
+      return { position: from.map((v, k) => lerp(v, eye[k], x)), target: c.map((v, k) => lerp(v - (k === 1 ? R * 0.1 : 0), aim[k], x)), aperture: 0.1, fov: LENS.finale, rose: true };
+    }
     return { position: from.map((v, k) => lerp(v, eye[k], w)), target: c.map((v, k) => lerp(v - (k === 1 ? R * 0.1 : 0), aim[k], w)), aperture: 0.1, fov: LENS.finale, rose: true };
   }
   const fit = Math.max(half / aspect, high / 2) / tan(LENS.wide) + 5;

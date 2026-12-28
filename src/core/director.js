@@ -35,6 +35,8 @@ import { ballPosition } from '../models/choreography.js';
 import { strikesOf, hearStrikes, strikeAim, strikeSpot, strikeZone, operate, trackAt, plumbingOf, veil, flightsOf, planFlight, flightPose } from './shots.js';
 import { skyIndex } from '../models/skyway.js';
 import { listen, swellAt, heatAt, bestAccent } from './listen.js';
+import { arcOf } from './arc.js';
+import { groupShot, wheelShot } from './groupShot.js';
 import { apexCuts, apexOf, insertApex } from './apex.js';
 import { SECTION_DEFAULTS, introGrace, analyzeSong } from './sections.js';
 import { planShow, strongBeats } from './show.js';
@@ -785,40 +787,32 @@ export function planShots(ensemble, options = {}) {
     .filter((e) => !ensemble.trunks && Number.isFinite(e.time) && e.time + rise > ensemble.start + grace)
     .sort((a, b) => a.time - b.time);
 
-  // Plan d'ensemble. Machine d'un seul tenant (réseau de tapis) : de trois quarts, assez bas
-  // et à longue focale. Les rangées s'écrasent l'une sur l'autre, les gradins se lisent en
-  // terrasses : une seule machine, au lieu d'îlots posés sur un grand plancher vu d'en haut.
-  // Sinon, tout l'amphithéâtre, de face (gradins compris).
+  // Plan large : le meneur et ses voisins qui jouent (voir groupShot.js), de plus en plus près à mesure que le morceau monte.
+  // Le plateau entier ne se voit qu'à l'allumage, au sommet et à la finale.
   const spread = spreadOf(ensemble);
-  let wides = 0;
-  const WIDES = ['front', 'group', 'low', 'top', 'side', 'group'];
-  const wide = () => {
+  const arc = arcOf(ensemble);
+  const apex = apexOf(ensemble) ?? -Infinity;
+  const grouped = []; // plans de groupe déjà faits
+  const hides = (p, q, k, upto) => blocked(obstacles, p, q, own[k], upto);
+  const stand = (p) => minCameraHeight(obstacles, p[0], p[2], o.clearance) + 0.05;
+  /** Ce qu'on entend de chacun sur [a, b) ; si tout se tait, ce qui vient ensuite. */
+  const sounding = (a, b) => {
+    const now = inst.map((_, k) => Math.sqrt(power(k, a, b)) * (0.3 + audible(k, a, b)));
+    if (now.some((h) => h > 0)) return now;
+    const soon = Math.min(...inst.map((ins) => ins.onsets[lowerBound(ins.onsets, a)] ?? Infinity));
+    return inst.map((ins) => Number((ins.onsets[lowerBound(ins.onsets, a)] ?? Infinity) < soon + 3));
+  };
+  const wide = (from = t, to = from + 4) => {
     if (ensemble.trunks && spread) {
-      // Une place différente à chaque fois : le balcon de face, le parterre au ras de la scène, une
-      // passerelle de côté, les cintres (les tapis et les voies s'y lisent comme un plan), ou, plus
-      // serré, le quartier de la scène où ça joue le plus fort.
-      const place = WIDES[wides++ % WIDES.length];
-      const side = (wides % 2 ? 1 : -1) * (random() < 0.8 ? 1 : -1);
-      const angle = side * (place === 'side' ? 0.8 + random() * 0.15 : place === 'low' ? 0.1 + random() * 0.15 : 0.28 + random() * 0.24);
-      const tanH = half(LENS.wide) * (16 / 9);
-      const across = spread.halfX * Math.cos(angle) + spread.halfZ * Math.abs(Math.sin(angle));
-      // Le bord avant, plus proche, paraît plus large que le fond : on cadre un peu plus serré
-      // que l'emprise (débords de coulisses au bord de l'image, la machine la remplit).
-      // Cadre serré sur la machine (ses bords débordent un peu) et visée basse, un peu plus
-      // plongeante : les gradins se lisent en terrasses et la conque ne mange plus le haut de
-      // l'image.
-      const dist = (0.54 * across) / tanH + 0.3 * spread.halfZ;
-      const elevation = place === 'low' ? 0.3 : place === 'top' ? 0.62 : place === 'side' ? 0.36 : 0.16 + random() * 0.08; // ≈ 9 à 14° de face (« low » était au ras du parterre : on n'y voyait que les pieds des estrades)
-      if (place === 'group') {
-        const now = inst.map((ins, k) => [power(k, t, t + 4), ins.focus.center]).filter(([p]) => p > 0).sort((a, b) => b[0] - a[0]).slice(0, 3);
-        const sum = now.reduce((s, [p]) => s + p, 0);
-        if (sum) {
-          const c = [0, 1, 2].map((q) => now.reduce((s, [p, x]) => s + p * x[q], 0) / sum);
-          const near = dist * 0.55;
-          return { type: 'wide', subject: -1, center: [c[0], Math.max(1.4, c[1] * 0.8), c[2]], dist: near, height: near * 0.42, angle, fov: LENS.wide }; // (par-dessus les voisins : plus bas, leurs potences floues barraient l'image)
-        }
+      const shot = groupShot({ instruments: inst, heard: sounding(from, to), tension: arc(from), past: grouped, stand, hides, reach: stageR * 1.25, rosace: ensemble.rosace, fov: LENS.wide });
+      if (shot) {
+        grouped.push(shot);
+        return { type: 'wide', subject: -1, ...shot };
       }
-      return { type: 'wide', subject: -1, center: [0, 1.6, spread.cz], dist, height: dist * Math.tan(elevation), angle, fov: LENS.wide };
+      const angle = (random() < 0.5 ? -1 : 1) * (0.28 + random() * 0.24);
+      const across = spread.halfX * Math.cos(angle) + spread.halfZ * Math.abs(Math.sin(angle));
+      const dist = (0.54 * across) / (half(LENS.wide) * (16 / 9)) + 0.3 * spread.halfZ;
+      return { type: 'wide', subject: -1, center: [0, 1.6, spread.cz], dist, height: dist * 0.2, angle, fov: LENS.wide };
     }
     return {
       type: 'wide',
@@ -1425,6 +1419,7 @@ export function planShots(ensemble, options = {}) {
     for (const f of flights) {
       const start = f.time - f.span - o.flightLead;
       if (start < a || start >= b || f.k === skip || a - flown[f.k].at < o.flightRest) continue;
+      if (start < apex && f.time + o.flightHold > apex) continue; // le sommet couperait la bille à peine arrivée
       const score = f.score - 0.12 * Math.min(4, flown[f.k].n) - 0.5 * (filmed.get(f.station) ?? 0);
       if (score >= o.flightScore) list.push({ flight: f, start, score });
     }
@@ -1453,7 +1448,7 @@ export function planShots(ensemble, options = {}) {
   // Allumage : la caméra descend lentement sur la machine encore dans le noir, jusqu'au cadre
   // du plan d'ensemble, pendant que la salle s'allume (voir show.js).
   const reveal = (from, to) => {
-    const w = wide();
+    const w = wide(Math.max(t, show.firstNote), Math.max(t, show.firstNote) + 6);
     return { ...w, type: 'reveal', subject: -1, fov: w.fov ?? LENS.reveal, ...from(w), ...to(w) };
   };
   if (show.start < show.firstNote - 1) {
@@ -1461,7 +1456,7 @@ export function planShots(ensemble, options = {}) {
     const ready = show.start + show.options.opening - 0.4;
     const first = beats[lowerBound(beats, ready)];
     const endOpen = Math.min(t1, first !== undefined && first < ready + 4 ? first : show.firstNote >= ready && show.firstNote < ready + 4 ? show.firstNote : ready + 1);
-    const shot = reveal((w) => ({ dist: w.dist * 1.3, height: w.dist * 1.3 * Math.tan(0.5) }), (w) => ({ dist2: w.dist, height2: w.height }));
+    const shot = reveal((w) => ({ dist: w.dist * 1.9, height: w.dist * 1.9 * Math.tan(0.42) }), (w) => ({ dist2: w.dist, height2: w.height }));
     Object.assign(shot, { start: t, end: endOpen, spin: 0, move: 'still', cut: false });
     shots.push(shot);
     t = endOpen;
@@ -1472,13 +1467,47 @@ export function planShots(ensemble, options = {}) {
   // La rosace (models/rosace.js) : de temps en temps, le vitrail entier ou le bras d'où tombent les billes.
   const { rosace } = ensemble;
   let [roses, roseSeen] = [0, t0 - 6];
+  // Ce qu'un point de vue doit laisser voir de la roue : jusqu'à son bord.
+  const rim = rosace ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [0.5, 0.92].map((r) => fromSite(rosace, [rosace.center[0] + Math.cos((i * Math.PI) / 4) * rosace.R * r, rosace.center[1] + Math.sin((i * Math.PI) / 4) * rosace.R * r, rosace.center[2]]))) : null;
+  /** La roue et ceux qu'on entend sur [a, b), d'un point que la caméra peut rejoindre depuis la roue. */
+  const wheelAt = (a, b, floor, whole = 0.55) => {
+    const near = finaleNear(rosace, 16 / 9);
+    const path = (eye) => [0.4, 0.55, 0.7, 0.85].every((u) => {
+      const p = near.map((v, i) => lerp(v, eye[i], u));
+      return minCameraHeight(obstacles, p[0], p[2], o.clearance) <= p[1] + 0.05;
+    });
+    const search = (q) => wheelShot({ instruments: inst, heard: sounding(a, b), rosace, rim, stand, hides, stageR, fov: LENS.finale, floor, whole, ...q });
+    return search({ path }) ?? search({}) ?? { position: [0, 9.5, stageR], target: [0, 3, 0], group: [] };
+  };
+  /** La fin a la forme de la musique : un seul qui finit, on part de lui ; elle s'éteint, on va vers la roue ; elle éclate, on recule. */
+  const finaleStyle = (last) => {
+    const ending = inst.map((_, k) => power(k, last - 3, last + 0.2));
+    const top = Math.max(...ending);
+    if (ending.filter((p) => p > top * 0.12).length <= 2) return 'last';
+    return energy(last - 3, last + 0.2) < 0.7 * energy(last - 16, last - 3) ? 'toward' : 'away';
+  };
+  /** Le dernier à jouer, de près, du côté d'où l'on découvrira la salle. */
+  const lastWord = (last, eye) => {
+    const heard = inst.map((_, k) => power(k, last - 1.5, last + 0.2));
+    const k = heard.indexOf(Math.max(...heard));
+    const { center, radius } = inst[k].focus;
+    const dir = Math.atan2(eye[0] - center[0], eye[2] - center[2]);
+    for (const da of [0, 0.25, -0.25, 0.5, -0.5])
+      for (const d of [radius * 1.7 + 1.6, radius * 2.2 + 2]) {
+        const p = [center[0] + Math.sin(dir + da) * d, center[1] + 0.5 + radius * 0.3, center[2] + Math.cos(dir + da) * d];
+        const clear = [0, 0.2, 0.4, 0.6, 0.8].every((u) => stand(p.map((v, i) => lerp(v, eye[i], u))) <= lerp(p[1], eye[1], u) + 0.05);
+        if (clear && !hides(p, center, k)) return { position: p, target: center };
+      }
+    return null;
+  };
   let drop = 0;
   while (t < t1) {
     const cut = cutPending && shots.length > 0;
     cutPending = false;
     const heat = drive(t);
     const tempo = 1.3 - 0.6 * heat;
-    let end = Math.min(t1, t + lerp(o.maxShot, o.minShot, heat) * (0.82 + 0.36 * random()));
+    const tension = arc(t);
+    let end = Math.min(t1, t + lerp(o.maxShot, o.minShot, heat) * (0.82 + 0.36 * random()) * lerp(1.12, 0.84, tension));
     let shot = null;
     while (entry < entries.length && entries[entry].time < t - 0.6) entry++;
     const e = entries[entry];
@@ -1490,42 +1519,9 @@ export function planShots(ensemble, options = {}) {
         // Elle reste seule allumée, tout près ; puis la caméra recule et découvre le plateau où elle se projette.
         // De son côté, et bas : le vitrail coule sur le plancher jusqu'à l'objectif, au lieu de se perdre derrière les estrades.
         shot.rosace = 'finale';
-        const from = finaleNear(rosace, 16 / 9);
-        const free = (eye) => [0.4, 0.55, 0.7, 0.85, 1].every((u) => {
-          const p = from.map((v, i) => lerp(v, eye[i], u));
-          return minCameraHeight(obstacles, p[0], p[2], o.clearance) <= p[1] + 0.05;
-        });
-        // Ce qu'un point de vue laisse voir : la roue jusqu'à son bord, le plancher où elle se projette, et rien sous le nez.
-        const { center: c, R } = rosace;
-        const wheel = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [0.5, 0.9].map((r) => fromSite(rosace, [c[0] + Math.cos((i * Math.PI) / 4) * R * r, c[1] + Math.sin((i * Math.PI) / 4) * R * r, c[2]])));
-        // Le plateau tient dans le cadre avec elle : on vise entre son bord et l'instrument le plus éloigné d'elle, sans jamais la couper.
-        const compose = (p) => {
-          const [ax, az] = [rosace.hub[0] - p[0], rosace.hub[2] - p[2]];
-          const angle = ([x, , z]) => Math.atan2(ax * (z - p[2]) - az * (x - p[0]), ax * (x - p[0]) + az * (z - p[2]));
-          const rim = [-1.05, 1.05].map((k) => angle(fromSite(rosace, [c[0] + k * R, c[1], c[2]])));
-          const stage = inst.map((ins) => ins.focus).flatMap(({ center: q, radius: r }) => {
-            const [a, w] = [angle(q), Math.atan(r / Math.hypot(q[0] - p[0], q[2] - p[2]))];
-            return [a - w, a + w];
-          });
-          const room = Math.atan(half(LENS.finale) * (16 / 9)) * 0.97;
-          const [low, high] = [Math.min(...rim, ...stage), Math.max(...rim, ...stage)];
-          const turn = clamp((low + high) / 2, Math.max(...rim) - room, Math.min(...rim) + room);
-          const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
-          return { over: Math.max(0, high - low - 2 * room), target: [p[0] + ax * cos - az * sin, rosace.hub[1] * 0.53, p[2] + ax * sin + az * cos] };
-        };
-        const cost = (p) => {
-          const hid = (list) => list.filter((q) => blocked(obstacles, p, q, null, 0.985)).length / list.length;
-          const floor = [0.25, 0.4, 0.55, 0.7].map((u) => [lerp(rosace.hub[0], p[0], u), 0.1, lerp(rosace.hub[2], p[2], u)]);
-          const near = [-0.35, 0, 0.35].map((a) => {
-            const [dx, dz] = [rosace.hub[0] - p[0], rosace.hub[2] - p[2]];
-            const d = Math.hypot(dx, dz) / 9;
-            return [p[0] + (dx * Math.cos(a) - dz * Math.sin(a)) / d, p[1] - 2.6, p[2] + (dx * Math.sin(a) + dz * Math.cos(a)) / d];
-          });
-          return 4 * hid(wheel) + hid(floor) + 0.7 * hid(near) + (p[1] - 4.2) * 0.08 + (Math.hypot(p[0], p[2]) / stageR) * 0.5 + 2.5 * compose(p).over + (Math.sign(p[0]) === rosace.side ? 0 : 0.25);
-        };
-        const eyes = [1, -1].flatMap((way) => [0.66, 0.5, 0.82, 0.98, 0.34, 0.2].flatMap((a) => [0.9, 1.02, 0.8, 0.72, 1.15, 1.3].flatMap((k) => [4.2, 5.5, 7, 8.5].map((y) => [way * rosace.side * Math.sin(a) * k * stageR, y, Math.cos(a) * k * stageR]))));
-        const eye = eyes.filter(free).map((p) => ({ p, cost: cost(p) })).reduce((a, b) => (b.cost < a.cost - 1e-9 ? b : a), { p: [0, 9.5, stageR], cost: Infinity }).p;
-        shot.far = { position: eye, target: compose(eye).target };
+        shot.far = wheelAt(show.lastNote - 9, show.lastNote + 0.5, 0.6, 0.95);
+        shot.style = finaleStyle(show.lastNote);
+        if (shot.style === 'last') shot.last = lastWord(show.lastNote, shot.far.position);
       }
     } else if (drops[drop] !== undefined && Math.abs(drops[drop] - t) < 0.05) {
       // Coup de lumière : on coupe sur toute la machine qui s'embrase.
@@ -1843,7 +1839,11 @@ export function planShots(ensemble, options = {}) {
     shots.splice(i, 1);
   }
   const finale = shots.findLast((s) => s.rosace === 'finale');
-  if (finale) insertApex(shots, apexOf(ensemble), { ...finale }, apexCuts(ensemble, apexOf(ensemble)), inst);
+  if (finale && apexOf(ensemble) !== null) {
+    const at = apexOf(ensemble);
+    const cuts = apexCuts(ensemble, at);
+    insertApex(shots, at, { ...finale, style: undefined, last: undefined, far: wheelAt(cuts[1], cuts[1] + 4, 0.2) }, cuts, inst);
+  }
   const plan = { shots, solos, options: o, balls: ballsModel, obstacles, rosace };
   // Plancher à l'échelle du plan : la hauteur qu'il faut gagner pour survoler les instruments
   // sur tout le trajet du plan s'ajoute dès la première image, au lieu d'un saut en cours de
@@ -2198,6 +2198,16 @@ function finalePose(rosace, shot, t, aspect) {
   // (Au sommet, deux plans qui avancent ; voir towerShots.js.)
   const u = shot.part ? clamp((t - shot.start) / (shot.end - shot.start), 0, 1) : 0;
   const w = shot.part === 'near' ? 0 : shot.part === 'far' ? lerp(1, 0.86, u) : shot.at !== undefined ? smoothstep(clamp((t - shot.at - 1.2) / 4.6, 0, 1)) : smoothstep(clamp((t - last - 2.4) / 6.2, 0, 1));
+  if (shot.style === 'last' && shot.last) {
+    // Le dernier à jouer garde l'image jusqu'à sa note ; puis la caméra le quitte, et découvre la roue qui l'a écrit.
+    return { position: shot.last.position.map((v, k) => lerp(v, shot.far.position[k], w)), target: shot.last.target.map((v, k) => lerp(v, shot.far.target[k], w)), aperture: lerp(0.5, 0.1, w), fov: LENS.finale };
+  }
+  if (shot.style === 'toward') {
+    // La musique s'éteint : on va vers la roue, seule lampe encore allumée.
+    const x = 1 - 0.9 * w;
+    const near = finaleNear(rosace, aspect);
+    return { position: near.map((v, k) => lerp(v, shot.far.position[k], x)), target: fromSite(rosace, [c[0], c[1] - R * 0.1, c[2]]).map((v, k) => lerp(v, shot.far.target[k], x)), aperture: 0.1, fov: LENS.finale };
+  }
   const position = finaleNear(rosace, aspect, shot.part === 'near' ? lerp(1, 0.86, u) : 1);
   const target = fromSite(rosace, [c[0], c[1] - R * 0.1, c[2]]);
   return { position: position.map((v, k) => lerp(v, shot.far.position[k], w)), target: target.map((v, k) => lerp(v, shot.far.target[k], w)), aperture: 0.1, fov: LENS.finale };
