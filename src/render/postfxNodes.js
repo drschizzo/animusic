@@ -214,6 +214,7 @@ export class PostFX {
       airBroad: uniform(2.6), // les rayons viennent de plus grandes trouées que les taches au sol
       airFar: uniform(40), // (m) portée des rayons
       airSky: uniform(90), // épaisseur d'air (m) devant le ciel du lieu, qui porte déjà sa brume
+      roseHub: uniform(new Vector4(0, -1e4, 0, 1)), // son axe (monde) et son rayon
       rosePlane: uniform(new Vector4(0, 0, 0, -1)), // plan de la rosace : normale, distance (rosaceSlide.js)
       airClumps: uniform(0), // part des bancs de brume : 0, un voile égal partout
       airPool: uniform(0), // le fond s'éteint vers les bords du cadre : la lumière est derrière le sujet
@@ -497,6 +498,9 @@ export class PostFX {
             // (Le contre-jour, première tête à ombre, a traversé la rosace : lue floue, une couleur par plage de billes.)
             if (index === 0 && slide) {
               const pane = slide.sample(sh.xy).level(3).toVar();
+              // (La lampe est large : dans l'air, un tube ou une corde n'y font pas d'ombre franche. Franches, ces ombres
+              // hachaient la brume de traits verticaux devant toute la machine.)
+              visible.assign(mix(vec3(1), visible, 0.3));
               visible.mulAssign(pane.rgb.mul(pane.a).mul(smoothstep(-0.1, 0.25, dot(p, u.rosePlane.xyz).sub(u.rosePlane.w)))); // (rien derrière la roue : la lumière y est encore blanche)
             }
             else if (gobo) visible.mulAssign(gobo.sample(sh.xy).level(0).r);
@@ -632,6 +636,12 @@ export class PostFX {
             });
             gathered.addAssign(visible.mul(radial.mul(spread).mul(fade)));
           });
+          // Le vitrail reste net : la brume s'écarte de la ligne qui va de l'œil à la roue, et se densifie autour.
+          If(shape.z.abs().lessThan(0.5), () => {
+            const on = u.rosePlane.w.sub(dot(u.eye, u.rosePlane.xyz)).div(min(dot(dir, u.rosePlane.xyz), -1e-3));
+            const off = length(u.eye.add(dir.mul(on)).sub(u.roseHub.xyz)).div(u.roseHub.w);
+            gathered.mulAssign(smoothstep(0.75, 1.5, off).mul(0.78).add(0.22));
+          });
           // Diffusion vers l'avant (fonction de phase) : la brume renvoie la lumière surtout
           // dans le sens où elle va. Face au projecteur, le faisceau éclate ; de côté, il se lit ;
           // la lumière dans le dos (caméra derrière la poursuite), il ne voile plus le sujet.
@@ -657,7 +667,7 @@ export class PostFX {
       // (Quatre lectures par côté, à un texel l'une de l'autre : une période de la trame, jamais un morceau.)
       Loop(4, 4, ({ i, j }) => {
         const beam = marched.sample(uv().add(vec2(float(i), float(j)).sub(1.5).div(u.size.mul(0.25)))).level(0);
-        const w = float(1).div(reach.mul(0.02).add(beam.a.sub(reach).abs()));
+        const w = float(1).div(reach.mul(0.08).add(beam.a.sub(reach).abs()));
         sum.addAssign(beam.rgb.mul(w));
         total.addAssign(w);
       });
@@ -1021,6 +1031,8 @@ export class PostFX {
       const slot = map && shadows < SHADOWED ? shadows++ : -1;
       if (slot >= 0) {
         this.shadows[slot].map.value = map;
+        if (slot === 0 && beam.hub) this.uniforms.roseHub.value.set(...beam.hub.hub, beam.hub.R);
+        if (slot === 0 && !beam.hub) this.uniforms.roseHub.value.set(0, -1e4, 0, 1);
         if (slot === 0) beam.pane ? this.uniforms.rosePlane.value.copy(beam.pane) : this.uniforms.rosePlane.value.set(0, 0, 0, -1);
         this.shadows[slot].matrix.value.copy(beam.shadow.matrix);
       }

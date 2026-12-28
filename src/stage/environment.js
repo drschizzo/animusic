@@ -28,7 +28,7 @@ const HAZE_TINT = 0.2; // part de la couleur d'horizon de la section dans la bru
 /** Têtes du pont qui portent une vraie lumière (les deux de face) et rang de l'instrument suivi par chaque tête. */
 const FOLLOW_HEADS = [7, 1];
 /** Le contre-jour derrière la rosace : son recul (m), son ouverture, et le point du sol qu'il vise à travers elle. */
-const ROSE_LAMP = { behind: 15, angle: 0.62, across: 0.1, ahead: 9, hall: 0.12, air: 10, power: 3, dusk: 0.62 };
+const ROSE_LAMP = { behind: 15, angle: 0.62, across: 0.1, ahead: 9, hall: 0.12, air: 8, power: 3, dusk: 0.62 };
 const HOLD = 2.5; // (s) une tête de poursuite garde son instrument au moins ce temps, s'il joue
 const SLEW = 3; // (m/s) vitesse maximale du point visé au sol par une tête
 // Machine unique : ses instruments sont empilés, les poursuites les prennent de face, depuis le balcon de la salle.
@@ -1268,6 +1268,7 @@ export class Environment {
         if (this._rose) [beam.length, beam.intensity] = [70, beam.intensity * (this.filmed ? 1 : 0.75) * ROSE_LAMP.air * (this._roseAir ?? 1)];
         beam.shadow = follow.light.castShadow ? follow.light.shadow : null;
         beam.pane = this.slide.plane;
+        beam.hub = this._rose ? this.slide.view?.model : null;
         return beam;
       }
       beam.length = h.throw * 1.3;
