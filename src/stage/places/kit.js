@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mergeGeometries } from '../../views/merge.js';
 import { attribute, cameraPosition, cos, cross, float, instancedBufferAttribute, length, mod, normalLocal, normalize, positionGeometry, positionLocal, positionWorld, renderGroup, sin, smoothstep, transformNormalToView, uniform, varying, vec2, vec3 } from 'three/tsl';
+import { flocksOf, worthFlocks } from '../../render/herds.js';
 import { nodes } from '../../render/gpu.js';
 import { grained } from '../../views/grain.js';
 
@@ -178,6 +179,7 @@ export function sway(material, { reach = 0.4, speed = 0.8, tall = 0, wave = 0.35
     return vec3(sin(a).add(sin(a.mul(2.3).add(1)).mul(0.3)), 0, cos(a.mul(0.83)).mul(0.6)).mul(reach).mul(w.mul(w));
   };
   material.positionNode = p.add(push(time));
+  material.userData.swing = reach * 1.5; // (m) au plus : le tri hors champ en tient compte
   // (Ici `p` est déjà la position poussée : on lui retire ce qu'elle a bougé.)
   return nodes.movedFrom(material, p.sub(push(time).sub(push(past))));
 }
@@ -430,8 +432,15 @@ export class Place {
   /** Exemplaires d'un modèle : matrices, et teinte facultative de chacun. */
   many(geometry, material, matrices, { tints = null, cast = false, name } = {}) {
     const mesh = new THREE.InstancedMesh(geometry, material, matrices.length);
-    matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
-    if (tints) matrices.forEach((_, i) => mesh.setColorAt(i, new THREE.Color(tints(i))));
+    const colors = tints && matrices.map((_, i) => new THREE.Color(tints(i)));
+    // Rangés par bouquets : chaque caméra ne dessine que les siens (render/herds.js).
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    const { order, flocks } = flocksOf(matrices, geometry.boundingSphere, material.userData.swing ?? 0.02);
+    order.forEach((from, i) => {
+      mesh.setMatrixAt(i, matrices[from]);
+      if (colors) mesh.setColorAt(i, colors[from]);
+    });
+    if (worthFlocks(matrices.length)) mesh.userData.flocks = flocks;
     mesh.frustumCulled = false;
     return this.add(mesh, material, { cast, name });
   }

@@ -11,8 +11,8 @@ import { weldArrays } from './../views/weldCore.js';
 
 /** Écarts admis (m), de la version la plus fine à la plus grossière. */
 export const ERRORS = [0.0006, 0.0015, 0.004, 0.012];
-/** De même pour un objet répété, en part de son rayon. */
-export const SHARES = [0.004, 0.012, 0.035, 0.1];
+/** De même pour un objet répété, en part de son rayon. (La dernière : les milliers de perles d'une rosace vue de loin, deux ou trois pixels chacune.) */
+export const SHARES = [0.004, 0.012, 0.02, 0.035, 0.1, 0.22];
 
 const NORMALS = 3; // un écart de normale de 1 coûte autant que trois tolérances
 const EXTRAS = 50; // couleur, voix, texture : elles ne bougent guère
@@ -22,7 +22,7 @@ const LIGHTER = 0.8; // une version qui n'allège pas d'un cinquième n'est pas 
  * @param attributes [{ name, size, array }] : position, normale, et ce qui varie d'un sommet à l'autre
  * @param index index de la géométrie, ou null
  * @param lots [{ start, count }] tranches de l'index, simplifiées chacune à part ; leurs bords communs ne bougent pas
- * @returns { array, lots } : index de toutes les versions, et pour chaque lot [{ error, start, count }]
+ * @returns { array, lots } : index de toutes les versions, et pour chaque lot [{ error, rank, start, count }] (rank : place de `error` dans `errors`)
  */
 export async function simplifyLots({ attributes, index, count, lots, errors }) {
   await MeshoptSimplifier.ready;
@@ -83,18 +83,22 @@ export async function simplifyLots({ attributes, index, count, lots, errors }) {
       if (lean.length > last.length * LIGHTER) continue;
       reached = error;
       last = lean;
-      versions.push({ error, start: total, count: lean.length });
-      pieces.push(lean.map((v) => kept[v]));
+      const version = { error, rank: errors.indexOf(error), start: 0, count: lean.length };
+      versions.push(version);
+      pieces.push({ version, index: lean.map((v) => kept[v]) });
       total += lean.length;
       if (lean.length < 36) break;
     }
     return versions;
   });
+  // Rangées par finesse, puis par lot : des lots voisins vus à la même distance se suivent, et partent d'un seul ordre de dessin.
+  pieces.sort((a, b) => a.version.rank - b.version.rank); // (tri stable : l'ordre des lots reste)
   const array = new Uint32Array(total);
   let at = 0;
-  for (const p of pieces) {
-    array.set(p, at);
-    at += p.length;
+  for (const { version, index: own } of pieces) {
+    version.start = at;
+    array.set(own, at);
+    at += own.length;
   }
   return { array, lots: out };
 }

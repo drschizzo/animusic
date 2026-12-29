@@ -6,6 +6,7 @@
 import { Frustum, Matrix4 } from 'three';
 import { grainOf } from './visibleRanges.js';
 import { versionOfInstances } from './lod.js';
+import { visibleFlocks } from './herds.js';
 
 /** Version de three pour laquelle ces accès ont été écrits et vérifiés. */
 export const THREE_VERSION = '187';
@@ -55,6 +56,12 @@ export function drawVisibleRanges(renderer) {
   const frustum = new Frustum();
   const view = new Matrix4();
   const grain = {};
+  // (Une carte d'ombres se lit en moyenne sur plusieurs de ses points : un écart d'un point n'y paraît pas, quand l'image montre le tiers d'un pixel.)
+  const grainFor = ({ camera, context, material }) => {
+    grainOf(camera, context.height, grain);
+    if (material.isShadowPassMaterial) grain.size *= 3;
+    return grain;
+  };
   const buffers = new WeakMap(); // versions → leur index, chez la carte graphique
   const leanIndex = (geometry, lean) => {
     let buffer = buffers.get(lean);
@@ -72,14 +79,14 @@ export function drawVisibleRanges(renderer) {
     return buffer;
   };
   backend._draw = function (renderObject, info, data, pipeline, bindings, attributes, params, pass, sets, ...rest) {
-    const { object, geometry, camera, context } = renderObject;
+    const { object, geometry, camera } = renderObject;
     const { ranges } = object.userData;
     const { lean } = geometry.userData;
     // (Fil de fer, tranche partielle ou index refait : dessin ordinaire.)
     if (ranges && params.vertexCount === ranges.total) {
       if (ranges.alone) ranges.place(0, object.matrixWorld);
       frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
-      const n = ranges.select(frustum, grainOf(camera, context.height, grain), lean);
+      const n = ranges.select(frustum, grainFor(renderObject), lean);
       if (!n) return;
       const { split, starts, counts } = ranges;
       // (Aucune suite dans l'index du maillage : l'état est posé par un dessin vide.)
@@ -93,7 +100,17 @@ export function drawVisibleRanges(renderer) {
       for (let i = split; i < n; i++) pass.drawIndexed(counts[i], params.instanceCount, starts[i], 0, 0);
       return;
     }
-    const version = lean && object.isInstancedMesh && versionOfInstances(object, lean, grainOf(camera, context.height, grain));
+    if (object.userData.flocks && params.instanceCount === object.instanceMatrix.count) {
+      frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
+      const runs = visibleFlocks(object, frustum);
+      if (!runs.length) return;
+      const { vertexCount, firstVertex } = params;
+      params.vertexCount = 0;
+      draw.call(this, renderObject, info, data, pipeline, bindings, attributes, params, pass, sets, ...rest);
+      for (const { first, count } of runs) geometry.index ? pass.drawIndexed(vertexCount, count, firstVertex, 0, first) : pass.draw(vertexCount, count, firstVertex, first);
+      return;
+    }
+    const version = lean && object.isInstancedMesh && versionOfInstances(object, lean, grainFor(renderObject));
     if (version) {
       params.vertexCount = 0;
       draw.call(this, renderObject, info, data, pipeline, bindings, attributes, params, pass, sets, ...rest);

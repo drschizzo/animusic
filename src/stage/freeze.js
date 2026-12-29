@@ -15,6 +15,7 @@ import { mergeGeometries, inOrder } from '../views/merge.js';
 import { slotGlow } from '../render/materials.js';
 import { clusters, VisibleRanges } from '../render/visibleRanges.js';
 import { nodes } from '../render/gpu.js';
+import { movedNow } from '../render/worldPoses.js';
 import { still } from '../views/weld.js';
 
 /**
@@ -416,7 +417,7 @@ export function batchStage(content, entries) {
     content.add(mesh);
     meshes.push(mesh);
     for (const o of list) o.layers.set(GHOST_LAYER);
-    batches.push({ list, ranges, base: slots.base, data: slots.data, texture: slots.texture, texels: slots.texels, syncGlow: material.syncGlow });
+    batches.push({ list, seen: new Uint8Array(list.length), calm: new Uint8Array(list.length), ranges, base: slots.base, data: slots.data, texture: slots.texture, texels: slots.texels, syncGlow: material.syncGlow });
   }
   if (!batches.length) return null;
 
@@ -430,10 +431,18 @@ export function batchStage(content, entries) {
     inv.copy(content.matrixWorld).invert();
     for (const b of batches) {
       const { data, texels } = b;
+      let moved = false;
       b.list.forEach((o, i) => {
+        // Une pièce immobile s'écrit deux fois (sa place, puis la même comme place d'avant), ensuite ses cases sont bonnes.
+        const seen = shown(o);
+        const same = b.seen[i] === +seen && o.lastPose !== undefined && !(seen && movedNow(o));
+        b.calm[i] = same ? Math.min(2, b.calm[i] + 1) : 0;
+        if (b.calm[i] === 2) return;
+        b.seen[i] = +seen;
+        moved = true;
         const at = (b.base + i) * texels * 4;
         data.copyWithin(at + 12, at, at + 12); // image précédente
-        if (!shown(o)) {
+        if (!seen) {
           data.fill(0, at, at + 12);
           b.ranges.place(i, null);
           return;
@@ -448,7 +457,7 @@ export function batchStage(content, entries) {
           data[at + r * 4 + 3] = e[r + 12];
         }
       });
-      b.texture.needsUpdate = true;
+      if (moved) b.texture.needsUpdate = true;
       b.syncGlow?.();
     }
   };

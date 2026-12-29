@@ -128,9 +128,27 @@ export class VisibleRanges {
     };
     for (let k = 0; k < this.lots.length; k++) if (this.level[k] === 0) add(this.lots[k], BRIDGE);
     this.split = n;
-    end = -Infinity;
-    // (Les versions d'un lot se suivent dans leur index : pas de pont, il en dessinerait une autre par-dessus.)
-    if (last) for (let k = 0; k < this.lots.length; k++) if (this.level[k] > 0) add(lean.lots[k][this.level[k] - 1], 0);
+    if (!last) return n;
+    // Versions simplifiées, une finesse après l'autre (voir simplifyLots). Un trou ne se dessine que si rien de ce qu'il couvre n'est à
+    // l'image : un lot déjà dessiné dans une autre finesse le serait deux fois, l'une dans l'autre.
+    const byRank = (this.byRank ??= []);
+    for (const list of byRank) if (list) list.length = 0;
+    const drawn = (this.drawn ??= new Uint32Array(this.lots.length));
+    let sum = 0;
+    for (let k = 0; k < this.lots.length; k++) {
+      drawn[k] = sum;
+      if (this.level[k] < 0) continue;
+      sum++;
+      if (this.level[k] > 0) (byRank[lean.lots[k][this.level[k] - 1].rank] ??= []).push(k);
+    }
+    for (const list of byRank) {
+      end = -Infinity;
+      let before = 0;
+      for (const k of list ?? []) {
+        add(lean.lots[k][this.level[k] - 1], drawn[k] === before ? BRIDGE : 0);
+        before = drawn[k] + 1;
+      }
+    }
     return n;
   }
 

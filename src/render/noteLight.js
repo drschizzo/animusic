@@ -139,45 +139,49 @@ export function noteLightPass(camera, { depthAt, normalAt, albedoAt, glossAt, u 
     const at = screenUV;
     const z = depthAt(at).toVar();
     const p = u.cameraWorld.mul(vec4(getViewPosition(at, z, u.projectionInverse), 1)).xyz.toVar();
-    const facing = u.cameraWorld.mul(vec4(normalAt(at), 0)).xyz.toVar();
-    const albedo = albedoAt(at).toVar();
     // Point de la pièce le plus proche : elle éclaire de toute sa longueur.
     const along = B.xyz.sub(A.xyz).toVar();
     const h = clamp(dot(p.sub(A.xyz), along).div(max(dot(along, along), 1e-6)), 0, 1);
     const way = A.xyz.add(along.mul(h)).sub(p).toVar();
     const far = length(way).toVar();
-    // (Une corde déborde d'elle-même en vibrant. Un pavillon, non : à ce compte, sa teinte faisait un disque sur le bois derrière lui.)
-    const over = smoothstep(0.03, 0.08, A.w).toVar();
-    const own = smoothstep(A.w.mul(mix(1.7, 1.08, over)).add(0.012), A.w.mul(mix(1.12, 0.94, over)).add(0.004), far).toVar();
-    // Autour : la distance se compte depuis la surface de la pièce, et la lumière s'éteint pour de bon au bout de sa portée.
+    const solid = vec4(0).toVar();
+    // Hors de portée, rien de tout cela ne compte : la boîte d'une note couvre bien plus de décor lointain que de pièces éclairées.
     const gap = max(far.sub(A.w), 0).toVar();
-    const edge = float(1).sub(gap.div(C.w).pow(2)).max(0).toVar();
-    const fall = edge.mul(edge).div(gap.div(SIZE).pow(2).add(1));
-    // (Une source longue enveloppe ce qu'elle éclaire : l'incidence n'y tombe jamais d'un coup à zéro.)
-    const turned = dot(facing, way.div(max(far, 1e-4))).mul(0.8).add(0.2).max(0);
-    const around = C.rgb.mul(fall).mul(turned).mul(albedo.add(0.07)).mul(noteGain.glow).mul(0.8).mul(own.oneMinus());
-    // Reflet : le point de la source le plus proche du rayon réfléchi, élargi par la rugosité (une source longue fait un trait).
-    const eye = normalize(u.eye.sub(p)).toVar();
-    const gloss = glossAt(at).toVar();
-    const r = facing.mul(dot(facing, eye).mul(2)).sub(eye).toVar();
-    const near = A.xyz.sub(p).toVar();
-    const rd = dot(r, along).toVar();
-    const slide = clamp(dot(r, near).mul(rd).sub(dot(near, along)).div(max(dot(along, along).sub(rd.mul(rd)), 1e-5)), 0, 1);
-    const seen_ = near.add(along.mul(slide)).toVar();
-    const aside = r.mul(dot(seen_, r)).sub(seen_).toVar();
-    const hit = normalize(seen_.add(aside.mul(clamp(A.w.div(max(length(aside), 1e-5)), 0, 1))));
-    const soft = max(gloss.a.mul(gloss.a), 0.03).toVar();
-    const shine = exp(dot(r, hit).oneMinus().div(soft.mul(soft).mul(0.9)).negate()).div(soft.mul(5).add(0.25));
-    const mirrored = C.rgb.mul(gloss.rgb).mul(shine).mul(edge).mul(noteGain.glow).mul(GLINT).mul(own.oneMinus());
-    // La pièce : plus vive de face que sur ses bords, comme une lanterne ou une ampoule dépolie, pas un aplat.
-    const front = dot(facing, eye).max(0).mul(0.65).add(0.35);
-    // (Une grande pièce, pavillon ou peau, rayonne moins par surface et reste vive en son cœur : toute égale, c'était une pastille.)
-    const large = smoothstep(0.03, 0.11, A.w).toVar();
-    const heart = mix(float(1), exp(far.div(A.w.max(0.01)).pow(2).mul(-2.2)).mul(0.75).add(0.16), large).toVar();
-    const body = C.rgb.mul(step(0, B.w)).mul(front).mul(luminance(albedo).mul(0.6).add(0.4)).mul(noteGain.body).mul(own).mul(heart)
-      // (Une peau, une cymbale : grandes et claires, elles prennent déjà la teinte ; ajoutée en plein, leur lueur les brûlait au blanc.)
-      .mul(mix(float(1), float(1).div(luminance(albedo).mul(2.2).add(1)), large));
-    const solid = vec4(around.add(mirrored).add(body), own.mul(B.w.max(0)).mul(noteGain.tint).mul(large.mul(-0.42).add(1))).mul(step(z, 0.9999999)).toVar();
+    If(gap.lessThan(C.w).and(z.lessThan(0.9999999)), () => {
+      const facing = u.cameraWorld.mul(vec4(normalAt(at), 0)).xyz.toVar();
+      const albedo = albedoAt(at).toVar();
+      // (Une corde déborde d'elle-même en vibrant. Un pavillon, non : à ce compte, sa teinte faisait un disque sur le bois derrière lui.)
+      const over = smoothstep(0.03, 0.08, A.w).toVar();
+      const own = smoothstep(A.w.mul(mix(1.7, 1.08, over)).add(0.012), A.w.mul(mix(1.12, 0.94, over)).add(0.004), far).toVar();
+      // Autour : la distance se compte depuis la surface de la pièce, et la lumière s'éteint pour de bon au bout de sa portée.
+      const edge = float(1).sub(gap.div(C.w).pow(2)).max(0).toVar();
+      const fall = edge.mul(edge).div(gap.div(SIZE).pow(2).add(1));
+      // (Une source longue enveloppe ce qu'elle éclaire : l'incidence n'y tombe jamais d'un coup à zéro.)
+      const turned = dot(facing, way.div(max(far, 1e-4))).mul(0.8).add(0.2).max(0);
+      const around = C.rgb.mul(fall).mul(turned).mul(albedo.add(0.07)).mul(noteGain.glow).mul(0.8).mul(own.oneMinus());
+      // Reflet : le point de la source le plus proche du rayon réfléchi, élargi par la rugosité (une source longue fait un trait).
+      const eye = normalize(u.eye.sub(p)).toVar();
+      const gloss = glossAt(at).toVar();
+      const r = facing.mul(dot(facing, eye).mul(2)).sub(eye).toVar();
+      const near = A.xyz.sub(p).toVar();
+      const rd = dot(r, along).toVar();
+      const slide = clamp(dot(r, near).mul(rd).sub(dot(near, along)).div(max(dot(along, along).sub(rd.mul(rd)), 1e-5)), 0, 1);
+      const seen_ = near.add(along.mul(slide)).toVar();
+      const aside = r.mul(dot(seen_, r)).sub(seen_).toVar();
+      const hit = normalize(seen_.add(aside.mul(clamp(A.w.div(max(length(aside), 1e-5)), 0, 1))));
+      const soft = max(gloss.a.mul(gloss.a), 0.03).toVar();
+      const shine = exp(dot(r, hit).oneMinus().div(soft.mul(soft).mul(0.9)).negate()).div(soft.mul(5).add(0.25));
+      const mirrored = C.rgb.mul(gloss.rgb).mul(shine).mul(edge).mul(noteGain.glow).mul(GLINT).mul(own.oneMinus());
+      // La pièce : plus vive de face que sur ses bords, comme une lanterne ou une ampoule dépolie, pas un aplat.
+      const front = dot(facing, eye).max(0).mul(0.65).add(0.35);
+      // (Une grande pièce, pavillon ou peau, rayonne moins par surface et reste vive en son cœur : toute égale, c'était une pastille.)
+      const large = smoothstep(0.03, 0.11, A.w).toVar();
+      const heart = mix(float(1), exp(far.div(A.w.max(0.01)).pow(2).mul(-2.2)).mul(0.75).add(0.16), large).toVar();
+      const body = C.rgb.mul(step(0, B.w)).mul(front).mul(luminance(albedo).mul(0.6).add(0.4)).mul(noteGain.body).mul(own).mul(heart)
+        // (Une peau, une cymbale : grandes et claires, elles prennent déjà la teinte ; ajoutée en plein, leur lueur les brûlait au blanc.)
+        .mul(mix(float(1), float(1).div(luminance(albedo).mul(2.2).add(1)), large));
+      solid.assign(vec4(around.add(mirrored).add(body), own.mul(B.w.max(0)).mul(noteGain.tint).mul(large.mul(-0.42).add(1))));
+    });
     // Corde qui vibre : l'œil en voit le fuseau, large au milieu. Il est là où le regard passe au plus près d'elle, si rien
     // ne la cache, et ne descend pas sous deux pixels : plus fine, elle disparaissait à l'image avec sa note.
     If(A.w.lessThan(THIN), () => {

@@ -30,7 +30,7 @@ for (let i = 0; i < args.length; i++) {
 if (!shots.length) shots.push({ out: 'apercu.png', own: [] });
 for (const s of shots) Object.assign(s, { t: Number(opt('t', 12, s.own)), cam: opt('cam', '', s.own), js: opt('eval', '', s.own) });
 const [width, height] = opt('size', '1280x720').split('x').map(Number);
-const quality = opt('quality', 'high');
+const quality = opt('quality', 'max');
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.mp3': 'audio/mpeg' };
 const server = createServer(async (req, res) => {

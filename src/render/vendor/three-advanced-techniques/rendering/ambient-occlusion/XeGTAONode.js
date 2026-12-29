@@ -524,6 +524,17 @@ class XeGTAONode extends Node {
     for (const target of this.#maskTargets) target.setSize(tiles.x, tiles.y)
   }
 
+  // Animusic : une fraction de la scène telle qu'elle est calculée, pas de l'image finale. Avec la montée en résolution (TAAU), l'occlusion
+  // se calculait sur plus de deux fois trop de pixels, tirés d'une profondeur qui n'avait pas ce détail.
+  #syncSize(renderer) {
+    const image = this.depthNode.value?.image
+    if (image?.width > 1 && image?.height > 1) this.setSize(image.width, image.height)
+    else {
+      renderer.getDrawingBufferSize(_size)
+      this.setSize(_size.width, _size.height)
+    }
+  }
+
   /** Drops the history, e.g. after a camera cut. */
   resetHistory() {
     this.#hasHistory = false
@@ -540,8 +551,7 @@ class XeGTAONode extends Node {
     if (this.#disposed) return
     // build and size as the first frame would, so it keeps what is compiled here
     this.#logarithmicDepth = renderer.logarithmicDepthBuffer === true
-    renderer.getDrawingBufferSize(_size)
-    this.setSize(_size.width, _size.height)
+    this.#syncSize(renderer)
     if (this.#built !== this.#structure()) this.#buildMaterials()
     const compiled = this.#compileKey()
     const run = this.#compile(renderer, this.#passes())
@@ -565,8 +575,7 @@ class XeGTAONode extends Node {
 
     _rendererState = RendererUtils.resetRendererState(renderer, _rendererState)
 
-    renderer.getDrawingBufferSize(_size)
-    this.setSize(_size.width, _size.height)
+    this.#syncSize(renderer)
     const pe = camera.projectionMatrix.elements
     this.#projScaleU.value = 0.5 * this.#resolutionU.value.y * pe[5]
     this.#ndcScaleU.value.set(1 / pe[0], 1 / pe[5])

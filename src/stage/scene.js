@@ -39,16 +39,24 @@ import { ClippingGroup } from 'three/webgpu';
 import { RAW, WEBGPU, gpuRenderer, NodePostFX, nodes } from '../render/gpu.js';
 import { elastic } from '../views/squash.js';
 import { creatures } from '../views/creatureSkin.js';
+import { updateWorld } from '../render/worldPoses.js';
 import { withAsyncPipelines, checkInternals, leanPrevious } from '../render/threeInternals.js';
 
-/** Image reconstruite, commune à toutes les qualités : deux pixels au plus par pixel de page, et 4,3 Mpx (mise au net, flous et étalonnage se paient à ce prix). */
-const OUTPUT = { cap: 2, budget: 4.3e6 };
 /**
- * La qualité ne règle que ceci : le nombre de pixels de scène calculés à chaque image (matières, ombres, occlusion,
- * reflets). L'anticrénelage reconstruit l'image finale en cumulant les précédentes. Compter 4,5 ms par million de
- * pixels (mesuré le 27/12/2026), en plus d'une quinzaine qui n'en dépendent pas (pièces à dessiner, cartes d'ombres).
+ * La qualité ne règle que deux résolutions (matières, lumières, ombres et effets sont les mêmes partout) :
+ *  - `scene` : pixels de scène calculés à chaque image (matières, ombres, occlusion, reflets) ;
+ *  - `output` : pixels de l'image que l'anticrénelage en reconstruit, en cumulant les précédentes (mise au net, flous et
+ *    étalonnage se paient à ce prix), deux au plus par pixel de page.
+ * « Haute » tient plus de soixante images par seconde dans toutes les ambiances (M1 Max, 30/12/2026) ; « maximale » est le
+ * réglage d'avant, pour un film ou une machine plus rapide.
  */
-const SCENE_BUDGET = { high: 2048 * 1152, medium: 1.35e6, low: 0.65e6 };
+const QUALITY = {
+  max: { output: 4.3e6, scene: 2048 * 1152 },
+  high: { output: 3.2e6, scene: 1.1e6 },
+  medium: { output: 2.6e6, scene: 0.8e6 },
+  low: { output: 2.2e6, scene: 0.5e6 },
+};
+const PIXELS = 2; // par pixel de page, au plus
 
 const LAMP_POOL = 4;
 /** La salle où tombent les billes de la rosace, et où elles vont (models/cascade.js). */
@@ -453,11 +461,11 @@ export class Stage {
     // tampons incomplets (erreurs WebGL à chaque image).
     if (!w || !h) return;
     const dpr = window.devicePixelRatio || 1;
-    const ratio = Math.max(1, Math.min(dpr, OUTPUT.cap, Math.sqrt(OUTPUT.budget / (w * h))));
+    const ratio = Math.max(1, Math.min(dpr, PIXELS, Math.sqrt(QUALITY[this.quality].output / (w * h))));
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h);
     this.post.setSize(w, h);
-    const scale = Math.min(1, Math.sqrt(SCENE_BUDGET[this.quality] / (w * h)) / ratio);
+    const scale = Math.min(1, Math.sqrt(QUALITY[this.quality].scene / (w * h)) / ratio);
     this.post.setScale(scale);
     this.sceneSize = `${Math.floor(w * ratio * scale)} × ${Math.floor(h * ratio * scale)}`; // (compteur des réglages)
     this.camera.aspect = w / h;
@@ -581,6 +589,11 @@ export class Stage {
     if (pit) part.net.add(ditchMeshes(pit, ditchMats()));
     if (part.batch) sleep(content, GHOST_LAYER);
     leanPrevious(content);
+    // Une lueur s'ajoute : ses deux faces en un seul dessin donnent la même image (three en fait deux, pour l'ordre que demande un verre).
+    content.traverse((o) => {
+      const m = o.material;
+      if (m?.transparent && m.side === THREE.DoubleSide && m.blending === THREE.AdditiveBlending && !m.depthWrite) m.forceSinglePass = true;
+    });
     dropUnusedUV(content);
     await sliced(weldSteps(content, (o) => !o.layers.isEnabled(GHOST_LAYER)), { check, budget });
     if (WEBGPU) this.simplified = simplifyFar(content, (o) => !o.layers.isEnabled(GHOST_LAYER)); // (sans l'attendre)
@@ -1016,7 +1029,7 @@ export class Stage {
     });
   }
 
-  /** Qualité : 'high', 'medium' ou 'low'. Seule la résolution de calcul change (SCENE_BUDGET), sans rien recompiler. */
+  /** Qualité : 'max', 'high', 'medium' ou 'low'. Seules les résolutions changent (QUALITY), sans rien recompiler. */
   setQuality(level) {
     this.quality = level;
     this.resize();
@@ -1067,7 +1080,7 @@ export class Stage {
     this.post.setAir?.(this.environment.air, this.environment.daylight * (1 - (this.lights?.night ?? 0)));
     // Matrices du monde : une fois par image ici (les passes ne les refont pas, voir le
     // constructeur), puis recopiées pour les pièces du plateau fusionnées (freeze.js).
-    this.scene.updateMatrixWorld();
+    updateWorld(this.scene);
     this.batch?.sync();
     this.pools?.sync();
     // Les ombres ne dépendent pas de la caméra : calculées au premier rendu de l'image

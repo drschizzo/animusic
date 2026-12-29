@@ -5,7 +5,7 @@ import { $ } from './shell.js';
 import { load, save } from './settings.js';
 import { backendName } from '../render/gpu.js';
 
-const NAMES = { high: 'haute', medium: 'moyenne', low: 'basse' };
+const NAMES = { max: 'maximale', high: 'haute', medium: 'moyenne', low: 'basse' };
 const SELECTS = ['quality', 'welcomeQuality'];
 
 export class Quality {

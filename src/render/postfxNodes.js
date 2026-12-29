@@ -38,7 +38,7 @@
 // L'ordre et l'occlusion viennent de github.com/marcofugaro/three-advanced-techniques
 // (copie dans src/vendor/).
 
-import { RenderPipeline, HalfFloatType, UnsignedByteType, RedFormat, RGFormat, BlendMode, MaterialBlending, Matrix4, Vector2, Vector3, Vector4, DataTexture, DepthTexture, LessEqualCompare, AgXToneMapping, SRGBColorSpace, NearestFilter, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping } from 'three/webgpu';
+import { RenderPipeline, HalfFloatType, UnsignedByteType, RedFormat, BlendMode, MaterialBlending, Matrix4, Vector2, Vector3, Vector4, DataTexture, DepthTexture, LessEqualCompare, AgXToneMapping, SRGBColorSpace, NearestFilter, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping } from 'three/webgpu';
 import {
   Fn,
   If,
@@ -89,6 +89,7 @@ import {
   luminance,
   floatBitsToUint,
   perspectiveDepthToViewZ,
+  int,
   interleavedGradientNoise,
   vogelDiskSample,
   builtinAOContext,
@@ -671,7 +672,8 @@ export class PostFX {
             const spread = float(1).div(along.mul(along).mul(0.1).add(1));
             const fade = smoothstep(len.mul(0.55), len, along).oneMinus().mul(smoothstep(0, u.beamBirth, along));
             const visible = vec3(1).toVar();
-            If(shape.z.greaterThanEqual(0), () => {
+            const dense = radial.mul(spread).mul(fade).toVar();
+            If(shape.z.greaterThanEqual(0).and(dense.greaterThan(1e-4)), () => { // (nulle : inutile de chercher son ombre)
               visible.assign(litBy(shape.z, p));
             });
             // (La lampe de la rosace : pas de brume dans le volume de la machine ni devant elle, elle la noyait jusque dans ses vides.)
@@ -679,7 +681,7 @@ export class PostFX {
             const own = select(lamp, 1, 0).mul(smoothstep(u.frame.x.add(1.2), u.frame.x.sub(0.6), length(p.xz))).mul(smoothstep(u.frame.y.add(1), u.frame.y.sub(0.5), p.y)).mul(smoothstep(u.frame.z.sub(1.2), u.frame.z.add(0.4), p.z));
             // Ses rayons naissent à la roue et meurent avant le sol : égaux partout, ils n'étaient que des nappes sans origine.
             const born = select(lamp, exp(max(length(p.sub(u.roseHub.xyz)).sub(u.roseHub.w), 0).div(u.roseHub.w).mul(-0.5)).mul(1.9), float(1));
-            gathered.addAssign(visible.mul(radial.mul(spread).mul(fade)).mul(mix(float(1), u.beamFront, own)).mul(born));
+            gathered.addAssign(visible.mul(dense).mul(mix(float(1), u.beamFront, own)).mul(born));
           });
           // Le vitrail reste net : la brume s'écarte de la ligne qui va de l'œil à la roue, et se densifie autour.
           If(shape.z.abs().lessThan(0.5), () => {
@@ -839,11 +841,11 @@ export class PostFX {
             edge.assign(max(edge, step(zn, z.mul(0.985)).mul(smoothstep(own.mul(0.55), own.mul(0.25), coc(zn))).mul(smoothstep(1.8, 0.7, coc(zn))).mul(w)));
           }
         });
-        return vec4(z, edge, 0, 1);
+        return vec4(z, edge, speed.sample(uv()).level(0).z, 1); // (z : poussières et verre flou, voir plus bas)
       })(),
       null,
       null,
-      { type: HalfFloatType, format: RGFormat, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false },
+      { type: HalfFloatType, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false },
     );
     const lensAt = (at) => focal.sample(at).level(0);
     // Premier plan : par pavé, son plus grand rayon de flou, étendu aux pavés voisins. Un objet flou devant un fond net
@@ -856,21 +858,22 @@ export class PostFX {
       })();
     const ahead = (z) => coc(z).mul(step(z, u.focus));
     // (Un verre flou de premier plan n'écrit pas la profondeur : il dit son flou dans la vitesse, voir nodes.rimmed.)
-    const paneAt = (at) => min(speed.sample(at).level(0).z.negate().max(0).mul(GLASS_BLUR), u.maxCoc);
-    const fronts = (this.fronts = rtt(most((at) => max(ahead(lensAt(at).x), paneAt(at)), u.tileTexel.div(TILE / 2), 8, 3.5), 1, 1, nearest));
+    const paneOf = (lens) => min(lens.z.negate().max(0).mul(GLASS_BLUR), u.maxCoc);
+    const fronts = (this.fronts = rtt(most((at) => { const lens = lensAt(at).toVar(); return max(ahead(lens.x), paneOf(lens)); }, u.tileTexel.div(TILE / 2), 8, 3.5), 1, 1, nearest));
     const front = (this.front = rtt(most((at) => fronts.sample(at).level(0).r, u.tileTexel, 3, 1), 1, 1, nearest));
     const scattered = Fn(() => {
       const base = veiled.sample(uv());
       const result = vec4(base.rgb, 0).toVar();
       // Les points lumineux pèsent plus lourd : hors du point, une source devient un disque net.
       const glint = (c) => min(luminance(c), 8).add(1);
-      const [z, edge] = [lensAt(uv()).x.toVar(), lensAt(uv()).y.toVar()];
+      const lens = lensAt(uv()).toVar();
+      const [z, edge] = [lens.x, lens.y];
       // (Le verre fait de même là où sa paroi se voit et tombe dans le plan net : voir nodes.rimmed.)
       // Poussières (canal z de la vitesse, voir nodes.dust) : elles n'écrivent pas la profondeur,
       // leur flou serait celui du décor derrière elles, nettes ici et effacées là. Elles restent
       // nettes, et n'entrent pas dans le flou de leurs voisins.
-      const dustAt = (at) => speed.sample(at).level(0).z.clamp(0, 1);
-      const own = coc(z).mul(dustAt(uv()).oneMinus()).toVar();
+      const dustOf = (at) => at.z.clamp(0, 1);
+      const own = coc(z).mul(dustOf(lens).oneMinus()).toVar();
       const spill = front.sample(uv()).level(0).r.toVar();
       const c = max(own, spill).toVar();
       If(c.greaterThanEqual(0.6), () => {
@@ -879,29 +882,31 @@ export class PostFX {
         const cover = vec4(0).toVar(); // ce qui déborde de devant : couleur pondérée, poids
         const share = float(0).toVar(); // part du pixel qu'il couvre
         const turn = interleavedGradientNoise(screenCoordinate.xy).mul(6.2831853);
-        Loop(DOF_TAPS, ({ i }) => {
+        // (Un petit disque se remplit de peu de points : vingt-six pour un flou de deux pixels se lisaient dix fois au même endroit.)
+        const taps = clamp(c.mul(1.4).add(6), 8, DOF_TAPS).floor().toVar();
+        Loop({ start: int(0), end: int(taps), type: 'int', condition: '<' }, ({ i }) => {
           const a = float(i).mul(2.39996).add(turn);
-          const r = float(i).add(0.5).div(DOF_TAPS).sqrt().mul(c);
+          const r = float(i).add(0.5).div(taps).sqrt().mul(c);
           // Disque de flou écrasé en largeur : le bokeh ovale d'une optique anamorphique.
           const at = uv().add(vec2(cos(a).mul(u.squeeze), sin(a)).mul(r).div(u.size));
           const there = lensAt(at).toVar();
           const zs = there.x;
           const cs = coc(zs).toVar();
           const s = veiled.sample(at).level(0).rgb.toVar();
-          const g = glint(s).mul(dustAt(at).oneMinus()).toVar();
+          const g = glint(s).mul(dustOf(there).oneMinus()).toVar();
           const w = select(cs.greaterThanEqual(r.mul(0.9)).or(zs.greaterThan(z)), g, 0).mul(step(r, own)).mul(there.y.oneMinus());
           sum.addAssign(s.mul(w));
           total.addAssign(w);
           // Devant le pixel, flou, et assez pour l'atteindre : une part de son disque le recouvre.
           const solidOver = step(zs, u.focus).mul(step(zs, z.mul(0.94))).mul(cs.sub(r).add(1).clamp(0, 1)).mul(step(0.6, cs)).toVar();
-          const pane = paneAt(at).toVar();
+          const pane = paneOf(there).toVar();
           const paneOver = pane.sub(r).add(1).clamp(0, 1).mul(step(0.6, pane)).toVar();
           cs.assign(select(paneOver.greaterThan(solidOver), pane, cs));
           const over = max(solidOver, paneOver).toVar();
           cover.addAssign(vec4(s, 1).mul(g.mul(over)));
           share.addAssign(over.mul(c.mul(c)).div(max(cs.mul(cs), 0.36)));
         });
-        const veil = share.div(DOF_TAPS).clamp(0, 1).toVar();
+        const veil = share.div(taps).clamp(0, 1).toVar();
         const rear = mix(sum.div(total), base.rgb, edge).toVar();
         result.assign(vec4(mix(rear, cover.rgb.div(max(cover.w, 1e-4)), veil), max(own.mul(edge.oneMinus()), c.mul(veil))));
       });
