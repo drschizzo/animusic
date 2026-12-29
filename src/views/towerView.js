@@ -40,6 +40,13 @@ function flapGeometry() {
   return mergeGeometries([blade, new THREE.CylinderGeometry(0.045, 0.045, 0.96, 12).rotateZ(Math.PI / 2)].map((g) => (g.index ? g.toNonIndexed() : g)));
 }
 
+const laneSituation = { id: 0, grounded: true, free: 0 };
+/** Situation d'une billote dans la machine (voir mood, models/creature.js) : toujours portée, sans bras ni houppe. */
+function laneMood(b) {
+  laneSituation.id = b.time + b.track * 0.37;
+  return laneSituation;
+}
+
 /**
  * Vue de la machine unique (voir tower.js) : châssis de chêne fumé, élévateur à godets, cylindre à picots,
  * engrenages, voies, goulottes et leurs trappes. Tout ce qui bouge est une fonction de t.
@@ -1189,14 +1196,14 @@ export class TowerView {
   update(t) {
     for (const { lanes, pool } of this.pools) {
       pool.begin();
-      for (const lane of lanes) towerBalls(this.tower, lane, t, (b, p, v, played) => pool.add(p, v, played ? RAW : this.colors[b.track], 1, null, null, t, b));
+      for (const lane of lanes) towerBalls(this.tower, lane, t, (b, p, v, played) => pool.add(p, v, played ? RAW : this.colors[b.track], 1, null, pool.skin && laneMood(b), t, b));
       pool.end();
     }
     // Les billes que frappe le cylindre : des gouttes en fusion, qui refroidissent jusqu'à leur couleur.
     const hot = (this._hot ??= new THREE.Color());
     this.mintPool.begin();
     this.drops.begin();
-    mintBalls(this.tower, t, (b, p, v, age) => this.drops.add(b, p, v, age) || this.mintPool.add(p, v, hot.copy(this.colors[b.track]).multiplyScalar(1 + 6 * Math.exp(-age * 6)), 1, null, null, t, b));
+    mintBalls(this.tower, t, (b, p, v, age) => this.drops.add(b, p, v, age) || this.mintPool.add(p, v, hot.copy(this.colors[b.track]).multiplyScalar(1 + 6 * Math.exp(-age * 6)), 1, null, this.mintPool.skin && laneMood(b), t, b));
     this.mintPool.end();
     this.drops.end();
     this.updateLift(t);
