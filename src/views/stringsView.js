@@ -446,7 +446,8 @@ export class StringsView extends InstrumentView {
       if (v.still) return;
       v.still = true;
     } else v.still = false;
-    const angle = 2 * Math.PI * SWING.hz * free;
+    // (Jamais jouée, `free` vaut Infinity : sin(∞) = NaN, et la corde disparaissait jusqu'à sa première note.)
+    const angle = swing ? 2 * Math.PI * SWING.hz * free : 0;
     const across = swing * SWING.across * Math.sin(angle);
     const deep = dent ? -dent.depth : swing * SWING.deep * Math.sin(SWING.turn * angle);
     const [u0, u1] = [v.joints[2], Math.min(0.96, Math.max(0.04, v.joints[2] + (dent?.rise ?? 0) / v.len))];
