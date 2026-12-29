@@ -1336,20 +1336,20 @@ export class Environment {
    */
   /**
    * Cartes d'ombres. Les poursuites, qui font les ombres nettes et tournent, sont redessinées
-   * à chaque image : espacées, l'ombre de ce qui bouge vite avançait par bonds (une bille à
+   * à chaque image (de près, celle de devant ; le contre-jour, dont l'ombre tombe derrière ou devant la machine, une sur deux) : espacées, l'ombre de ce qui bouge vite avançait par bonds (une bille à
    * 5 m/s saute de 20 à 30 cm sur l'estrade). La lumière d'ensemble, faible (ses ombres sont à
-   * peine visibles) et qui couvre toute la scène, une image sur trois.
+   * peine visibles) et qui couvre toute la scène, une image sur quatre (jamais celle de la sonde, voir renderProbe).
    */
   scheduleShadows() {
     const n = (this.shadowFrame = (this.shadowFrame ?? 0) + 1);
     this.keyArea.uFrame.value = n % 64;
     this.key.shadow.autoUpdate = false;
-    this.key.shadow.needsUpdate = n % 3 === 0 || !this.key.shadow.map;
+    this.key.shadow.needsUpdate = n % 4 === 0 || !this.key.shadow.map;
     // (De loin, une bille avance de deux ou trois pixels par image : les deux poursuites se relaient, chacune une image sur deux.)
     const relay = this.wide > 0.95 && !this.cut;
     this.follows.forEach((f, i) => {
       f.light.shadow.autoUpdate = false;
-      f.light.shadow.needsUpdate = !relay || i % 2 === n % 2 || !f.light.shadow.map;
+      f.light.shadow.needsUpdate = this.cut || (!relay && i === 0) || i % 2 === n % 2 || !f.light.shadow.map;
     });
   }
 
@@ -1388,11 +1388,11 @@ export class Environment {
   renderProbe(faces) {
     // (Qualité basse : l'atelier garde la sonde faite au rodage ; les reflets du studio sont ceux de la salle.)
     if (!this.probeFaces && !(this.filmed && faces && !RAW)) return;
-    // Une face toutes les six images : chaque face se fond dans l'ancienne (ReflectionProbe),
-    // l'éclairage réfléchi suit donc en douceur, pour six fois moins d'appels de rendu.
+    // Une face toutes les huit images : chaque face se fond dans l'ancienne (ReflectionProbe),
+    // l'éclairage réfléchi suit donc en douceur, pour huit fois moins d'appels de rendu.
     // Jamais la même image que la carte d'ombres de la lumière d'ensemble (scheduleShadows).
     if (faces === undefined) {
-      if ((this.shadowFrame ?? 0) % 6 !== 1) return;
+      if ((this.shadowFrame ?? 0) % 8 !== 1) return;
       faces = this.probeFaces;
     }
     const hidden = [...this.dusts, ...this.heads.map((h) => h.beam), ...this.probeClutter()];
@@ -1446,7 +1446,7 @@ export class Environment {
 
   /** Sonde, cartes d'ombres et gains des lumières (les mêmes à toutes les qualités). */
   setGains() {
-    // Sonde de reflets : une face de cube toutes les six images (renderProbe) ; aucune en scène brute (?raw).
+    // Sonde de reflets : une face de cube toutes les huit images (renderProbe) ; aucune en scène brute (?raw).
     this.probeFaces = RAW ? 0 : 1;
     this.probe.setSize(256);
     if ((!this.probeFaces && !(this.filmed && !RAW)) || !this.probe.filtered) this.useStudio();

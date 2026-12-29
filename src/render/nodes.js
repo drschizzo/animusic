@@ -116,12 +116,20 @@ import {
   varyingProperty,
   velocity,
   screenSize,
+  renderGroup,
 } from 'three/tsl';
 
 import { VOICE, VOICES, voiceLevels } from '../core/voices.js';
 
+/**
+ * Réglage commun à toute la scène : rangé dans le bloc que les pièces d'une passe se partagent, envoyé une fois. Dans le bloc
+ * de chaque pièce, l'heure ou la caméra d'avant obligeaient à les réécrire tous à chaque image. (Il ne peut donc pas changer
+ * d'une pièce à l'autre au cours d'une passe.)
+ */
+export const everywhere = (v) => uniform(v).setGroup(renderGroup);
+
 /** Lueur propre d'une peinture de piste qui joue (part de sa couleur) ; un thème la règle (`voice.glow`). */
-export const voiceGlow = uniform(0.22);
+export const voiceGlow = everywhere(0.22);
 
 export const standard = (o) => new MeshStandardNodeMaterial(o);
 
@@ -155,14 +163,14 @@ export const wellColor = (deep = 2.4) =>
  * Uniformes partagés : { nom: { value } } → { nom: nœud uniforme }. Les nœuds gardent
  * l'interface `.value`, le code qui les pilote est donc le même pour les deux moteurs.
  */
-export function uniforms(spec) {
+export function uniforms(spec, make = uniform) {
   const out = {};
-  for (const [name, u] of Object.entries(spec)) out[name] = uniform(u.value);
+  for (const [name, u] of Object.entries(spec)) out[name] = make(u.value);
   return out;
 }
 
-export const scalar = (v) => uniform(v);
-export const vector = (x, y, z) => uniform(new Vector3(x, y, z));
+export const scalar = (v) => everywhere(v);
+export const vector = (x, y, z) => everywhere(new Vector3(x, y, z));
 
 const refType = (v) =>
   typeof v === 'number' ? 'float' : v?.isColor ? 'color' : v?.isVector2 ? 'vec2' : v?.isVector3 ? 'vec3' : v?.isVector4 ? 'vec4' : null;
@@ -210,10 +218,10 @@ export function recipe(key, make) {
  * d'estrade) n'en reçoivent pas. Réglé par la scène (environment.js, followCamera).
  */
 export const rimLight = {
-  uColor: uniform(new Color(0, 0, 0)), // couleur × intensité
-  uDir: uniform(new Vector3(0.75, 0.35, -0.56).normalize()), // côté de la découpe (à cour, un peu haut), repère de la caméra
-  uUp: uniform(new Vector3(0, 1, 0)), // verticale, repère de la caméra
-  uWidth: uniform(2), // exposant de Fresnel : plus il est bas, plus le liseré est large
+  uColor: everywhere(new Color(0, 0, 0)), // couleur × intensité
+  uDir: everywhere(new Vector3(0.75, 0.35, -0.56).normalize()), // côté de la découpe (à cour, un peu haut), repère de la caméra
+  uUp: everywhere(new Vector3(0, 1, 0)), // verticale, repère de la caméra
+  uWidth: everywhere(2), // exposant de Fresnel : plus il est bas, plus le liseré est large
 };
 
 const rimTerm = () => {
@@ -241,7 +249,7 @@ const bareReflection = property('vec3', 'bareReflection');
  * à l'infini : vingt cornets alignés sur douze mètres renvoyaient la même image, au même endroit. On lance donc le rayon
  * réfléchi jusqu'à la paroi, et on lit ce que la sonde voit là : chaque pièce a le reflet de sa place.
  */
-export const room = { uLow: uniform(new Vector3(-25, 0, -6)), uHigh: uniform(new Vector3(25, 14, 46)), uEye: uniform(new Vector3(0, 4, 6)), uShare: uniform(0) };
+export const room = { uLow: everywhere(new Vector3(-25, 0, -6)), uHigh: everywhere(new Vector3(25, 14, 46)), uEye: everywhere(new Vector3(0, 4, 6)), uShare: everywhere(0) };
 
 const fromHere = Fn(([ray]) => {
   const d = normalize(ray).toVar();
@@ -459,7 +467,7 @@ export function voiced(material) {
  * matières. uGlow : part gardée de ce qui luit (cordes, lames, filets : une vraie machine n'est
  * pas faite de néons) ; struck : ce que regagne la lueur d'une pièce frappée (views/strikes.js) ; flash : éclat de la bille au choc, plus vif en plein jour ; uBall : lumière propre d'une bille qui n'a pas encore joué, pour la suivre des yeux dans chaque décor ; uCarry : ce qu'on y ajoute en plan large, où elle ne fait plus que quelques pixels ; uGlass : verre de laboratoire, aux bords épais ; uDust : poussière posée sur ce qui regarde le ciel.
  */
-export const realism = { uFoot: uniform(new Vector4(0, -1, 1, 0)), uGlow: uniform(1), uAwake: uniform(1), uDust: uniform(0), uGlass: uniform(0), uPane: uniform(new Color(1, 1, 1)), uBall: uniform(0), uCarry: uniform(1), struck: 1, flash: 1 };
+export const realism = { uFoot: everywhere(new Vector4(0, -1, 1, 0)), uGlow: everywhere(1), uAwake: everywhere(1), uDust: everywhere(0), uGlass: everywhere(0), uPane: everywhere(new Color(1, 1, 1)), uBall: everywhere(0), uCarry: everywhere(1), struck: 1, flash: 1 };
 
 /**
  * Assise de la machine sur son sol (uFoot : demi-largeur, arrière, avant, force). L'occlusion à l'écran ne porte qu'à
@@ -656,7 +664,7 @@ function detailNodes(map, { scale, bump, rough, tarnish, tint, wear }) {
 }
 
 export const GLASS_BLUR = 64; // (px) rayon de flou que vaut -1 dans le canal z de la vitesse
-export const glassFocus = uniform(new Vector2(10, 0)); // mise au point (m) et ouverture de l'image en cours (postfxNodes.js)
+export const glassFocus = everywhere(new Vector2(10, 0)); // mise au point (m) et ouverture de l'image en cours (postfxNodes.js)
 
 /**
  * Verre (materials.js, `rimmed`). L'opacité ne règle que ce que la paroi retient du décor : un
@@ -715,7 +723,7 @@ export function strung(material) {
  * Ce qu'on voit à travers le verre : l'image d'avant (posée par postfxNodes.js), relue de côté là où la paroi tourne.
  * Un tube creux ne dévie presque rien de face et beaucoup sur ses bords : le décor s'y tasse et s'y courbe.
  */
-export const behind = { map: texture(new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)), uShare: uniform(0) };
+export const behind = { map: texture(new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)), uShare: everywhere(0) };
 behind.map.value.needsUpdate = true;
 /**
  * Un tube à billes vu de loin : de 0 (son bord se dessine) à 1 (il ne fait plus que deux ou trois pixels). Bord et filets y
@@ -812,7 +820,7 @@ export function lathed(material, u) {
  * d'effets, postfxNodes.js, les tient à jour) : caméra de l'image courante et de la
  * précédente (sans le décalage de TAAU), temps musical écoulé.
  */
-export const motion = { uViewProjection: uniform(new Matrix4()), uPrevViewProjection: uniform(new Matrix4()), uDt: uniform(0) };
+export const motion = { uViewProjection: everywhere(new Matrix4()), uPrevViewProjection: everywhere(new Matrix4()), uDt: everywhere(0) };
 
 /** Vitesse à l'écran (écart en coordonnées normalisées, comme le nœud `velocity` de three) d'un point passé de `before` à `now`. */
 function screenVelocity(now, before) {
@@ -1596,13 +1604,13 @@ export function stageFloor(material, u, wood) {
  */
 export const cookie = {
   map: texture(new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)),
-  uShare: uniform(0),
-  uSize: uniform(4),
-  uTime: uniform(0),
-  uColor: uniform(new Color(0, 0, 0)), // couleur × intensité de la lumière
-  uRight: uniform(new Vector3(1, 0, 0)), // plan perpendiculaire à la lumière, repère du monde
-  uUp: uniform(new Vector3(0, 1, 0)),
-  uBays: uniform(new Vector4(-20, 0, 6, 0)), // la verrière d'où vient le soleil : abscisse, premier trumeau (z), travée (m), part d'ombre
+  uShare: everywhere(0),
+  uSize: everywhere(4),
+  uTime: everywhere(0),
+  uColor: everywhere(new Color(0, 0, 0)), // couleur × intensité de la lumière
+  uRight: everywhere(new Vector3(1, 0, 0)), // plan perpendiculaire à la lumière, repère du monde
+  uUp: everywhere(new Vector3(0, 1, 0)),
+  uBays: everywhere(new Vector4(-20, 0, 6, 0)), // la verrière d'où vient le soleil : abscisse, premier trumeau (z), travée (m), part d'ombre
 };
 
 /** Direction du monde, vue de la caméra. */
@@ -1638,7 +1646,7 @@ export function keyLight(light, area) {
   light.userData.area = true;
   light.colorNode = keyTint;
   if (!area) return;
-  light.shadow.matrixNode = uniform(light.shadow.matrix);
+  light.shadow.matrixNode = everywhere(light.shadow.matrix);
   light.shadow.filterNode = areaShadow(area);
   light.userData.apart = true;
 }

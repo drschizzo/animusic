@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mergeGeometries } from '../../views/merge.js';
-import { attribute, cameraPosition, cos, cross, float, instancedBufferAttribute, length, mod, normalLocal, normalize, positionGeometry, positionLocal, positionWorld, sin, smoothstep, transformNormalToView, uniform, varying, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cos, cross, float, instancedBufferAttribute, length, mod, normalLocal, normalize, positionGeometry, positionLocal, positionWorld, renderGroup, sin, smoothstep, transformNormalToView, uniform, varying, vec2, vec3 } from 'three/tsl';
 import { nodes } from '../../render/gpu.js';
 import { grained } from '../../views/grain.js';
 
@@ -165,8 +165,8 @@ export const at = (x, y, z, { yaw = 0, pitch = 0, roll = 0, scale = 1 } = {}) =>
 
 // ---- Mouvements, dans le shader --------------------------------------------------------------
 
-export const time = uniform(0);
-const past = uniform(0); // l'heure à l'image précédente : les vitesses en viennent (nodes.movedFrom)
+export const time = uniform(0).setGroup(renderGroup); // (commune à toute la scène : voir nodes.everywhere)
+const past = uniform(0).setGroup(renderGroup); // l'heure à l'image précédente : les vitesses en viennent (nodes.movedFrom)
 
 /** Balancement (courant, vent) : le pied tient, le bout suit. `limp` par sommet, ou la hauteur `tall` de la pièce instanciée. */
 export function sway(material, { reach = 0.4, speed = 0.8, tall = 0, wave = 0.35 } = {}) {

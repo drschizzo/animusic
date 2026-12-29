@@ -102,7 +102,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ssr, ssrComposite, ssrGBuffer } from './vendor/three-advanced-techniques/rendering/screen-space-reflections/SSRNode.js';
 import { colorPyramid } from './vendor/three-advanced-techniques/rendering/screen-space-reflections/utils/ColorPyramidNode.js';
 import { leaves } from './bakery.js';
-import { rainOn } from './rainLight.js';
+import { rainGain, rainOn } from './rainLight.js';
 import { noteLightPass, setNoteGain, wideness } from './noteLight.js';
 import { behind, cookie, cookieAt, environmentShare, GLASS_BLUR, glassFocus, keyShare, motion, penumbra, realism } from './nodes.js';
 
@@ -508,7 +508,7 @@ export class PostFX {
       base.rgb.mulAssign(mix(float(1), min(float(0.3).div(luminance(base.rgb).max(1e-3)), 1), behindRose.mul(u.nightfall.min(1)).mul(dull)));
       base.rgb.mulAssign(max(max(behindRose, aside).mul(0.56).mul(u.nightfall), plain.mul(max(u.nightfall.mul(0.6), u.floorDim.mul(u.spotGain)))).oneMinus());
       base.rgb.assign(mix(base.rgb, bare, u.falling));
-      base.rgb.addAssign(this.rain.sample(uv()).rgb.mul(shade)); // (chute finale, voir plus haut)
+      base.rgb.addAssign(this.rain.sample(uv()).rgb.mul(shade).mul(step(1e-6, rainGain.on))); // (chute finale, voir plus haut)
       return vec4(base.rgb.add(bounce.mul(scenePass.getTextureNode('albedo').sample(uv()).rgb).mul(solid.mul(shade)).mul(u.giIntensity)).add(near), base.a);
     });
 
@@ -749,10 +749,11 @@ export class PostFX {
     // (Et avant l'anticrénelage : comme l'étagement, elle se décide sur une profondeur en escalier.)
     const airy = (this.airy = rtt(hazed, null, null, { type: HalfFloatType, depthBuffer: false }));
     const smoothed = (this.taa = taau(airy, depth, speed, camera)).getTextureNode();
-    const lit = rtt(Fn(() => {
-      const c = smoothed.sample(uv()).toVar();
-      return vec4(c.rgb.div(max(c.r, max(c.g, c.b)).oneMinus().max(1 / 64)), c.a);
-    })(), null, null, { type: HalfFloatType, depthBuffer: false });
+    // (Rendue à sa lumière là où on la lit : une passe entière ne servait qu'à cela.)
+    const litAt = (at) => {
+      const c = smoothed.sample(at).level(0).toVar();
+      return vec4(c.rgb.div(max(c.r, max(c.g, c.b)).oneMinus().max(1 / 64)), c.a).toVar();
+    };
 
     // --- Flou de mouvement. Vitesse en pixels pendant le temps de pose.
     const pixels = (v) => v.xy.mul(vec2(0.5, -0.5)).mul(u.shutter).mul(u.size);
@@ -775,7 +776,7 @@ export class PostFX {
     const tiles = (this.tiles = rtt(fastest(speed, u.tileTexel.div(TILE / 2), 8, 3.5), 1, 1, nearest));
     const spread = (this.spread = rtt(fastest(tiles, u.tileTexel, 3, 1), 1, 1, nearest));
     const blurred = Fn(() => {
-      const base = lit.sample(uv());
+      const base = litAt(uv());
       const result = base.toVar();
       // (Le tirage change à chaque image : figé, il laissait une trame sur ce qui file.)
       const noise = interleavedGradientNoise(screenCoordinate.xy.add(fract(u.time.mul(9.7)).mul(64).floor().mul(5.588238)));
@@ -808,7 +809,7 @@ export class PostFX {
           const zs = viewDist(at);
           const inFront = z.sub(zs).div(extent).add(0.5).clamp(0, 1);
           const w = mix(within(d, mine), within(d, theirs), inFront);
-          sum.addAssign(lit.sample(at).level(0).rgb.mul(w));
+          sum.addAssign(litAt(at).rgb.mul(w));
           total.addAssign(w);
         });
         result.assign(vec4(sum.add(base.rgb.mul(float(BLUR_SAMPLES).sub(total))).div(BLUR_SAMPLES), base.a));
@@ -942,10 +943,14 @@ export class PostFX {
     // Derniers escaliers. La mise au point tranche d'après une profondeur que rien ne lisse : là où un objet se découpe sur un
     // fond flou, on suit le bord et on le fond le long de sa pente (FXAA, version courte). Ailleurs, l'image reste telle quelle.
     const cut = rtt(focused);
+    // (Tout est net : ni disque de flou ni rien de ce qui le prépare, voir `render`.)
+    this.focusing = [focal, cut];
     const sharp = rtt(
       Fn(() => {
         const px = vec2(1).div(u.size);
-        const result = vec4(cut.sample(uv()).rgb, 1).toVar();
+        const result = vec4(veiled.sample(uv()).level(0).rgb, 1).toVar();
+        If(u.aperture.greaterThan(0), () => {
+        result.rgb.assign(cut.sample(uv()).level(0).rgb);
         const here = coc(lensAt(uv()).x).toVar();
         const [low, high] = [here.toVar(), here.toVar()];
         for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -970,10 +975,12 @@ export class PostFX {
             result.rgb.assign(select(l.lessThan(least).or(l.greaterThan(most_)), near, wide));
           });
         });
+        });
         return result;
       })(),
     );
 
+    this.stages = { veiled, focal, bokeh, cut, sharp, marched, linearDepth }; // (outils de mesure)
     // --- Halo, puis objectif.
     const halo = (image) => {
       const node = bloom(image, HALO, 0.75, 1.7);
@@ -1410,7 +1417,10 @@ export class PostFX {
     // Plan large : des centaines de tiges d'un pixel ou deux. Reconstruites aussi net que de près, elles se crénellent.
     this.taa.kernelSigma = 0.47 + 0.14 * u.spotGain.value;
     // À trente mètres, tout est au net : le moindre flou y mangeait des pièces de deux pixels, et le plateau semblait une maquette.
-    u.aperture.value = glassFocus.value.y = this.aperture * (1 - u.spotGain.value);
+    const open = this.aperture * (1 - u.spotGain.value);
+    u.aperture.value = glassFocus.value.y = open * 18 < 0.2 ? 0 : open; // (en dessous, aucun disque n'atteint un pixel : voir `coc`)
+    for (const pass of this.focusing) pass.autoUpdate = u.aperture.value > 0;
+    this.rain.autoUpdate = rainGain.on.value > 0;
     // (Il garde sans la borner l'image d'avant de tout détail plus fin que le grain : utile de loin seulement. De près, il laissait
     // derrière chaque bille rapide une trame de points de sa couleur.)
     this.taa.lockThreshold = 0.2 / Math.max(u.spotGain.value, 1e-4);

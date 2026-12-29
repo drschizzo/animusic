@@ -13,7 +13,7 @@
 //     ne se voit pas ; sa couleur, elle, se voit partout, et garde les ombres et les reflets de la matière.
 
 import { BackSide, BoxGeometry, CustomBlending, InstancedBufferAttribute, InstancedMesh, Matrix4, NodeMaterial, OneFactor, Quaternion, Scene, Vector3 } from 'three/webgpu';
-import { Fn, If, clamp, dot, exp, float, getViewPosition, instancedDynamicBufferAttribute, length, luminance, max, min, mix, normalize, pass, screenSize, screenUV, sin, smoothstep, step, uniform, vec4 } from 'three/tsl';
+import { Fn, If, clamp, dot, exp, float, getViewPosition, instancedDynamicBufferAttribute, length, luminance, max, min, mix, normalize, pass, renderGroup, screenSize, screenUV, sin, smoothstep, step, uniform, vec4 } from 'three/tsl';
 
 const COUNT = 640; // notes éclairées à la fois (les billes de la chute finale en prennent la moitié)
 const REACH = 0.95; // (m) portée
@@ -35,10 +35,10 @@ const hue = new InstancedBufferAttribute(new Float32Array(COUNT * 4), 4); // cou
 
 /** Réglages du monde affiché (voir `note`, core/theme.js) et de la prise de vue (voir PostFX.render). */
 export const noteGain = {
-  glow: uniform(1), // lumière reçue alentour
-  body: uniform(1), // lumière propre de la pièce
-  tint: uniform(1), // part de sa matière qui prend la couleur
-  room: uniform(1), // ce qui reste de la lumière du lieu
+  glow: uniform(1).setGroup(renderGroup), // lumière reçue alentour
+  body: uniform(1).setGroup(renderGroup), // lumière propre de la pièce
+  tint: uniform(1).setGroup(renderGroup), // part de sa matière qui prend la couleur
+  room: uniform(1).setGroup(renderGroup), // ce qui reste de la lumière du lieu
 };
 
 // De près, la bille, sa lampe et la corde qui plie suffisent à montrer la note ; de loin, il ne reste que la lumière.
