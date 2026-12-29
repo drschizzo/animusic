@@ -414,6 +414,7 @@ export class Stage {
     this.controls.autoRotate = false;
     this.controls.autoRotateSpeed = 0.35;
     this.controls.maxPolarAngle = Math.PI * 0.49;
+    this.flying = false; // vue libre à la première personne (ui/fly.js) : elle oriente la caméra elle-même
 
     // Décor (sol, lumières, projecteurs) et post-traitement (chaîne d'effets, ou scène brute).
     this.environment = new Environment(renderer, scene);
@@ -818,6 +819,7 @@ export class Stage {
     }
     this.environment.confine(this.camera.position); // avant la visée : abaissée par le gril, la caméra garde son sujet au centre
     this.controls.target.set(...target);
+    this.camera.lookAt(this.controls.target);
     this.setLens(fov);
     // À cadrage égal, une longue focale est plus loin et écrase davantage l'arrière-plan :
     // son flou grandit avec le rapport des focales (racine : au-delà, un grand instrument
@@ -843,10 +845,12 @@ export class Stage {
     if (tower) {
       this.controls.target.set(0, tower.crest * 0.47, 0);
       this.camera.position.set(0, tower.crest * 0.55, Math.max(tower.half * 1.35, tower.crest * 1.2) + 2);
+      this.camera.lookAt(this.controls.target);
       return;
     }
     this.controls.target.set(0, 1.5 + S * 0.25, -S * 0.42);
     this.camera.position.set(0, 1.5 + S * 0.42 + 1, S * 0.73 + 8);
+    this.camera.lookAt(this.controls.target);
   }
 
   /** Pose tous les objets à l'instant musical t. */
@@ -1026,7 +1030,7 @@ export class Stage {
   }
 
   render() {
-    this.controls.update();
+    if (!this.flying) this.controls.update();
     // La caméra reste dans le lieu : ni derrière la conque, ni au-dessus du gril (sauf pour composer la scène, vue d'en haut).
     if (!this.edit.roofless()) this.environment.confine(this.camera.position);
     const wall = performance.now() / 1000;

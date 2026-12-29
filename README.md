@@ -29,7 +29,7 @@ l'application (bouton **?**), explique le fonctionnement avec des schémas inter
 - **Pistes et instruments** : chaque piste reçoit automatiquement un instrument, qu'on peut changer. Une
   piste peut aussi être *Masquée* ou en *Son seul* (entendue, sans instrument à l'écran) ; c'est le
   réglage par défaut des pistes presque inaudibles.
-- **Caméra** : *Réalisateur* (plans choisis automatiquement), *Bille* (à bord d’une bille qui va d’instrument en instrument, sans coupe ; la lecture saute à son départ si elle ne roule pas encore), *Orbite* ou *Libre* (souris). Un clic sur la scène met en pause ou relance ; la faire glisser ou zoomer passe en vue libre.
+- **Caméra** : *Réalisateur* (plans choisis automatiquement), *Bille* (à bord d’une bille qui va d’instrument en instrument, sans coupe ; la lecture saute à son départ si elle ne roule pas encore), *Orbite* ou *Libre* (à la première personne, comme dans un jeu : ZQSD en AZERTY, WASD en QWERTY, la souris pour regarder, R et C pour monter et descendre, Maj pour aller plus vite, molette pour avancer ; Échap rend la souris, on regarde alors en glissant). Un clic sur la scène met en pause ou relance ; la faire glisser ou zoomer passe en vue libre.
 - **Éditeur** (crayon, ou touche `E`) : déplacer, tourner et élever les instruments de l'orchestre, ou les changer de place dans la
   machine ; tirer un trajet de billes pour le faire passer ailleurs, choisir ses obstacles ou la hauteur du grand saut ; doubler,
   séparer ou retirer un instrument, en ajouter un et choisir les pistes qu'il joue ; modifier leurs notes dans une grille, ou garder et effacer un passage entier

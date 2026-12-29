@@ -49,12 +49,15 @@ export class Shell {
       true,
     );
     for (const type of ['pointermove', 'pointerdown', 'wheel']) window.addEventListener(type, () => this.poke(), { passive: true });
+    document.addEventListener('pointerlockchange', () => this.poke());
     $('fullscreen').addEventListener('click', toggleFullscreen);
     this.dropFiles(onFiles);
   }
 
   /** Réveille l'habillage, qui s'effacera de nouveau sans mouvement de la souris. */
   poke() {
+    // Souris capturée (vue libre) : la barre ne sert à rien, elle ne revient qu'avec le curseur.
+    if (document.pointerLockElement) return document.body.classList.add('idle');
     document.body.classList.remove('idle');
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {

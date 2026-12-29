@@ -27,6 +27,7 @@ import { Playlist, isMidi } from './ui/playlist.js';
 import { Library, fetchPiece } from './ui/library.js';
 import { VideoRecorder, exportScene, safeName } from './ui/capture.js';
 import { Editor } from './ui/editor.js';
+import { Fly, moveKeys } from './ui/fly.js';
 import { writeMidi } from './core/midiExport.js';
 import { Preparation } from './ui/preparation.js';
 import { Quality } from './ui/quality.js';
@@ -547,19 +548,32 @@ if (HDR_CANVAS) {
   applyHDR();
 }
 
-// Caméra : réalisateur automatique, orbite lente ou libre (souris).
+// Caméra : réalisateur automatique, à bord d'une bille, orbite lente ou libre (à la première personne, voir ui/fly.js).
 let camMode = 'director';
 let pov = null; // voyage de la bille du morceau (voir core/pov.js), préparé à la première demande
 let povStop = -1;
 function setCamMode(mode) {
   if (mode === 'ball' && !boardBall()) mode = 'director';
   if (mode !== 'ball' && camMode === 'ball') toast('povInfo', '');
+  const before = camMode;
   camMode = mode;
   $('camMode').value = mode;
   for (const b of document.querySelectorAll('[data-cam]')) b.setAttribute('aria-checked', String(b.dataset.cam === mode));
   stage.controls.autoRotate = mode === 'orbit';
   if (mode === 'orbit') stage.resetView();
+  fly.sync();
+  if (mode !== 'free' || editor.on) toast('flyInfo', '');
+  else if (before !== 'free') flyHelp();
 }
+/** Les touches de la vue libre, nommées comme sur le clavier de l'utilisateur. */
+async function flyHelp() {
+  if (!matchMedia('(pointer: fine)').matches) return;
+  const keys = await moveKeys();
+  if (camMode !== 'free' || editor.on) return;
+  toast('flyInfo', `${keys} : se déplacer · ${fly.locked ? 'souris' : 'glisser'} : regarder · R / C : monter, descendre · Maj : plus vite${fly.locked ? ' · Échap : rendre la souris' : ''}`, 7000);
+}
+// Souris capturée ou rendue : on ne regarde plus du même geste.
+document.addEventListener('pointerlockchange', () => camMode === 'free' && !editor.on && flyHelp());
 /**
  * À bord de la bille de la tournée : en cours de route si elle roule déjà, sinon on saute à son départ.
  * @returns faux si le morceau n'en a pas
@@ -594,9 +608,13 @@ function povPose(t) {
 }
 $('camMode').addEventListener('change', (e) => setCamMode(e.target.value));
 for (const b of document.querySelectorAll('[data-cam]'))
-  b.addEventListener('click', () => {
+  b.addEventListener('click', (e) => {
     editor.leave();
     setCamMode(b.dataset.cam);
+    if (camMode === 'free' && e.isTrusted) {
+      b.blur(); // l'espace redevient lecture et pause
+      fly.lock();
+    }
   });
 // Sur la scène, un clic met en pause ou relance ; glisser ou zoomer prend la caméra
 // (au-delà de quelques pixels : un clic qui tremble reste un clic).
@@ -707,6 +725,8 @@ const editor = new Editor({
   },
 });
 
+const fly = new Fly(stage, () => camMode === 'free' && !editor.on && !building);
+
 const quality = new Quality({ stage });
 quality.init();
 library.initWelcome();
@@ -743,6 +763,7 @@ function endOfSong() {
 }
 
 let shownSecond = -1;
+let flownAt = 0;
 function frame(now = performance.now()) {
   requestAnimationFrame(frame);
   // Scène en construction : c'est elle qui tient le moteur de rendu. Et rien sous l'écran
@@ -754,6 +775,8 @@ function frame(now = performance.now()) {
     const pose = camMode === 'director' && shotPlan ? cameraAt(shotPlan, t, stage.camera.aspect) : camMode === 'ball' ? povPose(t) : null;
     stage.update(t);
     if (pose) stage.setCamera(pose);
+    fly.update(Math.min(0.1, Math.max(0, now - flownAt) / 1000));
+    flownAt = now;
     editor.frame();
     editor.notes.frame();
     // Interface : la cible d'un saut pas encore entendu, sinon l'image ne fait que suivre
@@ -795,6 +818,7 @@ window.addEventListener('keydown', (e) => {
   if (!building && editor.key(e)) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const field = e.target.closest?.('input, select, textarea, button, label');
+  if (!building && fly.key(e)) return;
   if (e.key === 'Escape') shell.toggleSheet(null);
   else if (e.key === ' ' && !field) {
     e.preventDefault();

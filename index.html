@@ -226,7 +226,7 @@
             <button data-cam="director" role="radio" aria-checked="true" title="Le réalisateur choisit les plans">Réalisateur</button>
             <button data-cam="ball" role="radio" aria-checked="false" title="À bord d’une bille qui va d’instrument en instrument, sans coupe">Bille</button>
             <button data-cam="orbit" role="radio" aria-checked="false" title="Lente orbite autour de la scène">Orbite</button>
-            <button data-cam="free" role="radio" aria-checked="false" title="Vue libre à la souris">Libre</button>
+            <button data-cam="free" role="radio" aria-checked="false" title="À la première personne : ZQSD (WASD en QWERTY) et souris ; Échap rend la souris">Libre</button>
           </div>
           <select id="camMode" hidden aria-hidden="true" tabindex="-1">
             <option value="director" selected>Réalisateur</option>
@@ -404,6 +404,7 @@
     <div id="toasts" aria-live="polite">
       <p id="exportStatus" class="toast" hidden></p>
       <p id="povInfo" class="toast" hidden></p>
+      <p id="flyInfo" class="toast" hidden></p>
       <p id="sound" class="toast" hidden></p>
       <p id="error" class="toast error" hidden></p>
     </div>
