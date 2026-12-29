@@ -39,7 +39,7 @@ import { ClippingGroup } from 'three/webgpu';
 import { RAW, WEBGPU, gpuRenderer, NodePostFX, nodes } from '../render/gpu.js';
 import { elastic } from '../views/squash.js';
 import { creatures } from '../views/creatureSkin.js';
-import { withAsyncPipelines, checkInternals } from '../render/threeInternals.js';
+import { withAsyncPipelines, checkInternals, leanPrevious } from '../render/threeInternals.js';
 
 /** Image reconstruite, commune à toutes les qualités : deux pixels au plus par pixel de page, et 4,3 Mpx (mise au net, flous et étalonnage se paient à ce prix). */
 const OUTPUT = { cap: 2, budget: 4.3e6 };
@@ -580,6 +580,7 @@ export class Stage {
     const pit = (ensemble.trunks && piercedFloor(floorDitches(ensemble.trunks))) || null;
     if (pit) part.net.add(ditchMeshes(pit, ditchMats()));
     if (part.batch) sleep(content, GHOST_LAYER);
+    leanPrevious(content);
     dropUnusedUV(content);
     await sliced(weldSteps(content, (o) => !o.layers.isEnabled(GHOST_LAYER)), { check, budget });
     if (WEBGPU) this.simplified = simplifyFar(content, (o) => !o.layers.isEnabled(GHOST_LAYER)); // (sans l'attendre)

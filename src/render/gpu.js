@@ -13,6 +13,7 @@
 // sans moteur de rendu.
 
 import { useBakery } from './bakery.js';
+import { oneSubmit } from './oneSubmit.js';
 import { drawVisibleRanges, groupUniformWrites, keepPrograms, skipAsleep } from './threeInternals.js';
 
 const browser = typeof window !== 'undefined' && typeof document !== 'undefined';
@@ -65,6 +66,7 @@ async function createRenderer() {
     ...(WEBGPU && { requiredLimits: { maxColorAttachmentBytesPerSample: attachmentBytes } }),
   });
   await renderer.init();
+  renderer.batch = oneSubmit(renderer);
   plainShadows(renderer);
   keepPrograms(renderer);
   drawVisibleRanges(renderer);

@@ -135,6 +135,35 @@ export function groupUniformWrites(renderer) {
 }
 
 /**
+ * Matrices de l'image d'avant (flou de mouvement) : three recopie puis renvoie toute la réserve de chaque série répétée, même
+ * quand une centaine de places vivent sur treize mille. Cela faisait plus de la moitié de ce qu'une image envoie à la carte
+ * graphique. Ici, seules partent celles qui se dessinent, et rien quand la série n'a pas bougé.
+ */
+export function leanPrevious(root) {
+  root.traverse((mesh) => {
+    const matrices = mesh.isInstancedMesh && mesh.instanceMatrix;
+    if (!matrices || Object.hasOwn(matrices, 'clone')) return;
+    // (three garde la copie qu'il tire de `clone`, et y recopie les matrices par `array.set` après chaque dessin.)
+    matrices.clone = function () {
+      const previous = Object.getPrototypeOf(this).clone.call(this);
+      const { array } = previous;
+      const copy = array.set;
+      let last = 0;
+      previous.version = -1;
+      array.set = (from) => {
+        const n = mesh.count * 16;
+        if (previous.version === matrices.version && n <= last) return;
+        last = n;
+        copy.call(array, n < from.length ? from.subarray(0, n) : from);
+        previous.clearUpdateRanges();
+        if (n < from.length) previous.addUpdateRange(0, n);
+      };
+      return previous;
+    };
+  });
+}
+
+/**
  * Pendant `run`, chaque pipeline de rendu nouveau est demandé de façon asynchrone
  * (createRenderPipelineAsync) au lieu d'être compilé sur le fil principal du processus GPU ;
  * un dessin dont le pipeline n'est pas prêt est sauté. Les promesses de compilation sont
