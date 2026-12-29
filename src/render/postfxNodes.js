@@ -104,7 +104,7 @@ import { colorPyramid } from './vendor/three-advanced-techniques/rendering/scree
 import { leaves } from './bakery.js';
 import { rainOn } from './rainLight.js';
 import { noteLightPass, setNoteGain, wideness } from './noteLight.js';
-import { behind, cookie, cookieAt, environmentShare, GLASS_BLUR, glassFocus, motion, realism } from './nodes.js';
+import { behind, cookie, cookieAt, environmentShare, GLASS_BLUR, glassFocus, keyShare, motion, penumbra, realism } from './nodes.js';
 
 const TILE = 16; // côté (pixels) des pavés du flou de mouvement
 const BLUR_SAMPLES = 16;
@@ -264,6 +264,11 @@ export class PostFX {
       // l'écran s'y cassait en marches d'escalier. Une rugosité de 1 passe le seuil : aucun rayon n'est lancé.)
       ssrSpecular: Fn(({ material }) => (material.transparent ? vec4(0) : material.facetted ? vec4(gBuffer.ssrSpecular.rgb, 1) : gBuffer.ssrSpecular))(),
     };
+    // Lumière d'ensemble sans son ombre (nodes.keyShare). Ce qui passe devant (verre, lueurs) la couvre comme il couvre l'image.
+    const keyArea = environment?.keyArea;
+    // (Une septième sortie, 48 octets par pixel : sinon l'ombre reste dans les matières.)
+    const apart = Boolean(keyArea) && renderer.backend.device?.limits.maxColorAttachmentBytesPerSample >= 48 && !new URLSearchParams(location.search).has('forward');
+    if (apart) outputs.key = Fn(({ material }) => (material.transparent ? vec4(0, 0, 0, output.a) : vec4(keyShare, 1)))();
     const sceneMRT = mrt(outputs);
     for (const name of Object.keys(outputs)) if (name !== 'output') sceneMRT.setBlendMode(name, new BlendMode(MaterialBlending));
     const scenePass = (this.scenePass = pass(scene, camera, { samples: 0 }));
@@ -294,7 +299,7 @@ export class PostFX {
     // --- Anticrénelage temporel, avec montée en résolution (TAAU de three-advanced-techniques :
     // détails fins verrouillés, reconstruction en 4 lectures). L'image nettoyée de ses
     // pixels non finis est rendue à l'échelle de la passe : TAAU en déduit sa taille d'entrée.
-    const color = scenePass.getTextureNode('output');
+    const color = apart ? this.relight(scenePass, { depth, solidNormal, depthAt, viewAt, keyArea }) : scenePass.getTextureNode('output');
     // Reflets en espace écran : ils remplacent le reflet de l'environnement là où ils
     // trouvent la scène, le sol satiné compris (seuil de rugosité relevé pour lui).
     // Tracés sur un pixel sur quatre, la composition restant à pleine résolution : à
@@ -1094,6 +1099,74 @@ export class PostFX {
     pipeline.outputNode = finished(sharp);
   }
 
+  /**
+   * Rend à l'image la lumière d'ensemble, ombrée. L'ombre est calculée un pixel sur quatre, jamais le même deux fois de suite
+   * (l'anticrénelage temporel fait la moyenne), puis remontée contre la profondeur : jamais d'une pièce à une autre.
+   */
+  relight(scenePass, { depth, solidNormal, depthAt, viewAt, keyArea }) {
+    const { uniforms: u } = this;
+    const blank = new DepthTexture(1, 1);
+    blank.compareFunction = LessEqualCompare;
+    const key = (this.keyShadow = { map: texture(blank), raw: texture(blank), matrix: uniform(new Matrix4()), bias: uniform(0), normalBias: uniform(0), step: uniform(new Vector2()) });
+    const sizeOf = () => vec2(depth.size(0));
+    const shade = (this.keyShade = rtt(
+      Fn(() => {
+        const size = sizeOf().toVar();
+        const px = min(floor(screenCoordinate.xy).mul(2).add(key.step), size.sub(1)).toVar();
+        const at = px.add(0.5).div(size).toVar();
+        const d = depth.load(ivec2(px)).r.toVar();
+        const v = viewAt(at, d).toVar();
+        const out = vec4(1, v.z.negate(), 0, 1).toVar(); // part de lumière, distance, valable ou non
+        const n = solidNormal.load(ivec2(px)).xyz.toVar();
+        n.assign(u.cameraWorld.mul(vec4(n.div(max(length(n), 1e-5)), 0)).xyz);
+        If(d.lessThan(0.9999999).and(n.dot(u.sunDirection).greaterThan(-0.05)), () => {
+          const world = u.cameraWorld.mul(vec4(v, 1)).xyz.add(n.mul(key.normalBias)).toVar();
+          const p = key.matrix.mul(vec4(world, 1)).toVar();
+          const c = vec3(p.x, p.y.oneMinus(), p.z.add(key.bias)).toVar();
+          const across = (t) => key.matrix.mul(vec4(t, 0)).xyz.mul(vec3(1, -1, 1)).toVar();
+          const side = normalize(cross(n, select(n.y.abs().lessThan(0.9), vec3(0, 1, 0), vec3(1, 0, 0)))).toVar();
+          const inside = c.x.greaterThanEqual(0).and(c.x.lessThanEqual(1)).and(c.y.greaterThanEqual(0)).and(c.y.lessThanEqual(1)).and(c.z.lessThanEqual(1));
+          out.z.assign(1);
+          If(inside, () => {
+            out.x.assign(penumbra(keyArea, { c, dx: across(side), dy: across(cross(n, side)), size: vec2(key.raw.size(0)), depthAt: (q) => key.raw.load(q).r, clears: (q, z) => key.map.sample(q).compare(z) }));
+          });
+        });
+        return out;
+      })(),
+      null,
+      null,
+      { type: HalfFloatType, depthBuffer: false, magFilter: NearestFilter, minFilter: NearestFilter },
+    ));
+    const [bare, lamp] = [scenePass.getTextureNode('output'), scenePass.getTextureNode('key')];
+    return (this.relit = rtt(
+      Fn(() => {
+        const px = ivec2(screenCoordinate.xy).toVar();
+        const image = bare.load(px).toVar();
+        const got = lamp.load(px).rgb.toVar();
+        If(got.dot(vec3(1)).greaterThan(1e-6), () => {
+          const far = viewAt(uv(), depth.load(px).r).z.negate().toVar();
+          const q = vec2(px).sub(key.step).mul(0.5).toVar();
+          const base = floor(q).toVar();
+          const f = q.sub(base).toVar();
+          const last = vec2(shade.size(0)).sub(1).toVar();
+          const sum = vec2(0).toVar();
+          for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+            const t = shade.load(ivec2(clamp(base.add(vec2(x, y)), vec2(0), last))).toVar();
+            const near = (x ? f.x : f.x.oneMinus()).mul(y ? f.y : f.y.oneMinus()).add(0.01);
+            const apartBy = t.y.sub(far).div(far).mul(90);
+            const w = near.mul(t.z).div(apartBy.mul(apartBy).add(1e-2)).toVar();
+            sum.addAssign(vec2(t.x.mul(w), w));
+          }
+          image.rgb.addAssign(got.mul(select(sum.y.greaterThan(0), sum.x.div(max(sum.y, 1e-9)), float(0.5))));
+        });
+        return image;
+      })(),
+      null,
+      null,
+      { type: HalfFloatType, depthBuffer: false },
+    ));
+  }
+
   setSize(w, h) {
     const ratio = this.renderer.getPixelRatio();
     const width = Math.max(1, Math.round(w * ratio));
@@ -1286,6 +1359,8 @@ export class PostFX {
    */
   setScale(scale) {
     for (const pass of [this.scenePass, this.linearDepth, this.beauty, this.airy, this.noteLight, this.rain]) pass.setResolutionScale(scale);
+    this.relit?.setResolutionScale(scale);
+    this.keyShade?.setResolutionScale(scale / 2);
   }
 
   /** Faisceaux de l'image : têtes du décor, et carte d'ombres de celles qui en ont une. */
@@ -1343,6 +1418,17 @@ export class PostFX {
     // La bille porte la note : elle luit tout le long du trajet, un peu plus de loin (voir nodes.ballLight).
     realism.uCarry.value = 1.25 + ((this.noteLook?.carry ?? 2.6) - 1.25) * wideness(u.focus.value);
     this.updateBeams();
+    if (this.keyShadow) {
+      const { keyShadow: k } = this;
+      const { shadow } = this.environment.key;
+      if (shadow.map?.depthTexture) k.map.value = k.raw.value = shadow.map.depthTexture;
+      k.matrix.value.copy(shadow.matrix);
+      k.bias.value = shadow.bias;
+      k.normalBias.value = shadow.normalBias;
+      u.sunDirection.value.copy(this.environment.key.position).sub(this.environment.key.target.position).normalize();
+      const turn = u.tick.value % 4;
+      k.step.value.set(turn === 1 || turn === 2 ? 1 : 0, turn === 1 || turn === 3 ? 1 : 0);
+    }
     if (this.scene.environment !== this.reflectedEnvironment) {
       this.reflectedEnvironment = this.scene.environment;
       this.beauty.node = this.shaded();

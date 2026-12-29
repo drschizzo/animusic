@@ -5,6 +5,7 @@
 //   (par défaut)  WebGPU si l'adaptateur accepte la passe de scène, sinon WebGL 2
 //   ?webgl        moteur WebGL 2 forcé (essais)
 //   ?sdr          canevas 8 bits même sur un écran HDR (pas d'option HDR)
+//   ?forward      ombre de la lumière d'ensemble calculée dans chaque matière, comme en WebGL 2 (pour comparer)
 //   ?raw          scène « brute » : matériaux, lumières et ombres, sans post-traitement
 //                 ni sonde de reflets (pour comparer)
 //

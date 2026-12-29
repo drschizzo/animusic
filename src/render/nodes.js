@@ -81,7 +81,6 @@ import {
   normalWorld,
   materialMetalness,
   interleavedGradientNoise,
-  vogelDiskSample,
   Loop,
   positionView,
   normalGeometry,
@@ -273,15 +272,27 @@ installRoom();
 const [keyDx, keyDy] = [property('vec3', 'keyDx'), property('vec3', 'keyDy')];
 const keyTint = property('vec3', 'keyTint');
 
+const FAINT = 1.2345e-7; // en dessous, une lumière n'éclaire rien
+
+/**
+ * Lumière d'ensemble mise à part : dans la passe de scène, une pièce opaque écrit ce qu'elle en reçoit sans ombre (`keyShare`,
+ * sortie `key`). Son ombre, vingt-huit lectures par pixel, est calculée ensuite une fois, à demi-résolution (postfxNodes.js) :
+ * dans les matières, elle l'était aussi pour les bords de chaque petit triangle. Verre, sonde et scène brute : comme avant.
+ */
+export const keyShare = property('vec3', 'keyShare');
+// (Ce qui ne reçoit pas d'ombre, les billes, n'a rien à mettre à part.)
+const setsKeyApart = ({ renderer, material, object }) => object.receiveShadow && Boolean(renderer.getMRT()?.has('key')) && !material.transparent && !(material.transmission > 0);
+
 /**
  * Une lumière n'est calculée que là où elle peut arriver : face tournée vers elle, dans son cône, et allumée. Ailleurs tout
  * est multiplié par zéro, mais three lisait quand même sa carte d'ombres : vingt-huit lectures par pixel pour la
  * lumière d'ensemble, sur la moitié des pixels, pour rien. Même image, au bit près.
  * Ce qui compare un pixel à ses voisins (pente dans la carte, niveau de détail d'une image) se calcule avant la condition.
  */
-function litOnly(model, { lightNode, lightDirection, reflectedLight }, run) {
+function litOnly(model, input, run, builder) {
+  const { lightNode, lightDirection, reflectedLight } = input;
   const { light } = lightNode;
-  if (light.map) return run(); // (projection lue avec son niveau de détail)
+  if (light.map) return run(input); // (projection lue avec son niveau de détail)
   const facing = normalView.dot(lightDirection).toVar();
   if (model.clearcoat === true) facing.assign(max(facing, clearcoatNormalView.dot(lightDirection)));
   let reached = facing.greaterThan(0);
@@ -292,10 +303,28 @@ function litOnly(model, { lightNode, lightDirection, reflectedLight }, run) {
     keyDx.assign(dFdx(at));
     keyDy.assign(dFdy(at));
     keyTint.assign(cookieLight());
+    reached = reached.and(keyTint.dot(vec3(1)).greaterThan(FAINT));
   }
   // (Une somme naît à sa première écriture : dans la condition, chaque lumière effacerait les précédentes.)
   for (const sum of [reflectedLight.directDiffuse, reflectedLight.directSpecular, model.clearcoatSpecularDirect, model.sheenSpecularDirect]) sum?.addAssign(0);
-  If(reached, run);
+  if (light.userData.apart && setsKeyApart(builder)) {
+    lightNode.shadowNode?.build(builder); // (jamais lue ici, mais c'est elle qui fait redessiner la carte d'ombres : sans elle, three ne la dessine plus)
+    const sums = [reflectedLight.directDiffuse, reflectedLight.directSpecular, model.clearcoatSpecularDirect, model.sheenSpecularDirect];
+    const before = sums.map((sum) => sum?.toVar());
+    If(reached, () => run({ ...input, lightColor: keyTint }));
+    model.keyPart = sums.map((sum, i) => {
+      if (!sum) return null;
+      const part = sum.sub(before[i]).toVar();
+      sum.assign(before[i]);
+      return part;
+    });
+    return;
+  }
+  If(reached, () => {
+    // Ce qui arrive vraiment, ombre comprise : dans l'ombre, la réponse de la matière (vernis, velours) n'a rien à multiplier.
+    const lightColor = input.lightColor.toVar();
+    If(lightColor.dot(vec3(1)).greaterThan(FAINT), () => run({ ...input, lightColor }));
+  });
 }
 
 const HOTTEST = 3.5; // luminance que le reflet d'une lampe n'atteint jamais tout à fait
@@ -310,6 +339,19 @@ export function installLampModel(minRoughness, specular, minCoatRoughness = minR
       model.indirectSpecular = function (b) {
         reflect.call(this, b);
         bareReflection.assign(b.context.reflectedLight.indirectSpecular);
+      };
+      // Bilan de la lumière mise à part : ce que le vernis et le velours font à toute lumière (PhysicalLightingModel.finish).
+      const close = model.finish;
+      model.finish = function (b) {
+        close.call(this, b);
+        if (!this.keyPart) return;
+        const [diffuse, shine, coat, velvet] = this.keyPart;
+        let sum = diffuse.add(shine);
+        if (this.clearcoat === true) {
+          const glance = clearcoatNormalView.dot(positionViewDirection).clamp().oneMinus().pow(5);
+          sum = sum.mul(clearcoat.mul(glance.mul(0.96).add(0.04)).oneMinus()).add(coat.mul(clearcoat));
+        }
+        keyShare.assign(this.sheen === true ? sum.add(velvet) : sum);
       };
       const occlude = model.ambientOcclusion;
       model.ambientOcclusion = function (b) {
@@ -330,7 +372,7 @@ export function installLampModel(minRoughness, specular, minCoatRoughness = minR
       if (this.noRim) {
         const plain = model.direct;
         model.direct = function (input, stack) {
-          litOnly(this, input, () => plain.call(this, input, stack));
+          litOnly(this, input, (reaching) => plain.call(this, reaching, stack), stack);
         };
         return model;
       } // (`noRim` est une propriété propre : elle entre dans la clé de cache du programme, userData n’y entre pas.)
@@ -358,7 +400,7 @@ export function installLampModel(minRoughness, specular, minCoatRoughness = minR
       const [least, share] = this.wornFloor ? [Math.max(minRoughness, 0.55), specular * 0.3] : [minRoughness, specular];
       const direct = model.direct;
       model.direct = function (input, stack) {
-        litOnly(this, input, () => {
+        litOnly(this, input, (reaching) => {
           const { reflectedLight } = input;
           const rough = roughness.toVar();
           const before = reflectedLight.directSpecular.toVar();
@@ -370,7 +412,7 @@ export function installLampModel(minRoughness, specular, minCoatRoughness = minR
             coatBefore = this.clearcoatSpecularDirect.toVar();
             clearcoatRoughness.assign(max(coatRough, minCoatRoughness));
           }
-          direct.call(this, input, stack);
+          direct.call(this, reaching, stack);
           // Le reflet d'une lampe s'arrondit en haut, comme sur une pellicule : un tube chromé pris de face restait blanc sur toute
           // sa longueur, et le halo en faisait un néon.
           const flare = reflectedLight.directSpecular.sub(before).mul(share).toVar();
@@ -380,7 +422,7 @@ export function installLampModel(minRoughness, specular, minCoatRoughness = minR
             this.clearcoatSpecularDirect.assign(mix(coatBefore, this.clearcoatSpecularDirect, specular));
             clearcoatRoughness.assign(coatRough);
           }
-        });
+        }, stack);
       };
       return model;
     };
@@ -1598,6 +1640,7 @@ export function keyLight(light, area) {
   if (!area) return;
   light.shadow.matrixNode = uniform(light.shadow.matrix);
   light.shadow.filterNode = areaShadow(area);
+  light.userData.apart = true;
 }
 
 /**
@@ -1608,52 +1651,75 @@ export function keyLight(light, area) {
  * u : { uSpread : demi-ouverture apparente de la source (tangente), uExtent : largeur, hauteur et profondeur (m)
  * du cadre d'ombre, uFrame }
  */
+const GOLDEN = [Math.cos(2.399963229728653), Math.sin(2.399963229728653)];
 function areaShadow(u) {
-  const BLOCKERS = 12;
-  const TAPS = 16;
   return ({ depthTexture, shadowCoord, shadow }) =>
     Fn(() => {
       const c = shadowCoord.toVar();
-      const size = vec2(textureLoad(depthTexture, ivec2(0, 0)).size(0)).toVar();
-      const toUV = vec2(1).div(u.uExtent.xy);
-      const phi = interleavedGradientNoise(screenCoordinate.xy.add(u.uFrame.mul(5.588238))).mul(6.2831853).toVar();
-      // Pente de la surface dans la carte : sans elle, une face inclinée s'ombre elle-même sous un disque large.
-      // (Lumière parallèle : l'écart entre deux pixels passe tel quel par la matrice. Il est mesuré par litOnly.)
       const across = (d) => shadow.matrixNode.mul(vec4(d, 0)).xyz.mul(vec3(1, -1, 1)).toVar();
-      const dx = across(keyDx);
-      const dy = across(keyDy);
-      const det = dx.x.mul(dy.y).sub(dx.y.mul(dy.x));
-      const inv = select(det.abs().greaterThan(1e-14), float(1).div(det), float(0));
-      const steep = float(2.2).mul(u.uExtent.x).div(u.uExtent.z); // (en profondeur de carte par largeur de carte)
-      const slope = vec2(dy.y.mul(dx.z).sub(dx.y.mul(dy.z)), dx.x.mul(dy.z).sub(dy.x.mul(dx.z))).mul(inv).clamp(steep.negate(), steep).toVar();
-      // (m) On cherche ce qui cache jusqu'à 3,2 m devant ; plus loin pour une source étroite, dont le disque reste petit.
-      const reach = max(u.uSpread.mul(3.2), min(u.uSpread.mul(9), 0.11)).toVar();
-      const sum = float(0).toVar();
-      const count = float(0).toVar();
-      Loop(BLOCKERS, ({ i }) => {
-        const d = vogelDiskSample(i, BLOCKERS, phi).mul(reach).mul(toUV).toVar();
-        const at = c.xy.add(d);
-        const z = textureLoad(depthTexture, ivec2(at.mul(size).clamp(vec2(0), size.sub(1)))).r.toVar();
-        const here = c.z.add(d.dot(slope).min(0)).sub(d.length().mul(steep).mul(0.12)).toVar();
-        If(z.lessThan(here), () => {
-          sum.addAssign(here.sub(z));
-          count.addAssign(1);
-        });
+      // (Lumière parallèle : l'écart entre deux pixels passe tel quel par la matrice. Il est mesuré par litOnly.)
+      return penumbra(u, {
+        c,
+        dx: across(keyDx),
+        dy: across(keyDy),
+        size: vec2(textureLoad(depthTexture, ivec2(0, 0)).size(0)),
+        depthAt: (at) => textureLoad(depthTexture, at).r,
+        clears: (at, z) => texture(depthTexture, at).compare(z),
       });
-      const lit = float(1).toVar();
-      If(count.greaterThan(0), () => {
-        const gap = sum.div(count).mul(u.uExtent.z); // (m)
-        const r = gap.mul(u.uSpread).clamp(0.016, reach).toVar();
-        lit.assign(0);
-        Loop(TAPS, ({ i }) => {
-          const d = vogelDiskSample(i, TAPS, phi).mul(r).mul(toUV).toVar();
-          const here = c.z.add(d.dot(slope).min(0)).sub(d.length().mul(steep).mul(0.12));
-          lit.addAssign(texture(depthTexture, c.xy.add(d)).compare(here));
-        });
-        lit.divAssign(TAPS);
-      });
-      return lit;
     })();
+}
+
+/** Part de lumière (0..1) au point `c` de la carte d'ombres ; `dx`, `dy` : deux directions de la surface, dans la carte. À appeler dans une `Fn`. */
+export function penumbra(u, { c, dx, dy, size: mapSize, depthAt, clears }) {
+  const BLOCKERS = 12;
+  const TAPS = 16;
+  const size = mapSize.toVar();
+  const toUV = vec2(1).div(u.uExtent.xy);
+  const phi = interleavedGradientNoise(screenCoordinate.xy.add(u.uFrame.mul(5.588238))).mul(6.2831853).toVar();
+  // Pente de la surface dans la carte : sans elle, une face inclinée s'ombre elle-même sous un disque large.
+  const det = dx.x.mul(dy.y).sub(dx.y.mul(dy.x));
+  const inv = select(det.abs().greaterThan(1e-14), float(1).div(det), float(0));
+  const steep = float(2.2).mul(u.uExtent.x).div(u.uExtent.z); // (en profondeur de carte par largeur de carte)
+  const slope = vec2(dy.y.mul(dx.z).sub(dx.y.mul(dy.z)), dx.x.mul(dy.z).sub(dy.x.mul(dx.z))).mul(inv).clamp(steep.negate(), steep).toVar();
+  // (m) On cherche ce qui cache jusqu'à 3,2 m devant ; plus loin pour une source étroite, dont le disque reste petit.
+  const reach = max(u.uSpread.mul(3.2), min(u.uSpread.mul(9), 0.11)).toVar();
+  const sum = float(0).toVar();
+  const count = float(0).toVar();
+  // Disque de Vogel : chaque point est le précédent tourné de l'angle d'or, sans cosinus ni sinus par lecture.
+  const first = vec2(cos(phi), sin(phi)).toVar();
+  const arm = first.toVar();
+  const onDisk = (i, n) => {
+    const d = arm.mul(sqrt(float(i).add(0.5).div(n))).toVar();
+    arm.assign(vec2(arm.x.mul(GOLDEN[0]).sub(arm.y.mul(GOLDEN[1])), arm.x.mul(GOLDEN[1]).add(arm.y.mul(GOLDEN[0]))));
+    return d;
+  };
+  Loop(BLOCKERS, ({ i }) => {
+    const d = onDisk(i, BLOCKERS).mul(reach).mul(toUV).toVar();
+    const at = c.xy.add(d);
+    const z = depthAt(ivec2(at.mul(size).clamp(vec2(0), size.sub(1)))).toVar();
+    const here = c.z.add(d.dot(slope).min(0)).sub(d.length().mul(steep).mul(0.12)).toVar();
+    If(z.lessThan(here), () => {
+      sum.addAssign(here.sub(z));
+      count.addAssign(1);
+    });
+  });
+  const lit = float(1).toVar();
+  If(count.greaterThan(0), () => {
+    lit.assign(0);
+    // (Tout le disque caché : pleine ombre, le disque plus petit de la moyenne n'y trouverait pas de jour.)
+    If(count.lessThan(BLOCKERS - 0.125), () => {
+      const gap = sum.div(count).mul(u.uExtent.z); // (m)
+      const r = gap.mul(u.uSpread).clamp(0.016, reach).toVar();
+      arm.assign(first);
+      Loop(TAPS, ({ i }) => {
+        const d = onDisk(i, TAPS).mul(r).mul(toUV).toVar();
+        const here = c.z.add(d.dot(slope).min(0)).sub(d.length().mul(steep).mul(0.12));
+        lit.addAssign(clears(c.xy.add(d), here));
+      });
+      lit.divAssign(TAPS);
+    });
+  });
+  return lit;
 }
 
 /**
