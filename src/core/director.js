@@ -1516,8 +1516,7 @@ export function planShots(ensemble, options = {}) {
       shot = reveal((w) => ({ dist: w.dist * 0.9, height: w.height }), (w) => ({ dist2: w.dist * 1.45, height2: w.height * 2 + 3 }));
       end = t1;
       if (rosace) {
-        // Elle reste seule allumée, tout près ; puis la caméra recule et découvre le plateau où elle se projette.
-        // De son côté, et bas : le vitrail coule sur le plancher jusqu'à l'objectif, au lieu de se perdre derrière les estrades.
+        // Elle reste seule allumée, tout près ; puis la caméra recule, de son côté, et découvre le plateau.
         shot.rosace = 'finale';
         shot.far = wheelAt(show.lastNote - 9, show.lastNote + 0.5, 0.6, 0.95);
         shot.style = finaleStyle(show.lastNote);

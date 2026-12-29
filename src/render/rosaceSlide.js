@@ -1,8 +1,8 @@
 // Ce que le contre-jour devient en traversant la rosace : blanc autour d'elle, noir derrière son plateau, et la couleur
-// de chaque bille posée. C'est une diapositive, prise à chaque image depuis le projecteur ; il la projette (three,
-// `light.map`) sur la machine et sur le sol, et la brume la lit aussi (postfxNodes.js) : son canal alpha dit la part de
-// lumière qui s'y voit, faible autour de la roue, où un voile blanc noierait ses couleurs. Le vitrail et sa lumière sont
-// donc toujours d'accord, où que soit la lampe et quel que soit l'angle de la roue.
+// de chaque bille posée. C'est une diapositive, prise à chaque image depuis le projecteur ; seule la brume la lit
+// (postfxNodes.js), rien n'est projeté sur la machine ni sur le sol. Son canal alpha dit la part de lumière qui s'y voit,
+// faible autour de la roue, où un voile blanc noierait ses couleurs. Le vitrail et ses rayons sont donc toujours d'accord,
+// où que soit la lampe et quel que soit l'angle de la roue.
 
 import * as THREE from 'three';
 import { rosaceSlide } from './rosaceNodes.js';
@@ -21,6 +21,11 @@ export class RoseSlide {
 
   get texture() {
     return this.target.texture;
+  }
+
+  /** Part de la lampe qui passe autour de la roue : tout sans rosace, un peu pendant le jeu, presque rien à la finale. */
+  get around() {
+    return this.view ? 0.08 - 0.06 * this.view.u.uVeil.value.x : 1;
   }
 
   /** @param view RosaceView, ou null : le projecteur éclaire sans rien traverser */
@@ -61,7 +66,7 @@ export class RoseSlide {
     }
     renderer.getClearColor(this._clear ??= new THREE.Color());
     const alpha = renderer.getClearAlpha();
-    renderer.setClearColor(0xffffff, view ? 0.08 - 0.06 * view.u.uVeil.value.x : 1); // (la couleur est multipliée par l'alpha : un peu de lampe passe autour de la roue, presque rien à la finale)
+    renderer.setClearColor(0xffffff, this.around); // (la couleur est multipliée par l'alpha)
     const [before, mrt, mapping] = [renderer.getRenderTarget(), renderer.getMRT(), renderer.toneMapping];
     renderer.setMRT(null);
     renderer.toneMapping = THREE.NoToneMapping;

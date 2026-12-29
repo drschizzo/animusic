@@ -188,7 +188,7 @@ export class PostFX {
       faint: uniform(0.35), // plan large : part de l'arrière-plan dans un fil plus fin que le grain
       spotHigh: uniform(1.45), // et donnée aux instruments
       spotTone: uniform(new Vector3(1, 1, 1)), // couleur de cette lumière (sous l'eau, le blanc ne reste pas blanc)
-      floorDim: uniform(0), // plan large : lumière que perd le plancher entre les estrades, hors des couleurs du vitrail
+      floorDim: uniform(0), // plan large : lumière que perd le plancher entre les estrades, hors des couleurs que les notes y posent
       hush: uniform(0), // plan large : le décor, derrière la machine, perd de sa couleur
       frame: uniform(new Vector4(0, 0, 0, 1)), // la machine : demi-largeur, hauteur, arrière, avant (0 : aucune)
       spots: uniformArray(Array.from({ length: SPOTS }, () => new Vector4(1e3, 0, 0, 0))), // instruments : centre et demi-côtés, de face
@@ -491,7 +491,7 @@ export class PostFX {
       // (Moins de couleur et de lumière, jamais un voile : un décor laiteux ne ressemble plus à du carton éclairé.)
       base.rgb.assign(mix(base.rgb, vec3(luminance(base.rgb)).mul(0.62), beyond));
       // À la finale, tout ce qui est derrière la roue s'éteint : aussi clair que la machine, le mur l'avalait.
-      // (De même les murs de côté ; et le sol, sauf là où le vitrail s'y pose : sa couleur est vive, celle du sol ne l'est pas.)
+      // (De même les murs de côté ; et le sol, sauf là où les notes l'éclairent : leur couleur est vive, celle du sol ne l'est pas.)
       const behindRose = smoothstep(u.rosePlane.w, u.rosePlane.w.sub(1.2), at.dot(u.rosePlane.xyz));
       const aside = smoothstep(half.add(1), half.add(2.5), length(at.xz)).mul(smoothstep(0.1, 0.6, at.y));
       // (Dans la salle, le mur de lattes est la plus grande surface claire du cadre, et il ne raconte rien.)

@@ -639,13 +639,14 @@ Derrière la machine unique, une grande roue fait un seul tour pendant tout le m
 tube, descend sur le bras et tombe dans son alvéole. Chaque voix a sa bande, plus large quand elle joue davantage ;
 la batterie est au bord. À la fin, le disque plein est la partition entière.
 
-Une lampe placée derrière la traverse. Son image, reprise à chaque image par `render/rosaceSlide.js`, sert de diapositive à
-cette lampe : au sol comme dans l'air, la couleur vient des billes réellement posées. Le réalisateur la montre
+Une lampe placée derrière la traverse. Son image, reprise à chaque image par `render/rosaceSlide.js`, colore ses
+rayons : dans l'air, la couleur vient des billes réellement posées. Rien n'est projeté sur le sol ni sur les instruments, que ces
+taches surchargeaient : la couleur n'y arrive qu'avec la chute des billes. Le réalisateur la montre
 (plans `rose`, `arm`, `finale` de `core/towerShots.js`) et finit toujours sur elle.
 
 Pendant le jeu, ses rayons restent discrets : ils voileraient la machine. À la dernière note, la halle s'éteint, un obturateur
 ferme la lampe, puis découvre les billes dans l'ordre où elles sont tombées : le morceau entier est rejoué en lumière en cinq
-secondes, pendant que la caméra recule et découvre le sol. Il s'éteint dans le même ordre (`replayAt` dans `core/show.js`).
+secondes, pendant que la caméra recule et découvre la machine. Il s'éteint dans le même ordre (`replayAt` dans `core/show.js`).
 
 Le rappel (`stage/encore.js`) : pendant ce balayage, chaque instrument se rallume à la couleur de sa voix quand passent ses
 propres billes, et ses dernières notes y courent là où elles ont été frappées. Chaque anneau du vitrail se lit alors comme
@@ -653,7 +654,7 @@ un instrument. La brume des rayons reste derrière la machine (`beamFront`, `ren
 
 En orchestre, la roue se tient derrière le plateau, au pied de la conque, qui recule pour elle (`rosaceNiche`) ; son chevalet
 et son coffre évitent les rainures des conduites d'air, telles que la vue les a tracées. La finale se filme du côté de la
-roue et bas : le vitrail coule sur le plancher jusqu'à l'objectif (`director.js`, choix du point de vue le moins masqué).
+roue (`director.js`, choix du point de vue le moins masqué).
 
 L'étagement des plans larges et la brume se calculent avant l'anticrénelage temporel : ils se décident sur une profondeur en
 escalier, et posés après ils recréaient les marches que le lissage venait d'effacer.
