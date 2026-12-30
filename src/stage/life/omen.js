@@ -118,7 +118,8 @@ export class Omen {
 
   /** Son plan est connu : le trajet en part. @param see (t) → pose de la caméra */
   stage(event, see) {
-    this.event = event;
+    // (Le train se voit par la verrière du fond : la salle de concert n'en a pas, rien n'y passe.)
+    this.event = this.world === 'atelier' && !this.filmed ? null : event;
     this.route = null;
     // Le train entre dans le cadre juste après la coupe : la machine d'abord, puis ses voitures jusqu'à la fin du plan.
     if (event && this.world === 'atelier' && this.filmed) {
@@ -184,9 +185,9 @@ export class Omen {
     if (this.world === 'atelier') {
       const { value: rail } = nodes.cookie.uRail;
       rail.y = this.event ? this.enters + (t - this.event.start - 0.4) * SPEED : -1e3;
-      rail.z = this.event && this.filmed ? 1 : 0;
+      rail.z = this.event ? 1 : 0;
     }
-    if (this.light.train) uTrain.value.set(((t - this.event.start) * SPEED) % 1188, this.light.train, this.crest + 2.1, this.filmed ? 1 : 0);
+    if (this.light.train) uTrain.value.set(((t - this.event.start) * SPEED) % 1188, this.light.train, this.crest + 2.1, 1);
     const { event, route } = this;
     if (!route || t < event.start - 5 || t > event.end + 5) return;
     const x = this.along(t);
