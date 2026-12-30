@@ -3,9 +3,39 @@
 // Une série répétée n'a pas d'emprise à elle : ses exemplaires vont où sa vue les pose. three la dessinait donc toujours, et
 // un plan serré demandait à chaque image une centaine de dessins entièrement hors champ. On regarde ici chaque exemplaire.
 
+import { Sphere, Vector3 } from 'three';
 import { frameNow } from './worldPoses.js';
 
 const SLACK = 0.1; // marge (m) : arrondis, et ce qu'une matière ajoute à sa forme
+
+/**
+ * Sphères englobantes, toutes d'avance. three les calcule au premier besoin, sommet par sommet et par une voie lente : sur les
+ * maillages d'un million de sommets, la lecture s'arrêtait un tiers de seconde, une dizaine de secondes après le chargement.
+ */
+export function measureShapes(root) {
+  root.traverse(({ geometry: g }) => {
+    if (!g || g.boundingSphere || !g.attributes.position) return;
+    const { array, itemSize, count, isInterleavedBufferAttribute: woven, normalized } = g.attributes.position;
+    if (woven || normalized || itemSize !== 3 || g.morphAttributes.position || !(array instanceof Float32Array)) return void g.computeBoundingSphere();
+    const low = [Infinity, Infinity, Infinity];
+    const high = [-Infinity, -Infinity, -Infinity];
+    const n = count * 3;
+    for (let i = 0; i < n; i += 3)
+      for (let k = 0; k < 3; k++) {
+        const v = array[i + k];
+        if (v < low[k]) low[k] = v;
+        if (v > high[k]) high[k] = v;
+      }
+    if (!count) return void g.computeBoundingSphere();
+    const [x, y, z] = low.map((v, k) => (v + high[k]) / 2);
+    let most = 0;
+    for (let i = 0; i < n; i += 3) {
+      const d = (array[i] - x) ** 2 + (array[i + 1] - y) ** 2 + (array[i + 2] - z) ** 2;
+      if (d > most) most = d;
+    }
+    g.boundingSphere = new Sphere(new Vector3(x, y, z), Math.sqrt(most));
+  });
+}
 
 /** Un exemplaire au moins touche-t-il le champ ? */
 export function anyInView(mesh, frustum) {

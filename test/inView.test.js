@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { cullSeries } from '../src/render/inView.js';
+import { cullSeries, measureShapes } from '../src/render/inView.js';
 
 const frustumAt = (z) => {
   const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 30);
@@ -49,4 +49,12 @@ test('de retour dans le champ, une série n’a pas de vitesse', () => {
   assert.equal(mesh.intersectsFrustum(frustumAt(10)), true);
   assert.deepEqual([...previous.array], [...mesh.instanceMatrix.array]);
   assert.equal(previous.version, mesh.instanceMatrix.version);
+});
+
+test('les sphères calculées d’avance sont celles de three', () => {
+  const [ours, theirs] = [0, 1].map(() => new THREE.TorusKnotGeometry(1.3, 0.2, 64, 8).translate(3, -2, 5));
+  measureShapes(new THREE.Mesh(ours));
+  theirs.computeBoundingSphere();
+  assert.ok(ours.boundingSphere.center.distanceTo(theirs.boundingSphere.center) < 1e-6);
+  assert.ok(Math.abs(ours.boundingSphere.radius - theirs.boundingSphere.radius) < 1e-6);
 });

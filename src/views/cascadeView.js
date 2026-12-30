@@ -17,6 +17,7 @@ const GLOW = 7; // son éclat à l'œil
 const HALL = 2.6; // l'orchestre s'étale sur quatre fois plus de place : chaque bille y éclaire d'autant plus
 const SEATED = 0.3; // lumière d'une bille encore dans la roue, rapportée à celle d'une bille libre
 const WAKE = [6, 8.2]; // (s) la grille s'allume pendant que la salle s'éteint (core/show.js, fall.night)
+const SPARE = 10; // (s) la chute est prête au moins ce temps avant la dernière note
 const HERE = new THREE.Object3D();
 const P_ = new THREE.Vector3();
 
@@ -46,11 +47,9 @@ export class CascadeView {
     const volume = homes ? VOLUMES.orchestra : VOLUMES.machine;
     this.force = homes ? HALL : 1;
     this.reach = REACH * (volume.cell / VOLUMES.machine.cell);
-    this.progress = 0;
     const worker = (this.worker = new Worker(new URL('../models/cascadeWorker.js', import.meta.url), { type: 'module' }));
     const asked = performance.now();
     worker.onmessage = ({ data }) => {
-      if (data.progress !== undefined) return void (this.progress = data.progress);
       this.seconds = (performance.now() - asked) / 1000;
       rainLight.setMachine(data.dense, volume);
       this.sound = data.sound; // les tintements (models/tinkle.js)
@@ -61,7 +60,24 @@ export class CascadeView {
     worker.postMessage({ tris, start: this.start, bounds, round, volume, pitches: pitchesOf(this.rosace.seats, this.start) }, [tris.buffer]);
   }
 
+  /**
+   * Le calcul prend son temps pendant la lecture, et va au plus vite quand la musique est arrêtée ou que la fin approche.
+   * @param left secondes de musique avant la finale ; wall : horloge (s)
+   */
+  hurry(left, wall) {
+    if (!this.worker) return;
+    const pace = (this._pace ??= { left, wall, due: Infinity, sent: null });
+    if (wall - pace.wall < 0.5) return;
+    const playing = left < pace.left - 0.1;
+    Object.assign(pace, { left, wall });
+    const due = playing ? wall + Math.max(0, left) : 0;
+    if (pace.sent !== null && Math.abs(due - pace.sent) < 2) return;
+    pace.sent = due;
+    this.worker.postMessage({ left: playing ? Math.max(0, left - SPARE) : 0 });
+  }
+
   dispose() {
+    this._pace = null;
     this.worker?.terminate();
     this.worker = null;
   }

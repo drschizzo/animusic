@@ -41,7 +41,7 @@ import { elastic } from '../views/squash.js';
 import { creatures } from '../views/creatureSkin.js';
 import { updateWorld } from '../render/worldPoses.js';
 import { withAsyncPipelines, checkInternals, leanPrevious } from '../render/threeInternals.js';
-import { cullSeries } from '../render/inView.js';
+import { cullSeries, measureShapes } from '../render/inView.js';
 
 /**
  * La qualité ne règle que deux résolutions (matières, lumières, ombres et effets sont les mêmes partout) :
@@ -539,6 +539,7 @@ export class Stage {
       this.onFall?.(ringing && ringing.sound, ringing && this.ensemble.rosace.last + ringing.run.from);
     }
     if (!c) return;
+    c.hurry(showPlan.lastNote - t, performance.now() / 1000);
     if (c.run && !showPlan.fall && t < showPlan.lastNote + 5) {
       setFall(showPlan, true);
       this.ensemble.rosace.fall = true; // (la caméra le lit : core/towerShots.js)
@@ -598,6 +599,8 @@ export class Stage {
     });
     dropUnusedUV(content);
     await sliced(weldSteps(content, (o) => !o.layers.isEnabled(GHOST_LAYER)), { check, budget });
+    measureShapes(content);
+    measureShapes(this.scene); // (le lieu ; déjà faites, elles ne coûtent rien)
     if (WEBGPU) this.simplified = simplifyFar(content, (o) => !o.layers.isEnabled(GHOST_LAYER)); // (sans l'attendre)
     const lamps = [];
     part.lifts.forEach((lift, k) => lift.traverse((o) => o.userData.lamp && lamps.push({ o, k })));
@@ -1082,7 +1085,7 @@ export class Stage {
     this.post.setAir?.(this.environment.air, this.environment.daylight * (1 - (this.lights?.night ?? 0)));
     // Matrices du monde : une fois par image ici (les passes ne les refont pas, voir le
     // constructeur), puis recopiées pour les pièces du plateau fusionnées (freeze.js).
-    updateWorld(this.scene);
+    updateWorld(this.scene, !steady);
     this.batch?.sync();
     this.pools?.sync();
     // Les ombres ne dépendent pas de la caméra : calculées au premier rendu de l'image

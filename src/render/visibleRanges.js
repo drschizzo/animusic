@@ -52,6 +52,18 @@ export function clusters(geometry, cell = CELL) {
   return out;
 }
 
+/** Les six plans du champ, à plat : on y confronte des milliers de sphères par image. */
+const F = new Float64Array(24);
+function flatten({ planes }) {
+  for (let i = 0; i < 6; i++) {
+    const { normal: n, constant } = planes[i];
+    F[i * 4] = n.x;
+    F[i * 4 + 1] = n.y;
+    F[i * 4 + 2] = n.z;
+    F[i * 4 + 3] = constant;
+  }
+}
+
 /** Lots d'un maillage fusionné, dans l'ordre de son index : sphères du monde tenues à jour par `place`. */
 export class VisibleRanges {
   /**
@@ -97,12 +109,16 @@ export class VisibleRanges {
   }
 
   /** Un lot au moins touche-t-il le champ ? (Sinon three ne prépare même pas le dessin.) */
-  inView({ planes }) {
+  inView(frustum) {
     const s = this.spheres;
+    flatten(frustum);
     lots: for (let k = 0; k < this.lots.length; k++) {
       const r = s[k * 4 + 3];
       if (r < 0) continue;
-      for (const { normal: q, constant } of planes) if (q.x * s[k * 4] + q.y * s[k * 4 + 1] + q.z * s[k * 4 + 2] + constant < -r) continue lots;
+      const x = s[k * 4];
+      const y = s[k * 4 + 1];
+      const z = s[k * 4 + 2];
+      for (let i = 0; i < 24; i += 4) if (F[i] * x + F[i + 1] * y + F[i + 2] * z + F[i + 3] < -r) continue lots;
       return true;
     }
     return false;
@@ -118,22 +134,27 @@ export class VisibleRanges {
    */
   select(frustum, grain = null, lean = null, shadow = false) {
     const s = this.spheres;
-    const planes = frustum.planes;
+    const { level: levels } = this;
+    const most = shadow ? this.casting : this.lots.length;
+    flatten(frustum);
+    levels.fill(-1);
     let last = 0;
-    lots: for (let k = 0; k < this.lots.length; k++) {
+    lots: for (let k = 0; k < most; k++) {
       const r = s[k * 4 + 3];
-      this.level[k] = -1;
-      if (r < 0 || (shadow && k >= this.casting)) continue;
-      for (const { normal: q, constant } of planes) if (q.x * s[k * 4] + q.y * s[k * 4 + 1] + q.z * s[k * 4 + 2] + constant < -r) continue lots;
+      if (r < 0) continue;
+      const x = s[k * 4];
+      const y = s[k * 4 + 1];
+      const z = s[k * 4 + 2];
+      for (let i = 0; i < 24; i += 4) if (F[i] * x + F[i + 1] * y + F[i + 2] * z + F[i + 3] < -r) continue lots;
       const versions = lean?.lots[k];
       let level = 0;
       if (versions?.length) {
         // Au plus près de l'œil : l'écart reste sous le pixel sur tout le lot.
-        const near = grain.perspective ? Math.max(0, Math.hypot(s[k * 4] - grain.x, s[k * 4 + 1] - grain.y, s[k * 4 + 2] - grain.z) - r) : 1;
+        const near = grain.perspective ? Math.max(0, Math.sqrt((x - grain.x) ** 2 + (y - grain.y) ** 2 + (z - grain.z) ** 2) - r) : 1;
         const fine = (grain.size * near * TOLERANCE) / this.scales[k];
         while (level < versions.length && versions[level].error <= fine) level++;
       }
-      this.level[k] = level;
+      levels[k] = level;
       if (level > last) last = level;
     }
     if (this.sorted) return this.farthestFirst(grain, lean);
@@ -147,7 +168,7 @@ export class VisibleRanges {
       }
       end = start + count;
     };
-    for (let k = 0; k < this.lots.length; k++) if (this.level[k] === 0) add(this.lots[k], BRIDGE);
+    for (let k = 0; k < most; k++) if (levels[k] === 0) add(this.lots[k], BRIDGE);
     this.split = n;
     if (!last) return n;
     // Versions simplifiées, une finesse après l'autre (voir simplifyLots). Un trou ne se dessine que si rien de ce qu'il couvre n'est à

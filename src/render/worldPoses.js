@@ -9,6 +9,10 @@ const inherited = Object3D.prototype.updateMatrixWorld;
 
 /** Compte les images : `object.movedAt` vaut celui de la dernière image où sa matrice du monde a changé. */
 let now = 0;
+let every = true; // cette image regarde tout, même ce qui dort
+
+/** Une pièce sans enfant, immobile depuis ce nombre d'images, n'est plus regardée qu'une fois sur deux : elle repart au pire 1/60 s plus tard. */
+const ASLEEP = 240;
 
 /** Pose d'avant : place, orientation, taille, d'un seul tenant (dix champs d'objet se lisaient deux fois plus lentement). */
 function changed(o) {
@@ -28,6 +32,8 @@ function changed(o) {
 }
 
 function walk(o, force) {
+  const { children } = o;
+  if (!force && !every && children.length === 0 && now - o.movedAt > ASLEEP && ((now ^ o.id) & 1) === 0) return;
   // (Lumières, caméras, peaux : leur propre calcul, inchangé.)
   if (o.updateMatrixWorld !== inherited) {
     o.updateMatrixWorld(force);
@@ -44,13 +50,13 @@ function walk(o, force) {
     o.movedAt = now;
     force = true;
   }
-  const { children } = o;
   for (let i = 0; i < children.length; i++) walk(children[i], force);
 }
 
-/** À la place de `scene.updateMatrixWorld()`, une fois par image. */
-export function updateWorld(scene) {
+/** À la place de `scene.updateMatrixWorld()`, une fois par image. @param jump l'image ne suit pas la précédente : tout est regardé */
+export function updateWorld(scene, jump = true) {
   now++;
+  every = jump;
   walk(scene, false);
 }
 

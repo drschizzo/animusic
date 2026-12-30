@@ -266,7 +266,17 @@ function closest(T, j, px, py, pz, out) {
  * @param progress(0..1) appelé de temps en temps
  * @returns { from, rate, frames, n, origin, scale, track : Uint16 (images × billes × 3), glow : Uint8 (images × billes), hits : [temps, x, y, z, force, bille]… }
  */
-export function simulateCascade({ tris, start, bounds, round = 0 }, options = {}, progress = () => {}) {
+export function simulateCascade(job, options = {}, progress = () => {}) {
+  const steps = cascadeSteps(job, options);
+  for (;;) {
+    const { value, done } = steps.next();
+    if (done) return progress(1), value;
+    progress(value);
+  }
+}
+
+/** Le même calcul, pas à pas : rend la part faite (0..1) toutes les quelques millisecondes, puis la chute. */
+export function* cascadeSteps({ tris, start, bounds, round = 0 }, options = {}) {
   const o = { ...CASCADE, ...options };
   const { n, at, place, speed, out, radius, grown } = start;
   const girth = Float32Array.from(radius); // à l'instant du calcul
@@ -420,8 +430,8 @@ export function simulateCascade({ tris, start, bounds, round = 0 }, options = {}
       for (let k = 0; k < 3; k++) track[b + k] = clamp(Math.round((P[a + k] - origin[k]) / scale[k]), 0, 65535);
       glow[f * n + i] = Math.round(255 * heat[i]);
     }
-    if (f % 20 === 0) progress(f / frames);
     for (let s = 0; s < per; s++) {
+      yield (f + s / per) / frames;
       now = release + (f + s / per) / o.rate;
       heads.fill(-1);
       for (let i = 0; i < n; i++) {
@@ -489,7 +499,6 @@ export function simulateCascade({ tris, start, bounds, round = 0 }, options = {}
       }
     }
   }
-  progress(1);
   return { from: release, rate: o.rate, frames, n, origin, scale, track, glow, hits: Float32Array.from(hits) };
 }
 
