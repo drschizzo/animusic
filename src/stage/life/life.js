@@ -9,6 +9,7 @@ import { OpenAir } from '../../core/openAir.js';
 import { Cranes } from './crane.js';
 import { Drones } from './drone.js';
 import { MORPHO } from './morpho.js';
+import { Motes } from './motes.js';
 import { Roost } from './roost.js';
 import { Shoal } from './shoal.js';
 import { SPARROW } from './sparrow.js';
@@ -22,6 +23,9 @@ export class Life {
     this.kind = KINDS[world] ? KINDS[world]() : null;
     /** Une espèce peut avoir plusieurs troupes (une grue et son fil). */
     this.herds = this.kind ? (this.kind.herds ?? [this.kind.herd]) : [];
+    /** Ce que les notes font sauter de la matière. */
+    this.motes = this.kind ? new Motes(world) : null;
+    if (this.motes) this.herds = [...this.herds, this.motes.herd];
     for (const h of this.herds) this.group.add(h.group);
   }
 
@@ -38,6 +42,7 @@ export class Life {
     o.balls((x, y, z) => air.mark(x, y, z));
     this.cast = planCast(o.ensemble.instruments, o.plan.frights, o.last);
     this.kind.settle({ ...o, air, cast: this.cast });
+    this.motes.settle(o);
     this.ready = true;
   }
 
@@ -55,6 +60,7 @@ export class Life {
     heard.hush = this.cast.hush(t);
     for (const h of this.herds) h.begin();
     this.kind.update(t, wall, jump ? 0 : dt, heard);
+    this.motes.update(t, heard);
     for (const h of this.herds) h.end(jump);
   }
 

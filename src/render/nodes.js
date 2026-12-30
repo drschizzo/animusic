@@ -851,6 +851,10 @@ function overrideVelocity(material, node) {
  * mouvement étale alors le fond autour d'elle, par pavés. `before` : sa position à l'image précédente, dans le repère de l'objet.
  */
 export function movedFrom(material, before) {
+  if (material.coverage) {
+    const { coverage } = material;
+    return overrideVelocity(material, mrt({ velocity: vec4(screenVelocity(positionWorld, modelWorldMatrix.mul(vec4(before, 1)).xyz).mul(coverage), coverage, coverage) }));
+  }
   if (Object.getOwnPropertyDescriptor(material, 'mrtNode')?.get) return material; // un effet garde la sienne (seeThrough)
   return overrideVelocity(material, screenVelocity(positionWorld, modelWorldMatrix.mul(vec4(before, 1)).xyz));
 }
@@ -864,6 +868,22 @@ export function movedFrom(material, before) {
  */
 export function seeThrough(material) {
   return overrideVelocity(material, recipe('seeThrough', () => mrt({ velocity: vec4(0) })));
+}
+
+/**
+ * Grains lumineux qui filent (étincelles, gouttes, bulles) : additifs, mais avec leur propre vitesse, à la mesure de ce qu'ils
+ * couvrent (voir `dust`). Sans elle, l'anticrénelage temporel les cherche où ils ne sont plus, et les efface. À compléter par
+ * `movedFrom`.
+ */
+export function grains(paint) {
+  const material = new NodeMaterial();
+  material.setValues({ transparent: true, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneMinusSrcAlphaFactor, depthWrite: false });
+  material.fog = false;
+  material.lights = false;
+  const light = paint();
+  material.outputNode = vec4(light, 0);
+  material.coverage = max(light.x, max(light.y, light.z)).mul(4).clamp(0, 1);
+  return material;
 }
 
 /** Répartition de l'éclat sur une bille allumée, 1 en moyenne à peu près. */
