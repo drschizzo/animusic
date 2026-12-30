@@ -511,7 +511,7 @@ export class Neon extends Place {
     }
     const streak = fuse([new THREE.PlaneGeometry(0.012, 0.75), new THREE.PlaneGeometry(0.012, 0.75).rotateY(Math.PI / 2)]);
     const water = nodes.effect({}, () => mix(vec3(0.5, 0.65, 1), accent, 0.3).mul(smoothstep(0.375, 0, positionGeometry.y.abs())).mul(0.2).mul(day).toVec4(1), { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    this.add(shower(streak, water, drops, { high: tall + 16, speed: 17, vary: 0.15 }), null, { receive: false, name: 'pluie' });
+    this.add(shower(streak, water, drops, { high: tall + 16, speed: -17, vary: 0.15 }), null, { receive: false, name: 'pluie' });
   }
 }
 

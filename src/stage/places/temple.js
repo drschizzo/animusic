@@ -481,7 +481,7 @@ export class Temple extends Place {
     const spark = nodes.basic({ fog: false });
     spark.colorNode = vec3(1, 0.86, 0.4).mul(1.5).mul(day);
     this.add(shower(new THREE.OctahedronGeometry(1, 0), spark, strewn(240, 9, 0.012, 0.028), { low: 0.2, high: tall + 8, speed: 0.16, drift: 0.9 }), null, { receive: false, name: 'pollen' });
-    this.add(shower(leaf(1, 0.26, 0.4, 0xc89a34, { segments: 3, rise: 0.1 }), foliage(day, sun), strewn(56, 9, 0.16, 0.3), { high: top - 2, speed: 0.6, spin: 1.7, drift: 0.8 }), null, { name: 'feuilles' });
+    this.add(shower(leaf(1, 0.26, 0.4, 0xc89a34, { segments: 3, rise: 0.1 }), foliage(day, sun), strewn(56, 9, 0.16, 0.3), { high: top - 2, speed: -0.6, spin: 1.7, drift: 0.8 }), null, { name: 'feuilles' });
     const wing = (s) => {
       const outline = [[0.03, 0.1], [0.5, 0.62], [0.95, 0.55], [0.8, 0.05], [0.62, -0.45], [0.25, -0.5], [0.03, -0.1]];
       const pos = [];

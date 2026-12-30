@@ -10,6 +10,7 @@ import { Cranes } from './crane.js';
 import { Drones } from './drone.js';
 import { MORPHO } from './morpho.js';
 import { Motes } from './motes.js';
+import { Omen } from './omen.js';
 import { Roost } from './roost.js';
 import { Shoal } from './shoal.js';
 import { SPARROW } from './sparrow.js';
@@ -26,7 +27,11 @@ export class Life {
     /** Ce que les notes font sauter de la matière. */
     this.motes = this.kind ? new Motes(world) : null;
     if (this.motes) this.herds = [...this.herds, this.motes.herd];
+    /** Ce qui passe une seule fois, plus grand que la machine (core/event.js). */
+    this.omen = this.kind ? new Omen(world) : null;
+    if (this.omen) this.herds = [...this.herds, ...this.omen.herds];
     for (const h of this.herds) this.group.add(h.group);
+    for (const f of this.omen?.falls ?? []) this.group.add(f.mesh);
   }
 
   /**
@@ -43,12 +48,15 @@ export class Life {
     this.cast = planCast(o.ensemble.instruments, o.plan.frights, o.last);
     this.kind.settle({ ...o, air, cast: this.cast });
     this.motes.settle(o);
+    this.omen.settle({ ...o, air });
     this.ready = true;
   }
 
-  /** Les plans du réalisateur : ceux qui filment le concert s'y placent. @param see (t) → pose de la caméra */
-  film(shots, see) {
-    if (this.ready) this.kind.film?.(shots, see);
+  /** Les plans du réalisateur : ceux qui filment le concert s'y placent. @param see (t) → pose de la caméra ; event : le plan du grand événement */
+  film(shots, see, event = null) {
+    if (!this.ready) return;
+    this.kind.film?.(shots, see);
+    this.omen.stage(event, see);
   }
 
   /** @param t temps du morceau ; wall : temps réel ; heard { plan, stir, spots } */
@@ -61,11 +69,13 @@ export class Life {
     for (const h of this.herds) h.begin();
     this.kind.update(t, wall, jump ? 0 : dt, heard);
     this.motes.update(t, heard);
+    this.omen.update(t);
     for (const h of this.herds) h.end(jump);
   }
 
   dispose() {
     this.group.removeFromParent();
     for (const h of this.herds) h.dispose();
+    this.omen?.dispose();
   }
 }

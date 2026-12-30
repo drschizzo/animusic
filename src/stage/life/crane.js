@@ -195,7 +195,7 @@ function paperSkin(herd) {
 }
 
 /** Le fil : un cylindre mince, tendu du dos de la grue jusqu'au cintre. a : haut du fil (dx, dy, dz), en tailles. */
-const thread = (p, n, a) => ({ p: vec3(p.x, 0, p.z).add(a.xyz.mul(p.y)), n });
+export const thread = (p, n, a) => ({ p: vec3(p.x, 0, p.z).add(a.xyz.mul(p.y)), n });
 
 const way = new THREE.Vector3();
 const up = new THREE.Vector3();

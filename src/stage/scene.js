@@ -19,6 +19,7 @@ import { hitPulse } from '../models/drums.js';
 import { analyzeSong, deployAt, sectionAt } from '../core/sections.js';
 import { updateVoices, voiceOnsets } from '../core/voices.js';
 import { planShow, setFall, showAt } from '../core/show.js';
+import { LEVEL } from '../core/filming.js';
 import { planStir, stirAt } from '../core/stir.js';
 import { CascadeView } from '../views/cascadeView.js';
 import { solidTriangles } from './solids.js';
@@ -423,7 +424,7 @@ export class Stage {
     this.controls.enableDamping = true;
     this.controls.autoRotate = false;
     this.controls.autoRotateSpeed = 0.35;
-    this.controls.maxPolarAngle = Math.PI * 0.49;
+    this.controls.maxPolarAngle = LEVEL;
     this.flying = false; // vue libre à la première personne (ui/fly.js) : elle oriente la caméra elle-même
 
     // Décor (sol, lumières, projecteurs) et post-traitement (chaîne d'effets, ou scène brute).
@@ -875,7 +876,8 @@ export class Stage {
   }
 
   /** Place la caméra (pose calculée par le réalisateur) ; `fov` = champ vertical de l'objectif. */
-  setCamera({ position, target, focus, aperture = 0.5, fov = BASE_FOV, featured = null, rose = false }) {
+  setCamera({ position, target, focus, aperture = 0.5, fov = BASE_FOV, featured = null, rose = false, below = false }) {
+    this.below = below;
     this.environment.roseShot = rose; // le plan montre la rosace : sa lampe passe derrière elle
     this.camera.position.set(...position);
     {
@@ -1101,7 +1103,8 @@ export class Stage {
   }
 
   render() {
-    if (!this.flying) this.controls.update();
+    if (!this.flying && !this.below) this.controls.update();
+    this.below = false; // (redit à chaque image par le réalisateur)
     // La caméra reste dans le lieu : ni derrière la conque, ni au-dessus du gril (sauf pour composer la scène, vue d'en haut).
     if (!this.edit.roofless()) this.environment.confine(this.camera.position);
     const wall = performance.now() / 1000;
@@ -1130,6 +1133,7 @@ export class Stage {
     last.time = this.time;
     last.eye.copy(this.camera.position);
     this.environment.cut = !steady;
+    this.environment.life?.omen?.foresee(this.time);
     this.environment.update(wall, this.pulse, this.mood, this.spots, this.lights, this.stirPlan && stirAt(this.stirPlan, this.time, (this.stir ??= {})));
     this.environment.life?.update(this.time, wall, { stir: this.stir, spots: this.spots });
     this.environment.roseShot = false; // (redit à chaque image par la caméra du réalisateur ; la caméra libre ne le dit pas)

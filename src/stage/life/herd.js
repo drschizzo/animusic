@@ -198,6 +198,7 @@ function withIndex(g) {
 /** Miroir gauche-droite d'une pièce ; `side` : signe à poser dans le canal `k` du gréement. */
 export function mirrored(g, k = -1) {
   const m = g.clone();
+  if (!m.index) withIndex(m);
   const [p, n] = [m.attributes.position, m.attributes.normal];
   for (let i = 0; i < p.count; i++) p.setX(i, -p.getX(i)), n.setX(i, -n.getX(i));
   if (k >= 0) for (let i = 0; i < p.count; i++) m.attributes.rig.array[i * 4 + k] *= -1;

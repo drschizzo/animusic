@@ -2,6 +2,7 @@
 // rendu. L'habillage (shell.js), la playlist, les captures, la qualité et les réglages
 // mémorisés ont chacun leur module.
 
+import { levelled } from './core/filming.js';
 import * as THREE from 'three';
 import './style.css';
 import { ensembleSteps, assignRoles, groupParts } from './core/arranger.js';
@@ -158,7 +159,7 @@ async function revise({ report, check, rest }) {
   await stage.relay(built, trackColors(song), { onProgress: (f) => report(0.45 + 0.55 * f), check, rest });
   ensemble = built;
   shotPlan = plan;
-  stage.environment.life?.film(plan.shots, (t) => cameraAt(plan, t));
+  stage.environment.life?.film(plan.shots, (t) => levelled(cameraAt(plan, t)), plan.event);
   pov = null;
   const at = player.currentTime();
   prepareSound(partsOf(song));
@@ -218,7 +219,7 @@ async function construct() {
     performance.mark('charge:fin');
     ensemble = built;
     shotPlan = plan;
-    stage.environment.life?.film(plan.shots, (t) => cameraAt(plan, t));
+    stage.environment.life?.film(plan.shots, (t) => levelled(cameraAt(plan, t)), plan.event);
     pov = null;
     if (camMode === 'ball') setCamMode('director'); // (la bille d'un autre morceau)
     prepareSound(parts);

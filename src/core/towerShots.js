@@ -13,6 +13,8 @@ import { apexCuts, apexOf, insertApex } from './apex.js';
 import { listen } from './listen.js';
 import { lowerBound, clamp, lerp, smoothstep } from './util.js';
 import { arcOf } from './arc.js';
+import { planEvent } from './event.js';
+import { planStir } from './stir.js';
 
 const LENS = { wide: 34, bay: 30, ride: 34, heart: 32, mint: 38, beat: 30, duo: 36, leap: 46, hops: 34, finale: 40 };
 const tan = (fov) => Math.tan((fov * Math.PI) / 360);
@@ -308,7 +310,16 @@ export function planTowerShots(ensemble) {
     return shots.pop();
   };
   insertApex(shots, at, { type: 'finale', side: 1 }, apexCuts(ensemble, at), instruments, pick);
-  const plan = { shots, solos, options: {}, tower, instruments, rosace };
+  // Le grand événement du lieu : toute la machine, vue d'en bas, le temps qu'il passe ; puis le plan prévu reprend.
+  const { frights, beats: accents } = planStir(ensemble, at === null ? [] : [at]);
+  const event = planEvent({ shots, start: instruments[0] ? Math.min(...instruments.map((i) => i.onsets[0] ?? Infinity)) : 0, last: Math.max(...instruments.map((i) => i.onsets.at(-1) ?? 0)), apex: at, frights, beats: accents, entrances: instruments.map((i) => ({ time: i.onsets[0], first: true })) });
+  if (event) {
+    const own = shots[event.index];
+    if (own.end - event.end < 2.5) event.end = own.end;
+    const wide = { type: 'low', below: true, side: event.side, start: event.start, end: event.end, cut: true };
+    shots.splice(event.index, 1, wide, ...(event.end < own.end ? [{ ...own, start: event.end, cut: true }] : []));
+  }
+  const plan = { shots, solos, options: {}, tower, instruments, rosace, event };
   plan.poseAt = (time, aspect) => towerPose(plan, time, aspect);
   return plan;
 }
@@ -769,5 +780,5 @@ function towerPose(plan, t, aspect) {
   const shot = shots.find((s) => t < s.end) ?? shots[shots.length - 1];
   const pose = frameShot(plan, shot, t, aspect);
   const focus = pose.focus ?? Math.hypot(...pose.position.map((c, k) => c - pose.target[k]));
-  return { ...pose, focus, featured: shot.subjects ?? (shot.subject >= 0 ? [shot.subject] : []) };
+  return { ...pose, focus, below: Boolean(shot.below), featured: shot.subjects ?? (shot.subject >= 0 ? [shot.subject] : []) };
 }

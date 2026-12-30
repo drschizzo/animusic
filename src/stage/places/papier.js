@@ -343,7 +343,7 @@ export class Papier extends Place {
     }
     const square = new THREE.PlaneGeometry(1.4, 1);
     const confetti = nodes.standard({ color: 0xffffff, roughness: 0.9, side: THREE.DoubleSide, emissive: 0x4a453e });
-    const rain = shower(square, confetti, bits, { high: tall + 9, speed: 0.55, spin: 2.4, drift: 0.5 });
+    const rain = shower(square, confetti, bits, { high: tall + 9, speed: -0.55, spin: 2.4, drift: 0.5 });
     bits.forEach((_, i) => rain.setColorAt(i, new THREE.Color(d.pick([0xee6a4c, 0x3f9fb4, 0xf0a93a, 0x7a62b0, 0xffffff]))));
     this.add(rain, null, { receive: false, name: 'confettis' });
   }

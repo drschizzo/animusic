@@ -21,6 +21,18 @@ export const FILMING = {
 
 const far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
+export const LEVEL = Math.PI * 0.49; // la caméra ne passe pas sous son sujet (stage/scene.js : bras de l'opérateur)
+
+/** La pose telle qu'elle est à l'écran : une contre-plongée est redressée à hauteur du sujet, sauf si le plan y tient (`below`). */
+export function levelled(pose) {
+  if (pose.below) return pose;
+  const d = pose.position.map((v, k) => v - pose.target[k]);
+  const r = Math.hypot(...d) || 1;
+  if (d[1] >= r * Math.cos(LEVEL)) return pose;
+  const k = (r * Math.sin(LEVEL)) / (Math.hypot(d[0], d[2]) || 1);
+  return { ...pose, position: [pose.target[0] + d[0] * k, pose.target[1] + r * Math.cos(LEVEL), pose.target[2] + d[2] * k] };
+}
+
 /** Repère d'une caméra : `project(p)` → [x, y, recul], le cadre allant de -1 à 1. */
 export function framing(pose, aspect) {
   const v = [pose.position, pose.target].map((q) => (Array.isArray(q) ? q : [q.x, q.y, q.z]));

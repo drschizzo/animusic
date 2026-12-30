@@ -36,6 +36,8 @@ import { strikesOf, hearStrikes, strikeAim, strikeSpot, strikeZone, operate, tra
 import { skyIndex } from '../models/skyway.js';
 import { listen, swellAt, heatAt, bestAccent } from './listen.js';
 import { arcOf } from './arc.js';
+import { planEvent } from './event.js';
+import { planStir } from './stir.js';
 import { groupShot, wheelShot } from './groupShot.js';
 import { apexCuts, apexOf, insertApex } from './apex.js';
 import { SECTION_DEFAULTS, introGrace, analyzeSong } from './sections.js';
@@ -2011,6 +2013,23 @@ export function planShots(ensemble, options = {}) {
     s.track = operate(want, s.start - 0.4, s.end + o.blendMax + 0.2, { slack: field * 0.16, speed: Math.max(0.5, field * 1.1) });
   }
   planRacks(plan, inst, random);
+  // Le grand événement du lieu passe pendant un plan d'ensemble (s'il y en a un, il y est préféré à tout autre).
+  const top = apexOf(ensemble);
+  const { frights, beats: accents } = planStir(ensemble, top === null ? [] : [top]);
+  const wides = shots.map((s) => (s.type === 'wide' ? s : { ...s, rosace: true }));
+  plan.event = planEvent({ shots: wides, start: Math.min(...inst.map((i) => i.onsets[0] ?? Infinity)), last: Math.max(...inst.map((i) => i.onsets.at(-1) ?? 0)), apex: top, frights, beats: accents, most: 6.4 });
+  if (plan.event && ensemble.trunks) {
+    // Tout le plateau, d'assez bas pour qu'il reste de l'air au-dessus ; il passe là. Puis le plan prévu reprend.
+    const { index, start, end, side } = plan.event;
+    const own = shots[index];
+    if (own.end - end < 2.5) plan.event.end = own.end;
+    const reach = Math.min(36, stageR * 1.25);
+    const whole = { type: 'wide', below: true, subject: -1, start, end: plan.event.end, cut: true, center: [0, reach * 0.165, 0], dist: reach, height: -reach * 0.05, angle: side * 0.3, spin: (-side * 0.09) / (end - start), fov: 34 };
+    const lift = liftOf(whole);
+    if (lift > 0.01) whole.lift = lift;
+    shots.splice(index, 1, whole, ...(plan.event.end < own.end ? [{ ...own, start: plan.event.end, cut: true }] : []));
+    if (shots[index + 1]) shots[index + 1].cut = true;
+  }
   return plan;
 }
 
@@ -2381,5 +2400,5 @@ export function cameraAt(plan, t, aspect = 16 / 9) {
   }
   // Instruments mis en avant par le plan : la régie lumière leur garde une poursuite.
   const featured = [shots[i].subject, shots[i].partner].filter((k) => k !== undefined && k >= 0);
-  return { ...pose, focus, aperture: pose.aperture * (options.depthOfField ?? 1), featured, rose: shots[i].rosace };
+  return { ...pose, focus, aperture: pose.aperture * (options.depthOfField ?? 1), featured, rose: shots[i].rosace, below: Boolean(shots[i].below) };
 }

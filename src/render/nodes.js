@@ -1631,6 +1631,19 @@ export const cookie = {
   uRight: everywhere(new Vector3(1, 0, 0)), // plan perpendiculaire à la lumière, repère du monde
   uUp: everywhere(new Vector3(0, 1, 0)),
   uBays: everywhere(new Vector4(-20, 0, 6, 0)), // la verrière d'où vient le soleil : abscisse, premier trumeau (z), travée (m), part d'ombre
+  // Le grand événement d'un lieu (stage/life/omen.js). Ce qui passe entre le soleil et la scène : centre et direction, vus du soleil ;
+  // puis demi-longueur, demi-largeur, force, hauteur le long du rayon. Un train derrière la verrière : avance (m), force, ligne (m), sens.
+  uPassA: everywhere(new Vector4(0, 0, 1, 0)),
+  uPassB: everywhere(new Vector4(1, 1, 0, 0)),
+  uTrain: everywhere(new Vector4(0, 0, 0, 1)),
+};
+
+/** Le train, à l'abscisse `x` de la voie : part de jour qu'il laisse passer (des voitures de 11 m, trois fenêtres chacune). */
+const trainAt = (x, soft) => {
+  const car = fract(x.div(11)).mul(11).toVar();
+  const body = smoothstep(0.45, float(0.45).add(soft), min(car, float(11).sub(car)));
+  const window = smoothstep(float(0.85).add(soft), float(0.85).sub(soft), fract(car.sub(0.45).div(3.37)).sub(0.5).abs().mul(3.37));
+  return { body, window };
 };
 
 /** Direction du monde, vue de la caméra. */
@@ -1655,7 +1668,15 @@ export const cookieAt = (at, level = null, broad = 1) => {
   const row = fract(pierced.y.div(3.9)).sub(0.5).abs().mul(3.9);
   const bar = smoothstep(soft.add(0.04), 0, row).mul(float(0.06).div(soft.add(0.06)));
   const window = max(pier, bar).mul(cookie.uBays.w).oneMinus();
-  return mix(float(1), min(one, two).mul(2.4), cookie.uShare).mul(window);
+  // Une grande ombre douce : un fuseau, à l'aplomb de ce qui passe.
+  const d = vec2(at.dot(cookie.uRight), at.dot(cookie.uUp)).sub(cookie.uPassA.xy).toVar();
+  const long = d.dot(cookie.uPassA.zw).div(cookie.uPassB.x);
+  const across = d.x.mul(cookie.uPassA.w).sub(d.y.mul(cookie.uPassA.z)).div(cookie.uPassB.y);
+  const under = smoothstep(0.6, -0.6, at.dot(sun).sub(cookie.uPassB.w));
+  const pass = smoothstep(1.6, 0.5, vec2(long, across).length()).mul(cookie.uPassB.z).mul(under).oneMinus();
+  const car = trainAt(mix(at.x, pierced.z, cookie.uTrain.w).add(cookie.uTrain.x), float(0.45));
+  const train = car.body.mul(car.window.mul(-0.7).add(1)).mul(cookie.uTrain.y).mul(0.66).oneMinus();
+  return mix(float(1), min(one, two).mul(2.4), cookie.uShare).mul(window).mul(pass).mul(train);
 };
 
 /** Couleur de la lumière d'ensemble vue à travers `cookie`. */
@@ -1886,9 +1907,15 @@ export function skylight(u, map, side = false) {
   const roofs = smoothstep(-0.12, 0.5, q.y.sub(line));
   const sky = mix(vec3(0.72, 0.8, 1), vec3(1.15, 1, 0.9), cloud);
   // (uDay est bleu : l'or du couchant se donne d'autant plus rouge pour rester de l'or une fois filtré.)
-  const outside = side
+  const outsideAt = side
     ? mix(vec3(0.62, 0.32, 0.2), sky.mul(vec3(0.5, 0.45, 0.26)).add(vec3(4.4, 1.6, 0.22).mul(sunward)), roofs)
     : mix(vec3(0.3, 0.33, 0.42), sky.add(vec3(1.9, 1.25, 0.6).mul(sunward)), roofs);
+  // Le train du viaduc (stage/life/omen.js) : ses voitures, ses fenêtres allumées.
+  const rail = trainAt(p.x.sub(cookie.uTrain.x), float(0.08));
+  const up = q.y.sub(cookie.uTrain.z).toVar();
+  const cars = rail.body.mul(smoothstep(0, 0.12, up)).mul(smoothstep(2.5, 2.35, up)).mul(cookie.uTrain.y);
+  const lamps = rail.window.mul(smoothstep(0.95, 1.05, up)).mul(smoothstep(2, 1.9, up));
+  const outside = side ? outsideAt : mix(outsideAt, mix(vec3(0.07, 0.06, 0.07), vec3(3.4, 1.9, 0.7), lamps), cars);
   // Un verre coulé d'avant-guerre : chaque carreau penche à sa façon et accroche le ciel d'un bord plus que de l'autre ; la
   // pluie a laissé des coulures, la poussière s'est tassée en bas, contre le fer ; quelques-uns, changés depuis, sont
   // d'un autre verre, plus vert et plus sombre.
