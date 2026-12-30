@@ -2,6 +2,7 @@
 // WebGL 2) : grain des matières, verre, métal tourné, lueurs, peaux, rayons, décor. Les
 // explications de fond sont à côté de leurs appels, dans materials.js et dans les vues.
 
+import { TRAIN } from '../stage/train.js';
 import { Slots } from './slots.js';
 import {
   MeshStandardNodeMaterial,
@@ -41,6 +42,7 @@ import {
   textureLoad,
   ivec2,
   varying,
+  log2,
   select,
   float,
   uint,
@@ -1636,6 +1638,9 @@ export const cookie = {
   uPassA: everywhere(new Vector4(0, 0, 1, 0)),
   uPassB: everywhere(new Vector4(1, 1, 0, 0)),
   uTrain: everywhere(new Vector4(0, 0, 0, 1)),
+  // Le même, vu à travers la verrière du fond (`viaduct`) : hauteur des rails (m), abscisse du tampon de tête (m), présence, échelle.
+  uRail: everywhere(new Vector4(0, -1e3, 0, TRAIN.scale)),
+  train: texture(new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)),
 };
 
 /** Le train, à l'abscisse `x` de la voie : part de jour qu'il laisse passer (des voitures de 11 m, trois fenêtres chacune). */
@@ -1873,6 +1878,53 @@ export function trowelFloor(material, map) {
 }
 
 /**
+ * Le viaduc qui passe derrière la halle, et son train (stage/train.js), à contre-jour : ce qu'on en voit au point `q` (m) du mur
+ * de verre. Le tablier, son garde-corps et les poteaux du télégraphe sont là toute l'année ; le train entre par un bord et sort par
+ * l'autre, sa vapeur reste derrière lui et s'effiloche.
+ */
+function viaduct(q, sky, map) {
+  const { uRail, train } = cookie;
+  const K = uRail.w;
+  const h = q.y.sub(uRail.x).div(K).toVar(); // hauteur au-dessus des rails, en vraie grandeur
+  const fine = fwidth(positionWorld.x).div(K).toVar();
+  const soft = max(fine, 0.07).toVar(); // (le dépoli)
+  const bar = (d, half) => smoothstep(soft, soft.negate(), d.abs().sub(half));
+  const x = q.x.div(K).toVar();
+  // La vapeur : elle sort de la cheminée, monte en s'étalant, et ne suit pas le train.
+  const s = uRail.y.div(K).sub(x).toVar(); // recul depuis le tampon de tête
+  const d = s.sub(2.35).toVar();
+  const back = max(d, 0).toVar();
+  const puff = texture(map, vec2(q.x.mul(0.13), q.y.mul(0.17).sub(back.mul(0.011)))).a.mul(0.65).add(texture(map, vec2(q.x.mul(0.41), q.y.mul(0.5).sub(back.mul(0.03)))).a.mul(0.35)).sub(0.5).toVar();
+  const rise = float(4.45).add(exp(back.mul(-0.22)).oneMinus().mul(0.95));
+  const wide = back.sqrt().mul(0.3).add(0.2);
+  const steam = smoothstep(0.05, 0.8, float(1).sub(h.sub(rise).abs().div(wide)).add(puff.mul(2.6))).mul(exp(back.mul(-0.022))).mul(smoothstep(-0.1, 0.25, d)).mul(uRail.z).toVar();
+  const lit = smoothstep(-0.9, 1.1, h.sub(rise).div(wide).add(puff.mul(2)));
+  const air = mix(sky, sky.mul(mix(vec3(0.3, 0.28, 0.3), vec3(1.25, 1.12, 1.02), lit)), steam.mul(0.86));
+  // Le train.
+  const TOTAL = TRAIN.loco + TRAIN.car;
+  const long = TRAIN.loco + TRAIN.car * TRAIN.cars;
+  const u = select(s.lessThan(TRAIN.loco), s, mod(s.sub(TRAIN.loco), TRAIN.car).add(TRAIN.loco));
+  const here = step(0, s).mul(step(s, long)).mul(step(0, h)).mul(step(h, TRAIN.tall)).mul(uRail.z);
+  const t = train.sample(vec2(u.div(TOTAL), h.div(TRAIN.tall))).level(max(log2(fine.mul(4096 / TOTAL)), 2.6));
+  const body = t.r.mul(here).toVar();
+  const night = sky.mul(0.045).add(vec3(0.02, 0.018, 0.022)).add(sky.mul(vec3(0.42, 0.4, 0.42)).mul(t.b));
+  // Le fanal perce la brume devant la machine ; le foyer rougit la vapeur qui passe au-dessus de la cabine.
+  const beam = exp(vec2(s.sub(0.9), h.sub(3.32)).length().mul(-1.9)).mul(uRail.z).mul(1.5);
+  const fire = exp(vec2(s.sub(12.2).mul(0.5), h.sub(4.6)).length().mul(-1.5)).mul(uRail.z).mul(steam);
+  const seen = mix(air, night.add(vec3(3.5, 1.85, 0.62).mul(t.g)), body).add(vec3(2.4, 1.6, 0.8).mul(beam)).add(vec3(1.6, 0.5, 0.12).mul(fire));
+  // Le tablier : une poutre à treillis, sa main courante, un poteau tous les 18 m et ses fils qui pendent.
+  const cell = fract(x.div(1.6)).sub(0.5).mul(1.6);
+  const deck = smoothstep(soft, soft.negate(), h.add(0.02)).mul(max(max(bar(h.add(0.13), 0.12), bar(cell.abs().sub(h.add(0.95).abs()), 0.05)), bar(cell.abs().sub(0.8), 0.05)));
+  const rail = max(bar(h.sub(0.62), 0.025).mul(0.8), bar(fract(x.div(1.6)).sub(0.5).mul(1.6), 0.03).mul(step(0, h)).mul(step(h, 0.62))).mul(0.75);
+  const pole = fract(x.div(18).add(0.31)).sub(0.5).mul(18).toVar();
+  const arms = bar(h.sub(4.55), 0.05).add(bar(h.sub(4.95), 0.05)).mul(step(pole.abs(), 0.75));
+  const sag = pole.abs().div(9).oneMinus().pow2();
+  const wires = bar(h.sub(sag.mul(0.5).add(4.15)), 0.004).add(bar(h.sub(sag.mul(0.5).add(4.55)), 0.004)).mul(0.5);
+  const iron = max(max(deck, rail), max(bar(pole, 0.09).mul(step(0, h)).mul(step(h, 5.2)), max(arms, wires))).clamp(0, 1);
+  return mix(seen, sky.mul(0.05).add(vec3(0.03, 0.03, 0.036)), iron.mul(0.92));
+}
+
+/**
  * Verre dépoli d'une verrière, éclairé par le jour : plus clair vers le ciel, sali vers les fers,
  * carreau par carreau d'une nuance. u : { uDay } (couleur × intensité) ; les UV comptent les carreaux
  * (workshop.js, `sheet`).
@@ -1910,12 +1962,7 @@ export function skylight(u, map, side = false) {
   const outsideAt = side
     ? mix(vec3(0.62, 0.32, 0.2), sky.mul(vec3(0.5, 0.45, 0.26)).add(vec3(4.4, 1.6, 0.22).mul(sunward)), roofs)
     : mix(vec3(0.3, 0.33, 0.42), sky.add(vec3(1.9, 1.25, 0.6).mul(sunward)), roofs);
-  // Le train du viaduc (stage/life/omen.js) : ses voitures, ses fenêtres allumées.
-  const rail = trainAt(p.x.sub(cookie.uTrain.x), float(0.08));
-  const up = q.y.sub(cookie.uTrain.z).toVar();
-  const cars = rail.body.mul(smoothstep(0, 0.12, up)).mul(smoothstep(2.5, 2.35, up)).mul(cookie.uTrain.y);
-  const lamps = rail.window.mul(smoothstep(0.95, 1.05, up)).mul(smoothstep(2, 1.9, up));
-  const outside = side ? outsideAt : mix(outsideAt, mix(vec3(0.07, 0.06, 0.07), vec3(3.4, 1.9, 0.7), lamps), cars);
+  const outside = side ? outsideAt : viaduct(q, outsideAt, map);
   // Un verre coulé d'avant-guerre : chaque carreau penche à sa façon et accroche le ciel d'un bord plus que de l'autre ; la
   // pluie a laissé des coulures, la poussière s'est tassée en bas, contre le fer ; quelques-uns, changés depuis, sont
   // d'un autre verre, plus vert et plus sombre.

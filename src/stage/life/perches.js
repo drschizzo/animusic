@@ -66,7 +66,15 @@ function probe(T, probes) {
     buckets.get(key).push(p);
   }
   const minZ = probes.reduce((m, p) => Math.min(m, p.z), Infinity);
+  // (Jamais sur une pièce qui bouge : un clapet, un marteau s'ouvrirait sous ses pattes.)
+  const loose = T.loose ?? [];
+  let skip = 0;
   for (let i = 0; i + 8 < T.length; i += 9) {
+    while (skip < loose.length && i >= loose[skip][1]) skip++;
+    if (skip < loose.length && i >= loose[skip][0]) {
+      i = loose[skip][1] - 9;
+      continue;
+    }
     const [az, bz, cz] = [T[i + 2], T[i + 5], T[i + 8]];
     if (az < minZ && bz < minZ && cz < minZ) continue;
     const [ax, bx, cx] = [T[i], T[i + 3], T[i + 6]];
@@ -113,51 +121,10 @@ export function findPerches(o) {
       if (!Number.isFinite(y) || tops.some((v) => Math.abs(v - y) > slope)) return false;
       if (!o.air.clear(x, y + 0.08, z, 0.25, 2)) return false; // (une file de billes au ras des pattes)
       if (o.room && ![-1, 0, 1].every((k) => o.air.clear(x + out[1] * k * o.room, y + o.room + 0.03, z - out[0] * k * o.room, o.room * 0.8))) return false;
+      // (Il pivote sur ses pattes : de la place pour la queue et le bec, de tous les côtés.)
+      if (o.reach) for (let k = 0; k < 8; k++) if (!o.air.clear(x + Math.cos(k * 0.785) * o.reach, y + 0.21, z + Math.sin(k * 0.785) * o.reach, 0.06)) return false;
       return o.air.clear(x + out[0] * 0.03, y + 0.21, z + out[1] * 0.03, 0.1) && o.air.clear(x + out[0] * 0.4, y + 0.25, z + out[1] * 0.4, 0.1);
     })
     .map(({ x, z, out, rail, of, tops, low }) => ({ at: [x, tops[1], z], out, rail, of, crown: low !== undefined }))
     .filter((p) => kept.every((q) => Math.hypot(q.at[0] - p.at[0], q.at[1] - p.at[1], q.at[2] - p.at[2]) > STEP * 0.8) && kept.push(p));
-}
-
-const FEET = [[0, 0], [0.13, 0.12], [-0.13, 0.12], [0.13, -0.15], [-0.13, -0.15]];
-
-/** (m) Tablette : largeur, profondeur, épaisseur. */
-export const SHELF = { wide: 0.44, deep: 0.4, thick: 0.022 };
-
-/** Où s'asseoir, pour un être de `tall` (m) : un plancher plat sous tout son corps, de l'air autour, et aucune bille. @returns [{ at, out, of }] */
-export function findSeats({ ensemble, triangles, air, film, front, half, stageR }, { tall = 0.5, wide = 0.23, perches = [] } = {}) {
-  const spots = [];
-  const add = (x, z, y, out, of) => spots.push({ x, z, y, out, of, low: -0.12, high: 0.3, tops: FEET.map(() => -Infinity) });
-  if (ensemble.tower) {
-    for (let x = -half; x <= half; x += 0.45) for (const z of [0.4, 0.75, 1.2, 1.8, 2.6]) add(x, front + z, 0, [0, 1], -1);
-  } else {
-    ensemble.instruments.forEach((i, of) => {
-      if (!i.footprint || !(i.riser > 0.2)) return;
-      const { center, yaw, halfW, halfD } = i.footprint;
-      const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
-      for (let u = -halfW + 0.4; u < halfW - 0.38; u += 0.24) for (let v = halfD - 0.45; v > -halfD + 0.4; v -= 0.24) add(center[0] + cos * u + sin * v, center[1] - sin * u + cos * v, i.riser, [sin, cos], of);
-    });
-    for (let x = -stageR; x <= stageR; x += 0.8) for (let z = -stageR; z <= stageR; z += 0.8) if (Math.hypot(x, z) < stageR) add(x, z, 0, [0, 1], -1);
-  }
-  probe(triangles, spots.flatMap((s) => FEET.map(([u, v], k) => ({ s, k, x: s.x + s.out[1] * u + s.out[0] * v, z: s.z - s.out[0] * u + s.out[1] * v }))));
-  // Les étages de la machine unique sont ajourés : une tablette à équerres, fixée contre le longeron, porte celui qui s'y tient.
-  const hung = perches
-    .filter((p) => !p.crown && p.at[1] > 0.5)
-    .map(({ at: [x, y, z], out, of }) => ({ at: [x, y + 0.012, z + SHELF.deep / 2 + 0.03], out, of, shelf: true }))
-    .filter(({ at: [x, y, z] }) => {
-      for (let h = wide + 0.04; h <= tall; h += 0.12) if (!air.clear(x, y + h, z, wide)) return false;
-      return air.clear(x - 0.12, y - 0.12, z + 0.05, 0.1) && air.clear(x + 0.12, y - 0.12, z + 0.05, 0.1);
-    });
-  return spots
-    .filter((s) => {
-      // (Le sol du lieu n'est pas une pièce montée : rien dessous veut dire qu'on est par terre.)
-      if (s.of === -1 && s.tops.every((v) => v === -Infinity)) s.tops.fill(0);
-      const y = Math.max(...s.tops);
-      if (!Number.isFinite(y) || s.tops.some((v) => Math.abs(v - y) > 0.012)) return false;
-      s.top = y;
-      for (let h = wide + 0.06; h <= tall; h += 0.12) if (!air.clear(s.x, y + h, s.z, wide)) return false;
-      return true;
-    })
-    .map(({ x, z, top, out, of }) => ({ at: [x, top, z], out, of }))
-    .concat(hung);
 }

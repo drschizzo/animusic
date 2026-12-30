@@ -253,9 +253,10 @@ export const SPARROW = {
   count: 26,
   seed: 53,
   bend: perchAndFly,
-  options: { startle: [0.02, 0.34], tour: [2.1, 4], hop: [1.1, 2], idle: [9, 24], out: [0.7, 1.7], up: [0.5, 1.9], body: 0.2, apart: 0.3, bold: 0.1 },
+  options: { startle: [0.02, 0.34], tour: [2.1, 4], hop: [1.1, 2], idle: [9, 24], out: [0.7, 1.7], up: [0.5, 1.9], body: 0.2, apart: 0.38, bold: 0.1 },
+  reach: 0.12, // (m) du perchoir au bout de la queue, à peu près
   dress,
-  pose(herd, one, i, s, { clock, dt, heard }) {
+  pose(herd, one, i, s, { clock, dt, heard, perch }) {
     const { r } = one;
     const { air } = s;
     // Vol de moineau : une rafale de battements, puis les ailes fermées une fraction de seconde — il ondule.
@@ -278,7 +279,8 @@ export const SPARROW = {
     const k = Math.floor(x);
     const hop = air > 0 || (heard.hush ?? 0) > 0.5 ? 0 : clamp((x - k) / 0.055, 0, 1);
     const turnTo = (n) => side * (0.35 + 1.15 * lot(i, n, 5)) * (lot(i, n, 6) < 0.3 ? -1 : 1);
-    const rest = lerp(turnTo(k - 1), turnTo(k), ease(hop));
+    const { out } = perch[s.perch]; // (il regarde vers le vide, de trois quarts)
+    const rest = Math.atan2(out[0], out[1]) + lerp(turnTo(k - 1), turnTo(k), ease(hop));
     const speed = Math.hypot(s.vx, s.vz);
     const want = air > 0.05 && speed > 0.05 && s.until > 0.18 ? Math.atan2(s.vx, s.vz) : rest;
     one.yaw ??= want;

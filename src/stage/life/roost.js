@@ -16,14 +16,13 @@ export class Roost {
 
   settle(o) {
     this.o = o;
-    this.perches = this.found = findPerches({ ...o, crowns: true, room: this.species.room });
+    this.perches = findPerches({ ...o, crowns: true, room: this.species.room, reach: this.species.reach });
     this.all = [];
     for (let i = 0; i < this.species.count; i++) this.herd.now[i * 4].set(0, -50, 0, 0);
   }
 
   /** La troupe connaît les plans du réalisateur : il y a presque toujours quelqu'un à l'image, jamais devant l'instrument. */
-  film(shots, see, taken = []) {
-    this.perches = this.found.filter(({ at: p }) => taken.every((q) => Math.hypot(p[0] - q[0], p[2] - q[2]) > 0.42 || Math.abs(p[1] - q[1]) > 0.8));
+  film(shots, see) {
     const { count, seed, options } = this.species;
     const { plan, span, air, cast, spots, drum } = this.o;
     const subjects = drum ? [...spots, { face: drum }] : spots;

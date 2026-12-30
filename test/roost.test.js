@@ -43,3 +43,16 @@ test('un trajet évite ce qui est plein', () => {
     assert.ok(p.x > 4.5 || p.z < 1.6, 'à travers le mur');
   }
 });
+
+test('des oiseaux serrés ne se touchent jamais, ni posés ni en vol', () => {
+  // Des places à 18 cm l'une de l'autre, des plans qui les attirent au même endroit, des envols généraux.
+  const tight = Array.from({ length: 60 }, (_, i) => ({ at: [(i % 30) * 0.184, 1.5 + 3 * Math.floor(i / 30), 1], out: [0, 1], rail: Math.floor(i / 30), of: Math.floor(i / 30) }));
+  const cast = { entrances: [{ k: 0, time: 20 }, { k: 1, time: 45 }], last: 95, coming: () => 10, silent: () => true, arrival: (x) => x * 8 };
+  const scenes = Array.from({ length: 16 }, (_, k) => ({ start: k * 6, end: k * 6 + 6, seen: new Map([0, 1, 2, 3, 4, 5, 6].map((i) => [((k * 11) % 50) + i, 1])) }));
+  const all = planRoost(tight, 14, frights, [-5, 100], dice(5), () => true, { apart: 0.38 }, cast, scenes);
+  assert.ok(all.reduce((n, one) => n + one.legs.length, 0) > 40);
+  for (let t = -5; t < 100; t += 1 / 30) {
+    const poses = all.map((one) => roostAt(one, tight, t, {})).filter((p) => !p.gone);
+    for (let i = 0; i < poses.length; i++) for (let j = i + 1; j < poses.length; j++) assert.ok(Math.hypot(poses[i].x - poses[j].x, poses[i].y - poses[j].y, poses[i].z - poses[j].z) > 0.27, `${i} touche ${j} à ${t.toFixed(2)}`);
+  }
+});

@@ -18,15 +18,17 @@ export function solidMeshes(root) {
 
 const m = new THREE.Matrix4();
 
-/** @returns Float32Array, 9 nombres par triangle */
+/** @returns Float32Array, 9 nombres par triangle ; `loose` : [début, fin] des pièces qui peuvent bouger (celles que freeze.js n'a pas réunies et qui n'ont pas de nom) */
 export function solidTriangles(root) {
   root.updateMatrixWorld(true);
   const meshes = solidMeshes(root);
   const sizeOf = (o) => ((o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3) * (o.isInstancedMesh ? o.count : 1);
   const out = new Float32Array(meshes.reduce((n, o) => n + Math.floor(sizeOf(o)), 0) * 9);
   let at = 0;
+  const loose = [];
   for (const o of meshes) {
     const { position } = o.geometry.attributes;
+    const from = at;
     const index = o.geometry.index?.array;
     const count = index?.length ?? position.count;
     const flat = position.isInterleavedBufferAttribute ? null : position.array;
@@ -40,6 +42,9 @@ export function solidTriangles(root) {
         out[at++] = e[2] * x + e[6] * y + e[10] * z + e[14];
       }
     }
+    if (o.name) continue;
+    if (loose.length && loose[loose.length - 1][1] === from) loose[loose.length - 1][1] = at;
+    else loose.push([from, at]);
   }
-  return at === out.length ? out : out.slice(0, at);
+  return Object.assign(at === out.length ? out : out.slice(0, at), { loose });
 }

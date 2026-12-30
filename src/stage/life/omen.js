@@ -1,13 +1,14 @@
-// Le grand événement d'un lieu (core/event.js), vu de la scène : ce qui passe, son ombre, la pluie, la poussière. La lumière du lieu
+// Le grand événement d'un lieu (core/event.js), vu de la scène : ce qui passe, son ombre, la pluie. La lumière du lieu
 // lui obéit par environment.js (`light`). Tout se lit à un instant du morceau.
 
 import * as THREE from 'three';
-import { cameraPosition, cos, exp, float, instancedBufferAttribute, max, mod, normalView, positionGeometry, positionViewDirection, sin, smoothstep, step, uniform, vec2, vec3 } from 'three/tsl';
+import { cameraPosition, instancedBufferAttribute, max, mod, positionGeometry, smoothstep, uniform, vec2, vec3 } from 'three/tsl';
 import { omenAt } from '../../core/event.js';
-import { framing } from '../../core/filming.js';
+import { FILMING, framing } from '../../core/filming.js';
 import { clamp, lerp } from '../../core/util.js';
 import { nodes } from '../../render/gpu.js';
 import { dice } from '../places/kit.js';
+import { HALL } from '../workshop.js';
 import { thread } from './crane.js';
 import { dragonSkin, flutter, headGeometry, ringGeometry } from './dragon.js';
 import { Herd } from './herd.js';
@@ -24,9 +25,9 @@ for (let i = 0, at = 0.24; i < RINGS; i++) {
   BODY.push({ taper, at: at + (DRAGON.step * taper) / 2 });
   at += DRAGON.step * taper;
 }
-const RAIN = 1100;
-const DUST = { falls: 16, each: 110 };
-const TRAIN = 9; // (m/s)
+const RAIN = 1900;
+const SPEED = 10.5; // (m/s) le train
+const PLANE = HALL.back - 0.1; // (z) la verrière du fond
 
 const [way, p0, p1] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 
@@ -36,7 +37,7 @@ class Falling {
     this.seeds = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4);
     this.clock = { value: uniform(-1e3), past: uniform(-1e3), level: uniform(0) };
     const s = instancedBufferAttribute(this.seeds);
-    const material = nodes.grains(() => paint(this.clock.level, s));
+    const material = nodes.grains(() => paint(this.clock.level, s, this.clock.value));
     material.positionNode = place(s, this.clock.value);
     nodes.movedFrom(material, place(s, this.clock.past));
     this.mesh = new THREE.InstancedMesh(geometry, material, count);
@@ -85,34 +86,13 @@ export class Omen {
       this.rods.part(new THREE.CylinderGeometry(0.0025, 0.0025, 1, 6, 1).translate(0, 0.5, 0), nodes.standard({ color: 0xe9dfc8, roughness: 1, metalness: 0 }), { name: 'fils du dragon' });
       this.herds.push(this.body, this.head, this.rods);
     } else if (world === 'temple') {
-      const streak = new THREE.PlaneGeometry(0.009, 0.5);
-      this.rain = new Falling('averse', streak, RAIN, (level) => vec3(0.62, 0.75, 0.72).mul(smoothstep(0.25, 0, positionGeometry.y.abs())).mul(0.42).mul(level), (s, clock) =>
+      const streak = new THREE.PlaneGeometry(0.0042, 0.62);
+      this.rain = new Falling('averse', streak, RAIN, (level) => vec3(0.62, 0.75, 0.72).mul(smoothstep(0.25, 0, positionGeometry.y.abs())).mul(0.36).mul(level), (s, clock) =>
         // (De loin, un trait garde l'épaisseur d'un pixel : une averse se voit d'abord en masse.)
-        vec3(positionGeometry.x.mul(max(1, vec2(s.x, s.y).sub(cameraPosition.xz).length().div(7))), positionGeometry.y, 0).mul(s.z).add(vec3(s.x, mod(s.w.mul(977).sub(clock.mul(s.w.mul(3).add(11))), 19).add(0.1), s.y)));
+        vec3(positionGeometry.x.mul(max(1, vec2(s.x, s.y).sub(cameraPosition.xz).length().div(4.2))), positionGeometry.y, 0).mul(s.z).add(vec3(s.x, mod(s.w.mul(977).sub(clock.mul(s.w.mul(3).add(11))), 19).add(0.1), s.y)));
       this.falls.push(this.rain);
-    } else if (world === 'atelier') {
-      // De la poussière des poutres : des filets qui se détachent à chaque essieu, s'élargissent, et traversent le jour.
-      this.dust = new Falling('poussière des poutres', new THREE.IcosahedronGeometry(1, 0), DUST.falls * DUST.each, (level) =>
-        vec3(1, 0.8, 0.52).mul(positionViewDirection.dot(normalView).max(0).mul(0.8).add(0.2)).mul(level).mul(1.1), (s, clock) => {
-        const r = (k) => sin(s.w.mul(k)).mul(43758.5).fract();
-        const age = clock.sub(r(127.1).mul(7.5)).toVar();
-        const on = step(0, age);
-        const pace = r(311.7).mul(0.9).add(0.7).toVar();
-        const down = age.max(0).mul(pace).add(exp(age.max(0).mul(-1.6)).oneMinus().mul(0.9)).toVar();
-        const y = this.top.sub(down);
-        const wide = down.mul(0.045).add(0.04);
-        const a = r(74.7).mul(TAU);
-        const size = s.z.mul(max(1, vec2(s.x, s.y).sub(cameraPosition.xz).length().div(11))).mul(on).mul(smoothstep(0, 0.5, y));
-        return positionGeometry.mul(size).add(vec3(s.x.add(cos(a).mul(wide)), max(y, 0), s.y.add(sin(a).mul(wide))));
-      });
-      this.falls.push(this.dust);
     }
     this.hide();
-  }
-
-  // (Hauteur des poutres.)
-  get top() {
-    return (this._top ??= uniform(14));
   }
 
   settle({ air, film, half, crest, front, stageR }) {
@@ -133,10 +113,6 @@ export class Omen {
       return out;
     };
     this.rain?.fill(spots(RAIN, 0.06, 4.6).map(([x, z]) => [x, z, d.range(0.6, 1.25), d.next()]));
-    if (this.dust) {
-      this.top.value = crest + 2.6;
-      this.dust.fill(spots(DUST.falls, 0.32, 2.4).flatMap(([x, z]) => Array.from({ length: DUST.each }, () => [x, z, 0.0035 + 0.008 * d.next() ** 2, d.next()])));
-    }
     this.ready = true;
   }
 
@@ -144,6 +120,19 @@ export class Omen {
   stage(event, see) {
     this.event = event;
     this.route = null;
+    // Le train entre dans le cadre juste après la coupe : la machine d'abord, puis ses voitures jusqu'à la fin du plan.
+    if (event && this.world === 'atelier' && this.filmed) {
+      const c = framing(see(event.start + 0.4), FILMING.aspect);
+      const at = (u) => {
+        let best = [9, 0];
+        for (let x = -HALL.half; x <= HALL.half; x += 0.5) {
+          const [pu, , d] = c.project([x, nodes.cookie.uRail.value.x + 1.5, PLANE]);
+          if (d > 0 && Math.abs(pu - u) < best[0]) best = [Math.abs(pu - u), x];
+        }
+        return best[1];
+      };
+      this.enters = Math.max(at(-0.8), -HALL.half);
+    }
     if (!event || !this.herds.length) return;
     const o = this.whale ? WHALE : DRAGON;
     const cams = [0, 0.5, 1].map((x) => framing(see(lerp(event.start, event.end - 0.02, x)), 16 / 9));
@@ -192,7 +181,12 @@ export class Omen {
     const { uPassA, uPassB, uTrain } = nodes.cookie;
     uPassB.value.z = 0;
     uTrain.value.y = this.light.train;
-    if (this.light.train) uTrain.value.set(((t - this.event.start) * TRAIN) % 1188, this.light.train, this.crest + 2.1, this.filmed ? 1 : 0);
+    if (this.world === 'atelier') {
+      const { value: rail } = nodes.cookie.uRail;
+      rail.y = this.event ? this.enters + (t - this.event.start - 0.4) * SPEED : -1e3;
+      rail.z = this.event && this.filmed ? 1 : 0;
+    }
+    if (this.light.train) uTrain.value.set(((t - this.event.start) * SPEED) % 1188, this.light.train, this.crest + 2.1, this.filmed ? 1 : 0);
     const { event, route } = this;
     if (!route || t < event.start - 5 || t > event.end + 5) return;
     const x = this.along(t);
@@ -218,7 +212,6 @@ export class Omen {
 
   update(t) {
     if (this.rain) this.rain.update(t, this.light.rain);
-    if (this.dust) this.dust.update(this.event ? t - this.event.start + 2.6 : -1e3, this.event && t > this.event.start - 3 ? clamp((this.event.end + 14 - t) / 4, 0, 1) * this.light.sky : 0);
     if (!this.herds.length) return;
     const { event, route } = this;
     if (!route || t < event.start - 7 || t > event.end + 7) return this.hide();

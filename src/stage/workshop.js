@@ -9,6 +9,7 @@ import { base, mat } from '../render/materials.js';
 import { concrete } from '../render/bakery.js';
 import { nodes, shared } from '../render/gpu.js';
 import { softBox, softCylinder } from '../views/machineKit.js';
+import { trainMap } from './train.js';
 
 export const HALL = { half: 25, back: -6.2, front: 46, sill: 1.6 };
 /** Travées de la verrière à jardin : un trumeau de béton tous les six mètres et demi. */
@@ -95,6 +96,8 @@ export class Workshop {
     }
     const uDay = { uDay: this.uniforms.uDay };
     this.glassSide ??= nodes.skylight(uDay, concrete(), true);
+    nodes.cookie.train.value = trainMap();
+    nodes.cookie.uRail.value.x = this.rail = low + 0.5;
     this.glassBack ??= nodes.skylight(uDay, concrete());
     const panes = [add(mergeGeometries(glass), this.glassSide), add(sheet(2 * half, low, high).translate(0, 0, back - 0.1), this.glassBack)];
     for (const m of panes) m.receiveShadow = false;

@@ -18,6 +18,7 @@ export const ROOST = {
   up: [0.35, 1.5], // (m) … et monte
   body: 0.2, // (m) place qu'il lui faut autour de lui
   apart: 0.42, // (m) entre deux voisins
+  cross: 0.3, // (m) entre deux qui se croisent en vol
   leave: [2.2, 3.6], // (s) vol de celui qui quitte un instrument près de jouer
   come: [3.4, 5], // (s) vol de celui qui arrive
   each: 4, // voulus à l'image dans un plan
@@ -58,8 +59,30 @@ export function planRoost(perches, count, frights, span, next, clear = () => tru
     const side = Math.sign(b.at[0]) || 1;
     return { at: [b.at[0] + b.out[0] * 5 + side * (5 + 3 * next()), b.at[1] + 1.5 + 2.5 * next(), b.at[2] + b.out[1] * (2.5 + 2 * next())], out: [-side * 0.5, 0] };
   };
+  /** Le perchoir `i` est-il pris à l'instant t ? (Celui qui a déjà choisi une autre place occupe encore la sienne jusqu'à son envol.) */
+  const busy = (i, one, t) =>
+    all.some((q) => {
+      if (q === one) return false;
+      if (q.on >= 0 && !far(i, q.on)) return true;
+      return q.legs.some((l) => l.from >= 0 && l.t0 + 0.5 > t && !far(i, l.from));
+    });
+  /** Sur ce trajet, et juste après s'être posé, frôlerait-il un autre ? */
+  const [mine, theirs] = [{}, {}];
+  const meets = (one, leg) => {
+    const me = { home: leg.from, legs: [leg] };
+    for (const q of all) {
+      if (q === one) continue;
+      for (let t = leg.t0; t < leg.t1 + 1; t += 0.06) {
+        roostAt(q, perches, t, theirs);
+        if (theirs.gone) continue;
+        roostAt(me, perches, t, mine);
+        if (Math.hypot(mine.x - theirs.x, mine.y - theirs.y, mine.z - theirs.z) < o.cross) return true;
+      }
+    }
+    return false;
+  };
   /** Un trajet libre d'un perchoir à l'autre, ou null. */
-  const route = (from, to, wide, most = 12) => {
+  const route = (from, to, wide, most, one, t0, t1) => {
     const [a, b] = [perches[from] ?? offstage(perches[to]), perches[to]];
     for (let tries = 0; tries < most; tries++) {
       const [out, up] = [range(o.out) * wide, range(o.up) * wide];
@@ -76,13 +99,13 @@ export function planRoost(perches, count, frights, span, next, clear = () => tru
         const close = Math.min(Math.hypot(p[0] - a.at[0], p[1] - a.at[1], p[2] - a.at[2]), Math.hypot(p[0] - b.at[0], p[1] - b.at[1], p[2] - b.at[2]));
         ok = close < o.body + 0.12 || clear(...p, o.body);
       }
-      if (ok) return path;
+      if (ok && !meets(one, { t0, t1, from, to, path })) return path;
     }
     return null;
   };
   const fly = (one, t0, wide, dur, scared) => {
-    const taken = all.filter((q) => q !== one && q.on >= 0).map((q) => q.on);
-    const free = perches.map((_, i) => i).filter((i) => i !== one.on && taken.every((j) => far(i, j)));
+    const t1 = t0 + dur;
+    const free = perches.map((_, i) => i).filter((i) => i !== one.on && !busy(i, one, t1));
     const near = free.filter((i) => perches[i].rail === perches[one.on]?.rail);
     let [to, path] = [one.on, null];
     if (cast) {
@@ -97,15 +120,14 @@ export function planRoost(perches, count, frights, span, next, clear = () => tru
         return (calm ? 1 : 0.18 + 0.5 * shown) * (1 + 4 * shown) * (soon > 3 && soon < 28 ? 3.5 : soon <= 3 ? 0.02 : 1) * (0.25 + next()) / (1 + way / 3.5);
       };
       const best = free.map((i) => [worth(i), i]).sort((a, b) => b[0] - a[0]).slice(0, 5);
-      for (const [, i] of best) if ((path = route(one.on, i, wide, 4))) { to = i; break; }
+      for (const [, i] of best) if ((path = route(one.on, i, wide, 4, one, t0, t1))) { to = i; break; }
       if (!path && one.on < 0) return;
     } else {
       to = near.length && next() < 0.8 ? near[Math.floor(next() * near.length)] : one.on;
-      path = route(one.on, to, wide);
+      path = route(one.on, to, wide, 12, one, t0, t1);
     }
-    if (!path) path = route((to = one.on), one.on, wide * 0.8);
+    if (!path) path = route((to = one.on), one.on, wide * 0.8, 12, one, t0, t1);
     if (!path) return;
-    const t1 = t0 + dur;
     one.legs.push({ t0, t1, from: one.on, to, path, scared, wild: next() });
     one.on = one.legs.at(-1).to;
     one.free = t1 + o.rest;
@@ -119,14 +141,14 @@ export function planRoost(perches, count, frights, span, next, clear = () => tru
     let missing = o.each - there.length;
     for (const [, i] of places) {
       if (missing <= 0) break;
-      if (all.some((q) => q.on >= 0 && !far(i, q.on))) continue;
+      if (busy(i, null, t)) continue;
       const way = (one) => Math.hypot(...perches[i].at.map((v, j) => v - perches[one.on].at[j]));
       const one = all.filter((q) => q.on >= 0 && q.free <= t && !scene.seen.has(q.on) && !before?.seen.has(q.on) && way(q) < o.far).sort((a, b) => way(a) - way(b))[0];
       if (!one) continue;
-      const path = route(one.on, i, 0.9, 6);
-      if (!path) continue;
       const dur = clamp(way(one) / 2.3, 1.5, 3.6);
       const t0 = Math.max(t, scene.start - dur + 1.6 * next() - 0.3);
+      const path = route(one.on, i, 0.9, 6, one, t0, t0 + dur);
+      if (!path) continue;
       one.legs.push({ t0, t1: t0 + dur, from: one.on, to: i, path, scared: false, wild: next() });
       one.on = i;
       one.free = t0 + dur + o.rest;

@@ -3,7 +3,7 @@
 // caméra regarde, et la bille qui frappe passe toujours avant.
 
 import * as THREE from 'three';
-import { normalView, positionViewDirection, vec3 } from 'three/tsl';
+import { mx_fractal_noise_float, normalView, positionGeometry, positionViewDirection, select, vec3 } from 'three/tsl';
 import { planMotes, liveMotes } from '../../core/motes.js';
 import { strikesOf } from '../../core/shots.js';
 import { clamp } from '../../core/util.js';
@@ -31,20 +31,37 @@ const spray = (id, out, up) => {
 
 /** Un grain, `s` secondes après le choc : fly(id, s, q) remplit q { d: [x, y, z] depuis le choc, size, way: [x, y, z], light 0..1 }. */
 const KINDS = {
-  // Des grains de bois pris dans la lumière : projetés, freinés aussitôt par l'air, ils restent suspendus et dérivent.
+  // Une bouffée de poudre de bois prise dans la lumière, qui s'ouvre et se dissout ; quelques copeaux fins comme des cils en sortent.
   atelier: {
     each: 6,
-    life: 2.6,
-    geometry: () => ball(1),
-    material: (trait) => nodes.grains(() => trait.xyz.mul(facing().pow(1.6)).mul(trait.w)),
-    tone: () => color.setRGB(1, 0.72, 0.42),
+    life: 2.4,
+    geometry: () => ball(3),
+    material: (trait) => nodes.grains(() => {
+      const f = facing();
+      const smoke = trait.w.lessThan(0); // (lumière négative : c'est une bouffée)
+      const n = mx_fractal_noise_float(positionGeometry.mul(1.7).add(trait.xyz.mul(37)).add(trait.w.mul(3)), 2, 2, 0.5).mul(0.9).add(0.55).clamp(0, 1.3);
+      const tone = vec3(1, 0.8, 0.55);
+      return select(smoke, tone.mul(f.pow(2.6)).mul(n).mul(trait.w.negate()), tone.mul(f).mul(trait.w.max(0)));
+    }),
+    tone: (hue, id) => color.setRGB(lot(id, 11), lot(id, 12), lot(id, 13)),
     fly(id, s, q) {
-      const v = spray(id, 0.75, 0.9);
-      const x = (1 - Math.exp(-s * 5.5)) / 5.5;
-      q.d = [v[0] * x + 0.03 * s * Math.sin(s * 1.3 + id), v[1] * x + 0.02 * s - 0.018 * s * s, v[2] * x + 0.03 * s * Math.cos(s * 1.1 + id * 2)];
-      q.size = 0.0035 + 0.006 * lot(id, 4) ** 3;
-      q.light = 0.9 * clamp(s / 0.04, 0, 1) * (1 - s / 2.6) ** 1.4;
-      q.way = [0, 0, 1];
+      const v = spray(id, 0.55, 0.7);
+      const k = 1 - Math.exp(-s * 5);
+      if (id % 3 === 0) {
+        q.d = [v[0] * 0.05 * k, 0.02 + 0.05 * k + 0.035 * s, v[2] * 0.05 * k + 0.02];
+        q.size = 0.018 + 0.05 * k + 0.02 * s;
+        q.light = -0.13 * clamp(s / 0.05, 0, 1) * (1 - s / 2.4) ** 2;
+        q.long = 1;
+        q.way = [0, 0, 1];
+        return;
+      }
+      const x = k / 5;
+      const turn = s * (4 + 5 * lot(id, 5)) + id;
+      q.d = [v[0] * x + 0.025 * s * Math.sin(s * 1.3 + id), v[1] * x + 0.01 * s - 0.05 * s * s, v[2] * x + 0.025 * s * Math.cos(s * 1.1 + id * 2)];
+      q.size = 0.0009 + 0.0009 * lot(id, 4);
+      q.long = 3 + 3 * lot(id, 6);
+      q.light = 0.75 * clamp(s / 0.04, 0, 1) * (1 - s / 2.4) ** 1.4;
+      q.way = [Math.sin(turn), Math.cos(turn * 0.8), Math.cos(turn)];
     },
   },
   // Des bulles : elles sortent du choc, trouvent leur vitesse et montent en zigzag.
@@ -156,7 +173,7 @@ export class Motes {
       if (way.lengthSq() < 1e-6) way.set(0, 0, 1);
       herd.place(i, s.p[0] + q.d[0], s.p[1] + q.d[1], s.p[2] + q.d[2], q.size, way);
       herd.a(i).x = q.long ?? 1;
-      if (last !== s.k) kind.tone(spots?.[s.k]?.hue), (last = s.k);
+      if (last !== s.k || kind.tone.length > 1) kind.tone(spots?.[s.k]?.hue, id), (last = s.k);
       herd.b(i).set(color.r, color.g, color.b, q.light);
       // (Né à l'instant : il n'était nulle part avant, il n'a pas de traînée.)
       if (age < 0.02 || !before[i]) for (let k = 0; k < 4; k++) herd.was[i * 4 + k].copy(herd.now[i * 4 + k]);

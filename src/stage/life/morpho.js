@@ -164,7 +164,7 @@ export const MORPHO = {
   options: { tour: [3.2, 6.4], hop: [2.2, 4.4], idle: [5, 15], out: [0.5, 1.2], up: [0.5, 1.7], body: 0.15 },
   room: 0.1, // (m) air libre autour des ailes, quand il est posé
   dress: (herd) => herd.part(morphoGeometry(), wingSkin(herd), { name: 'morphos' }),
-  pose(herd, one, i, s, { clock, dt, heard }) {
+  pose(herd, one, i, s, { clock, dt, heard, perch }) {
     const { r } = one;
     const { air } = s;
     // Vol papillonnant : il tressaute à chaque coup d'aile et ne va jamais droit.
@@ -177,13 +177,14 @@ export const MORPHO = {
     const x = s.x + zig * Math.sin(clock * 6.1 + r[3] * TAU) + zig * 0.6 * Math.sin(clock * 10.7 + r[4] * TAU);
     const y = s.y + zig * Math.sin(clock * 7.3 + r[5] * TAU) - air * 0.022 * Math.sin(ph);
     const z = s.z + zig * 0.7 * Math.sin(clock * 5.3 + r[6] * TAU);
-    // Posé : les ailes dressées, qui s'ouvrent lentement ; la battue du morceau les fait frémir ; juste avant l'envol, elles s'écartent.
+    // Posé : les ailes dressées, brunes ; de loin en loin elles s'ouvrent, et c'est un éclair bleu ; la battue du morceau les fait frémir ; juste avant l'envol, elles s'écartent.
     const slow = 0.5 + 0.5 * Math.sin(clock * (0.55 + 0.5 * r[0]) + r[1] * TAU);
     // (La dernière note : toutes les ailes s'ouvrent ensemble, et ne bougent plus.)
-    const open = lerp(Math.max(ease(clamp(slow * 2.1 - 0.2, 0, 1)), 0.55 * (heard.stir?.beat ?? 0)), 1, heard.hush ?? 0);
+    const open = lerp(Math.max(ease(clamp(slow * 3.4 - 2.35, 0, 1)), 0.4 * (heard.stir?.beat ?? 0)), 1, heard.hush ?? 0);
     const still = lerp(1.38, 0.16 + 0.25 * r[2], open);
     const wing = lerp(still, stroke, air);
-    const rest = (r[7] < 0.5 ? -1 : 1) * (0.5 + 1.1 * r[4]);
+    const { out } = perch[s.perch];
+    const rest = Math.atan2(out[0], out[1]) + (r[7] < 0.5 ? -1 : 1) * (0.5 + 1.1 * r[4]);
     const speed = Math.hypot(s.vx, s.vz);
     const want = air > 0.25 && speed > 0.05 ? Math.atan2(s.vx, s.vz) + 0.5 * Math.sin(clock * 5 + r[2] * 9) : rest;
     one.yaw ??= want;
