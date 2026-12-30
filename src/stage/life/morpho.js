@@ -178,7 +178,8 @@ export const MORPHO = {
     const z = s.z + zig * 0.7 * Math.sin(clock * 5.3 + r[6] * TAU);
     // Posé : les ailes dressées, qui s'ouvrent lentement ; la battue du morceau les fait frémir ; juste avant l'envol, elles s'écartent.
     const slow = 0.5 + 0.5 * Math.sin(clock * (0.55 + 0.5 * r[0]) + r[1] * TAU);
-    const open = Math.max(ease(clamp(slow * 2.1 - 0.2, 0, 1)), 0.55 * (heard.stir?.beat ?? 0));
+    // (La dernière note : toutes les ailes s'ouvrent ensemble, et ne bougent plus.)
+    const open = lerp(Math.max(ease(clamp(slow * 2.1 - 0.2, 0, 1)), 0.55 * (heard.stir?.beat ?? 0)), 1, heard.hush ?? 0);
     const still = lerp(1.38, 0.16 + 0.25 * r[2], open);
     const wing = lerp(still, stroke, air);
     const rest = (r[7] < 0.5 ? -1 : 1) * (0.5 + 1.1 * r[4]);

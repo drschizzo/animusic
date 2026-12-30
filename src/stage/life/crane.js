@@ -210,7 +210,7 @@ export class Cranes {
     this.herds = [this.herd, this.lines];
   }
 
-  settle({ air, film, half, crest, front, stageR, plan, ensemble }) {
+  settle({ air, film, half, crest, front, stageR, plan, ensemble, cast }) {
     const d = dice(61);
     this.plan = plan;
     this.all = [];
@@ -238,6 +238,19 @@ export class Cranes {
       for (let y = c[1] - 0.35; open && y < crest + 3; y += 0.18) open = air.clear(c[0], y, c[2], y < c[1] + lift + 0.4 ? 0.32 : 0.1);
       if (open) born(c, lift, crest + 14);
     }
+    // Celles du cintre descendent une à une à mesure que l'orchestre se remplit ; celles qui pendent près d'un instrument
+    // se dressent juste avant qu'il entre.
+    const hung = this.all.filter((one) => one.top > crest + 10);
+    hung.forEach((one, i) => (one.come = cast.arrival((this.all.length - hung.length + i + 1) / this.all.length)));
+    const { bays = [] } = ensemble.tower ?? {};
+    const spots = ensemble.instruments.map((inst, k) => {
+      const b = bays.find((q) => q.instrument === k);
+      return b ? [(b.x0 + b.x1) / 2, b.y + b.height / 2, b.deck.z1, (b.x1 - b.x0) / 2] : [inst.footprint.center[0], inst.riser + 1.2, inst.footprint.center[1], inst.footprint.halfW];
+    });
+    for (const one of this.all) {
+      const beside = (k) => Math.hypot(Math.max(0, Math.abs(one.c[0] - spots[k][0]) - spots[k][3]), one.c[1] - spots[k][1], film ? 0 : one.c[2] - spots[k][2]) < (film ? 1.9 : 4);
+      one.calls = [...plan.frights, ...cast.entrances.filter((e) => beside(e.k) && plan.frights.every((f) => Math.abs(f.time - e.time) > 5)).map((e) => ({ time: e.time - 0.8, force: 0.42 }))];
+    }
     for (let i = this.all.length; i < COUNT; i++) for (const h of this.herds) h.now[i * 4].set(0, -50, 0, 0);
   }
 
@@ -246,7 +259,7 @@ export class Cranes {
       const { c, r, lift, lag, size } = one;
       // Hissée d'un coup, elle rebondit au bout de son fil, puis on la laisse redescendre.
       let [up_, swing, flap] = [0, 0, 0];
-      for (const { time, force } of this.plan.frights) {
+      for (const { time, force } of one.calls) {
         const s = t - time - lag;
         if (s <= 0 || s > 14) continue;
         const rise = 1 - Math.exp(-s / 0.22) * Math.cos(s * 6.5);
@@ -254,12 +267,16 @@ export class Cranes {
         swing += force * Math.sin(s * 3.1) * Math.exp(-s / 2.4) * (r[1] < 0.5 ? -1 : 1);
         flap = Math.max(flap, force * Math.exp(-s / 2.2));
       }
-      const beatNow = heard.stir?.beat ?? 0;
+      const hush = heard.hush ?? 0;
+      const beatNow = (heard.stir?.beat ?? 0) * (1 - hush);
+      // Descente du cintre : vite d'abord, puis le fil la retient.
+      const since = one.come === undefined ? Infinity : t - one.come;
+      const aloft = since > 9 ? 0 : 13 * (1 - ease(clamp(since / 9, 0, 1))) ** 1.6;
       // Au repos : la pendule et la torsion du fil ; à chaque temps appuyé, le marionnettiste donne un petit coup.
       const a = 0.05 * Math.sin(clock * 0.9 + r[2] * TAU) + 0.11 * swing;
       const b = 0.03 * Math.sin(clock * 0.7 + r[3] * TAU);
       const x = c[0] + a;
-      const y = c[1] + lift * up_ + 0.045 * beatNow + 0.03 * Math.sin(clock * 0.53 + r[4] * TAU);
+      const y = c[1] + aloft + lift * up_ + 0.045 * beatNow + 0.03 * Math.sin(clock * 0.53 + r[4] * TAU);
       const z = c[2] + b;
       const yaw = (r[5] < 0.5 ? -1 : 1) * (Math.PI / 2 - 0.55 * r[6]) + 0.5 * Math.sin(clock * 0.27 + r[7] * TAU) + 0.6 * swing;
       const pitch = 0.1 + 0.3 * up_ * Math.exp(-flap);

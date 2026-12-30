@@ -2,7 +2,10 @@
 // (stir.js), font un tour dans l'air libre et reviennent se poser. Tout est décidé d'avance pour le morceau entier : à un
 // instant donné, chacun est quelque part, quel que soit le chemin par lequel on y arrive (saut, film image par image).
 
+import { CAST } from './cast.js';
 import { clamp, smoothstep } from './util.js';
+
+const CALL = CAST.lead;
 
 export const ROOST = {
   startle: [0.02, 0.42], // (s) entre l'accent et l'envol : l'un entraîne l'autre
@@ -15,6 +18,10 @@ export const ROOST = {
   up: [0.35, 1.5], // (m) … et monte
   body: 0.2, // (m) place qu'il lui faut autour de lui
   apart: 0.42, // (m) entre deux voisins
+  leave: [2.2, 3.6], // (s) vol de celui qui quitte un instrument près de jouer
+  come: [3.4, 5], // (s) vol de celui qui arrive
+  each: 4, // voulus à l'image dans un plan
+  far: 9, // (m) d'où l'un d'eux peut venir s'y poser
 };
 
 const bezier = (p, u, out) => {
@@ -27,9 +34,12 @@ const bezier = (p, u, out) => {
 /**
  * @param perches [{ at: [x, y, z], out: [x, z] (unitaire, vers le vide), rail }] ; @param count combien d'êtres
  * @param frights [{ time, force }] ; @param span [début, fin] (s) ; @param next tirage 0..1 ; @param clear (x, y, z, r) → libre ?
- * @returns [{ home, legs: [{ t0, t1, from, to, path, scared }] }]
+ * @param cast la partition vue par eux (cast.js) : alors ils arrivent peu à peu, se posent sur ce qui se tait et le quittent avant sa note
+ *   (`of`, sur un perchoir : le rang de son instrument)
+ * @param scenes les plans du réalisateur : [{ start, end, seen: Map(perchoir → 0..1, sa place à l'image) }] ; quelques-uns viennent s'y poser
+ * @returns [{ home, legs: [{ t0, t1, from, to, path, scared }] }] ; `from` = -1 : il arrive de loin
  */
-export function planRoost(perches, count, frights, span, next, clear = () => true, options = {}) {
+export function planRoost(perches, count, frights, span, next, clear = () => true, options = {}, cast = null, scenes = []) {
   const o = { ...ROOST, ...options };
   const range = ([a, b]) => a + (b - a) * next();
   // Tour à tour sur chaque ligne de perchoirs : aucun étage n'est désert.
@@ -40,12 +50,18 @@ export function planRoost(perches, count, frights, span, next, clear = () => tru
   const far = (i, j) => Math.hypot(...perches[i].at.map((v, k) => v - perches[j].at[k])) >= o.apart;
   const held = [];
   for (const i of shuffled) if (held.length < count && held.every((j) => far(i, j))) held.push(i);
+  if (cast) held.sort((i, j) => (scenes[0]?.seen.get(j) ?? 0) - (scenes[0]?.seen.get(i) ?? 0));
   const all = held.map((home) => ({ home, legs: [], on: home, free: span[0] + 0.5, idle: span[0] + range(o.idle) * next() }));
 
+  /** D'où l'on arrive : du côté le plus proche, plus haut, hors du cadre. */
+  const offstage = (b) => {
+    const side = Math.sign(b.at[0]) || 1;
+    return { at: [b.at[0] + b.out[0] * 5 + side * (5 + 3 * next()), b.at[1] + 1.5 + 2.5 * next(), b.at[2] + b.out[1] * (2.5 + 2 * next())], out: [-side * 0.5, 0] };
+  };
   /** Un trajet libre d'un perchoir à l'autre, ou null. */
-  const route = (from, to, wide) => {
-    const [a, b] = [perches[from], perches[to]];
-    for (let tries = 0; tries < 12; tries++) {
+  const route = (from, to, wide, most = 12) => {
+    const [a, b] = [perches[from] ?? offstage(perches[to]), perches[to]];
+    for (let tries = 0; tries < most; tries++) {
       const [out, up] = [range(o.out) * wide, range(o.up) * wide];
       const side = (next() - 0.5) * 1.6 * wide;
       const bend = (p, k, rise, s) => [p.at[0] + p.out[0] * out * k + p.out[1] * s, p.at[1] + rise, p.at[2] + p.out[1] * out * k - p.out[0] * s];
@@ -65,22 +81,89 @@ export function planRoost(perches, count, frights, span, next, clear = () => tru
     return null;
   };
   const fly = (one, t0, wide, dur, scared) => {
-    const taken = all.filter((q) => q !== one).map((q) => q.on);
-    const near = perches.map((_, i) => i).filter((i) => i !== one.on && perches[i].rail === perches[one.on].rail && taken.every((j) => far(i, j)));
-    const to = near.length && next() < 0.8 ? near[Math.floor(next() * near.length)] : one.on;
-    const path = route(one.on, to, wide) ?? route(one.on, one.on, wide * 0.8);
+    const taken = all.filter((q) => q !== one && q.on >= 0).map((q) => q.on);
+    const free = perches.map((_, i) => i).filter((i) => i !== one.on && taken.every((j) => far(i, j)));
+    const near = free.filter((i) => perches[i].rail === perches[one.on]?.rail);
+    let [to, path] = [one.on, null];
+    if (cast) {
+      // Vers ce qui se tait ; mieux encore, vers ce qui va bientôt jouer. Pas trop loin.
+      const t = t0 + dur;
+      const worth = (i) => {
+        const { of } = perches[i];
+        const soon = of === undefined ? Infinity : cast.coming(of, t);
+        const calm = of === undefined || cast.silent(of, t);
+        const way = one.on < 0 ? 0 : Math.hypot(...perches[i].at.map((v, k) => v - perches[one.on].at[k]));
+        const shown = scenes.find((q) => q.end > t + 0.5)?.seen.get(i) ?? 0;
+        return (calm ? 1 : 0.18 + 0.5 * shown) * (1 + 4 * shown) * (soon > 3 && soon < 28 ? 3.5 : soon <= 3 ? 0.02 : 1) * (0.25 + next()) / (1 + way / 3.5);
+      };
+      const best = free.map((i) => [worth(i), i]).sort((a, b) => b[0] - a[0]).slice(0, 5);
+      for (const [, i] of best) if ((path = route(one.on, i, wide, 4))) { to = i; break; }
+      if (!path && one.on < 0) return;
+    } else {
+      to = near.length && next() < 0.8 ? near[Math.floor(next() * near.length)] : one.on;
+      path = route(one.on, to, wide);
+    }
+    if (!path) path = route((to = one.on), one.on, wide * 0.8);
     if (!path) return;
     const t1 = t0 + dur;
-    one.legs.push({ t0, t1, from: one.on, to: path[3] === perches[to].at ? to : one.on, path, scared, wild: next() });
+    one.legs.push({ t0, t1, from: one.on, to, path, scared, wild: next() });
     one.on = one.legs.at(-1).to;
     one.free = t1 + o.rest;
+  };
+  /** Qu'il y ait quelqu'un à l'image : ceux qui n'y sont pas viennent s'y poser au début du plan, ou juste avant. */
+  const stage = (t, k) => {
+    const [scene, before] = [scenes[k], scenes[k - 1]];
+    const due = (i) => cast.coming(perches[i].of, scene.start) - 2; // (pas sur ce qui sonne tout de suite)
+    const there = all.filter((one) => scene.seen.has(one.on));
+    const places = [...scene.seen].filter(([i]) => perches[i].of === undefined || due(i) > 0).map(([i, w]) => [w * (0.5 + next()), i]).sort((a, b) => b[0] - a[0]);
+    let missing = o.each - there.length;
+    for (const [, i] of places) {
+      if (missing <= 0) break;
+      if (all.some((q) => q.on >= 0 && !far(i, q.on))) continue;
+      const way = (one) => Math.hypot(...perches[i].at.map((v, j) => v - perches[one.on].at[j]));
+      const one = all.filter((q) => q.on >= 0 && q.free <= t && !scene.seen.has(q.on) && !before?.seen.has(q.on) && way(q) < o.far).sort((a, b) => way(a) - way(b))[0];
+      if (!one) continue;
+      const path = route(one.on, i, 0.9, 6);
+      if (!path) continue;
+      const dur = clamp(way(one) / 2.3, 1.5, 3.6);
+      const t0 = Math.max(t, scene.start - dur + 1.6 * next() - 0.3);
+      one.legs.push({ t0, t1: t0 + dur, from: one.on, to: i, path, scared: false, wild: next() });
+      one.on = i;
+      one.free = t0 + dur + o.rest;
+      missing--;
+    }
   };
   // Dans l'ordre du temps : un perchoir quitté est libre pour le suivant.
   const calls = frights.flatMap((f) => all.map((one) => ({ t: f.time + range(o.startle) * (1.3 - 0.5 * f.force), one, f })));
   const end = span[1];
   const idles = [];
+  if (cast)
+    all.forEach((one, i) => {
+      // Les premiers sont là ; les autres arrivent un à un, à mesure que l'orchestre se remplit.
+      const t = cast.arrival((i + 1) / all.length);
+      if (t > span[0]) [one.home, one.on, one.free] = [-1, -1, Infinity], calls.push({ t: t + next() * 1.5, one, f: null, come: true });
+      for (const e of cast.entrances) calls.push({ t: e.time - CALL - 0.45 * next(), one, f: null, of: e.k });
+    });
+  if (cast) scenes.forEach((q, k) => calls.push({ t: q.start - 3.8, k }));
   for (const one of all) for (let t = one.idle; t < end; t += range(o.idle)) idles.push({ t, one, f: null });
-  for (const { t, one, f } of [...calls, ...idles].sort((a, b) => a.t - b.t)) {
+  for (const { t, one, f, come, of, k } of [...calls, ...idles].sort((a, b) => a.t - b.t)) {
+    if (cast && t > cast.last - 6) continue; // (la fin s'écoute)
+    if (k !== undefined) {
+      stage(t, k);
+      continue;
+    }
+    if (come) {
+      one.free = t;
+      fly(one, t, 1, range(o.come), false);
+      if (one.on < 0) [one.free, one.home, one.on] = [t, -1, -1];
+      continue;
+    }
+    if (one.on < 0) continue;
+    if (of !== undefined) {
+      // L'instrument où il se repose va jouer.
+      if (perches[one.on].of === of && t >= one.free - o.rest) fly(one, t, 0.9, range(o.leave), true);
+      continue;
+    }
     if (t < one.free) continue;
     if (!f && frights.some((q) => q.time > t - 0.5 && q.time < t + 4)) continue; // (rien ne vole juste avant un accent : l'envol se verrait moins)
     if (f && next() < o.bold) continue;
@@ -102,10 +185,13 @@ export function roostAt(one, perches, t, out = {}) {
   out.ahead = next ? next.t0 - t : Infinity;
   if (!leg || t >= leg.t1) {
     const perch = leg ? leg.to : one.home;
+    out.gone = perch < 0; // (pas encore arrivé)
+    if (out.gone) return Object.assign(out, { x: 0, y: -50, z: 0, vx: 0, vy: 0, vz: 0, air: 0, perch, since: Infinity, until: Infinity, scared: false, leg: null });
     [out.x, out.y, out.z] = perches[perch].at;
     out.vx = out.vy = out.vz = out.air = 0;
     return Object.assign(out, { perch, since: Infinity, until: leg ? leg.t1 - t : -Infinity, scared: false, leg: null });
   }
+  out.gone = false;
   const p = (out._p ??= [0, 0, 0]);
   const q = (out._q ??= [0, 0, 0]);
   // Il part vite et se pose en freinant.
@@ -121,5 +207,5 @@ export function roostAt(one, perches, t, out = {}) {
   out.since = t - leg.t0;
   out.until = leg.t1 - t;
   out.air = smoothstep(clamp(out.since / 0.16, 0, 1)) * smoothstep(clamp(out.until / 0.2, 0, 1));
-  return Object.assign(out, { perch: out.until < 0.3 ? leg.to : leg.from, scared: leg.scared, leg });
+  return Object.assign(out, { perch: out.until < 0.3 || leg.from < 0 ? leg.to : leg.from, scared: leg.scared, leg });
 }

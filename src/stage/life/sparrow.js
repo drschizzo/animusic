@@ -11,7 +11,7 @@ import { assemble, mirrored, profile, rigged, sheet } from './herd.js';
 
 const TAU = Math.PI * 2;
 // Corps : 1, du poitrail au croupion ; posé, il est redressé. Origine sous les pattes.
-const SIZE = 0.135; // (m)
+const SIZE = 0.165; // (m)
 const HIP = 0.3; // hauteur du corps au-dessus du perchoir
 const NECK = [0, 0.1, 0.25]; // pivot de la tête
 const SKULL = [0, 0.165, 0.33]; // son centre
@@ -229,6 +229,11 @@ function plumage(herd) {
     const rise = mix(t1.d.x.mul(0.5), t0.d.x.mul(0.5).add(0.5), t0.on).toVar();
     const luck = mix(t1.id, t0.id, t0.on).toVar();
     const barb = sin(q.y.mul(34).add(q.x.mul(9)).add(luck.mul(20))).mul(smoothstep(0.09, 0.03, px)).toVar();
+    // Trois livrées : femelle (0), mâle (1), et un cousin qu'on repère de loin, le rouge-gorge (2).
+    const robin = step(1.5, one.w).toVar();
+    const cock = step(0.5, one.w).mul(robin.oneMinus()).toVar();
+    const ember = vec3(0.68, 0.17, 0.022).mul(luck.mul(0.35).add(0.8));
+    const olive = vec3(0.13, 0.1, 0.055);
     // Livrée du mâle : calotte grise, nuque marron, joue blanche, bavette noire ; dos brun strié, ventre gris-beige.
     const h = rig.z;
     const chestnut = vec3(0.2, 0.066, 0.022);
@@ -236,16 +241,16 @@ function plumage(herd) {
     const grey = vec3(0.17, 0.165, 0.155);
     const streak = smoothstep(0.25, 0.75, sin(at.x.mul(64)).mul(0.5).add(0.5).add(luck.sub(0.5).mul(0.6)));
     const mantle = mix(mix(vec3(0.21, 0.125, 0.06), chestnut, luck.mul(0.7)), vec3(0.018, 0.013, 0.01), streak.mul(smoothstep(0.62, 0.35, rig.y)));
-    const upper = mix(mantle, vec3(0.17, 0.14, 0.1), smoothstep(0.55, 0.72, rig.y));
+    const upper = mix(mix(mantle, vec3(0.17, 0.14, 0.1), smoothstep(0.55, 0.72, rig.y)), olive, robin);
     const under = mix(buff, vec3(0.52, 0.48, 0.42), smoothstep(-0.4, -0.95, h));
     const bibLow = smoothstep(0.23, 0.12, rig.y.add(at.x.abs().mul(0.35))).mul(smoothstep(0.35, 0, h));
     const neck = is(10).toVar();
-    const plain = mix(mix(under, upper, smoothstep(0.12, 0.42, h.add(luck.sub(0.5).mul(0.22)))), vec3(0.012, 0.011, 0.012), bibLow.mul(one.w.step(0.5).oneMinus().mul(0.95).mul(neck.oneMinus())));
+    const plain = mix(mix(under, upper, smoothstep(0.12, 0.42, h.add(luck.sub(0.5).mul(0.22)))), vec3(0.012, 0.011, 0.012), bibLow.mul(cock.mul(0.95).mul(neck.oneMinus())));
     // Le cou fond le dos dans la nuque, et la bavette du mâle dans le poitrail.
-    const cock = step(0.5, one.w);
     const throat = smoothstep(-0.3, -0.62, h).mul(smoothstep(0.2, 0.55, rig.y));
     const collar = mix(mix(mix(buff, vec3(0.5, 0.46, 0.4), smoothstep(0.3, 0.9, rig.y)), mix(mantle, mix(vec3(0.17, 0.12, 0.075), chestnut, cock), smoothstep(0.35, 0.85, rig.y)), smoothstep(0.02, 0.4, h.add(luck.sub(0.5).mul(0.25)))), vec3(0.012, 0.011, 0.012), throat.mul(cock).mul(0.95));
-    const coat = mix(plain, collar, neck);
+    const breast = smoothstep(0.52, 0.36, rig.y).mul(smoothstep(0.34, 0.12, h)).toVar();
+    const coat = mix(mix(plain, collar, neck), mix(mix(plain, ember, breast), mix(ember, olive, smoothstep(0.5, 0.75, h.add(rig.y.mul(0.25)))), neck), robin);
     // (Tête : s de l'avant à l'arrière, h du menton à la calotte.)
     const cap = smoothstep(0.42, 0.56, h.add(luck.sub(0.5).mul(0.1)));
     const nape = smoothstep(0.36, 0.46, rig.y).mul(smoothstep(-0.12, 0.12, h)).mul(smoothstep(0.93, 0.8, h));
@@ -256,17 +261,19 @@ function plumage(herd) {
     // Femelle : brun doux, un sourcil clair.
     const brow = smoothstep(0.1, 0.04, h.sub(0.42).abs()).mul(smoothstep(0.25, 0.36, rig.y)).mul(smoothstep(0.75, 0.6, rig.y));
     const hen = mix(mix(buff.mul(0.85), vec3(0.17, 0.12, 0.075), smoothstep(0.05, 0.3, h)), vec3(0.5, 0.42, 0.3), brow);
-    const face = mix(hen, male, step(0.5, one.w));
+    // (Rouge-gorge : le front, les joues et la gorge ; calotte olive.)
+    const flush = mix(ember, olive, max(smoothstep(0.5, 0.62, h.add(rig.y.mul(0.2))), smoothstep(0.6, 0.75, rig.y)));
+    const face = mix(mix(hen, male, cock), flush, robin);
     const soft = coat.mul(body).add(face.mul(head)).mul(luck.sub(0.5).mul(0.3).mul(near).add(1)).mul(rise.mul(0.2).mul(near).add(0.86)).mul(barb.mul(0.07).add(1));
     // Pennes : rachis, barbes obliques, cœur sombre, liseré fauve ; une barre blanche sur les couvertures.
     const [u, v] = [rig.y, rig.z.sub(0.5).mul(2).toVar()];
     const shaft = smoothstep(0.09, 0.03, v.abs()).mul(smoothstep(0.5, 0.2, fwidth(v)));
     const comb = sin(u.mul(170).add(v.abs().mul(46))).mul(smoothstep(1.4, 0.5, fwidth(u.mul(170)))).toVar();
     const edge = smoothstep(0.52, 0.86, max(v.abs(), smoothstep(0.86, 1, u)));
-    const dark = mix(vec3(0.045, 0.032, 0.023), mix(vec3(0.1, 0.066, 0.04), chestnut, step(0.5, one.w)), is(8).mul(0.85));
+    const dark = mix(vec3(0.045, 0.032, 0.023), mix(vec3(0.1, 0.066, 0.04), chestnut, cock), is(8).mul(0.85));
     const rufous = mix(vec3(0.27, 0.15, 0.07), vec3(0.32, 0.12, 0.045), is(8));
-    const bar = is(8).mul(smoothstep(0.84, 0.9, u)).mul(step(0.5, one.w));
-    const quill = mix(mix(dark, mix(vec3(0.19, 0.13, 0.08), rufous, step(0.5, one.w)), edge.mul(is(6).mul(0.4).add(0.4))), vec3(0.7, 0.66, 0.58), bar).mul(comb.mul(0.12).add(1)).mul(shaft.mul(-0.45).add(1)).toVar();
+    const bar = is(8).mul(smoothstep(0.84, 0.9, u)).mul(cock);
+    const quill = mix(mix(dark, mix(vec3(0.19, 0.13, 0.08), rufous, cock), edge.mul(is(6).mul(0.4).add(0.4))), vec3(0.7, 0.66, 0.58), bar).mul(comb.mul(0.12).add(1)).mul(shaft.mul(-0.45).add(1)).toVar();
     const horn = mix(mix(vec3(0.03, 0.027, 0.028), vec3(0.17, 0.12, 0.07), step(h, 0)), vec3(0.2, 0.14, 0.08), step(one.w, 0.5));
     const shin = mix(vec3(0.27, 0.15, 0.1), vec3(0.04, 0.03, 0.025), smoothstep(0.82, 0.9, rig.y)).mul(sin(at.y.mul(190).add(rig.y.mul(60))).mul(0.12).add(0.95));
     const color = soft.add(quill.mul(vane)).add(horn.mul(bill)).add(shin.mul(leg)).add(vec3(0.006, 0.004, 0.003).mul(eye)).toVar();
@@ -296,7 +303,7 @@ const jerk = (i, clock, pace, n, quick = 0.09) => {
 };
 
 export const SPARROW = {
-  count: 22,
+  count: 26,
   seed: 53,
   bend: perchAndFly,
   options: { startle: [0.02, 0.34], tour: [2.1, 4], hop: [1.1, 2], idle: [9, 24], out: [0.7, 1.7], up: [0.5, 1.9], body: 0.2, apart: 0.3, bold: 0.1 },
@@ -316,12 +323,13 @@ export const SPARROW = {
     const look = (jerk(i, clock, 1.5 + r[2], 1) - 0.5) * 2.1;
     const tilt = (jerk(i, clock, 1.1 + r[3] * 0.7, 2) - 0.5) * 0.75;
     const side = r[7] < 0.5 ? -1 : 1;
-    const headYaw = lerp(lerp(look, side * 2.1 + 0.15 * Math.sin(clock * 21), preen), 0, air);
+    const { hush = 0 } = heard; // (la dernière note : tous immobiles, la tête droite, ils écoutent)
+    const headYaw = (1 - 0.92 * hush) * lerp(lerp(look, side * 2.1 + 0.15 * Math.sin(clock * 21), preen), 0, air);
     const headPitch = lerp(lerp(tilt + 0.18 * alert, -0.75 + 0.1 * Math.sin(clock * 21), preen), 0.05, air);
     // Il sautille sur place, change de côté.
     const x = clock * (0.23 + 0.14 * r[4]) + r[5] * 5;
     const k = Math.floor(x);
-    const hop = air > 0 ? 0 : clamp((x - k) / 0.055, 0, 1);
+    const hop = air > 0 || (heard.hush ?? 0) > 0.5 ? 0 : clamp((x - k) / 0.055, 0, 1);
     const turnTo = (n) => side * (0.35 + 1.15 * lot(i, n, 5)) * (lot(i, n, 6) < 0.3 ? -1 : 1);
     const rest = lerp(turnTo(k - 1), turnTo(k), ease(hop));
     const speed = Math.hypot(s.vx, s.vz);
@@ -337,6 +345,6 @@ export const SPARROW = {
     const wings = Math.max(burst, 0) * clamp(Math.min(s.since / 0.07, 40), 0, 1) * (air > 0 ? 1 : 0);
     const upright = lerp(0.3 + 0.2 * r[0] + 0.16 * alert - 0.3 * preen, climb * 0.7 + 0.12, air) + flare * 0.65;
     herd.a(i).set(wings, stroke, headYaw, headPitch);
-    herd.b(i).set(upright, air, 0.1 * Math.max(0, Math.sin(clock * 1.3 + r[1] * TAU)) ** 8 * 3 - 0.16 * flare + 0.08 * alert, r[3] < 0.6 ? 1 : 0);
+    herd.b(i).set(upright, air, 0.1 * Math.max(0, Math.sin(clock * 1.3 + r[1] * TAU)) ** 8 * 3 - 0.16 * flare + 0.08 * alert, i % 3 === 0 ? 2 : r[3] < 0.6 ? 1 : 0);
   },
 };

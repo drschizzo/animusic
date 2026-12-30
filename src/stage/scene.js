@@ -647,6 +647,7 @@ export class Stage {
       triangles: solidTriangles(this.content),
       plan: stirPlan,
       span: [ensemble.start - 4, showPlan.lastNote + 12],
+      last: showPlan.lastNote,
       film: Boolean(facade),
       half: facade?.half ?? stageRadius,
       crest: facade?.height ?? 7,

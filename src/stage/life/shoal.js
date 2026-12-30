@@ -3,13 +3,14 @@
 // se courbant. À l'accent il se plie en C, file droit devant lui, puis regagne le groupe à la nage.
 
 import * as THREE from 'three';
+import { covers, FILMING, framing } from '../../core/filming.js';
 import { clamp, smoothstep } from '../../core/util.js';
 import { dice } from '../places/kit.js';
 import { Herd } from './herd.js';
 import { fishGeometry, fishSkin, swim } from './fish.js';
 
-const GROUPS = 5;
-const EACH = 5;
+const GROUPS = 7;
+const EACH = 4;
 const LENGTH = 0.17; // (m) du museau au pédoncule
 const CRUISE = 0.27; // (m/s) allure du groupe
 const TAU = Math.PI * 2;
@@ -48,7 +49,7 @@ export class Shoal {
     this.herd.part(fishGeometry(), fishSkin(this.herd), { name: 'anthias' });
   }
 
-  settle({ air, faces, film, half, crest, front, plan, ensemble }) {
+  settle({ air, faces, film, half, crest, front, plan, ensemble, cast, spots, drum }) {
     const d = dice(23);
     Object.assign(this, { plan, air });
     const seats = ensemble.instruments.filter((i) => i.footprint);
@@ -59,7 +60,7 @@ export class Shoal {
     for (let tries = 0; tries < 2600; tries++) {
       const r = d.range(0.34, 0.5);
       const route = { r, long: d.range(0.9, 3), rise: d.range(0.06, 0.2), wave: d.range(0, TAU), round: d.sign(), yaw: 0 };
-      if (film) route.c = [d.range(-0.95, 0.95) * half, d.range(1.7, crest * 0.66), front + r + d.range(0.4, 0.9)];
+      if (film) route.c = [d.range(-0.95, 0.95) * half, d.range(1.5, crest * 0.8), front + r + d.range(0.4, 1.9)];
       else {
         const { footprint: f, riser = 0 } = seats[Math.floor(d.next() * seats.length)];
         const [u, v] = [d.range(-0.8, 0.8) * f.halfW, f.halfD + r + d.range(-0.1, 0.7)];
@@ -77,16 +78,75 @@ export class Shoal {
       }
       if (open) routes.push(Object.assign(route, { lap, cost: hidden / n + d.range(0, 0.12) - route.long * 0.04 }));
     }
+    this.found = { routes: routes.sort((a, b) => a.cost - b.cost), o: { faces, film, plan, ensemble, cast, spots, drum } };
+    this.fish = [];
+    for (let i = 0; i < GROUPS * EACH; i++) this.herd.now[i * 4].set(0, -50, 0, 0);
+  }
+
+  /** Les circuits retenus : ceux qui passent dans le plus de plans du réalisateur, en marge de ce qu'il filme. */
+  film(shots, see) {
+    const { routes, o } = this.found;
+    const { faces, film, plan, ensemble, cast, spots, drum } = o;
+    const d = dice(29);
+    const subjects = drum ? [...spots, { face: drum }] : spots;
+    const always = drum ? [spots.length] : [];
+    const takes = shots.filter((s) => s.end - s.start > 0.8).map(({ start, end }) => [0.2, 0.8].map((x) => framing(see(start + (end - start) * x), FILMING.aspect)));
+    const p = [0, 0, 0];
+    const good = routes.filter((q) => q.cost < 0.45);
+    for (const q of good) {
+      q.shots = new Set();
+      takes.forEach((cams, k) => {
+        let [inside, over] = [0, 0];
+        for (let i = 0; i < 12; i++) {
+          along(q, (i / 12) * q.lap, 0, 0, p);
+          for (const c of cams) {
+            const [u, v, z] = c.project(p);
+            if (!(z > 1.8 && z < 13 && Math.abs(u) < 0.95 && Math.abs(v) < 0.92)) continue;
+            inside++;
+            if (covers(c, p, subjects, 0.1, [...c.featured, ...always])) over++;
+          }
+        }
+        if (inside >= 4 && over < inside * 0.3) q.shots.add(k);
+      });
+    }
     const kept = [];
-    for (const gap of [4.5, 3, 2])
-      for (const q of routes.sort((a, b) => a.cost - b.cost)) {
-        if (kept.length < GROUPS && q.cost < 0.45 && kept.every((k) => Math.hypot(k.c[0] - q.c[0], k.c[1] - q.c[1], k.c[2] - q.c[2]) > gap + (k.long + q.long) / 4)) kept.push(q);
+    const seen = new Set();
+    while (kept.length < GROUPS) {
+      let [best, most] = [null, 0.9];
+      for (const q of good) {
+        const worth = [...q.shots].filter((k) => !seen.has(k)).length - q.cost;
+        if (worth > most && kept.every((k) => Math.hypot(k.c[0] - q.c[0], k.c[1] - q.c[1], k.c[2] - q.c[2]) > 1.6 + (k.long + q.long) / 4)) [best, most] = [q, worth];
       }
+      if (!best) break;
+      kept.push(best);
+      best.shots.forEach((k) => seen.add(k));
+    }
+    for (const gap of [4.5, 3, 2])
+      for (const q of routes) {
+        if (kept.length < GROUPS - 1 && q.cost < 0.45 && kept.every((k) => Math.hypot(k.c[0] - q.c[0], k.c[1] - q.c[1], k.c[2] - q.c[2]) > gap + (k.long + q.long) / 4)) kept.push(q);
+      }
+    // (Les premiers là sont ceux qu'on filme en premier.)
+    kept.sort((a, b) => Math.min(99, ...(a.shots ?? [])) - Math.min(99, ...(b.shots ?? [])));
+    // Un groupe rôde devant un instrument muet : il s'en écarte d'un trait juste avant l'entrée. (Une alerte à la fois.)
+    const spotOf = (k) => ensemble.instruments[k].footprint;
+    const near = (route, k) => {
+      const [f, face] = [spotOf(k), faces[k]];
+      if (film && face) return Math.abs(route.c[0] - (face[0] + face[2]) / 2) < route.long / 2 + (face[2] - face[0]) / 2 + 0.4 && route.c[1] > face[1] - 1.1 && route.c[1] < face[3] + 1.3;
+      return f && Math.hypot(route.c[0] - f.center[0], route.c[2] - f.center[1]) < f.halfW + 1.5;
+    };
     this.fish = kept.flatMap((route, g) => {
+      const calls = [...plan.frights];
+      for (const e of cast.entrances) if (near(route, e.k) && calls.every((f) => Math.abs(f.time - e.time) > 7)) calls.push({ time: e.time - 0.8, force: 0.55 });
+      calls.sort((a, b) => a.time - b.time);
+      const come = cast.arrival((0.6 * (g + 1)) / kept.length + (g + 1 === kept.length ? 0.4 : 0.1));
+      const from = [(Math.sign(route.c[0]) || 1) * 11, 0.8, 2.2];
       const start = d.range(0, route.lap);
       const pace = CRUISE * d.range(0.88, 1.12);
       return Array.from({ length: EACH }, (_, i) => ({
         route,
+        calls,
+        come: come + i * 0.35,
+        from,
         start,
         cruise: pace,
         back: i * 0.27 + d.range(-0.05, 0.05), // (à la file, en quinconce)
@@ -129,6 +189,12 @@ export class Shoal {
 
   spot(f, t, clock, out) {
     this.cruise(f, clock, out);
+    // Il arrive du large, à la nage.
+    const s = t - f.come;
+    if (s < 14) {
+      const w = (1 - smoothstep(clamp(s / 14, 0, 1))) ** 1.3;
+      for (let k = 0; k < 3; k++) out[k] += f.from[k] * w;
+    }
     const e = f.escape;
     if (e) {
       const g = this.gone(f, t - e.time - f.lag);
@@ -162,8 +228,12 @@ export class Shoal {
 
   update(t, clock, dt) {
     const [p, q, o] = [(this._p ??= [0, 0, 0]), (this._q ??= [0, 0, 0]), (this._o ??= [0, 0, 0])];
-    const last = this.plan.frights.findLast((f) => f.time <= t);
     this.fish.forEach((f, i) => {
+      if (t < f.come) {
+        this.herd.now[i * 4].set(0, -50, 0, 0);
+        return;
+      }
+      const last = t - f.come > 14 ? f.calls.findLast((q) => q.time <= t) : null;
       if (!last || t - last.time > 9) f.escape = null;
       else if (f.escape?.time !== last.time) this.startle(f, last, t, clock);
       this.spot(f, t, clock, p);

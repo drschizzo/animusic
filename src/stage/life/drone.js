@@ -170,27 +170,29 @@ export class Drones {
     }, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     this.herd.part(discs(), veil, { cast: false, name: 'hélices' });
     // Son projecteur : un pinceau dans la pluie, braqué sur ce qu'il filme. Il s'éteint avant l'instrument, qui garde sa lumière.
+    const lamp = this.herd.trait(3).w;
     const ray = nodes.effect({}, () => {
       const u = attribute('uv', 'vec2').y.toVarying('vRay');
       const edge = normalView.dot(positionViewDirection).abs().clamp(0, 1);
-      return vec3(0.34, 0.72, 1).mul(edge.pow(2.2).mul(smoothstep(1, 0.1, u).pow(1.7)).mul(smoothstep(0, 0.02, u)).mul(0.3)).toVec4(1);
+      return vec3(0.34, 0.72, 1).mul(edge.pow(2.2).mul(smoothstep(1, 0.1, u).pow(1.7)).mul(smoothstep(0, 0.02, u)).mul(0.3).mul(lamp)).toVec4(1);
     }, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide });
     this.herd.part(beam(), ray, { cast: false, name: 'faisceaux' });
   }
 
-  settle({ air, spots, drum, film, front, plan, ensemble }) {
-    Object.assign(this, { air, subjects: drum ? [...spots, { face: drum }] : spots, always: drum ? [spots.length] : [], plan, ensemble, front: film ? front : -Infinity, all: [] });
+  settle({ air, spots, drum, film, front, plan, ensemble, cast }) {
+    Object.assign(this, { air, subjects: drum ? [...spots, { face: drum }] : spots, always: drum ? [spots.length] : [], plan, ensemble, cast, front: film ? front : -Infinity, all: [] });
     for (let i = 0; i < COUNT; i++) this.herd.now[i * 4].set(0, -50, 0, 0);
   }
 
   /** Le tournage : le vol de chacun, d'après les plans du réalisateur (core/filming.js). */
   film(shots, see) {
-    const { air, subjects, always, front, plan, ensemble } = this;
+    const { air, subjects, always, front, plan, ensemble, cast } = this;
     const plays = (a, b) => ensemble.instruments.flatMap(({ onsets }, k) => (upperBound(onsets, b) > lowerBound(onsets, a) ? [k] : []));
     const d = dice(77);
     const crew = planFilming({ shots, see, plays, always, subjects, clear: (x, y, z, r) => z > front + 0.35 && y > 1.1 && air.clear(x, y, z, r), count: COUNT, next: d.next });
     this.all = crew.map((one) => ({ ...one, r: Array.from({ length: 8 }, () => d.next()), size: SIZE * d.range(0.92, 1.1), yaw: null }));
     this.frights = plan.frights;
+    this.all.forEach((one, i) => (one.lit = cast.arrival((i + 1) / this.all.length)));
   }
 
   spot(one, t, clock, out) {
@@ -224,13 +226,18 @@ export class Drones {
       // Son sujet : l'instrument qui joue le plus près de lui. Il n'en change pas pour un rien.
       let [best, worth] = [null, -1];
       spots?.forEach((s, k) => {
-        const w = ((s.playing ?? s.level ?? 0) + (k === one.subject ? 0.35 : 0)) / (1 + Math.hypot(s.center.x - p[0], (s.center.y - p[1]) * 1.4) / 3);
+        const soon = this.cast.coming(k, t); // (l'instrument qui va entrer : le faisceau y est déjà)
+        const w = ((s.playing ?? s.level ?? 0) + (soon < 1.6 ? 1.4 : 0) + (k === one.subject ? 0.35 : 0)) / (1 + Math.hypot(s.center.x - p[0], (s.center.y - p[1]) * 1.4) / 3);
         if (w > worth) [best, worth] = [k, w];
       });
       one.subject = best;
+      // Son projecteur s'allume quand vient son tour, au fil des entrées ; il s'enfle à l'annonce, et baisse s'il n'y a rien à voir.
+      const on = clamp((t - one.lit) / 0.5, 0, 1);
+      const eager = best !== null ? Math.max(clamp(1.6 * (spots[best].playing ?? 0), 0, 1), this.cast.coming(best, t) < 1.6 ? 1.35 : 0) : 0;
+      one.beam = (one.beam ?? 0) + (on * (0.3 + 0.7 * eager) - (one.beam ?? 0)) * (dt ? 1 - Math.exp(-dt * 6) : 1);
       const c = spots?.[best]?.center;
       const aim = (one.aim ??= new THREE.Vector3(p[0], p[1] - 0.4, p[2] - 3));
-      if (c) aim.lerp(up.set(c.x, c.y, c.z), dt ? 1 - Math.exp(-dt * 1.9) : 1);
+      if (c) aim.lerp(up.set(c.x, c.y, c.z), dt ? 1 - Math.exp(-dt * 3) : 1);
       const [dx, dy, dz] = [aim.x - p[0], aim.y - p[1], aim.z - p[2]];
       const want = Math.atan2(dx, dz);
       one.yaw ??= want;
@@ -246,7 +253,7 @@ export class Drones {
       const pitch = Math.atan2(dy, Math.hypot(dx, dz)) - Math.asin(clamp(way.y, -1, 1));
       this.herd.a(i).set(one.spin, clamp(left, -1, 1), clamp(-pitch, -0.6, 1.2) * -1, 0);
       const strobe = (clock * 0.83 + r[6]) % 1;
-      this.herd.b(i).set(Math.max(strobe < 0.07 ? 1 : 0, 0.8 * (stir?.dash ?? 0)), r[7], (clock + r[1]) % 1.4 < 0.8 ? 1 : 0.1, 0);
+      this.herd.b(i).set(Math.max(strobe < 0.07 ? 1 : 0, 0.8 * (stir?.dash ?? 0)), r[7], (clock + r[1]) % 1.4 < 0.8 ? 1 : 0.1, one.beam);
     });
   }
 }

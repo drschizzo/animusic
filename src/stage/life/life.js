@@ -4,6 +4,7 @@
 // Rien ne traverse rien : leurs places et leurs trajets sont cherchés dans l'air libre de la scène montée (core/openAir.js).
 
 import * as THREE from 'three';
+import { planCast } from '../../core/cast.js';
 import { OpenAir } from '../../core/openAir.js';
 import { Cranes } from './crane.js';
 import { Drones } from './drone.js';
@@ -31,11 +32,12 @@ export class Life {
   settle(o) {
     if (!this.kind) return;
     const wide = (o.film ? o.half : o.stageR) + 3;
-    const low = [-wide, 0, o.film ? o.front - 0.6 : -wide];
+    const low = [-wide, 0, o.film ? Math.min(o.front - 0.6, this.kind.deep ?? 99) : -wide];
     const high = [wide, o.crest + 4, o.film ? o.front + 5 : wide];
     const air = new OpenAir(o.triangles, low, high);
     o.balls((x, y, z) => air.mark(x, y, z));
-    this.kind.settle({ ...o, air });
+    this.cast = planCast(o.ensemble.instruments, o.plan.frights, o.last);
+    this.kind.settle({ ...o, air, cast: this.cast });
     this.ready = true;
   }
 
@@ -50,6 +52,7 @@ export class Life {
     const dt = wall - (this.wall ?? wall);
     const jump = Math.abs(t - (this.t ?? t)) > 0.25 || dt > 0.25 || dt < 0;
     [this.wall, this.t] = [wall, t];
+    heard.hush = this.cast.hush(t);
     for (const h of this.herds) h.begin();
     this.kind.update(t, wall, jump ? 0 : dt, heard);
     for (const h of this.herds) h.end(jump);
