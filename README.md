@@ -35,7 +35,7 @@ l'application (bouton **?**), explique le fonctionnement avec des schémas inter
   séparer ou retirer un instrument, en ajouter un et choisir les pistes qu'il joue ; modifier leurs notes dans une grille, ou garder et effacer un passage entier
   (bouton « Passage »). Les trajets se recalculent quand on s'arrête,
   sans bloquer l'image. `Cmd+Z` annule ; tout est gardé dans le navigateur, morceau par morceau, et le MIDI s'exporte.
-- **Réglages** : qualité d'image (la résolution de calcul seule, haute d'origine), sons SoundFont ou synthèse, mix équilibré, retard de l'image (pour
+- **Réglages** : qualité d'image (la résolution de calcul seule : « haute » d’origine, « maximale » pour un export ou une machine rapide), sons SoundFont ou synthèse, mix équilibré, retard de l'image (pour
   un casque Bluetooth), export vidéo (MP4 ou WebM) et export glTF pour Blender.
 
 ### Scène Blender

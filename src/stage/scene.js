@@ -41,6 +41,7 @@ import { elastic } from '../views/squash.js';
 import { creatures } from '../views/creatureSkin.js';
 import { updateWorld } from '../render/worldPoses.js';
 import { withAsyncPipelines, checkInternals, leanPrevious } from '../render/threeInternals.js';
+import { cullSeries } from '../render/inView.js';
 
 /**
  * La qualité ne règle que deux résolutions (matières, lumières, ombres et effets sont les mêmes partout) :
@@ -589,6 +590,7 @@ export class Stage {
     if (pit) part.net.add(ditchMeshes(pit, ditchMats()));
     if (part.batch) sleep(content, GHOST_LAYER);
     leanPrevious(content);
+    cullSeries(content);
     // Une lueur s'ajoute : ses deux faces en un seul dessin donnent la même image (three en fait deux, pour l'ordre que demande un verre).
     content.traverse((o) => {
       const m = o.material;
@@ -1092,5 +1094,6 @@ export class Stage {
     // Sonde de reflets (sauf en scène brute, où elle n'a aucune face à rendre).
     this.environment.renderProbe();
     this.post.render(wall);
+    this.renderer.batch?.flush(); // (l'image part maintenant : une copie de la toile prise aussitôt après l'aurait trouvée noire)
   }
 }

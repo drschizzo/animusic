@@ -47,6 +47,13 @@ function shapeOf(g, known) {
   return key;
 }
 
+/** Rayon d'une bille ou de sa traînée : elles ne diffèrent d'une série à l'autre que par lui, et une même sphère les fait toutes. */
+const radiusOf = (o) => {
+  const { type, parameters: p } = o.geometry;
+  return o.userData.packed && type === 'SphereGeometry' && p.phiLength === Math.PI * 2 && p.thetaLength === Math.PI ? p.radius : 0;
+};
+const sphereOf = ({ geometry: { attributes, parameters: p } }) => `sphère ${p.widthSegments} ${p.heightSegments} ${Object.keys(attributes).sort()}`;
+
 /** Apparence d'une matière sans recette, si elle tient tout entière dans ses réglages ; sinon null. */
 function plainLook(m) {
   if (!m.isMeshBasicMaterial || m.isNodeMaterial || m.map || m.alphaMap || m.envMap) return null;
@@ -92,7 +99,7 @@ export function poolSeries(content, entries, look, ghost) {
   for (const { o } of found) {
     const kind = o.material.userData.recipe ? look(o.material) : plainLook(o.material);
     if (!kind) continue;
-    const key = [kind, shapeOf(o.geometry, known), o.castShadow, o.receiveShadow, o.userData.packed ? 'billes' : o.layers.mask, o.renderOrder, Boolean(o.instanceColor), o.userData.fx].join('|');
+    const key = [kind, radiusOf(o) ? sphereOf(o) : shapeOf(o.geometry, known), o.castShadow, o.receiveShadow, o.userData.packed ? 'billes' : o.layers.mask, o.renderOrder, Boolean(o.instanceColor), o.userData.fx].join('|');
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(o);
   }
@@ -119,7 +126,7 @@ export function poolSeries(content, entries, look, ghost) {
     let base = 0;
     const parts = list.map((o) => {
       const m = o.material;
-      const part = { o, m, color: m.color.getHex(), opacity: m.opacity, mask: packed ? 1 : o.layers.mask, base, room: o.instanceMatrix.count, shown: false, count: 0, version: -1, tint: -1, at: new THREE.Matrix4().makeScale(0, 0, 0) };
+      const part = { o, m, size: radiusOf(o) / radiusOf(first) || 1, color: m.color.getHex(), opacity: m.opacity, mask: packed ? 1 : o.layers.mask, base, room: o.instanceMatrix.count, shown: false, count: 0, version: -1, tint: -1, at: new THREE.Matrix4().makeScale(0, 0, 0) };
       base += part.room;
       o.layers.set(ghost);
       o.userData.pooled = packed;
@@ -137,13 +144,14 @@ export function poolSeries(content, entries, look, ghost) {
     for (let p = o; p && p !== content; p = p.parent) if (!p.visible) return false;
     return true;
   };
-  /** Places de `n` exemplaires, du repère de leur série à celui du plateau. */
-  const place = (to, base, from, n, e) => {
+  /** Places de `n` exemplaires, du repère de leur série à celui du plateau ; `size` : leur taille, rapportée à la forme de la réunion. */
+  const place = (to, base, from, n, e, size = 1) => {
     for (let i = 0; i < n; i++) {
       const a = i * 16;
       const b = (base + i) * 16;
       for (let c = 0; c < 16; c += 4) {
-        const [x, y, z, w] = [from[a + c], from[a + c + 1], from[a + c + 2], from[a + c + 3]];
+        const k = c < 12 ? size : 1;
+        const [x, y, z, w] = [from[a + c] * k, from[a + c + 1] * k, from[a + c + 2] * k, from[a + c + 3]];
         to[b + c] = e[0] * x + e[4] * y + e[8] * z + e[12] * w;
         to[b + c + 1] = e[1] * x + e[5] * y + e[9] * z + e[13] * w;
         to[b + c + 2] = e[2] * x + e[6] * y + e[10] * z + e[14] * w;
@@ -155,9 +163,9 @@ export function poolSeries(content, entries, look, ghost) {
   const pack = ({ mesh, parts }) => {
     const speed = mesh.geometry.attributes.instanceVelocity;
     let n = 0;
-    for (const { o } of parts) {
+    for (const { o, size } of parts) {
       if (!o.count || !visible(o)) continue;
-      place(mesh.instanceMatrix.array, n, o.instanceMatrix.array, o.count, rel.multiplyMatrices(inverse, o.matrixWorld).elements);
+      place(mesh.instanceMatrix.array, n, o.instanceMatrix.array, o.count, rel.multiplyMatrices(inverse, o.matrixWorld).elements, size);
       mesh.instanceColor.array.set(o.instanceColor.array.subarray(0, o.count * 3), n * 3);
       speed?.array.set(o.geometry.attributes.instanceVelocity.array.subarray(0, o.count * 3), n * 3);
       n += o.count;

@@ -10,25 +10,20 @@ const inherited = Object3D.prototype.updateMatrixWorld;
 /** Compte les images : `object.movedAt` vaut celui de la dernière image où sa matrice du monde a changé. */
 let now = 0;
 
-class Pose {
-  parent = null;
-  x = NaN; y = 0; z = 0;
-  a = 0; b = 0; c = 0; d = 0;
-  u = 0; v = 0; w = 0;
-}
-
+/** Pose d'avant : place, orientation, taille, d'un seul tenant (dix champs d'objet se lisaient deux fois plus lentement). */
 function changed(o) {
-  const was = (o.lastPose ??= new Pose());
+  const was = o.lastPose;
   const { position: p, quaternion: q, scale: s } = o;
-  if (
-    was.x === p.x && was.y === p.y && was.z === p.z &&
-    was.a === q._x && was.b === q._y && was.c === q._z && was.d === q._w &&
-    was.u === s.x && was.v === s.y && was.w === s.z && was.parent === o.parent
+  if (was === undefined) o.lastPose = new Float64Array(10);
+  else if (
+    was[0] === p.x && was[1] === p.y && was[2] === p.z &&
+    was[3] === q._x && was[4] === q._y && was[5] === q._z && was[6] === q._w &&
+    was[7] === s.x && was[8] === s.y && was[9] === s.z
   ) return false;
-  was.x = p.x; was.y = p.y; was.z = p.z;
-  was.a = q._x; was.b = q._y; was.c = q._z; was.d = q._w;
-  was.u = s.x; was.v = s.y; was.w = s.z;
-  was.parent = o.parent;
+  const pose = o.lastPose;
+  pose[0] = p.x; pose[1] = p.y; pose[2] = p.z;
+  pose[3] = q._x; pose[4] = q._y; pose[5] = q._z; pose[6] = q._w;
+  pose[7] = s.x; pose[8] = s.y; pose[9] = s.z;
   return true;
 }
 
@@ -58,6 +53,9 @@ export function updateWorld(scene) {
   now++;
   walk(scene, false);
 }
+
+/** Rang de l'image en cours. */
+export const frameNow = () => now;
 
 /** La matrice du monde de l'objet a-t-elle changé à cette image ? */
 export const movedNow = (o) => o.movedAt === now;

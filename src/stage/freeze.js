@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, inOrder } from '../views/merge.js';
 import { slotGlow } from '../render/materials.js';
-import { clusters, VisibleRanges } from '../render/visibleRanges.js';
+import { backend, clusters, VisibleRanges } from '../render/visibleRanges.js';
 import { nodes } from '../render/gpu.js';
 import { movedNow } from '../render/worldPoses.js';
 import { still } from '../views/weld.js';
@@ -30,6 +30,26 @@ export function look(m, glow = true) {
   const base = [recipe, m.type, hex(m.color), m.roughness, m.metalness, m.opacity, m.transparent, m.side, m.shadowSide, m.map?.uuid, m.roughnessMap?.uuid, m.visible, !!m.facetted, !!m.strand];
   return (glow ? [...base, hex(m.emissive), m.emissiveIntensity] : base).join('|');
 }
+
+/**
+ * Apparence d'un matériau d'après tout ce qu'il contient (réglages, images, graphes), sans sa recette : une ambiance donne la
+ * même matière à des bois de recettes différentes, qui restaient alors autant de maillages. La lueur, elle, a sa case.
+ */
+function substance(m) {
+  const said = [m.type];
+  for (const [box, own] of [['', m], ['userData.', m.userData]])
+    for (const key of Object.keys(own).sort()) {
+      if (/^(uuid|id|name|version|recipe|userData|_listeners|glowBase|syncGlow|emissive|emissiveIntensity)$/.test(key)) continue;
+      const v = own[key];
+      if (v === null || v === undefined) continue;
+      const id = v.isColor ? v.getHexString() : v.isTexture ? v.uuid : v.isNode ? `n${v.id}` : Array.isArray(v) || Object.getPrototypeOf(v) === Object.prototype ? JSON.stringify(v) : v.toArray ? v.toArray().join() : typeof v === 'object' || typeof v === 'function' ? idOf(v) : v;
+      said.push(`${box}${key}=${id}`);
+    }
+  return said.join('|');
+}
+const ids = new WeakMap();
+let nextId = 0;
+const idOf = (o) => ids.get(o) ?? (ids.set(o, `o${++nextId}`), ids.get(o));
 
 const TEXTURES = ['map', 'alphaMap', 'roughnessMap', 'metalnessMap', 'normalMap', 'bumpMap', 'emissiveMap', 'aoMap', 'lightMap', 'displacementMap', 'clearcoatMap', 'clearcoatNormalMap', 'clearcoatRoughnessMap', 'transmissionMap', 'thicknessMap', 'specularColorMap', 'specularIntensityMap', 'sheenColorMap', 'sheenRoughnessMap', 'iridescenceMap', 'iridescenceThicknessMap', 'anisotropyMap'];
 const unwrapped = new WeakMap(); // nœud → vrai s'il lit les coordonnées de texture
@@ -326,13 +346,21 @@ export function batchStage(content, entries) {
   }
 
   const groups = new Map();
+  const twins = new Map(); // contenu → première apparence rencontrée qui l'avait
+  const same = (m) => {
+    const own = look(m, false);
+    if (!m.userData.recipe) return own;
+    const key = substance(m);
+    if (!twins.has(key)) twins.set(key, own);
+    return twins.get(key);
+  };
   for (const o of pieces) {
     const m = o.material;
     // Fusionnés à lueurs (slotGlow) : leurs cases sont déjà dans la texture commune.
     const tinted = m.userData.tinted && !m.syncGlow; // (peinture : jamais de lueur)
-    const kind = tinted ? 'teinte' : m.syncGlow ? `cases|${look(m, false)}` : glowsBySlot(m) ? `lueur|${look(m, false)}` : look(m);
+    const kind = tinted ? 'teinte' : m.syncGlow ? `cases|${same(m)}` : glowsBySlot(m) ? `lueur|${same(m)}` : look(m);
     const attrs = attributesOf(o).join(',');
-    const key = `${kind}|${tinted || o.castShadow}|${o.receiveShadow}|${o.layers.mask}|${o.renderOrder}|${attrs}`;
+    const key = `${kind}|${tinted || backend.muted || o.castShadow}|${o.receiveShadow}|${o.layers.mask}|${o.renderOrder}|${attrs}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(o);
   }
@@ -348,6 +376,8 @@ export function batchStage(content, entries) {
     if (list.length < 2) continue;
     const slots = nodes.poseSlots(list.length);
     if (!slots) break;
+    const casts = (o) => key.startsWith('teinte|') || o.castShadow;
+    list.sort((a, b) => casts(b) - casts(a)); // (d'abord ce qui porte ombre : ses lots se suivent, voir VisibleRanges)
     const first = list[0];
     const glows = key.startsWith('lueur|') ? [...new Set(list.map((o) => o.material))] : null;
     const material = glows ? slotGlow(first.material, glows) : first.material.clone();
@@ -373,7 +403,7 @@ export function batchStage(content, entries) {
       if (glows) g.setAttribute('glowSlot', new THREE.Float32BufferAttribute(new Float32Array(n).fill(glowBase + glows.indexOf(o.material)), 1));
       if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
       box.union(part.copy(o.geometry.boundingBox).applyMatrix4(rel.multiplyMatrices(inv, o.matrixWorld)));
-      lots.push({ lots: clusters(g), offset });
+      lots.push({ lots: clusters(g), offset, mute: !casts(o) });
       offset += g.index.count;
       return g;
     });
@@ -405,8 +435,8 @@ export function batchStage(content, entries) {
       });
     }
     const mesh = new THREE.Mesh(still(geometry), material);
-    mesh.frustumCulled = false;
-    mesh.castShadow = tinted || first.castShadow;
+    mesh.intersectsFrustum = (frustum) => ranges.inView(frustum);
+    mesh.castShadow = casts(first);
     mesh.receiveShadow = first.receiveShadow;
     mesh.layers.mask = first.layers.mask;
     mesh.name = 'pièces du plateau';

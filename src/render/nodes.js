@@ -438,7 +438,7 @@ export function installLampModel(minRoughness, specular, minCoatRoughness = minR
 }
 
 /** Niveaux des voix (core/voices.js), un par piste : le tableau même que la scène met à jour. */
-const voices = uniformArray(voiceLevels, 'float');
+const voices = uniformArray(voiceLevels, 'float').setGroup(renderGroup);
 const voicedColors = new Map(); // graphe de couleur d'origine → le même, assourdi
 
 /**

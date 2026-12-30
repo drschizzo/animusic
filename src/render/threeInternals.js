@@ -4,9 +4,10 @@
 // chaque point d'accroche existe encore (le test de fumée échoue sinon).
 
 import { Frustum, Matrix4 } from 'three';
-import { grainOf } from './visibleRanges.js';
+import { backend as abilities, grainOf } from './visibleRanges.js';
 import { versionOfInstances } from './lod.js';
 import { visibleFlocks } from './herds.js';
+import { frameNow } from './worldPoses.js';
 
 /** Version de three pour laquelle ces accès ont été écrits et vérifiés. */
 export const THREE_VERSION = '187';
@@ -53,6 +54,7 @@ export function drawVisibleRanges(renderer) {
   const backend = renderer.backend;
   if (!backend?.isWebGPUBackend || typeof backend._draw !== 'function') return;
   const draw = backend._draw;
+  abilities.muted = true;
   const frustum = new Frustum();
   const view = new Matrix4();
   const grain = {};
@@ -86,7 +88,7 @@ export function drawVisibleRanges(renderer) {
     if (ranges && params.vertexCount === ranges.total) {
       if (ranges.alone) ranges.place(0, object.matrixWorld);
       frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
-      const n = ranges.select(frustum, grainFor(renderObject), lean);
+      const n = ranges.select(frustum, grainFor(renderObject), lean, renderObject.material.isShadowPassMaterial === true);
       if (!n) return;
       const { split, starts, counts } = ranges;
       // (Aucune suite dans l'index du maillage : l'état est posé par un dessin vide.)
@@ -136,6 +138,7 @@ export function skipAsleep(renderer) {
 /**
  * Réglages d'un objet (couleurs, matrices) envoyés d'un bloc. three n'envoie que ceux qui ont changé, chacun par un ordre à
  * lui : deux mille cinq cents ordres d'une dizaine d'octets par image, qui coûtaient bien plus que les octets épargnés.
+ * Les tableaux (`uniformArray`), eux, repartaient à chaque dessin sans qu'on regarde s'ils avaient changé.
  */
 export function groupUniformWrites(renderer) {
   const backend = renderer.backend;
@@ -144,6 +147,15 @@ export function groupUniformWrites(renderer) {
   backend.updateBinding = function (binding) {
     const { updateRanges: ranges, buffer: array } = binding;
     const { buffer } = this.get(binding);
+    if (binding.isNodeUniformBuffer && ranges.length === 0 && array.length <= 64 && buffer) {
+      const { sent } = binding;
+      if (sent?.buffer === buffer) {
+        let i = array.length;
+        while (i > 0 && sent.array[i - 1] === array[i - 1]) i--;
+        if (i === 0) return;
+        sent.array.set(array);
+      } else binding.sent = { buffer, array: array.slice() };
+    }
     if (!(ranges?.length > 1) || !ArrayBuffer.isView(array) || !buffer) return update.call(this, binding);
     const { start } = ranges[0];
     const last = ranges[ranges.length - 1];
@@ -167,8 +179,11 @@ export function leanPrevious(root) {
       const copy = array.set;
       let last = 0;
       previous.version = -1;
+      previous.drawnAt = 0;
+      matrices.previous = previous; // (voir inView.js)
       array.set = (from) => {
         const n = mesh.count * 16;
+        previous.drawnAt = frameNow();
         if (previous.version === matrices.version && n <= last) return;
         last = n;
         copy.call(array, n < from.length ? from.subarray(0, n) : from);

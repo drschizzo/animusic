@@ -1346,7 +1346,7 @@ export class Environment {
     this.key.shadow.autoUpdate = false;
     this.key.shadow.needsUpdate = n % 4 === 0 || !this.key.shadow.map;
     // (De loin, une bille avance de deux ou trois pixels par image : les deux poursuites se relaient, chacune une image sur deux.)
-    const relay = this.wide > 0.95 && !this.cut;
+    const relay = this.wide > 0.6 && !this.cut;
     this.follows.forEach((f, i) => {
       f.light.shadow.autoUpdate = false;
       f.light.shadow.needsUpdate = this.cut || (!relay && i === 0) || i % 2 === n % 2 || !f.light.shadow.map;
@@ -1390,9 +1390,9 @@ export class Environment {
     if (!this.probeFaces && !(this.filmed && faces && !RAW)) return;
     // Une face toutes les huit images : chaque face se fond dans l'ancienne (ReflectionProbe),
     // l'éclairage réfléchi suit donc en douceur, pour huit fois moins d'appels de rendu.
-    // Jamais la même image que la carte d'ombres de la lumière d'ensemble (scheduleShadows).
+    // L'image la moins chargée en ombres (scheduleShadows) : paire, donc une poursuite au plus, et sans la lumière d'ensemble.
     if (faces === undefined) {
-      if ((this.shadowFrame ?? 0) % 8 !== 1) return;
+      if ((this.shadowFrame ?? 0) % 8 !== 2) return;
       faces = this.probeFaces;
     }
     const hidden = [...this.dusts, ...this.heads.map((h) => h.beam), ...this.probeClutter()];

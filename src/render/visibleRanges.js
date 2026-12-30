@@ -13,6 +13,9 @@ const SLACK = 0.04; // marge (m) : cordes épaissies de loin, arrondis
 const BRIDGE = 600; // indices : un trou plus court entre deux lots visibles se dessine, c'est moins cher qu'un appel
 export const TOLERANCE = 0.35; // écart admis d'une version simplifiée à sa pièce, en pixels
 
+/** `muted` : le moteur sait laisser hors des ombres une partie d'un maillage (posé par drawVisibleRanges, threeInternals.js). */
+export const backend = { muted: false };
+
 /**
  * Range les triangles d'une géométrie indexée par lots voisins (l'index est réécrit).
  * @returns [{ start, count, center, radius }], indices relatifs à la géométrie, sphères dans son repère
@@ -51,15 +54,20 @@ export function clusters(geometry, cell = CELL) {
 
 /** Lots d'un maillage fusionné, dans l'ordre de son index : sphères du monde tenues à jour par `place`. */
 export class VisibleRanges {
-  /** @param parts [{ lots, offset }] : lots de chaque pièce et place de son premier indice dans la fusion */
+  /**
+   * @param parts [{ lots, offset, mute }] : lots de chaque pièce et place de son premier indice dans la fusion ; `mute` : ne
+   *   porte pas d'ombre (ces pièces viennent en dernier : un trou enjambé n'en couvre jamais)
+   */
   constructor(parts) {
     this.lots = [];
-    this.pieces = parts.map(({ lots, offset }) => {
+    this.pieces = parts.map(({ lots, offset, mute }) => {
       const first = this.lots.length;
       for (const l of lots) this.lots.push({ ...l, start: l.start + offset });
       return { first, end: this.lots.length };
     });
     const n = this.lots.length;
+    const quiet = parts.findIndex((p) => p.mute);
+    this.casting = quiet < 0 ? n : this.pieces[quiet].first; // nombre de lots qui portent ombre
     this.total = this.lots.reduce((sum, l) => sum + l.count, 0);
     this.spheres = new Float64Array(n * 4);
     this.scales = new Float64Array(n);
@@ -88,21 +96,34 @@ export class VisibleRanges {
     }
   }
 
+  /** Un lot au moins touche-t-il le champ ? (Sinon three ne prépare même pas le dessin.) */
+  inView({ planes }) {
+    const s = this.spheres;
+    lots: for (let k = 0; k < this.lots.length; k++) {
+      const r = s[k * 4 + 3];
+      if (r < 0) continue;
+      for (const { normal: q, constant } of planes) if (q.x * s[k * 4] + q.y * s[k * 4 + 1] + q.z * s[k * 4 + 2] + constant < -r) continue lots;
+      return true;
+    }
+    return false;
+  }
+
   /**
    * Suites d'indices à dessiner pour ce champ, dans `starts` et `counts` : d'abord celles de l'index du maillage, puis, à partir
    * de `this.split`, celles de l'index des versions simplifiées.
    * @param grain taille d'un pixel de la passe, voir grainOf
    * @param lean { lots } versions simplifiées de chaque lot (lod.js) ; sans elles, toujours les pièces entières
+   * @param shadow passe d'ombre : sans les pièces qui n'en portent pas
    * @returns le nombre de suites
    */
-  select(frustum, grain = null, lean = null) {
+  select(frustum, grain = null, lean = null, shadow = false) {
     const s = this.spheres;
     const planes = frustum.planes;
     let last = 0;
     lots: for (let k = 0; k < this.lots.length; k++) {
       const r = s[k * 4 + 3];
       this.level[k] = -1;
-      if (r < 0) continue;
+      if (r < 0 || (shadow && k >= this.casting)) continue;
       for (const { normal: q, constant } of planes) if (q.x * s[k * 4] + q.y * s[k * 4 + 1] + q.z * s[k * 4 + 2] + constant < -r) continue lots;
       const versions = lean?.lots[k];
       let level = 0;

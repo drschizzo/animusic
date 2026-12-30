@@ -34,3 +34,16 @@ test('seuls partent les lots du champ ; une pièce masquée ne part jamais', () 
   assert.equal(ranges.select(frustum), 1); // trois lots qui se suivent : un seul dessin
   assert.equal(ranges.counts[0], 9000);
 });
+
+test('une passe d’ombre laisse de côté les pièces qui n’en portent pas', () => {
+  const lot = () => [{ start: 0, count: 3000, center: new THREE.Vector3(), radius: 0.5 }];
+  const ranges = new VisibleRanges([0, 1, 2, 3].map((i) => ({ lots: lot(), offset: i * 3000, mute: i > 1 })));
+  for (let i = 0; i < 4; i++) ranges.place(i, new THREE.Matrix4());
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 50);
+  camera.position.z = 5;
+  camera.updateMatrixWorld();
+  const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  const drawn = (shadow) => Array.from({ length: ranges.select(frustum, null, null, shadow) }, (_, i) => ranges.counts[i]).reduce((a, b) => a + b, 0);
+  assert.equal(drawn(false), 12000);
+  assert.equal(drawn(true), 6000);
+});

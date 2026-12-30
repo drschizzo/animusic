@@ -2,7 +2,7 @@
 // fenêtres, enseignes en tubes, câbles tendus d'une façade à l'autre, et la brume rose de la ville.
 
 import * as THREE from 'three';
-import { cameraPosition, dot, exp, float, floor, fract, fwidth, length, max, min, mix, normalView, normalWorldGeometry, normalize, positionGeometry, positionViewDirection, positionWorld, pow, sign, sin, smoothstep, step, texture, uniform, uniformArray, uv, vec2, vec3, vertexColor } from 'three/tsl';
+import { cameraPosition, dot, exp, float, floor, fract, fwidth, length, max, min, mix, normalView, normalWorldGeometry, normalize, positionGeometry, positionViewDirection, positionWorld, pow, renderGroup, sign, sin, smoothstep, step, texture, uniform, uniformArray, uv, vec2, vec3, vertexColor } from 'three/tsl';
 import { mat } from '../../render/materials.js';
 import { concrete } from '../../render/bakery.js';
 import { asphalt as asphaltMap, onGround, onSides, rain } from '../../render/reliefs.js';
@@ -24,7 +24,7 @@ const LAMPS = 14;
 const lampAt = Array.from({ length: LAMPS }, () => new THREE.Vector4());
 const lampHue = Array.from({ length: LAMPS }, () => new THREE.Vector3());
 const lampDay = uniform(1);
-const [lampAts, lampHues] = [uniformArray(lampAt), uniformArray(lampHue)];
+const [lampAts, lampHues] = [uniformArray(lampAt).setGroup(renderGroup), uniformArray(lampHue).setGroup(renderGroup)];
 
 /**
  * Ce que l'eau renvoie d'elles : le regard rebondit sur le sol et passe plus ou moins près de chacune. Le reflet

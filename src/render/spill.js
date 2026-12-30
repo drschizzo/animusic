@@ -1,17 +1,17 @@
 // Lumière des petites sources du néon : une bille pleine de gaz, le bord d'un pavillon qui s'allume éclairent ce qui les
 // entoure. Des dizaines de lampes de three coûteraient trop ; ici, à chaque image, les sources les plus visibles sont
 // rangées dans un tableau, et les matières du néon (skins.js) en calculent la lumière dans leur propre graphe. Sans
-// ombre portée : leur portée est courte.
+// ombre portée : leur portée est courte. (Le tableau est commun à la passe, `renderGroup` : sinon three le renvoie pour chaque objet dessiné.)
 
 import { Vector3, Vector4 } from 'three';
-import { Fn, If, cameraPosition, dot, float, min, normalize, positionWorld, normalWorld, reflect, uniformArray, vec3 } from 'three/tsl';
+import { Fn, If, cameraPosition, dot, float, min, normalize, positionWorld, normalWorld, reflect, renderGroup, uniformArray, vec3 } from 'three/tsl';
 import { theme } from '../core/theme.js';
 
 const COUNT = 8;
 const REACH = 1.1; // (m)
 const places = Array.from({ length: COUNT }, () => new Vector4()); // position, 1 si allumée
 const hues = Array.from({ length: COUNT }, () => new Vector3());
-const [at, hue] = [uniformArray(places), uniformArray(hues)];
+const [at, hue] = [uniformArray(places).setGroup(renderGroup), uniformArray(hues).setGroup(renderGroup)];
 
 const eye = new Vector3();
 const ahead = new Vector3();
