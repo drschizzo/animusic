@@ -2,7 +2,7 @@
 // lui obéit par environment.js (`light`). Tout se lit à un instant du morceau.
 
 import * as THREE from 'three';
-import { cameraPosition, instancedBufferAttribute, max, mod, positionGeometry, smoothstep, uniform, vec2, vec3 } from 'three/tsl';
+import { cameraPosition, max, mod, positionGeometry, smoothstep, vec2, vec3 } from 'three/tsl';
 import { omenAt } from '../../core/event.js';
 import { FILMING, framing } from '../../core/filming.js';
 import { clamp, lerp } from '../../core/util.js';
@@ -11,6 +11,7 @@ import { dice } from '../places/kit.js';
 import { HALL } from '../workshop.js';
 import { thread } from './crane.js';
 import { dragonSkin, flutter, headGeometry, ringGeometry } from './dragon.js';
+import { Falling } from './falling.js';
 import { Herd } from './herd.js';
 import { cruise, dressWhale, LONG } from './whale.js';
 
@@ -30,41 +31,6 @@ const SPEED = 10.5; // (m/s) le train
 const PLANE = HALL.back - 0.1; // (z) la verrière du fond
 
 const [way, p0, p1] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-
-/** Des grains qui tombent, posés dans le shader d'après l'heure du morceau. `place(s, clock)` : s = (x, z, taille, hasard). */
-class Falling {
-  constructor(name, geometry, count, paint, place) {
-    this.seeds = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4);
-    this.clock = { value: uniform(-1e3), past: uniform(-1e3), level: uniform(0) };
-    const s = instancedBufferAttribute(this.seeds);
-    const material = nodes.grains(() => paint(this.clock.level, s, this.clock.value));
-    material.positionNode = place(s, this.clock.value);
-    nodes.movedFrom(material, place(s, this.clock.past));
-    this.mesh = new THREE.InstancedMesh(geometry, material, count);
-    const one = new THREE.Matrix4();
-    for (let i = 0; i < count; i++) this.mesh.setMatrixAt(i, one);
-    Object.assign(this.mesh, { frustumCulled: false, castShadow: false, name });
-    this.count = count;
-  }
-
-  fill(items) {
-    for (let i = 0; i < this.count; i++) this.seeds.array.set(items[i % Math.max(1, items.length)] ?? [0, -90, 0, 0], i * 4);
-    this.seeds.needsUpdate = true;
-  }
-
-  update(t, level) {
-    const { value, past } = this.clock;
-    past.value = Math.abs(t - value.value) < 0.25 ? value.value : t;
-    value.value = t;
-    this.clock.level.value = level;
-    this.mesh.visible = level > 0.002;
-  }
-
-  dispose() {
-    this.mesh.geometry.dispose();
-    this.mesh.material.dispose();
-  }
-}
 
 export class Omen {
   constructor(world) {

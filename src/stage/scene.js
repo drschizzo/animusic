@@ -1139,7 +1139,7 @@ export class Stage {
     this.environment.hour = this.clock?.(this.time);
     if (this.stirPlan) (this.stir ??= {}).gust = gustAt((this.gusts ??= planGusts({ ...this.stirPlan, start: 0, last: this.showPlan.lastNote })), this.time, this.stir.gust);
     this.environment.update(wall, this.pulse, this.mood, this.spots, this.lights, this.stirPlan && stirAt(this.stirPlan, this.time, (this.stir ??= {})));
-    this.environment.life?.update(this.time, wall, { stir: this.stir, spots: this.spots });
+    this.environment.life?.update(this.time, wall, { stir: this.stir, spots: this.spots, hours: this.environment.hours });
     this.environment.roseShot = false; // (redit à chaque image par la caméra du réalisateur ; la caméra libre ne le dit pas)
     this.environment.followCamera(this.camera);
     this.post.setGrade?.(this.environment.grade);

@@ -8,7 +8,7 @@
 // matières cuites en vraie grandeur, pente et occlusion comprises (reliefs.js).
 
 import * as THREE from 'three';
-import { attribute, cos, exp, screenCoordinate, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, length, max, min, mix, normalize, positionGeometry, normalGeometry, modelScale, positionView, positionViewDirection, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, materialColor, materialEmissive, materialMetalness, materialOpacity, materialRoughness, diffuseColor, select, sign, sin, smoothstep, step, texture, varying, varyingProperty, vec2, vec3 } from 'three/tsl';
+import { attribute, cos, exp, screenCoordinate, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, length, max, min, mix, normalize, positionGeometry, normalGeometry, modelScale, positionView, positionViewDirection, positionWorld, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, materialColor, materialEmissive, materialMetalness, materialOpacity, materialRoughness, diffuseColor, select, sign, sin, smoothstep, step, texture, varying, varyingProperty, vec2, vec3 } from 'three/tsl';
 import { nodes } from './gpu.js';
 import { concrete, surface, timber } from './bakery.js';
 import { ashlar, carvings, cirripeds, crust, lamellae, lay, moss, planished, pulp, rain, tesserae, veined } from './reliefs.js';
@@ -50,13 +50,38 @@ const skyward = (veil, from = 0.35, to = 0.9) => smoothstep(from, to, normalWorl
 const ridge = (k, from = 9, to = 40) => smoothstep(from, to, k);
 const hollow = (k, from = 9, to = 60) => smoothstep(-from, -to, k);
 
+/** Ce que l'eau fonce : le bois et le calcaire la boivent, la pierre polie et l'or ne font que briller. */
+const SOAKS = { jungle: 0.52, limestone: 0.45, gem: 0.12, mosaic: 0.16, beaten: 0.05 };
+/**
+ * Mouillé par l'averse (nodes.realism.uWet) : d'abord des gouttes éparses sur ce qui regarde le ciel, puis tout fonce et luit ;
+ * des coulures descendent les chants. En séchant, l'eau se retire par plages. Le dessous reste sec.
+ */
+const soaked = (s, thirst) => {
+  const [w, up] = [positionWorld, normalWorldGeometry.y];
+  const wet = nodes.realism.uWet;
+  const slow = sin(w.dot(vec3(2.3, 1.7, 2.9)).add(sin(w.dot(vec3(-1.1, 3.1, 0.9))).mul(1.8))).mul(0.3).add(sin(w.dot(vec3(9.7, 6.1, -8.3)).add(sin(w.dot(vec3(5.3, -7.9, 6.7))).mul(1.6))).mul(0.2)).add(0.5).toVar();
+  // Les premières gouttes : de toutes tailles, semées sans rang ni file, et seulement tant qu'il pleut.
+  const drops = (at, k) => {
+    const cell = floor(at).toVar();
+    const r = hash2(cell, k + 5).mul(0.2).add(0.05);
+    return smoothstep(r, r.mul(0.75), length(fract(at).sub(0.5).add(vec2(hash2(cell, k + 1), hash2(cell, k + 2)).sub(0.5).mul(0.5)))).mul(step(hash2(cell, k + 9), nodes.realism.uRain.mul(0.75)));
+  };
+  const spot = max(drops(vec2(w.x.mul(0.86).add(w.z.mul(0.51)), w.z.mul(0.86).sub(w.x.mul(0.51))).div(0.071), 0), drops(vec2(w.x.mul(0.34).sub(w.z.mul(0.94)), w.z.mul(0.34).add(w.x.mul(0.94))).div(0.047), 40)).mul(smoothstep(0.5, 0.8, up));
+  const run = smoothstep(0.35, 0.85, sin(w.x.add(w.z).mul(43).add(sin(w.y.mul(2.7).add(w.x.mul(9))).mul(1.5))).add(slow.sub(0.5))).mul(smoothstep(0.6, 0.2, up.abs()));
+  const film = smoothstep(slow.mul(0.72), slow.mul(0.72).add(0.24), wet.add(run.mul(wet).mul(0.35))).mul(smoothstep(-0.5, 0.1, up));
+  const cover = max(film, spot.mul(0.85)).mul(step(1e-4, wet)).toVar();
+  const fill = cover.mul(-0.65).add(1); // (l'eau comble le grain)
+  const rough = s.rough.isNode ? s.rough : float(s.rough);
+  return { ...s, color: s.color.mul(cover.mul(-thirst).add(1)), rough: mix(rough, float(0.11), cover.mul(slow.mul(0.3).add(0.68))), ...(s.normal ? { normal: normalize(mix(normalView, s.normal, fill)) } : {}), ...(s.dh ? { dh: s.dh.mul(fill) } : {}) };
+};
+
 /**
  * Pose un graphe sur un matériau : { color, rough, metal, dh (pente, voir nodes.bumped), ao,
  * coat (pente du vernis seul), normal, glow, opacity }.
  */
 export function wear(material, key, make) {
   const r = recipe(`skin:${key}`, () => {
-    const s = make();
+    const s = SOAKS[key.split(':')[0]] ? soaked(make(), SOAKS[key.split(':')[0]]) : make();
     return { ...s, normal: s.normal ?? (s.dh ? bumped(s.dh) : null), coat: s.coat ? bumped(s.coat) : null };
   });
   if (r.color) material.colorNode = r.color;

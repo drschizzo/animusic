@@ -6,7 +6,7 @@ const STEP = 0.23; // (m) entre deux places
 const BUCKET = 0.5;
 
 /** Lignes où chercher : { a: [x, z], b: [x, z], y, out: [x, z] } */
-function railsOf({ ensemble }) {
+export function railsOf({ ensemble }) {
   const { tower } = ensemble;
   if (tower) {
     const bays = tower.bays.filter((b) => !b.deck.kit);
@@ -57,8 +57,8 @@ function crownsOf({ ensemble }) {
   return out;
 }
 
-/** Dessus des pièces à l'aplomb de chaque sonde { s, k, x, z } : écrit s.tops[k] (entre s.y + low et s.y + high). */
-function probe(T, probes) {
+/** Dessus des pièces à l'aplomb de chaque sonde { s, k, x, z } : écrit s.tops[k] (entre s.y + low et s.y + high). `side` -1 : leur dessous, changé de signe. */
+export function probe(T, probes, side = 1) {
   const buckets = new Map();
   for (const p of probes) {
     const key = Math.floor(p.x / BUCKET) * 4096 + Math.floor(p.z / BUCKET);
@@ -92,7 +92,7 @@ function probe(T, probes) {
           const h = ((bx - ax) * (p.z - az) - (p.x - ax) * (bz - az)) / den;
           if (g < -1e-6 || h < -1e-6 || g + h > 1 + 1e-6) continue;
           const y = T[i + 1] + g * (T[i + 4] - T[i + 1]) + h * (T[i + 7] - T[i + 1]);
-          if (y > p.s.y + (p.s.low ?? -0.12) && y < p.s.y + (p.s.high ?? 0.4) && y > p.s.tops[p.k]) p.s.tops[p.k] = y;
+          if (y > p.s.y + (p.s.low ?? -0.12) && y < p.s.y + (p.s.high ?? 0.4) && y * side > p.s.tops[p.k]) p.s.tops[p.k] = y * side;
         }
       }
   }

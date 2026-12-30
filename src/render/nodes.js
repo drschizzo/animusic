@@ -469,7 +469,7 @@ export function voiced(material) {
  * matières. uGlow : part gardée de ce qui luit (cordes, lames, filets : une vraie machine n'est
  * pas faite de néons) ; struck : ce que regagne la lueur d'une pièce frappée (views/strikes.js) ; flash : éclat de la bille au choc, plus vif en plein jour ; uBall : lumière propre d'une bille qui n'a pas encore joué, pour la suivre des yeux dans chaque décor ; uCarry : ce qu'on y ajoute en plan large, où elle ne fait plus que quelques pixels ; uGlass : verre de laboratoire, aux bords épais ; uDust : poussière posée sur ce qui regarde le ciel.
  */
-export const realism = { uFoot: everywhere(new Vector4(0, -1, 1, 0)), uGlow: everywhere(1), uAwake: everywhere(1), uDust: everywhere(0), uGlass: everywhere(0), uPane: everywhere(new Color(1, 1, 1)), uBall: everywhere(0), uCarry: everywhere(1), struck: 1, flash: 1 };
+export const realism = { uFoot: everywhere(new Vector4(0, -1, 1, 0)), uGlow: everywhere(1), uAwake: everywhere(1), uDust: everywhere(0), uWet: everywhere(0), uRain: everywhere(0), uGlass: everywhere(0), uPane: everywhere(new Color(1, 1, 1)), uBall: everywhere(0), uCarry: everywhere(1), struck: 1, flash: 1 };
 
 /**
  * Assise de la machine sur son sol (uFoot : demi-largeur, arrière, avant, force). L'occlusion à l'écran ne porte qu'à

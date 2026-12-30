@@ -6,7 +6,10 @@
 import * as THREE from 'three';
 import { planCast } from '../../core/cast.js';
 import { OpenAir } from '../../core/openAir.js';
+import { soakAt } from '../../core/traces.js';
+import { nodes } from '../../render/gpu.js';
 import { Cranes } from './crane.js';
+import { Drips } from './drips.js';
 import { Drones } from './drone.js';
 import { MORPHO } from './morpho.js';
 import { Motes } from './motes.js';
@@ -30,6 +33,10 @@ export class Life {
     /** Ce qui passe une seule fois, plus grand que la machine (core/event.js). */
     this.omen = this.kind ? new Omen(world) : null;
     if (this.omen) this.herds = [...this.herds, ...this.omen.herds];
+    /** L'eau s'égoutte des consoles : après l'averse, ou sous la pluie de la ville. */
+    this.drips = world === 'temple' || world === 'neon' ? new Drips(world) : null;
+    if (this.drips) this.group.add(this.drips.fall.mesh);
+    this.world = world;
     for (const h of this.herds) this.group.add(h.group);
     for (const f of this.omen?.falls ?? []) this.group.add(f.mesh);
   }
@@ -49,6 +56,7 @@ export class Life {
     this.kind.settle({ ...o, air, cast: this.cast });
     this.motes.settle(o);
     this.omen.settle({ ...o, air });
+    this.drips?.settle({ ...o, air });
     this.ready = true;
   }
 
@@ -70,6 +78,10 @@ export class Life {
     this.kind.update(t, wall, jump ? 0 : dt, heard);
     this.motes.update(t, heard);
     this.omen.update(t);
+    const soak = this.world === 'temple' ? soakAt(this.omen.event, t) : 0;
+    nodes.realism.uWet.value = soak;
+    nodes.realism.uRain.value = this.world === 'temple' ? this.omen.light.rain : 0;
+    this.drips?.update(t, this.world === 'neon' ? 0.9 * (heard.hours?.rain ?? 1) : soak);
     for (const h of this.herds) h.end(jump);
   }
 
@@ -77,5 +89,7 @@ export class Life {
     this.group.removeFromParent();
     for (const h of this.herds) h.dispose();
     this.omen?.dispose();
+    this.drips?.fall.dispose();
+    nodes.realism.uWet.value = nodes.realism.uRain.value = 0;
   }
 }
