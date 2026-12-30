@@ -237,6 +237,9 @@ export class PostFX {
       airSky: uniform(90), // épaisseur d'air (m) devant le ciel du lieu, qui porte déjà sa brume
       roseHub: uniform(new Vector4(0, -1e4, 0, 1)), // son axe (monde) et son rayon
       rosePlane: uniform(new Vector4(0, 0, 0, -1)), // plan de la rosace : normale, distance (rosaceSlide.js)
+      airStage: uniform(new Vector4(1, 3, 12, 0)), // la scène : 1, une bande (fond, demi-largeur) ; 0, un cercle (rayon)
+      airLow: uniform(0), // nappes au ras du sol, derrière la scène
+      airDrift: uniform(0), // (m) chemin parcouru par la brume
       airClumps: uniform(0), // part des bancs de brume : 0, un voile égal partout
       airPool: uniform(0), // le fond s'éteint vers les bords du cadre : la lumière est derrière le sujet
       beamFront: uniform(0.16), // part des faisceaux de la rosace gardée devant une pièce de la machine
@@ -734,9 +737,20 @@ export class PostFX {
       // La brume dort au sol et passe par bancs ; égale partout, elle relevait tous les noirs d'un même voile.
       const far = u.cameraWorld.mul(vec4(viewAt(uv(), depthAt(uv())), 1)).xyz.sub(u.eye).toVar();
       const bank = u.eye.add(far.mul(min(float(1), u.airClear.add(5).div(max(length(far), 0.1))))).toVar();
-      const mist = mistMap.sample(vec2(bank.x.mul(0.045).add(bank.z.mul(0.021)), bank.y.mul(0.07).add(bank.z.mul(0.013)))).level(5.4).r;
+      const mist = mistMap.sample(vec2(bank.x.sub(u.airDrift.mul(0.35)).mul(0.045).add(bank.z.mul(0.021)), bank.y.mul(0.07).add(bank.z.mul(0.013)))).level(5.4).r;
       const dense = mix(float(1), smoothstep(0.25, 0.7, mist).mul(1.3).add(0.25).mul(exp(max(bank.y, 0).mul(-0.13)).mul(1.1).add(0.35)), u.airClumps).toVar();
       const through = exp(u.airLoss.mul(dense).mul(max(select(reach.greaterThan(110), u.airSky, min(reach, 90)).sub(u.airClear), 0).add(min(reach, u.airClear).min(7).mul(u.airNear))).negate()).toVar();
+      // Au ras du sol, des nappes : deux dessins très doux qui glissent l'un sur l'autre. Elles dérivent, et le vent les emporte
+      // (core/gust.js). Derrière la scène seulement (`airStage` : au-delà de son fond ou de ses côtés, ou hors de son cercle) :
+      // jamais une nappe sur ce qui joue.
+      const spot = u.eye.add(far).toVar();
+      const past = mix(length(spot.xz).sub(u.airStage.y), max(spot.z.negate().sub(u.airStage.y), spot.x.abs().sub(u.airStage.z)), u.airStage.x).toVar();
+      const lie = u.eye.add(far.mul(min(float(1), max(min(reach, u.airClear.add(16)).sub(2.2), 0).div(max(reach, 0.1))))).toVar();
+      const roll = lie.x.sub(u.airDrift).toVar();
+      const wisp = mistMap.sample(vec2(roll.mul(0.031), lie.z.mul(0.043).add(lie.y.mul(0.09)).add(u.airDrift.mul(0.006)))).level(5.6).r.mul(0.6)
+        .add(mistMap.sample(vec2(roll.mul(0.083).add(u.airDrift.mul(0.02)), lie.z.mul(0.071).sub(lie.y.mul(0.14)).add(0.37))).level(5).r.mul(0.4)).toVar();
+      const sheet = smoothstep(0.32, 0.72, wisp).mul(exp(max(lie.y, 0).mul(-0.42))).mul(u.airLow).mul(smoothstep(0.3, 3, past)).toVar();
+      through.mulAssign(sheet.mul(0.8).oneMinus());
       const off = uv().sub(vec2(0.5, 0.52)).mul(vec2(1.75, 1.9)).toVar();
       const pool = mix(float(1), exp(dot(off, off).mul(-1.7)).mul(1.35), u.airPool).toVar();
       const beyond = smoothstep(u.airClear, u.airClear.add(5), reach);
@@ -1332,7 +1346,7 @@ export class PostFX {
    */
   setAir(air = null, day = 1) {
     const u = this.uniforms;
-    if (air?.clumps) this.mistMap.value = leaves();
+    if (air?.clumps || air?.low) this.mistMap.value = leaves();
     u.airLoss.value.set(...(air?.loss ?? [0, 0, 0]));
     u.airGlow.value.set(...(air?.glow ?? [0, 0, 0])).multiplyScalar(day * (1 - 0.7 * u.nightfall.value)); // (la nuit tombée, la brume n'a plus de jour à renvoyer : elle voilait la machine de gris)
     u.airTint.value.set(...(air?.tint ?? [1, 1, 1]));
@@ -1340,6 +1354,9 @@ export class PostFX {
     u.airPhase.value = air?.phase ?? 0.55;
     u.airPool.value = air?.pool ?? 0;
     u.airClumps.value = air?.clumps ?? 0;
+    u.airLow.value = air?.low ?? 0;
+    u.airDrift.value = air?.drift ?? 0;
+    if (air?.stage) u.airStage.value.set(...air.stage, 0);
     u.airSky.value = air?.sky ? u.focus.value * 1.05 + air.sky : 90;
     u.airFar.value = air?.far ?? 40;
     u.airBroad.value = air?.broad ?? 2.6;

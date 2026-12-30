@@ -9,7 +9,8 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mergeGeometries } from '../../views/merge.js';
-import { attribute, cameraPosition, cos, cross, float, fract, instancedBufferAttribute, length, mix, mod, normalLocal, normalize, positionGeometry, positionLocal, positionWorld, renderGroup, sin, smoothstep, transformNormalToView, uniform, varying, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cos, cross, exp, float, fract, instancedBufferAttribute, length, mix, mod, normalLocal, normalize, positionGeometry, positionLocal, positionWorld, renderGroup, sin, smoothstep, step, texture, transformNormalToView, uniform, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { GUST } from '../../core/gust.js';
 import { flocksOf, worthFlocks } from '../../render/herds.js';
 import { nodes } from '../../render/gpu.js';
 import { grained } from '../../views/grain.js';
@@ -173,26 +174,39 @@ const past = uniform(0).setGroup(renderGroup); // l'heure à l'image précédent
 const uStir = uniform(new THREE.Vector4()).setGroup(renderGroup);
 const uStirred = uniform(new THREE.Vector4()).setGroup(renderGroup);
 const _stir = new THREE.Vector4();
+// Le coup de vent (core/gust.js), à cette image et à la précédente : où en est son front, son sens, sa force.
+const uGust = uniform(new THREE.Vector3(0, 1, 0)).setGroup(renderGroup);
+const uGusted = uniform(new THREE.Vector3(0, 1, 0)).setGroup(renderGroup);
+/** Ce qu'il fait en `x` (m), signé. `z` : le front n'est pas droit. */
+const wind = (g, x, z) => {
+  const s = g.x.sub(x.add(sin(z.mul(0.45)).mul(1.6))).mul(g.y).div(GUST.speed);
+  return smoothstep(0, GUST.rise, s).mul(exp(s.sub(GUST.rise).max(0).mul(-GUST.fade))).mul(g.y).mul(g.z);
+};
 const _tint = new THREE.Color();
+const _blow = new THREE.Vector3();
 
 /** Balancement (courant, vent) : le pied tient, le bout suit. `limp` par sommet, ou la hauteur `tall` de la pièce instanciée ; `stir` (m) : ce que la musique le repousse, loin de la scène. */
 export function sway(material, { reach = 0.4, speed = 0.8, tall = 0, wave = 0.35, stir = 0 } = {}) {
   const w = tall ? positionGeometry.y.div(tall).clamp(0, 1) : attribute('limp', 'float');
   const p = positionLocal;
   const phase = p.x.mul(wave).add(p.z.mul(wave * 1.3)).sub(p.y.mul(tall ? 0.35 : 0.25));
-  const push = (clock, heard) => {
+  const bent = reach * 2.2; // (m) sous un coup de vent
+  const push = (clock, heard, gust) => {
     const a = clock.mul(speed).add(phase);
+    const blown = wind(gust, p.x, p.z);
     let by = vec3(sin(a).add(sin(a.mul(2.3).add(1)).mul(0.3)), 0, cos(a.mul(0.83)).mul(0.6)).mul(reach);
+    // (Il couche, et il fait trembler : les feuilles battent tant qu'il passe.)
+    by = by.add(vec3(blown, blown.abs().mul(-0.18), sin(clock.mul(7).add(phase.mul(9))).mul(blown).mul(0.16)).mul(bent));
     if (stir) {
       const far = length(p.xz);
       by = by.add(vec3(p.x, 0, p.z).div(far.max(1)).mul(mix(heard.z, heard.w, smoothstep(6, 28, far))).mul(stir));
     }
     return by.mul(w.mul(w));
   };
-  material.positionNode = p.add(push(time, uStir));
-  material.userData.swing = reach * 1.5 + stir; // (m) au plus : le tri hors champ en tient compte
+  material.positionNode = p.add(push(time, uStir, uGust));
+  material.userData.swing = reach * 1.5 + stir + bent; // (m) au plus : le tri hors champ en tient compte
   // (Ici `p` est déjà la position poussée : on lui retire ce qu'elle a bougé.)
-  return nodes.movedFrom(material, p.sub(push(time, uStir).sub(push(past, uStirred))));
+  return nodes.movedFrom(material, p.sub(push(time, uStir, uGust).sub(push(past, uStirred, uGusted))));
 }
 
 /**
@@ -211,10 +225,13 @@ export function flock(geometry, material, items, { flap = 0, beat = 9, wriggle =
   // taille : une donnée de plus par poisson dépasserait les huit tampons permis, et rien ne serait dessiné.)
   const lot = (n) => fract(sin(k.y.mul(127.1).add(k.z.mul(311.7)).add(n)).mul(4375.85));
   const away = flee && vec3(lot(1).mul(2).sub(1), lot(2).mul(1.25).sub(0.35), lot(3).mul(-0.8).sub(0.1)).normalize().mul(lot(4).mul(0.65).add(0.35)).mul(vec3(1, 1, deep)).mul(flee).toVar();
-  const pose = (clock, heard) => {
+  const pose = (clock, heard, gust) => {
     const a = k.y.add(clock.mul(k.x));
     let at_ = vec3(cos(a).mul(r.x), sin(a.mul(2).add(k.y.mul(3))).mul(r.y), sin(a).mul(r.z)).add(c);
     if (flee) at_ = at_.add(away.mul(heard.x));
+    // Le vent les déporte, l'un après l'autre.
+    const blown = wind(gust, at_.x, at_.z);
+    at_ = at_.add(vec3(blown.mul(1.5), blown.abs().mul(0.4), 0));
     let way = normalize(vec3(sin(a).mul(r.x).negate(), cos(a.mul(2).add(k.y.mul(3))).mul(r.y).mul(1.2), cos(a).mul(r.z)).mul(k.x.sign()));
     if (flee) way = normalize(way.add(normalize(away).mul(heard.y.mul(2.5))));
     const side = normalize(cross(vec3(0, 1, 0), way));
@@ -237,10 +254,10 @@ export function flock(geometry, material, items, { flap = 0, beat = 9, wriggle =
     const turn = (v) => side.mul(v.x).add(up.mul(v.y)).add(way.mul(v.z));
     return { position: turn(p.mul(k.z)).add(at_), normal: turn(n) };
   };
-  const now = pose(time, uStir);
+  const now = pose(time, uStir, uGust);
   material.positionNode = now.position;
   if (material.isMeshStandardMaterial) material.normalNode = transformNormalToView(varying(now.normal));
-  nodes.movedFrom(material, pose(past, uStirred).position);
+  nodes.movedFrom(material, pose(past, uStirred, uGusted).position);
   const mesh = new THREE.InstancedMesh(geometry, material, items.length);
   const one = new THREE.Matrix4();
   for (let i = 0; i < items.length; i++) mesh.setMatrixAt(i, one);
@@ -252,14 +269,14 @@ export function flock(geometry, material, items, { flap = 0, beat = 9, wriggle =
  * Ce qui tombe ou monte sans fin (pluie, bulles, feuilles, confettis) : chacun garde sa place au sol,
  * seule sa hauteur défile. items : [{ x, z, size }] ; `spin` : il tournoie ; `drift` : il dérive.
  */
-export function shower(geometry, material, items, { low = 0, high = 20, speed = 1, spin = 0, drift = 0, vary = 0.5 } = {}) {
+export function shower(geometry, material, items, { low = 0, high = 20, speed = 1, spin = 0, drift = 0, vary = 0.5, blown = 1.6 } = {}) {
   const data = (f) => instancedBufferAttribute(new THREE.InstancedBufferAttribute(new Float32Array(items.flatMap(f)), 4));
   const d = dice(items.length + 5);
   const s = data((o) => [o.x, o.z, o.size, d.next()]);
   const h = s.w;
   const v = float(speed).mul(h.mul(vary * 2).add(1 - vary));
   const y0 = mod(h.mul(977).add(time.mul(v)), high - low).add(low);
-  const place = (clock) => {
+  const place = (clock, gust) => {
     const y = y0.add(clock.sub(time).mul(v));
     const t = clock.mul(h.add(0.5)).add(h.mul(60));
     let p = positionGeometry.mul(s.z);
@@ -270,11 +287,12 @@ export function shower(geometry, material, items, { low = 0, high = 20, speed = 
     }
     // Ni apparition ni disparition brusque : il grandit en entrant, rapetisse en sortant.
     p = p.mul(smoothstep(low, low + 0.8, y).mul(smoothstep(high, high - 1.5, y)));
-    return p.add(vec3(s.x.add(sin(t).mul(drift)), y, s.y.add(cos(t.mul(0.7)).mul(drift))));
+    const by = wind(gust, s.x, s.y).mul(blown).mul(h.add(0.5));
+    return p.add(vec3(s.x.add(sin(t).mul(drift)).add(by), y, s.y.add(cos(t.mul(0.7)).mul(drift))));
   };
-  material.positionNode = place(time);
+  material.positionNode = place(time, uGust);
   material.userData.lot = varying(h); // (0..1, propre à chacun)
-  nodes.movedFrom(material, place(past));
+  nodes.movedFrom(material, place(past, uGusted));
   const mesh = new THREE.InstancedMesh(geometry, material, items.length);
   const one = new THREE.Matrix4();
   for (let i = 0; i < items.length; i++) mesh.setMatrixAt(i, one);
@@ -290,11 +308,12 @@ export function shower(geometry, material, items, { low = 0, high = 20, speed = 
 export function suspended(geometry, material, n, { box = 7, size = [0.003, 0.01], fall = 0.03, drift = 0.1, stir = 0 } = {}) {
   const d = dice(n + 17);
   const s = instancedBufferAttribute(new THREE.InstancedBufferAttribute(new Float32Array(Array.from({ length: n }, () => [d.next(), d.next(), d.next(), size[0] + (size[1] - size[0]) * d.next() ** 2.5]).flat()), 4));
-  const wander = (clock) => {
+  const wander = (clock, gust) => {
     const t = clock.mul(s.x.mul(0.6).add(0.4)).add(s.y.mul(50));
-    return vec3(sin(t.mul(0.5)).mul(drift), clock.mul(-fall).mul(s.z.add(0.5)), cos(t.mul(0.37)).mul(drift));
+    const by = wind(gust, cameraPosition.x, s.z.mul(9)).mul(s.y.add(0.5)).mul(0.7);
+    return vec3(sin(t.mul(0.5)).mul(drift).add(by), clock.mul(-fall).mul(s.z.add(0.5)), cos(t.mul(0.37)).mul(drift));
   };
-  const home = s.xyz.mul(box).add(wander(time));
+  const home = s.xyz.mul(box).add(wander(time, uGust));
   const off = mod(home.sub(cameraPosition).add(box / 2), box).sub(box / 2);
   const edge = smoothstep(box / 2, box * 0.36, length(off)).mul(smoothstep(1.6, 3.2, length(off)));
   const p = positionGeometry.mul(s.w.mul(edge)).add(off).add(cameraPosition);
@@ -302,7 +321,7 @@ export function suspended(geometry, material, n, { box = 7, size = [0.003, 0.01]
   const swept = stir ? normalize(vec3(p.x, 4, p.z)).mul(s.x.add(0.5)).mul(stir) : null;
   material.userData.lot = varying(s.x); // (0..1, propre à chacun)
   material.positionNode = swept ? p.add(swept.mul(uStir.z)) : p;
-  const before = p.sub(wander(time).sub(wander(past)));
+  const before = p.sub(wander(time, uGust).sub(wander(past, uGusted)));
   nodes.movedFrom(material, swept ? before.add(swept.mul(uStirred.z)) : before);
   const mesh = new THREE.InstancedMesh(geometry, material, n);
   const one = new THREE.Matrix4();
@@ -500,6 +519,10 @@ export class Place {
     // (Un saut dans le morceau non plus.)
     uStirred.value.copy(Math.abs(_stir.x - uStir.value.x) + Math.abs(_stir.z - uStir.value.z) < 0.5 ? uStir.value : _stir);
     uStir.value.copy(_stir);
+    const g = stir?.gust;
+    _blow.set(g?.x ?? 0, g?.way ?? 1, g?.force ?? 0);
+    uGusted.value.copy(Math.abs(_blow.x - uGust.value.x) < 1 && _blow.z === uGust.value.z ? uGust.value : _blow);
+    uGust.value.copy(_blow);
     this.u.beat.value = stir?.beat ?? 0;
     this.u.day.value.setScalar(day);
     if (hours) this.u.day.value.multiply(_tint.setRGB(...hours.sky));
@@ -550,3 +573,83 @@ export function shafts(place, items, color, { speed = 0.2, gain = 0.2 } = {}) {
   return mesh;
 }
 
+
+/**
+ * Vapeur qui sort du sol, en colonnes : elle monte en s'ouvrant, s'effiloche, et se couche quand le vent passe.
+ * items : [{ at: [x, y, z], high (m), hue }]. Chacune est une carte tournée vers la caméra autour de sa verticale.
+ */
+export function plumes(place, items, map) {
+  const data = (n, f) => instancedBufferAttribute(new THREE.InstancedBufferAttribute(new Float32Array(items.flatMap(f)), n));
+  const foot = data(4, (o) => [...o.at, o.high]);
+  const hue = varying(data(3, (o) => new THREE.Color(o.hue).toArray()));
+  const id = varying(foot.x.mul(0.37).add(foot.z.mul(0.11)));
+  const q = varying(positionGeometry.xy); // en travers (−1..1), en hauteur (0..1)
+  const t = time.add(id.mul(31));
+  // Deux dessins qui montent, le plus fin plus vite ; le bord n'a pas de ligne.
+  const broad = texture(map, vec2(q.x.mul(0.17).add(id), q.y.mul(0.34).sub(t.mul(0.052)))).a;
+  const fine = texture(map, vec2(q.x.mul(0.41).sub(id), q.y.mul(0.8).sub(t.mul(0.115)))).a;
+  const torn = broad.mul(0.62).add(fine.mul(0.38)).sub(0.5);
+  const wide = q.y.pow(0.7).mul(0.66).add(0.16);
+  const body = smoothstep(0, 1.1, float(1).sub(q.x.abs().div(wide)).mul(0.9).add(torn.mul(3.4)));
+  const alpha = body.mul(smoothstep(0, 0.05, q.y)).mul(q.y.oneMinus().max(0).pow(1.25)).mul(smoothstep(1, 0.6, q.x.abs())).mul(0.34);
+  const m = nodes.effect({}, () => vec4(0), { transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  m.outputNode = vec4(mix(vec3(0.55, 0.55, 0.62), hue, 0.6).mul(torn.mul(1.8).add(0.85)).mul(q.y.mul(-0.55).add(1)).mul(place.u.day), alpha);
+  const stand = (gust) => {
+    const to = cameraPosition.sub(foot.xyz);
+    const right = normalize(vec3(to.z, 0, to.x.negate()));
+    const y = positionGeometry.y;
+    const lean = wind(gust, foot.x, foot.z).mul(1.7).add(sin(time.mul(0.31).add(foot.x)).mul(0.12)).mul(y.pow(1.6)).mul(foot.w.mul(0.4));
+    return foot.xyz.add(right.mul(positionGeometry.x.mul(foot.w.mul(0.42)))).add(vec3(lean, y.mul(foot.w).sub(lean.abs().mul(0.3)), 0));
+  };
+  m.positionNode = stand(uGust);
+  nodes.movedFrom(m, stand(uGusted));
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 1, 6, 12).translate(0, 0.5, 0), m, items.length);
+  const one = new THREE.Matrix4();
+  for (let i = 0; i < items.length; i++) mesh.setMatrixAt(i, one);
+  mesh.frustumCulled = false;
+  place.add(mesh, null, { receive: false, name: 'vapeur' });
+  mesh.renderOrder = 4;
+  return mesh;
+}
+
+/**
+ * Ce que le vent emporte (feuilles, papiers) : `n` pièces qui passent avec lui, d'un bord à l'autre, en tournoyant. Entre deux
+ * coups de vent, il n'y a rien. Les unes volent dans le couloir libre entre la scène et le décor, les autres filent au ras du sol, devant :
+ * jamais rien devant ce qui joue.
+ */
+export function carried(place, geometry, material, n, { size = [0.1, 0.2], low = 0.4, high = 6, lag = 13, name = 'emportées', tints = null } = {}) {
+  const { film, wallR, stageR } = place.o;
+  const d = dice(n + 71);
+  const s = instancedBufferAttribute(new THREE.InstancedBufferAttribute(new Float32Array(Array.from({ length: n }, () => [d.next(), d.next(), d.next(), d.range(...size)]).flat()), 4));
+  const ahead = film ? [(place.o.front ?? 3.3) + 1.6, (place.o.front ?? 3.3) + 6] : [stageR + 0.7, stageR + 4];
+  const [near, far] = film ? [3.7, BACK - 0.5] : [stageR + 0.7, wallR - 0.5];
+  const fly = (gust, clock) => {
+    // Chacune a son retard, et le vent la lâche et la reprend.
+    const x = gust.x.sub(gust.y.mul(s.x.mul(s.x).mul(lag).add(sin(clock.mul(1.7).add(s.y.mul(40))).mul(0.7))));
+    const before = step(0.5, fract(s.y.mul(13.7))); // devant
+    const lane = mix(mix(float(near), float(far), s.z), mix(float(ahead[0]), float(ahead[1]), s.z), before);
+    const hop = sin(clock.mul(s.x.add(0.8)).mul(3.1).add(s.z.mul(30))).abs();
+    const y = mix(mix(float(low), float(high), s.y.mul(s.y)).add(sin(clock.mul(s.x.add(1.1)).mul(2).add(s.z.mul(30))).mul(0.45)).max(low * 0.6), hop.mul(s.x.mul(0.5).add(0.12)).add(s.w.mul(0.45)), before);
+    const a = clock.mul(s.y.add(0.6).mul(5)).add(s.x.mul(60));
+    const b = clock.mul(s.z.add(0.4).mul(3.1)).add(s.y.mul(60));
+    let p = positionGeometry.mul(s.w);
+    p = vec3(p.x, p.y.mul(cos(a)).sub(p.z.mul(sin(a))), p.y.mul(sin(a)).add(p.z.mul(cos(a))));
+    p = vec3(p.x.mul(cos(b)).add(p.z.mul(sin(b))), p.y, p.z.mul(cos(b)).sub(p.x.mul(sin(b))));
+    const way = x.div(wallR || 1);
+    const side = before.mul(2).sub(1);
+    const home = film ? vec3(x, y, lane.mul(side)) : vec3(sin(way).mul(lane), y, cos(way).mul(lane).mul(side));
+    // (Tout contre l'objectif, rien : une feuille y boucherait l'image.)
+    return p.mul(smoothstep(0, 0.05, gust.z)).mul(smoothstep(1.4, 3, length(home.sub(cameraPosition)))).add(home);
+  };
+  material.positionNode = fly(uGust, time);
+  nodes.movedFrom(material, fly(uGusted, past));
+  const mesh = new THREE.InstancedMesh(geometry, material, n);
+  const one = new THREE.Matrix4();
+  for (let i = 0; i < n; i++) {
+    mesh.setMatrixAt(i, one);
+    if (tints) mesh.setColorAt(i, new THREE.Color(tints(d)));
+  }
+  mesh.frustumCulled = false;
+  place.move(mesh, (o, t, energy, stir) => (o.visible = (stir?.gust?.force ?? 0) > 0));
+  return place.add(mesh, null, { cast: false, name });
+}

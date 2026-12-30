@@ -22,6 +22,7 @@ import { planShow, setFall, showAt } from '../core/show.js';
 import { LEVEL } from '../core/filming.js';
 import { planStir, stirAt } from '../core/stir.js';
 import { clockOf } from '../core/hours.js';
+import { gustAt, planGusts } from '../core/gust.js';
 import { CascadeView } from '../views/cascadeView.js';
 import { solidTriangles } from './solids.js';
 import { homesOf } from '../models/cascade.js';
@@ -616,7 +617,7 @@ export class Stage {
       spots[instrument].size = Math.hypot(x1 - x0, high) / 2 + 0.6;
       spots[instrument].face = [x0, y, x1, y + high, deck.z1 - 0.3];
     }
-    return { ...part, ensemble, content, pit, lamps, spots, song, showPlan, stirPlan: planStir(ensemble, showPlan.drops), clock: clockOf(ensemble), turns, kick, kickPiece: kick?.pieces.find((p) => p.name === 'kick'), voices: voiceOnsets(ensemble.instruments) };
+    return { ...part, ensemble, content, pit, lamps, spots, song, showPlan, stirPlan: planStir(ensemble, showPlan.drops), clock: clockOf(ensemble), gusts: null, turns, kick, kickPiece: kick?.pieces.find((p) => p.name === 'kick'), voices: voiceOnsets(ensemble.instruments) };
   }
 
   /** Donne le plateau à un ensemble monté (voir mount). */
@@ -1136,6 +1137,7 @@ export class Stage {
     this.environment.cut = !steady;
     this.environment.life?.omen?.foresee(this.time);
     this.environment.hour = this.clock?.(this.time);
+    if (this.stirPlan) (this.stir ??= {}).gust = gustAt((this.gusts ??= planGusts({ ...this.stirPlan, start: 0, last: this.showPlan.lastNote })), this.time, this.stir.gust);
     this.environment.update(wall, this.pulse, this.mood, this.spots, this.lights, this.stirPlan && stirAt(this.stirPlan, this.time, (this.stir ??= {})));
     this.environment.life?.update(this.time, wall, { stir: this.stir, spots: this.spots });
     this.environment.roseShot = false; // (redit à chaque image par la caméra du réalisateur ; la caméra libre ne le dit pas)

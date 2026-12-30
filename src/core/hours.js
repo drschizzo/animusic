@@ -28,7 +28,7 @@ export const HOURS = {
   ]),
   // La brume dort sur la forêt ; elle se lève, le soleil perce les feuilles ; soir vert et or, et les lucioles.
   temple: day([
-    [0, { key: [0.46, 0.55, 0.66], sky: [0.72, 0.88, 1], env: 1.15, lamp: 1.25, loss: 2.5, glow: [6.8, 7, 11.5], sun: 0.4, rise: -6 }],
+    [0, { key: [0.46, 0.55, 0.66], sky: [0.72, 0.88, 1], env: 1.15, lamp: 1.25, loss: 1.9, glow: [6.8, 7, 11.5], sun: 0.4, rise: -6 }],
     [0.4, { key: [0.8, 0.78, 0.7], sky: [0.82, 0.88, 0.88], loss: 1.6, glow: [3.4, 3, 3.6], sun: 2, rise: -4 }],
     [0.8, {}],
     [1.2, {}],

@@ -9,7 +9,8 @@ import { concrete, surface } from '../../render/bakery.js';
 import { onGround, pulp } from '../../render/reliefs.js';
 import { cavity } from '../../render/skins.js';
 import { nodes } from '../../render/gpu.js';
-import { Place, dice, flock, fuse, limp, noise, paint, shower, smooth, time } from './kit.js';
+import { windAt } from '../../core/gust.js';
+import { Place, carried, dice, flock, fuse, limp, noise, paint, shower, smooth, time } from './kit.js';
 
 const { recipe, bumped, embossed } = nodes;
 
@@ -264,7 +265,11 @@ export class Papier extends Place {
         string(p, 0, top * scale);
       }
       // Un mobile tourne un peu sur son fil ; il ne s'en éloigne jamais.
-      this.move(o, (it, t) => it.quaternion.copy(home).multiply(q.setFromEuler(e.set(0, swing * Math.sin(t * 0.5 + phase) + swing * 0.5 * Math.sin(t * 0.83 + phase * 2), 0))));
+      // Quand le vent passe, il pivote sur ses fils et reprend sa place en oscillant.
+      this.move(o, (it, t, energy, stir) => {
+        const blown = windAt(stir?.gust, it.position.x);
+        it.quaternion.copy(home).multiply(q.setFromEuler(e.set(0, swing * Math.sin(t * 0.5 + phase) + swing * 0.5 * Math.sin(t * 0.83 + phase * 2) + blown * (swing + 0.12) * 2.2 * (0.7 + 0.5 * Math.sin(t * 2.6 + phase)), 0)));
+      });
       return o;
     };
     for (const [u, y, depth, w] of [[-0.62, 1.12, 7, 5.5], [-0.2, 1.5, 12, 6.5], [0.72, 1.34, 7, 5], [0.1, 1.24, 20, 7], [-1.05, 1.3, 5, 6], [1.2, 1.2, 5, 6.5], [-0.42, 1.75, 18, 8], [0.95, 1.7, 15, 7]]) hang(cloud(d, w), u * front, y * tall, depth, { swing: 0.06, lines: [-w * 0.2, w * 0.2], top: w * 0.18, name: 'nuage' });
@@ -371,6 +376,8 @@ export class Papier extends Place {
     const rain = shower(square, confetti, bits, { high: tall + 9, speed: -0.55, spin: 2.4, drift: 0.5 });
     bits.forEach((_, i) => rain.setColorAt(i, new THREE.Color(d.pick([0xee6a4c, 0x3f9fb4, 0xf0a93a, 0x7a62b0, 0xffffff]))));
     this.add(rain, null, { receive: false, name: 'confettis' });
+    // Le vent en ramasse une poignée, avec des chutes de papier.
+    carried(this, new THREE.PlaneGeometry(1, 0.7).rotateX(-Math.PI / 2), nodes.standard({ color: 0xffffff, roughness: 0.9, side: THREE.DoubleSide, emissive: 0x4a453e }), 130, { size: [0.07, 0.19], low: 0.3, high: tall * 0.8, name: 'papiers au vent', tints: (q) => q.pick([0xee6a4c, 0x3f9fb4, 0xf0a93a, 0x7a62b0, 0xffffff]) });
   }
 }
 

@@ -9,7 +9,7 @@ import { concrete, leaves } from '../../render/bakery.js';
 import { ashlar, bark as barkMap, lay, litter, moss, onGround } from '../../render/reliefs.js';
 import { carvedStone, cavity, wear } from '../../render/skins.js';
 import { nodes } from '../../render/gpu.js';
-import { Place, boulder, dice, flock, fuse, limp, noise, paint, shafts, shower, smooth, sway, terrain, time, tube } from './kit.js';
+import { Place, boulder, carried, dice, flock, fuse, limp, noise, paint, shafts, shower, smooth, sway, terrain, time, tube } from './kit.js';
 
 const { bumped, embossed } = nodes;
 
@@ -488,6 +488,7 @@ export class Temple extends Place {
     const pulse = pow(sin(time.mul(lot.mul(1.1).add(0.7)).add(lot.mul(70))).mul(0.5).add(0.5), 5);
     fire.outputNode = vec3(0.72, 1, 0.2).mul(pulse.mul(5)).mul(smoothstep(lot.mul(0.7), lot.mul(0.7).add(0.3), night)).toVec4(1);
     this.add(shower(leaf(1, 0.26, 0.4, 0xc89a34, { segments: 3, rise: 0.1 }), foliage(day, sun), strewn(56, 9, 0.16, 0.3), { high: top - 2, speed: -0.6, spin: 1.7, drift: 0.8 }), null, { name: 'feuilles' });
+    carried(this, leaf(1, 0.26, 0.4, 0xb8862c, { segments: 3, rise: 0.1 }), foliage(day, sun), 150, { size: [0.13, 0.27], low: 0.35, high: tall * 0.9, name: 'feuilles au vent' });
     const wing = (s) => {
       const outline = [[0.03, 0.1], [0.5, 0.62], [0.95, 0.55], [0.8, 0.05], [0.62, -0.45], [0.25, -0.5], [0.03, -0.1]];
       const pos = [];

@@ -10,7 +10,7 @@ import { cavity, wear } from '../../render/skins.js';
 import { nodes } from '../../render/gpu.js';
 import { softBox } from '../../views/machineKit.js';
 import { mergeGeometries } from '../../views/merge.js';
-import { Place, dice, fuse, limp, noise, paint, shower, time, tube } from './kit.js';
+import { Place, carried, dice, fuse, limp, noise, paint, plumes, shower, time, tube } from './kit.js';
 
 const { recipe, bumped, embossed } = nodes;
 const PINK = 0xff2f8e;
@@ -527,6 +527,23 @@ export class Neon extends Place {
       this.many(flyer, nodes.physical({ color: 0xffffff, roughness: 0.55, metalness: 0, clearcoat: 0.7, clearcoatRoughness: 0.15, side: THREE.DoubleSide }), this.near(e, 34, { low: true, scale: [0.8, 1.3] }), { tints: () => e.pick([0x8a8478, 0x7a3050, 0x2c5a70, 0x857038]) });
     }
 
+    // --- Vieux journaux et tracts que le vent ramasse dans la rue.
+    const sheet = new THREE.PlaneGeometry(1, 1.4, 5, 6).rotateX(-Math.PI / 2);
+    const at_ = sheet.attributes.position;
+    for (let i = 0; i < at_.count; i++) at_.setY(i, 0.22 * Math.sin(at_.getX(i) * 2.6 + at_.getZ(i)) + 0.12 * noise(at_.getX(i) * 5, at_.getZ(i) * 4));
+    sheet.computeVertexNormals();
+    carried(this, sheet, nodes.physical({ color: 0xffffff, roughness: 0.6, metalness: 0, side: THREE.DoubleSide }), 26, { size: [0.14, 0.3], low: 0.3, high: 4.5, name: 'journaux', tints: (q) => q.pick([0x9a968c, 0x8a8478, 0x7a3050, 0x2c5a70]) });
+
+    // --- Bouches d'égout, au pied des façades : la vapeur du métro, teintée par l'enseigne la plus proche.
+    const vents = [[-half - 3.1, 1.9, 5.4, 0xc05a9a], [half + 2.7, 2.1, 6, 0x5a9ac8], [avenue * 0.35, 8, 7.5, 0x8a78c0], [-half - 13, 1.6, 5, 0x5aa0b8], [half + 12, 1.7, 5.6, 0xb86a90]].filter(([u]) => Math.abs(u) < span * 0.9);
+    const grates = vents.map(([u, depth]) => {
+      const bars = [softBox(1.25, 0.05, 0.1, 0.01).translate(0, 0, 0.4), softBox(1.25, 0.05, 0.1, 0.01).translate(0, 0, -0.4)];
+      for (let i = -6; i <= 6; i++) bars.push(softBox(0.035, 0.05, 0.78, 0.008).translate(i * 0.095, 0, 0));
+      return fuse(bars).applyMatrix4(this.spot(u, 0.02, depth));
+    });
+    this.add(fuse(grates), mat.gunmetal(), { name: 'grilles' });
+    plumes(this, vents.map(([u, depth, high, hue]) => ({ at: new THREE.Vector3().setFromMatrixPosition(this.spot(u, 0.03, depth)).toArray(), high, hue })), concrete());
+
     // --- Pluie : elle tombe derrière la machine et sur les côtés, jamais dedans.
     const drops = [];
     for (let i = 0; i < 2600; i++) {
@@ -535,7 +552,7 @@ export class Neon extends Place {
     }
     const streak = fuse([new THREE.PlaneGeometry(0.012, 0.75), new THREE.PlaneGeometry(0.012, 0.75).rotateY(Math.PI / 2)]);
     const water = nodes.effect({}, () => mix(vec3(0.5, 0.65, 1), accent, 0.3).mul(smoothstep(0.375, 0, positionGeometry.y.abs())).mul(0.2).mul(day).mul(pour).toVec4(1), { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    this.add(shower(streak, water, drops, { high: tall + 16, speed: -17, vary: 0.15 }), null, { receive: false, name: 'pluie' });
+    this.add(shower(streak, water, drops, { high: tall + 16, speed: -17, vary: 0.15, blown: 0.7 }), null, { receive: false, name: 'pluie' });
   }
 }
 

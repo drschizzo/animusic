@@ -73,7 +73,7 @@ export const ROSE_LAYER = 2;
 const PROBE_BLEND = 0.35; // part de la face nouvelle dans la sonde (le reste : l'ancienne)
 
 /** La poussière de la halle, entre les étages : ce qui est derrière pâlit un peu, et la machine a une profondeur. */
-const HALL_AIR = { loss: [0.021, 0.022, 0.025], glow: [0.05, 0.056, 0.064], clear: 0.84, clumps: 0.25, sun: 0.0003 };
+const HALL_AIR = { loss: [0.021, 0.022, 0.025], glow: [0.05, 0.056, 0.064], clear: 0.84, clumps: 0.25, low: 0.5, sun: 0.0003 };
 
 /**
  * Machine unique : elle est filmée dans un atelier (workshop.js), éclairée comme un tournage. Une grande boîte à
@@ -838,7 +838,7 @@ export class Environment {
     for (const l of [this.fill, this.sky, ...this.rims, ...this.washes]) l.visible = false;
     this.workshop.group.visible = film && !elsewhere;
     nodes.cookie.uBays.value.set(-HALL.half, HALL.back, (HALL.front - HALL.back) / BAYS, film && !elsewhere ? 0.6 : 0);
-    this.place?.layout({ film, half: this.facade?.half ?? this.stageRadius, feet: this.facade?.feet ?? [], crest: this.facade?.height ?? 9, ceiling: this.grilY, wallR: this.wallRadius, stageR: this.stageRadius, rose: Boolean(this.rosed), sun: _s.set(...(film ? this.shot : this.salle).key.from).normalize().clone() });
+    this.place?.layout({ film, half: this.facade?.half ?? this.stageRadius, front: this.facade?.front, feet: this.facade?.feet ?? [], crest: this.facade?.height ?? 9, ceiling: this.grilY, wallR: this.wallRadius, stageR: this.stageRadius, rose: Boolean(this.rosed), sun: _s.set(...(film ? this.shot : this.salle).key.from).normalize().clone() });
     this.softbox.visible = true;
     // (Dans la salle, elle se mire aussi dans le parquet : moins vive, sinon il blanchit face à elle.)
     this.softbox.material.color.setHex((film ? this.shot : this.salle).key.color).multiplyScalar(film ? 13 : 2.5);
@@ -1076,6 +1076,8 @@ export class Environment {
     out.loss = air.loss.map((v) => v * h.loss);
     out.glow = air.glow.map((v, i) => v * h.glow[i]);
     out.sun = (air.sun ?? 0) * h.sun;
+    out.stage = this.filmed ? [1, 3, this.facade.half + 0.8] : [0, this.stageRadius, 0];
+    out.drift = (this._wall ?? 0) * 0.16 + this.blown; // (m)
     return out;
   }
 
@@ -1125,6 +1127,7 @@ export class Environment {
    */
   update(wall, pulse = 0, mood = null, spots = [], show = null, stir = null) {
     const lit = show ?? FULL_POWER;
+    this.blown = stir?.gust?.drift ?? 0;
     const scale = (name) => atScale(name, this.wide);
     const R = this.radius;
     const down = new THREE.Vector3(0, -1, 0);
