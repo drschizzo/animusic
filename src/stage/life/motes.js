@@ -3,7 +3,7 @@
 // caméra regarde, et la bille qui frappe passe toujours avant.
 
 import * as THREE from 'three';
-import { mx_fractal_noise_float, normalView, positionGeometry, positionViewDirection, select, vec3 } from 'three/tsl';
+import { cameraWorldMatrix, cross, exp, max, mx_fractal_noise_float, mx_noise_float, normalView, positionGeometry, positionViewDirection, select, smoothstep, vec2, vec3 } from 'three/tsl';
 import { planMotes, liveMotes } from '../../core/motes.js';
 import { strikesOf } from '../../core/shots.js';
 import { clamp } from '../../core/util.js';
@@ -29,38 +29,75 @@ const spray = (id, out, up) => {
   return [Math.cos(a) * v, up * (0.5 + 0.5 * lot(id, 3)), Math.sin(a) * v];
 };
 
-/** Un grain, `s` secondes après le choc : fly(id, s, q) remplit q { d: [x, y, z] depuis le choc, size, way: [x, y, z], light 0..1 }. */
+/** Un grain, `s` secondes après le choc : fly(id, s, q, frappe, rang) remplit q { d: [x, y, z] depuis le choc, size, way: [x, y, z], light 0..1 } ; ou ses réglages entiers, q.a et q.b. */
 const KINDS = {
-  // Une bouffée de poudre de bois prise dans la lumière, qui s'ouvre et se dissout ; quelques copeaux fins comme des cils en sortent.
+  // La poudre de bois chassée par le choc : un jet qui part de l'impact, s'enroule, s'effiloche et se perd dans la lumière, avec
+  // quelques copeaux fins comme des cils. Aucune frappe n'en soulève autant ni du même côté ; beaucoup n'en soulèvent presque pas.
   atelier: {
-    each: 6,
-    life: 2.4,
-    geometry: () => ball(3),
-    material: (trait) => nodes.grains(() => {
-      const f = facing();
-      const smoke = trait.w.lessThan(0); // (lumière négative : c'est une bouffée)
-      const n = mx_fractal_noise_float(positionGeometry.mul(1.7).add(trait.xyz.mul(37)).add(trait.w.mul(3)), 2, 2, 0.5).mul(0.9).add(0.55).clamp(0, 1.3);
-      const tone = vec3(1, 0.8, 0.55);
-      return select(smoke, tone.mul(f.pow(2.6)).mul(n).mul(trait.w.negate()), tone.mul(f).mul(trait.w.max(0)));
-    }),
-    tone: (hue, id) => color.setRGB(lot(id, 11), lot(id, 12), lot(id, 13)),
-    fly(id, s, q) {
-      const v = spray(id, 0.55, 0.7);
-      const k = 1 - Math.exp(-s * 5);
-      if (id % 3 === 0) {
-        q.d = [v[0] * 0.05 * k, 0.02 + 0.05 * k + 0.035 * s, v[2] * 0.05 * k + 0.02];
-        q.size = 0.018 + 0.05 * k + 0.02 * s;
-        q.light = -0.13 * clamp(s / 0.05, 0, 1) * (1 - s / 2.4) ** 2;
-        q.long = 1;
+    each: 7,
+    life: 2.6,
+    geometry: () => new THREE.PlaneGeometry(2, 2),
+    // Volute (a.x = 0) : une carte tournée vers l'œil, le long de son jet (b.xyz). Copeau : une lamelle dans le sens de sa course.
+    bend(p, n, a, b) {
+      const eye = cameraWorldMatrix[2].xyz;
+      const flat = b.xyz.sub(eye.mul(b.xyz.dot(eye).mul(0.8)));
+      const along = flat.div(max(flat.length(), 0.05));
+      const jet = along.mul(p.x.add(0.85)).add(cross(eye, along).mul(p.y.mul(a.w)));
+      return { p: select(a.x.lessThan(0.5), jet, vec3(p.x, 0, p.y.mul(a.x))), n };
+    },
+    material(trait, a) {
+      const m = nodes.grains(() => {
+        const [x, y] = [positionGeometry.x.mul(0.5).add(0.5), positionGeometry.y]; // x : 0 à l'impact, 1 au bout
+        const [age, seed] = [a.y, a.z];
+        // Le jet serpente, de plus en plus loin de l'impact ; l'air le brasse à deux échelles.
+        const q = vec2(x.mul(1.5).sub(age.mul(0.5)), y.mul(0.85));
+        const stir = vec2(mx_noise_float(vec3(q, seed)), mx_noise_float(vec3(q.add(7.3), seed.add(age.mul(0.6))))).toVar();
+        const off = y.sub(stir.x.mul(x).mul(1.15)).toVar();
+        const n = mx_fractal_noise_float(vec3(q.mul(vec2(1.7, 2.1)).add(stir.mul(0.9)), seed.mul(1.7).add(age.mul(0.5))), 3, 2.2, 0.55).toVar();
+        const wide = x.mul(0.5).add(0.16).add(stir.y.mul(0.22)).max(0.09);
+        const body = exp(off.div(wide).pow2().negate());
+        // Elle quitte l'impact, puis se troue de partout : les filaments restent les derniers.
+        const front = smoothstep(1, 0.45, x.add(n.mul(0.35)));
+        const tail = smoothstep(age.mul(0.75).sub(0.25), age.mul(0.75).add(0.3), x.add(n.mul(0.3)));
+        const cover = smoothstep(-0.25, 1.15, n.mul(1.35).add(body.mul(0.9)).sub(age.mul(0.55)).sub(0.15)).pow(1.25).mul(body.pow(0.75)).mul(front).mul(tail);
+        const edge = smoothstep(1, 0.7, y.abs()).mul(smoothstep(1, 0.8, x)).mul(smoothstep(0, 0.08, x));
+        const lamella = positionGeometry.x.abs().oneMinus().mul(positionGeometry.y.abs().oneMinus()).mul(1.6);
+        return vec3(1, 0.8, 0.55).mul(select(a.x.lessThan(0.5), cover.mul(edge), lamella)).mul(trait.w).max(0);
+      });
+      m.side = THREE.DoubleSide;
+      return m;
+    },
+    fly(id, s, q, hit, j) {
+      const own = hit.first + 1; // (le tirage de la frappe)
+      const dose = clamp(hit.force, 0.7, 2.2) * (0.12 + 0.88 * lot(own, 21) ** 1.8);
+      q.b = [0, 0, 0];
+      q.a = [0, 0, 0, 0];
+      if (j < 3) {
+        // Un jet principal ; parfois un second d'un autre côté ; parfois une nappe rasante.
+        const here = j === 0 || lot(own, 22 + j) < (j === 1 ? 0.4 : 0.28);
+        const turn = (lot(own, 25) + j * (0.3 + 0.3 * lot(own, 26))) * TAU;
+        const climb = j === 2 ? 0.06 : 0.1 + 1.3 * lot(id, 7) ** 1.4;
+        const pace = 2.2 + 4 * lot(id, 8);
+        const open = 1 - Math.exp(-s * pace);
+        const long = (0.05 + 0.13 * lot(id, 9) ** 1.3) * (0.6 + 0.5 * dose) * (j ? 0.75 : 1);
+        const end = 1.1 + 1.5 * lot(id, 10);
+        const age = s / end;
+        const drift = 0.012 + 0.03 * lot(id, 12);
+        q.d = [0.018 * s, 0.012 + drift * s, 0.02];
+        q.size = here && age < 1 ? long * (0.25 + 0.75 * open) * (1 + 0.28 * s) : 0;
+        q.b = [Math.cos(turn), climb + 0.35 * s, Math.sin(turn)]; // (l'air chaud le redresse)
+        q.a = [0, age, lot(id, 13) * 90, (j === 2 ? 0.5 : 0.65 + 0.6 * lot(id, 14)) * (0.8 + 0.35 * age)];
+        q.light = age < 1 ? 0.3 * Math.min(1, 0.3 + dose) * (0.55 + 0.45 * lot(id, 15)) * clamp(s / 0.05, 0, 1) * (1 - age) ** 0.9 : 0;
         q.way = [0, 0, 1];
         return;
       }
-      const x = k / 5;
+      const v = spray(id, 0.55, 0.7);
+      const x = (1 - Math.exp(-s * 5)) / 5;
       const turn = s * (4 + 5 * lot(id, 5)) + id;
       q.d = [v[0] * x + 0.025 * s * Math.sin(s * 1.3 + id), v[1] * x + 0.01 * s - 0.05 * s * s, v[2] * x + 0.025 * s * Math.cos(s * 1.1 + id * 2)];
-      q.size = 0.0009 + 0.0009 * lot(id, 4);
-      q.long = 3 + 3 * lot(id, 6);
-      q.light = 0.75 * clamp(s / 0.04, 0, 1) * (1 - s / 2.4) ** 1.4;
+      q.size = lot(id, 16) < 0.3 + dose * 0.6 ? 0.0008 + 0.0009 * lot(id, 4) : 0;
+      q.a = [2.5 + 4 * lot(id, 6), 0, 0, 0];
+      q.light = 0.75 * clamp(s / 0.04, 0, 1) * (1 - s / 2.6) ** 1.4;
       q.way = [Math.sin(turn), Math.cos(turn * 0.8), Math.cos(turn)];
     },
   },
@@ -151,8 +188,8 @@ export class Motes {
   constructor(world) {
     this.kind = KINDS[world];
     // (Allongé dans le sens de sa course : a.x.)
-    this.herd = new Herd(COUNT, (p, n, a) => still(vec3(p.x, p.y, p.z.mul(a.x)), n));
-    this.herd.part(this.kind.geometry(), this.kind.material(this.herd.trait(3)), { cast: false, name: 'matière' });
+    this.herd = new Herd(COUNT, this.kind.bend ?? ((p, n, a) => still(vec3(p.x, p.y, p.z.mul(a.x)), n)));
+    this.herd.part(this.kind.geometry(), this.kind.material(this.herd.trait(3), this.herd.trait(2)), { cast: false, name: 'matière' });
     this.used = new Uint8Array(COUNT);
     this.q = {};
   }
@@ -168,13 +205,18 @@ export class Motes {
     let last = -1;
     liveMotes(this.plan, t, kind.life, COUNT, (i, s, id, age) => {
       used[i] = 1;
-      kind.fly(id, age, q);
+      kind.fly(id, age, q, s, id - s.first);
       way.set(...q.way);
       if (way.lengthSq() < 1e-6) way.set(0, 0, 1);
       herd.place(i, s.p[0] + q.d[0], s.p[1] + q.d[1], s.p[2] + q.d[2], q.size, way);
-      herd.a(i).x = q.long ?? 1;
-      if (last !== s.k || kind.tone.length > 1) kind.tone(spots?.[s.k]?.hue, id), (last = s.k);
-      herd.b(i).set(color.r, color.g, color.b, q.light);
+      if (q.a) {
+        herd.a(i).set(...q.a);
+        herd.b(i).set(...q.b, q.light);
+      } else {
+        herd.a(i).x = q.long ?? 1;
+        if (last !== s.k) kind.tone(spots?.[s.k]?.hue), (last = s.k);
+        herd.b(i).set(color.r, color.g, color.b, q.light);
+      }
       // (Né à l'instant : il n'était nulle part avant, il n'a pas de traînée.)
       if (age < 0.02 || !before[i]) for (let k = 0; k < 4; k++) herd.was[i * 4 + k].copy(herd.now[i * 4 + k]);
     });
