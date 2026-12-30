@@ -206,7 +206,7 @@ export class Cranes {
     this.herd.part(craneGeometry(), paperSkin(this.herd), { name: 'grues' });
     this.lines = new Herd(COUNT, thread);
     const cotton = nodes.standard({ color: 0xe9dfc8, roughness: 1, metalness: 0 });
-    this.lines.part(new THREE.CylinderGeometry(0.0045, 0.0045, 1, 6, 1).translate(0, 0.5, 0), cotton, { name: 'fils des grues' });
+    this.lines.part(new THREE.CylinderGeometry(0.0016, 0.0016, 1, 6, 1).translate(0, 0.5, 0), cotton, { name: 'fils des grues' });
     this.herds = [this.herd, this.lines];
   }
 

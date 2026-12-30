@@ -162,6 +162,7 @@ export const MORPHO = {
   seed: 41,
   bend: flutter,
   options: { tour: [3.2, 6.4], hop: [2.2, 4.4], idle: [5, 15], out: [0.5, 1.2], up: [0.5, 1.7], body: 0.15 },
+  room: 0.1, // (m) air libre autour des ailes, quand il est posé
   dress: (herd) => herd.part(morphoGeometry(), wingSkin(herd), { name: 'morphos' }),
   pose(herd, one, i, s, { clock, dt, heard }) {
     const { r } = one;

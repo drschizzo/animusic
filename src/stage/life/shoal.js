@@ -1,4 +1,4 @@
-// Les anthias : quelques petits groupes qui passent et repassent près de la machine. Un poisson ne flotte pas, il avance, toujours
+// Les poissons articulés : quelques petits groupes qui passent et repassent près de la machine. Un poisson ne flotte pas, il avance, toujours
 // dans l'axe de son corps : deux ou trois coups de queue, puis il plane, le corps droit, et ralentit jusqu'aux suivants. Il vire en
 // se courbant. À l'accent il se plie en C, file droit devant lui, puis regagne le groupe à la nage.
 
@@ -7,11 +7,10 @@ import { covers, FILMING, framing } from '../../core/filming.js';
 import { clamp, smoothstep } from '../../core/util.js';
 import { dice } from '../places/kit.js';
 import { Herd } from './herd.js';
-import { fishGeometry, fishSkin, swim } from './fish.js';
+import { dressFish, LENGTH, swim } from './fish.js';
 
 const GROUPS = 7;
 const EACH = 4;
-const LENGTH = 0.17; // (m) du museau au pédoncule
 const CRUISE = 0.27; // (m/s) allure du groupe
 const TAU = Math.PI * 2;
 const way = new THREE.Vector3();
@@ -46,7 +45,7 @@ function along({ c, yaw, long, r, rise, wave, round }, s, side, up, out) {
 export class Shoal {
   constructor() {
     this.herd = new Herd(GROUPS * EACH, swim);
-    this.herd.part(fishGeometry(), fishSkin(this.herd), { name: 'anthias' });
+    dressFish(this.herd);
   }
 
   settle({ air, faces, film, half, crest, front, plan, ensemble, cast, spots, drum }) {
@@ -154,7 +153,7 @@ export class Shoal {
         up: 0.12 * Math.sin(i * 2.4 + g) + d.range(-0.03, 0.03),
         beat: d.range(1.15, 1.9), // (s) d'une relance à la suivante
         lag: 0.02 + 0.035 * i + d.range(0, 0.04),
-        size: LENGTH * d.range(0.84, 1.14),
+        size: d.range(0.84, 1.14),
         r: Array.from({ length: 8 }, () => d.next()),
         phase: d.range(0, TAU),
         yaw: null,

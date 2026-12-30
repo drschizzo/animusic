@@ -10,6 +10,7 @@ import { Cranes } from './crane.js';
 import { Drones } from './drone.js';
 import { MORPHO } from './morpho.js';
 import { Motes } from './motes.js';
+import { Mascot } from './mascot.js';
 import { Omen } from './omen.js';
 import { Roost } from './roost.js';
 import { Shoal } from './shoal.js';
@@ -29,8 +30,11 @@ export class Life {
     if (this.motes) this.herds = [...this.herds, this.motes.herd];
     /** Ce qui passe une seule fois, plus grand que la machine (core/event.js). */
     this.omen = this.kind ? new Omen(world) : null;
-    if (this.omen) this.herds = [...this.herds, ...this.omen.herds];
+    /** Le personnage du lieu : un seul, qu'on cherche d'un plan à l'autre. */
+    this.mascot = this.kind ? new Mascot(world) : null;
+    if (this.omen) this.herds = [...this.herds, ...this.omen.herds, this.mascot.herd];
     for (const h of this.herds) this.group.add(h.group);
+    if (this.mascot) this.group.add(this.mascot.group);
     for (const f of this.omen?.falls ?? []) this.group.add(f.mesh);
   }
 
@@ -41,7 +45,7 @@ export class Life {
   settle(o) {
     if (!this.kind) return;
     const wide = (o.film ? o.half : o.stageR) + 3;
-    const low = [-wide, 0, o.film ? Math.min(o.front - 0.6, this.kind.deep ?? 99) : -wide];
+    const low = [-wide, 0, o.film ? Math.min(o.front - 0.6, -1.2) : -wide];
     const high = [wide, o.crest + 4, o.film ? o.front + 5 : wide];
     const air = new OpenAir(o.triangles, low, high);
     o.balls((x, y, z) => air.mark(x, y, z));
@@ -49,13 +53,16 @@ export class Life {
     this.kind.settle({ ...o, air, cast: this.cast });
     this.motes.settle(o);
     this.omen.settle({ ...o, air });
+    this.mascot.settle({ ...o, air });
     this.ready = true;
   }
 
   /** Les plans du réalisateur : ceux qui filment le concert s'y placent. @param see (t) → pose de la caméra ; event : le plan du grand événement */
   film(shots, see, event = null) {
     if (!this.ready) return;
-    this.kind.film?.(shots, see);
+    // (Lui d'abord : les autres lui laissent la place.)
+    this.mascot.film(shots, see, event);
+    this.kind.film?.(shots, see, this.mascot.visits.map((v) => this.mascot.seats[v.seat].at));
     this.omen.stage(event, see);
   }
 
@@ -70,6 +77,7 @@ export class Life {
     this.kind.update(t, wall, jump ? 0 : dt, heard);
     this.motes.update(t, heard);
     this.omen.update(t);
+    this.mascot.update(t, heard);
     for (const h of this.herds) h.end(jump);
   }
 
@@ -77,5 +85,6 @@ export class Life {
     this.group.removeFromParent();
     for (const h of this.herds) h.dispose();
     this.omen?.dispose();
+    this.mascot?.dispose();
   }
 }

@@ -11,10 +11,10 @@ import { dice } from '../places/kit.js';
 import { thread } from './crane.js';
 import { dragonSkin, flutter, headGeometry, ringGeometry } from './dragon.js';
 import { Herd } from './herd.js';
-import { cruise, whaleGeometry, whaleSkin } from './whale.js';
+import { cruise, dressWhale, LONG } from './whale.js';
 
 const TAU = Math.PI * 2;
-const WHALE = { long: 7.6, half: 2.6, tall: 0.75 }; // (m) longueur, demi-envergure, demi-hauteur
+const WHALE = { long: LONG, half: 2.6, tall: 0.75 }; // (m) longueur, demi-envergure, demi-hauteur
 const RINGS = 40;
 const DRAGON = { size: 0.52, step: 0.4, half: 1, tall: 0.6, rods: 9 };
 // Grosseur de chaque anneau, et sa place le long du corps (m) : ils se touchent, jusqu'au bout de la queue.
@@ -74,7 +74,7 @@ export class Omen {
     this.event = null;
     if (world === 'abysses') {
       this.whale = new Herd(1, cruise);
-      this.whale.part(whaleGeometry(), whaleSkin(this.whale), { cast: false, name: 'baleine' }); // (son ombre est peinte dans la lumière : elle dépasse du cadre d'ombre)
+      dressWhale(this.whale);
       this.herds.push(this.whale);
     } else if (world === 'papier') {
       this.body = new Herd(RINGS, flutter);
@@ -82,7 +82,7 @@ export class Omen {
       this.head = new Herd(1, flutter);
       this.head.part(headGeometry(), dragonSkin(this.head), { name: 'tête du dragon' });
       this.rods = new Herd(DRAGON.rods, thread);
-      this.rods.part(new THREE.CylinderGeometry(0.006, 0.006, 1, 6, 1).translate(0, 0.5, 0), nodes.standard({ color: 0xe9dfc8, roughness: 1, metalness: 0 }), { name: 'fils du dragon' });
+      this.rods.part(new THREE.CylinderGeometry(0.0025, 0.0025, 1, 6, 1).translate(0, 0.5, 0), nodes.standard({ color: 0xe9dfc8, roughness: 1, metalness: 0 }), { name: 'fils du dragon' });
       this.herds.push(this.body, this.head, this.rods);
     } else if (world === 'temple') {
       const streak = new THREE.PlaneGeometry(0.009, 0.5);
@@ -233,7 +233,7 @@ export class Omen {
       p0.y += 0.12 * Math.sin(beat);
       // Elle roule un peu vers nous : on voit sa gorge et son œil.
       const roll = (way.x > 0 ? 1 : -1) * (0.3 + 0.12 * Math.sin(t * 0.5));
-      this.whale.place(0, p0.x, p0.y, p0.z, WHALE.long, way, roll);
+      this.whale.place(0, p0.x, p0.y, p0.z, 1, way, roll);
       this.whale.a(0).set(0.42, beat, 0.32 * Math.sin(t * 0.95) - 0.1, 0.12 * Math.sin(t * 0.4));
       return;
     }

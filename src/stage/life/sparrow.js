@@ -1,11 +1,12 @@
-// Les moineaux de la halle : ils nichent dans la charpente et se posent sur la machine. Petites boules de plumes, la tête sans cesse
-// en alerte ; ils sautillent, se lissent, et au premier accent partent d'un bond dans un froissement d'ailes.
+// Les oiseaux automates de la halle : un corps de bois tourné, des plumes de laiton découpées une à une, une clé dans le dos. Leur
+// mouvement est celui d'un petit rouage : la tête va d'un point à l'autre par saccades ; au premier accent ils partent d'un bond.
 
 import * as THREE from 'three';
-import { attribute, cos, float, floor, fract, fwidth, max, mix, normalView, positionGeometry, positionViewDirection, sin, smoothstep, step, vec2, vec3 } from 'three/tsl';
+import { attribute, cos, float, mix, sin, smoothstep, step, vec3 } from 'three/tsl';
 import { clamp, lerp, smoothstep as ease } from '../../core/util.js';
 import { nodes } from '../../render/gpu.js';
-import { wear } from '../../render/skins.js';
+import { mat } from '../../render/materials.js';
+import { grained } from '../../views/grain.js';
 import { tube } from '../places/kit.js';
 import { assemble, mirrored, profile, rigged, sheet } from './herd.js';
 
@@ -31,21 +32,24 @@ function feather(a, b, w, out) {
   return (u, v) => {
     const k = v * 2 - 1;
     const wide = w * Math.min(1, 0.45 + 2.2 * u) * Math.sqrt(Math.max(0, 1 - Math.max(0, (u - 0.8) / 0.2) ** 2.2));
-    return A.clone().addScaledVector(D, u).addScaledVector(S, wide * k).addScaledVector(N, 0.01 * (1 - k * k) * w);
+    return A.clone().addScaledVector(D, u).addScaledVector(S, wide * k).addScaledVector(N, (0.12 * (1 - k * k) + 0.22 * Math.max(0, 1 - Math.abs(k) * 5)) * w);
   };
 }
 
-export function sparrowGeometry() {
-  const list = [];
-  const open = [];
+/** Trois matières : bois, laiton, verre. */
+function pieces() {
+  const kit = { wood: [[], [], []], brass: [[], [], []], glass: [[], [], []] };
+  let [list, open, faces] = kit.wood;
   // Position ailes ouvertes, pour les plumes ; ailleurs, la même qu'au repos.
-  const put = (g, spread = null) => {
+  const put = (g, spread = null, turned = null) => {
     list.push(g);
     open.push(spread ?? g.attributes.position.array);
+    faces.push(turned ?? g.attributes.normal.array);
   };
-  const both = (g, spread = null) => {
-    put(g, spread);
-    put(mirrored(g, 3), spread && Float32Array.from(spread, (v, i) => (i % 3 ? v : -v)));
+  const both = (g, spread = null, turned = null) => {
+    const flip = (list) => list && Float32Array.from(list, (v, i) => (i % 3 ? v : -v));
+    put(g, spread, turned);
+    put(mirrored(g, 3), flip(spread), flip(turned));
   };
   put(sheet(40, 36, (s, j) => {
     const a = j * TAU - Math.PI / 2;
@@ -63,16 +67,24 @@ export function sparrowGeometry() {
     const cheek = 1 + 0.05 * Math.exp(-(((s - 0.52) / 0.16) ** 2)) * Math.max(0, -d + 0.4);
     return { p: [NECK[0] + r * c * 0.93 * cheek, SKULL[1] + r * d * crown, SKULL[2] + 0.2 * Math.cos(th)], rig: [1, s, d, c < 0 ? -1 : 1] };
   }, { closed: true }));
-  // Le cou : un manchon de plumes du poitrail à la nuque, qui se tord avec la tête. Un moineau n'a pas de cou visible.
-  put(sheet(18, 36, (s, j) => {
+  [list, open, faces] = kit.brass;
+  // Le cou : un soufflet de laiton, qui se tord avec la tête.
+  put(sheet(48, 40, (s, j) => {
     const a = j * TAU - Math.PI / 2;
     const [c, d] = [Math.cos(a), Math.sin(a)];
     const [y, z] = [lerp(-0.02, SKULL[1] - 0.01, s), lerp(0.1, SKULL[2] - 0.01, s)];
     const l = Math.hypot(SKULL[1] + 0.01, SKULL[2] - 0.11);
     const [ay, az] = [(SKULL[1] + 0.01) / l, (SKULL[2] - 0.11) / l];
-    const r = lerp(0.212, 0.158, s) + 0.026 * Math.sin(s * Math.PI);
+    const r = lerp(0.172, 0.142, s) + 0.012 * Math.sin(s * TAU * 5);
     return { p: [r * c * 0.97, y + r * d * az, z - r * d * ay], rig: [10, s, d, c < 0 ? -1 : 1] };
   }, { closed: true }));
+  // La clé du ressort, plantée dans le dos : une tige, deux ailettes ajourées.
+  const key = [
+    rigged(new THREE.CylinderGeometry(0.018, 0.022, 0.03, 18).translate(0, 0.212, -0.04), [0, 0, 0, 0]),
+    rigged(new THREE.CylinderGeometry(0.011, 0.011, 0.1, 12).translate(0, 0.265, -0.04), [0, 0, 0, 0]),
+    ...[-1, 1].map((k) => rigged(new THREE.TorusGeometry(0.036, 0.0095, 10, 26).scale(1, 0.85, 0.7).rotateY(0.5).translate(k * 0.038 * Math.cos(0.5), 0.325, -0.04 - k * 0.038 * Math.sin(0.5)), [0, 0, 0, 0])),
+  ];
+  key.forEach((g) => put(g));
   // Bec conique, deux mandibules et leur commissure.
   const bill = (up_) => sheet(10, 18, (s, j) => {
     const a = j * Math.PI + (up_ ? 0 : Math.PI);
@@ -81,8 +93,13 @@ export function sparrowGeometry() {
   });
   put(bill(true));
   put(bill(false));
-  const eye = new THREE.SphereGeometry(0.026, 18, 14).translate(0.142, SKULL[1] + 0.03, SKULL[2] + 0.088);
-  both(rigged(eye, [3, 0, 0, 1]));
+  const look = new THREE.Vector3(0.86, 0.16, 0.48).normalize();
+  const facing = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), look);
+  const socket = [0.146, SKULL[1] + 0.028, SKULL[2] + 0.075];
+  both(rigged(new THREE.TorusGeometry(0.029, 0.0075, 10, 26).applyQuaternion(facing).translate(...socket), [3, 0, 0, 1]));
+  [list, open, faces] = kit.glass;
+  both(rigged(new THREE.SphereGeometry(0.028, 18, 14).scale(1, 1, 0.6).applyQuaternion(facing).translate(...socket), [3, 0, 0, 1]));
+  [list, open, faces] = kit.brass;
   // Pattes : cuisse emplumée, tarse, trois doigts devant et un derrière, chacun sa griffe.
   const foot = (x, z) => {
     const g = [rigged(tube([[x * 0.95, -0.17, z + 0.02], [x, -0.225, z - 0.045]], (t) => 0.052 - 0.034 * t, { segments: 8, sides: 12 }), [0, 0.45, -0.7, 1])];
@@ -98,7 +115,7 @@ export function sparrowGeometry() {
   for (let i = 0; i < 10; i++) {
     const k = (i - 4.5) / 4.5;
     const f = feather([k * 0.045, 0.0 - Math.abs(k) * 0.008 + (i % 2) * 0.004, -0.44], [k * 0.1, -0.045 - Math.abs(k) * 0.012, -0.93 + Math.abs(k) * 0.03], 0.034, [0, 1, 0]);
-    put(sheet(12, 4, (u, v) => ({ p: f(u, v).toArray(), rig: [5, u, v, 0] })));
+    put(sheet(8, 6, (u, v) => ({ p: f(u, v).toArray(), rig: [5, u, v, 0] })));
   }
   // Aile : trois rangs de plumes. Repliées, elles se glissent les unes sous les autres le long du flanc ; ouvertes, en éventail.
   const wing = [];
@@ -138,8 +155,8 @@ export function sparrowGeometry() {
     const lift = row * 0.004 - (row ? 0 : 0.002 * (k % 2));
     const f = feather(ra.map((v, i) => v + (i === 0 ? lift : 0)), rb.map((v, i) => v + (i === 0 ? lift : 0)), w * (row ? 1 : 0.9), out);
     const o = feather(oa, ob, w * 1.28, [0, 1, 0]);
-    wing.push(sheet(12, 4, (u, v) => ({ p: f(u, v).toArray(), rig: [6 + row, u, v, 1] })));
-    spread.push(sheet(12, 4, (u, v) => ({ p: o(u, v).toArray(), rig: [0, 0, 0, 0] })));
+    wing.push(sheet(8, 6, (u, v) => ({ p: f(u, v).toArray(), rig: [6 + row, u, v, 1] })));
+    spread.push(sheet(8, 6, (u, v) => ({ p: o(u, v).toArray(), rig: [0, 0, 0, 0] })));
   };
   for (let k = 0; k < 17; k++) quill(0, k, 17);
   for (let k = 0; k < 11; k++) quill(1, k, 11);
@@ -151,24 +168,40 @@ export function sparrowGeometry() {
   wide.setIndex(shut.index.clone());
   wing.push(shut);
   spread.push(wide);
-  const total = Float32Array.from(spread.flatMap((g) => Array.from(g.attributes.position.array)));
-  both(assemble(wing), total);
-  const g = assemble(list);
-  const all = new Float32Array(g.attributes.position.count * 3);
-  let at = 0;
-  for (const o of open) all.set(o, at), (at += o.length);
-  g.setAttribute('open', new THREE.BufferAttribute(all, 3));
-  return g;
+  const all = (name) => Float32Array.from(spread.flatMap((g) => Array.from(g.attributes[name].array)));
+  both(assemble(wing), all('position'), all('normal'));
+  return Object.fromEntries(Object.entries(kit).map(([name, [parts, wide, sides]]) => {
+    const g = assemble(parts);
+    for (const [key, arrays] of [['open', wide], ['openNormal', sides]]) {
+      const all = new Float32Array(g.attributes.position.count * 3);
+      let at = 0;
+      for (const o of arrays) all.set(o, at), (at += o.length);
+      g.setAttribute(key, new THREE.BufferAttribute(all, 3));
+    }
+    // (En vraie grandeur : les matières se lisent en mètres.)
+    g.scale(SIZE, SIZE, SIZE);
+    return [name, g];
+  }));
+}
+
+function dress(herd) {
+  const { wood, brass, glass } = pieces();
+  // (Le corps et la tête sont pris dans le même billot, le fil couché du bec à la queue.)
+  wood.userData.carved = true;
+  herd.part(grained(wood, true), Object.assign(mat.wood(0x9c6c3e), { side: THREE.DoubleSide }), { name: 'oiseaux' });
+  herd.part(brass, Object.assign(mat.brass(), { side: THREE.DoubleSide }), { name: 'plumes de laiton' });
+  herd.part(glass, nodes.physical({ color: 0x040303, roughness: 0.04, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02 }), { cast: false, name: 'yeux de verre' });
 }
 
 /** a : ailes ouvertes 0..1, battement (rad), lacet et site de la tête ; b : assiette du corps (rad), pattes repliées, queue (rad), tirage. */
-function perchAndFly(p, n, a, b) {
+function perchAndFly(rest, n, a, b) {
+  const p = rest.div(SIZE);
   const rig = attribute('rig', 'vec4');
   const ajar = attribute('open', 'vec3');
   const wing = step(5.5, rig.x).mul(step(rig.x, 9.5));
   // L'aile : de repliée à ouverte, puis elle bat autour de l'épaule, la main en retard.
   let q = mix(p, ajar, wing.mul(a.x));
-  let m = mix(n, vec3(0, 1, 0), wing.mul(a.x));
+  let m = mix(n, attribute('openNormal', 'vec3'), wing.mul(a.x)).normalize();
   const reach = q.x.abs().sub(SHOULDER[0]).max(0);
   const w = a.y.mul(reach.mul(0.45).add(0.8)).mul(wing).mul(a.x).mul(rig.w).toVar();
   const [s, c] = [sin(w), cos(w)];
@@ -200,93 +233,7 @@ function perchAndFly(p, n, a, b) {
   const none = [float(0), float(0), float(0)];
   q = swivel(q, nk);
   m = swivel(m, none);
-  return { p: q.add(vec3(0, HIP, 0)), n: m };
-}
-
-function plumage(herd) {
-  const m = nodes.physical({ color: 0xffffff, roughness: 0.8, metalness: 0, side: THREE.DoubleSide });
-  return wear(m, `life:sparrow|${herd.id}`, () => {
-    const rig = attribute('rig', 'vec4').toVarying('vBirdRig');
-    const at = positionGeometry.toVarying('vBirdAt');
-    const one = herd.trait(3);
-    const is = (k) => step(k - 0.5, rig.x).mul(step(rig.x, k + 0.5));
-    const [body, head, bill, eye, leg] = [is(0).add(is(9)).add(is(10)).toVar(), is(1).toVar(), is(2), is(3).toVar(), is(4)];
-    const vane = step(4.5, rig.x).mul(step(rig.x, 8.5)).toVar();
-    // Petites plumes du corps : des tuiles arrondies, molles, dont les barbes s'ouvrent vers la pointe.
-    const q = mix(vec2(at.z.mul(-21), at.y.mul(23).add(at.x.abs().mul(13))), vec2(at.z.mul(-30), at.y.mul(26).add(at.x.abs().mul(12))), head).toVar();
-    const tile = (k) => {
-      const v = q.add(vec2(k, 0));
-      const col = floor(v.x);
-      const off = fract(col.mul(0.5));
-      const y = v.y.add(off).add(sin(col.mul(7.1)).mul(0.13));
-      const d = vec2(fract(v.x), fract(y).sub(0.5)).toVar();
-      const rim = float(1).sub(d.y.mul(d.y).mul(2.4));
-      return { d, rim, on: smoothstep(rim.add(0.16), rim.sub(0.3), d.x.add(sin(d.y.mul(41).add(col.mul(3))).mul(0.06))), id: fract(sin(col.mul(12.99).add(floor(y).mul(78.2))).mul(43758.5)) };
-    };
-    const [t0, t1] = [tile(0), tile(1)];
-    const px = max(fwidth(q.x), fwidth(q.y)).toVar();
-    const near = smoothstep(0.75, 0.25, px).mul(body.add(head)).toVar();
-    const rise = mix(t1.d.x.mul(0.5), t0.d.x.mul(0.5).add(0.5), t0.on).toVar();
-    const luck = mix(t1.id, t0.id, t0.on).toVar();
-    const barb = sin(q.y.mul(34).add(q.x.mul(9)).add(luck.mul(20))).mul(smoothstep(0.09, 0.03, px)).toVar();
-    // Trois livrées : femelle (0), mâle (1), et un cousin qu'on repère de loin, le rouge-gorge (2).
-    const robin = step(1.5, one.w).toVar();
-    const cock = step(0.5, one.w).mul(robin.oneMinus()).toVar();
-    const ember = vec3(0.68, 0.17, 0.022).mul(luck.mul(0.35).add(0.8));
-    const olive = vec3(0.13, 0.1, 0.055);
-    // Livrée du mâle : calotte grise, nuque marron, joue blanche, bavette noire ; dos brun strié, ventre gris-beige.
-    const h = rig.z;
-    const chestnut = vec3(0.2, 0.066, 0.022);
-    const buff = vec3(0.4, 0.34, 0.27);
-    const grey = vec3(0.17, 0.165, 0.155);
-    const streak = smoothstep(0.25, 0.75, sin(at.x.mul(64)).mul(0.5).add(0.5).add(luck.sub(0.5).mul(0.6)));
-    const mantle = mix(mix(vec3(0.21, 0.125, 0.06), chestnut, luck.mul(0.7)), vec3(0.018, 0.013, 0.01), streak.mul(smoothstep(0.62, 0.35, rig.y)));
-    const upper = mix(mix(mantle, vec3(0.17, 0.14, 0.1), smoothstep(0.55, 0.72, rig.y)), olive, robin);
-    const under = mix(buff, vec3(0.52, 0.48, 0.42), smoothstep(-0.4, -0.95, h));
-    const bibLow = smoothstep(0.23, 0.12, rig.y.add(at.x.abs().mul(0.35))).mul(smoothstep(0.35, 0, h));
-    const neck = is(10).toVar();
-    const plain = mix(mix(under, upper, smoothstep(0.12, 0.42, h.add(luck.sub(0.5).mul(0.22)))), vec3(0.012, 0.011, 0.012), bibLow.mul(cock.mul(0.95).mul(neck.oneMinus())));
-    // Le cou fond le dos dans la nuque, et la bavette du mâle dans le poitrail.
-    const throat = smoothstep(-0.3, -0.62, h).mul(smoothstep(0.2, 0.55, rig.y));
-    const collar = mix(mix(mix(buff, vec3(0.5, 0.46, 0.4), smoothstep(0.3, 0.9, rig.y)), mix(mantle, mix(vec3(0.17, 0.12, 0.075), chestnut, cock), smoothstep(0.35, 0.85, rig.y)), smoothstep(0.02, 0.4, h.add(luck.sub(0.5).mul(0.25)))), vec3(0.012, 0.011, 0.012), throat.mul(cock).mul(0.95));
-    const breast = smoothstep(0.52, 0.36, rig.y).mul(smoothstep(0.34, 0.12, h)).toVar();
-    const coat = mix(mix(plain, collar, neck), mix(mix(plain, ember, breast), mix(ember, olive, smoothstep(0.5, 0.75, h.add(rig.y.mul(0.25)))), neck), robin);
-    // (Tête : s de l'avant à l'arrière, h du menton à la calotte.)
-    const cap = smoothstep(0.42, 0.56, h.add(luck.sub(0.5).mul(0.1)));
-    const nape = smoothstep(0.36, 0.46, rig.y).mul(smoothstep(-0.12, 0.12, h)).mul(smoothstep(0.93, 0.8, h));
-    const cheek = mix(vec3(0.62, 0.59, 0.53), vec3(0.42, 0.38, 0.33), smoothstep(0.4, 0.8, rig.y));
-    const mask = smoothstep(0.17, 0.08, h.sub(0.24).sub(rig.y.mul(0.1)).abs()).mul(smoothstep(0.42, 0.34, rig.y));
-    const bib = smoothstep(-0.38, -0.56, h.add(rig.y.mul(0.2))).mul(smoothstep(0.75, 0.55, rig.y)).add(smoothstep(0.16, 0.1, rig.y)).clamp(0, 1);
-    const male = mix(mix(mix(cheek, chestnut, nape), grey, cap), vec3(0.012, 0.011, 0.012), max(mask, bib));
-    // Femelle : brun doux, un sourcil clair.
-    const brow = smoothstep(0.1, 0.04, h.sub(0.42).abs()).mul(smoothstep(0.25, 0.36, rig.y)).mul(smoothstep(0.75, 0.6, rig.y));
-    const hen = mix(mix(buff.mul(0.85), vec3(0.17, 0.12, 0.075), smoothstep(0.05, 0.3, h)), vec3(0.5, 0.42, 0.3), brow);
-    // (Rouge-gorge : le front, les joues et la gorge ; calotte olive.)
-    const flush = mix(ember, olive, max(smoothstep(0.5, 0.62, h.add(rig.y.mul(0.2))), smoothstep(0.6, 0.75, rig.y)));
-    const face = mix(mix(hen, male, cock), flush, robin);
-    const soft = coat.mul(body).add(face.mul(head)).mul(luck.sub(0.5).mul(0.3).mul(near).add(1)).mul(rise.mul(0.2).mul(near).add(0.86)).mul(barb.mul(0.07).add(1));
-    // Pennes : rachis, barbes obliques, cœur sombre, liseré fauve ; une barre blanche sur les couvertures.
-    const [u, v] = [rig.y, rig.z.sub(0.5).mul(2).toVar()];
-    const shaft = smoothstep(0.09, 0.03, v.abs()).mul(smoothstep(0.5, 0.2, fwidth(v)));
-    const comb = sin(u.mul(170).add(v.abs().mul(46))).mul(smoothstep(1.4, 0.5, fwidth(u.mul(170)))).toVar();
-    const edge = smoothstep(0.52, 0.86, max(v.abs(), smoothstep(0.86, 1, u)));
-    const dark = mix(vec3(0.045, 0.032, 0.023), mix(vec3(0.1, 0.066, 0.04), chestnut, cock), is(8).mul(0.85));
-    const rufous = mix(vec3(0.27, 0.15, 0.07), vec3(0.32, 0.12, 0.045), is(8));
-    const bar = is(8).mul(smoothstep(0.84, 0.9, u)).mul(cock);
-    const quill = mix(mix(dark, mix(vec3(0.19, 0.13, 0.08), rufous, cock), edge.mul(is(6).mul(0.4).add(0.4))), vec3(0.7, 0.66, 0.58), bar).mul(comb.mul(0.12).add(1)).mul(shaft.mul(-0.45).add(1)).toVar();
-    const horn = mix(mix(vec3(0.03, 0.027, 0.028), vec3(0.17, 0.12, 0.07), step(h, 0)), vec3(0.2, 0.14, 0.08), step(one.w, 0.5));
-    const shin = mix(vec3(0.27, 0.15, 0.1), vec3(0.04, 0.03, 0.025), smoothstep(0.82, 0.9, rig.y)).mul(sin(at.y.mul(190).add(rig.y.mul(60))).mul(0.12).add(0.95));
-    const color = soft.add(quill.mul(vane)).add(horn.mul(bill)).add(shin.mul(leg)).add(vec3(0.006, 0.004, 0.003).mul(eye)).toVar();
-    // Duvet : le contour du corps s'éclaire à contre-jour.
-    const facing = positionViewDirection.dot(normalView).abs().clamp(0, 1);
-    const fuzz = facing.oneMinus().pow(3).mul(body.add(head));
-    return {
-      color: color.mul(fuzz.mul(0.5).add(1)),
-      rough: float(0.86).mul(eye.oneMinus()).sub(bill.mul(0.45)).sub(leg.mul(0.3)).sub(vane.mul(0.22)).add(eye.mul(0.05)).clamp(0.04, 1),
-      normal: nodes.embossed(rise.mul(near).mul(0.00038).add(barb.mul(near).mul(0.00008)).add(comb.mul(vane).mul(0.00006)).add(shaft.mul(vane).mul(0.0003))),
-      glow: color.mul(vane.mul(0.05).add(0.035)).add(color.mul(fuzz).mul(0.25)),
-    };
-  });
+  return { p: q.add(vec3(0, HIP, 0)).mul(SIZE), n: m };
 }
 
 const way = new THREE.Vector3();
@@ -307,7 +254,7 @@ export const SPARROW = {
   seed: 53,
   bend: perchAndFly,
   options: { startle: [0.02, 0.34], tour: [2.1, 4], hop: [1.1, 2], idle: [9, 24], out: [0.7, 1.7], up: [0.5, 1.9], body: 0.2, apart: 0.3, bold: 0.1 },
-  dress: (herd) => herd.part(sparrowGeometry(), plumage(herd), { name: 'moineaux' }),
+  dress,
   pose(herd, one, i, s, { clock, dt, heard }) {
     const { r } = one;
     const { air } = s;
@@ -339,12 +286,12 @@ export const SPARROW = {
     const climb = clamp(Math.atan2(s.vy, 0.6 + speed), -0.7, 0.9);
     // À l'atterrissage, il se cabre et freine des deux ailes.
     const flare = air * ease(clamp(1 - s.until / 0.5, 0, 1));
-    const size = SIZE * (0.92 + 0.16 * r[6]);
+    const size = 0.92 + 0.16 * r[6];
     way.set(Math.sin(one.yaw), 0, Math.cos(one.yaw));
     herd.place(i, s.x, s.y + wave + 0.032 * 4 * hop * (1 - hop) - 0.0004, s.z, size, way, air * clamp(-Math.atan2(Math.sin(want - one.yaw), Math.cos(want - one.yaw)) * 0.8, -0.7, 0.7), up.set(0, 1, 0));
     const wings = Math.max(burst, 0) * clamp(Math.min(s.since / 0.07, 40), 0, 1) * (air > 0 ? 1 : 0);
     const upright = lerp(0.3 + 0.2 * r[0] + 0.16 * alert - 0.3 * preen, climb * 0.7 + 0.12, air) + flare * 0.65;
     herd.a(i).set(wings, stroke, headYaw, headPitch);
-    herd.b(i).set(upright, air, 0.1 * Math.max(0, Math.sin(clock * 1.3 + r[1] * TAU)) ** 8 * 3 - 0.16 * flare + 0.08 * alert, i % 3 === 0 ? 2 : r[3] < 0.6 ? 1 : 0);
+    herd.b(i).set(upright, air, 0.1 * Math.max(0, Math.sin(clock * 1.3 + r[1] * TAU)) ** 8 * 3 - 0.16 * flare + 0.08 * alert, 0);
   },
 };
