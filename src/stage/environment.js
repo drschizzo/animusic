@@ -8,6 +8,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from '../views/merge.js';
 import { tex, mat, fx, base } from '../render/materials.js';
 import { RAW, WEBGPU, nodes, shared } from '../render/gpu.js';
+import { hourAt } from '../core/hours.js';
 import { DEFAULT_THEME, moodFor, moodGain, theme, withTheme } from '../core/theme.js';
 // Préfiltrage d'environnement en une passe pour tous les niveaux (three en fait une par
 // face et par niveau) : la sonde de reflets le refait toutes les six images.
@@ -822,8 +823,6 @@ export class Environment {
       l.distance = throwTo + az * 1.1;
     });
     this.setPlace();
-    const c = this.key.shadow.camera;
-    this.keyArea.uExtent.value.set(c.right - c.left, c.top - c.bottom, c.far - c.near);
   }
 
   /** Le lieu : l'atelier de la machine unique, ou la salle de concert. Suit `facade` (voir setRadius). */
@@ -857,45 +856,49 @@ export class Environment {
     this.probe.filled.clear();
     this.keyArea.uSpread.value = look.key.spread;
     this.scene.fog.density = look.fog;
-    if (!film) {
-      const R = this.stageRadius;
-      const target = this.key.target.position.set(0, 1.5, this.rig.position.z);
-      const from = _s.set(...this.salle.key.from).normalize();
-      this.key.position.copy(target).addScaledVector(from, R * 2 + 14);
-      this.softbox.position.copy(target).addScaledVector(from, R + 6);
-      this.softbox.lookAt(target);
-      // Cadre d'ombre au plus juste : le plateau, jusqu'en haut de ce qui y est posé, et le pied de la conque.
-      const c = this.key.shadow.camera;
-      c.position.copy(this.key.position);
-      c.lookAt(target);
-      c.updateMatrixWorld();
-      const box = new THREE.Box3();
-      const high = Math.min(this.grilY - 1, 11);
-      for (let i = 0; i < 16; i++) for (const y of [0, high]) box.expandByPoint(c.worldToLocal(_p.set(Math.sin(i * 0.3927) * R, y, Math.cos(i * 0.3927) * R)));
-      Object.assign(c, { left: box.min.x, right: box.max.x, bottom: box.min.y, top: box.max.y, near: Math.max(0.5, -box.max.z - 6), far: -box.min.z + 6 });
-      c.updateProjectionMatrix();
-      if (!this.probeFaces) this.useStudio();
-      return;
+    if (film && !this.place) this.workshop.layout(this.grilY, this.facade.height);
+    if (film) this.probePosition.set(0, this.facade.height * 0.42, this.facade.front + 3.5);
+    this.aim(this.hours?.rise, this.hours?.turn);
+    if (!film && !this.probeFaces) this.useStudio();
+  }
+
+  /**
+   * Pose la lumière principale, `rise` et `turn` degrés plus haut et plus à cour que réglée (le soleil tourne, core/hours.js), et son
+   * cadre d'ombre au plus juste : la machine, le mur derrière elle et le sol devant ; ou le plateau, jusqu'en haut de ce qui y est
+   * posé, et le pied de la conque.
+   */
+  aim(rise = 0, turn = 0) {
+    this.aimed = { rise, turn };
+    const film = this.filmed;
+    const from = _s.set(...(film ? this.shot : this.salle).key.from).normalize();
+    if (rise || turn) {
+      const RAD = Math.PI / 180;
+      const high = THREE.MathUtils.clamp(Math.asin(from.y) + rise * RAD, 0.16, 1.45);
+      const way = Math.atan2(from.x, from.z) + turn * RAD;
+      from.set(Math.sin(way) * Math.cos(high), Math.sin(high), Math.cos(way) * Math.cos(high));
     }
-    const { half, height: crest, front } = this.facade;
-    if (!this.place) this.workshop.layout(this.grilY, crest);
-    const target = new THREE.Vector3(0, crest * 0.45, 0);
-    const from = new THREE.Vector3(...this.shot.key.from).normalize();
-    this.key.target.position.copy(target);
-    this.key.position.copy(target).addScaledVector(from, 45);
-    this.softbox.position.copy(target).addScaledVector(from, 21);
+    this.place?.u.sun.value.copy(from);
+    const R = this.stageRadius;
+    const target = this.key.target.position.set(0, film ? this.facade.height * 0.45 : 1.5, film ? 0 : this.rig.position.z);
+    this.key.position.copy(target).addScaledVector(from, film ? 45 : R * 2 + 14);
+    this.softbox.position.copy(target).addScaledVector(from, film ? 21 : R + 6);
     this.softbox.lookAt(target);
-    this.probePosition.set(0, crest * 0.42, front + 3.5);
-    // Cadre d'ombre au plus juste : la machine, le mur derrière elle et le sol devant.
     const c = this.key.shadow.camera;
     c.position.copy(this.key.position);
     c.lookAt(target);
     c.updateMatrixWorld();
-    this.crest = crest;
     const box = new THREE.Box3();
-    for (const x of [-half - 1.5, half + 1.5]) for (const y of [0, crest + 3]) for (const z of [HALL.back, front + (this.place ? 9 : 1.5)]) box.expandByPoint(c.worldToLocal(_p.set(x, y, z)));
-    Object.assign(c, { left: box.min.x, right: box.max.x, bottom: box.min.y, top: box.max.y, near: -box.max.z - 2, far: -box.min.z + 1 });
+    if (film) {
+      const { half, height: crest, front } = this.facade;
+      this.crest = crest;
+      for (const x of [-half - 1.5, half + 1.5]) for (const y of [0, crest + 3]) for (const z of [HALL.back, front + (this.place ? 9 : 1.5)]) box.expandByPoint(c.worldToLocal(_p.set(x, y, z)));
+    } else {
+      const high = Math.min(this.grilY - 1, 11);
+      for (let i = 0; i < 16; i++) for (const y of [0, high]) box.expandByPoint(c.worldToLocal(_p.set(Math.sin(i * 0.3927) * R, y, Math.cos(i * 0.3927) * R)));
+    }
+    Object.assign(c, { left: box.min.x, right: box.max.x, bottom: box.min.y, top: box.max.y, near: film ? -box.max.z - 2 : Math.max(0.5, -box.max.z - 6), far: -box.min.z + (film ? 1 : 6) });
     c.updateProjectionMatrix();
+    this.keyArea.uExtent.value.set(c.right - c.left, c.top - c.bottom, c.far - c.near);
   }
 
   /**
@@ -1046,6 +1049,34 @@ export class Environment {
     this.edgeMat.emissiveIntensity *= left;
     this.shell.uniforms.uWash.value *= left;
     nodes.realism.uPane.value.multiplyScalar(left);
+  }
+
+  /**
+   * L'heure du lieu (core/hours.js) sur la lumière du plateau. Le soleil ne tourne qu'aux coupes : une ombre qui rampe sous un
+   * plan fixe tremble. À la finale, la clé et les reflets reviennent à ce que la rosace attend d'eux ; le ciel reste au soir.
+   */
+  hourly(h, lit) {
+    const calm = lit.replay?.veil ?? 0;
+    const [r, g, b] = h.key.map((v) => v + (1 - v) * calm);
+    this.key.color.multiply(_c2.setRGB(r, g, b));
+    this.scene.environmentIntensity *= h.env + (1 - h.env) * calm;
+    this.follows[0].light.intensity *= h.lamp + (1 - h.lamp) * calm;
+    this.follows[1].light.intensity *= 0.5 + 0.5 * (h.lamp + (1 - h.lamp) * calm);
+    const sky = _c2.setRGB(...h.sky);
+    nodes.realism.uPane.value.multiply(sky);
+    this.workshop.uniforms.uDay.value.multiply(sky);
+    if (!this.place) this.scene.fog.color.multiply(sky);
+    if (this.cut && Math.abs(h.rise - this.aimed.rise) + Math.abs(h.turn - this.aimed.turn) > 0.3) this.aim(h.rise, h.turn);
+  }
+
+  /** L'air à cette heure : la brume du matin, les rayons du soir. */
+  airAt(air, h) {
+    if (!air || !h) return air;
+    const out = Object.assign((this._air ??= {}), air);
+    out.loss = air.loss.map((v) => v * h.loss);
+    out.glow = air.glow.map((v, i) => v * h.glow[i]);
+    out.sun = (air.sun ?? 0) * h.sun;
+    return out;
   }
 
   /** Le jour cède à la rosace. @returns { rose : force de sa lampe, dusk : part du jour qui reste } */
@@ -1255,6 +1286,9 @@ export class Environment {
     this.edgeMat.emissiveIntensity = (0.4 + 0.8 * energy + 2 * pulse) * (0.25 + 0.75 * lit.house);
     if (this.filmed) this.film(lit, mood);
     else this.concert(lit, mood);
+    // (La salle de concert n'a pas de fenêtre : il y est toujours la même heure.)
+    const hours = (this.hours = this.filmed || this.place ? this.hour === undefined ? null : hourAt(this.theme.world, this.hour, this.hours ?? {}) : null);
+    if (hours) this.hourly(hours, lit);
     nodes.realism.uAwake.value = 1 - (lit.night ?? 0);
     if (lit.night) this.blackout(lit.night);
     const omen = this.life?.omen?.light;
@@ -1268,16 +1302,17 @@ export class Environment {
     cookie.uTime.value = wall * (this.theme.film?.cookie?.speed ?? 0);
     if (!this.place) {
       this.daylight = 0.3 + 0.7 * lit.base;
-      this.air = this.filmed ? HALL_AIR : null;
+      this.air = this.filmed ? this.airAt(HALL_AIR, hours) : null;
       return;
     }
     if (mood) this._tmpColor.setHex(moodFor(this.theme, mood.fromRole).accent).lerp(_c2.setHex(moodFor(this.theme, mood.role).accent), mood.blend);
     else this._tmpColor.setHex(this.theme.accents[0]);
     // Le lieu suit la conduite lumière : le jour baisse avec elle, l'air prend un peu de la section.
     const day = (this.daylight = (0.3 + 0.7 * lit.base) * (1 - 0.95 * (lit.night ?? 0)) * (omen ? omen.sky * (1 - 0.96 * omen.dark) + 0.5 * omen.gold : 1));
-    this.air = (this.filmed ? this.shot : this.salle).air ?? this.shot.air ?? null; // voir postfxNodes.setAir
+    this.air = this.airAt((this.filmed ? this.shot : this.salle).air ?? this.shot.air ?? null, hours); // voir postfxNodes.setAir
     this.scene.fog.color.lerp(this._tmpColor, 0.07).multiplyScalar(day);
-    this.place.update({ wall, day, accent: this._tmpColor, pulse, energy, stir });
+    if (hours) this.scene.fog.color.multiply(_c2.setRGB(...hours.sky));
+    this.place.update({ wall, day, accent: this._tmpColor, pulse, energy, stir, hours });
   }
 
   /** Montre ou efface ce qui surplombe le plateau (mode éditeur, vu d'en haut) : pont, gril, conque. */

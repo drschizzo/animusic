@@ -173,6 +173,7 @@ const past = uniform(0).setGroup(renderGroup); // l'heure à l'image précédent
 const uStir = uniform(new THREE.Vector4()).setGroup(renderGroup);
 const uStirred = uniform(new THREE.Vector4()).setGroup(renderGroup);
 const _stir = new THREE.Vector4();
+const _tint = new THREE.Color();
 
 /** Balancement (courant, vent) : le pied tient, le bout suit. `limp` par sommet, ou la hauteur `tall` de la pièce instanciée ; `stir` (m) : ce que la musique le repousse, loin de la scène. */
 export function sway(material, { reach = 0.4, speed = 0.8, tall = 0, wave = 0.35, stir = 0 } = {}) {
@@ -272,6 +273,7 @@ export function shower(geometry, material, items, { low = 0, high = 20, speed = 
     return p.add(vec3(s.x.add(sin(t).mul(drift)), y, s.y.add(cos(t.mul(0.7)).mul(drift))));
   };
   material.positionNode = place(time);
+  material.userData.lot = varying(h); // (0..1, propre à chacun)
   nodes.movedFrom(material, place(past));
   const mesh = new THREE.InstancedMesh(geometry, material, items.length);
   const one = new THREE.Matrix4();
@@ -298,6 +300,7 @@ export function suspended(geometry, material, n, { box = 7, size = [0.003, 0.01]
   const p = positionGeometry.mul(s.w.mul(edge)).add(off).add(cameraPosition);
   // (Chacun s'écarte un peu à sa façon : la nappe ne glisse pas d'un bloc.)
   const swept = stir ? normalize(vec3(p.x, 4, p.z)).mul(s.x.add(0.5)).mul(stir) : null;
+  material.userData.lot = varying(s.x); // (0..1, propre à chacun)
   material.positionNode = swept ? p.add(swept.mul(uStir.z)) : p;
   const before = p.sub(wander(time).sub(wander(past)));
   nodes.movedFrom(material, swept ? before.add(swept.mul(uStirred.z)) : before);
@@ -315,11 +318,14 @@ const SIDE = 32;
 const CORNER = 10;
 const ARC = (CORNER * Math.PI) / 2;
 
+/** Ce que le lieu lit à chaque image. Un seul pour tous : les matières partagées (nodes.recipe) gardent celui de leur première visite. */
+const NOW = { day: uniform(new THREE.Color(1, 1, 1)), night: uniform(0), lit: uniform(1), rain: uniform(1), accent: uniform(new THREE.Color(1, 1, 1)), pulse: uniform(0), beat: uniform(0), sun: uniform(new THREE.Vector3(0, 1, 0)) };
+
 export class Place {
   constructor(name) {
     this.group = new THREE.Group();
     this.group.name = name;
-    this.u = { day: uniform(1), accent: uniform(new THREE.Color(1, 1, 1)), pulse: uniform(0), beat: uniform(0), sun: uniform(new THREE.Vector3(0, 1, 0)) };
+    this.u = NOW;
     this.movers = [];
   }
 
@@ -467,7 +473,7 @@ export class Place {
     return this.add(mesh, material, { cast, name });
   }
 
-  /** Pièce qui bouge d'un bloc : `move(objet, t, intensité, écoute)` à chaque image (écoute : core/stir.js). */
+  /** Pièce qui bouge d'un bloc : `move(objet, t, intensité, écoute, heure)` à chaque image (core/stir.js, core/hours.js). */
   move(object, move) {
     this.movers.push([object, move]);
     return object;
@@ -484,7 +490,8 @@ export class Place {
     return dome;
   }
 
-  update({ wall, day, accent, pulse, energy, stir }) {
+  /** `day` : clarté du lieu ; `hours` : l'heure qu'il y est (core/hours.js), qui teinte le jour, allume et éteint. */
+  update({ wall, day, accent, pulse, energy, stir, hours }) {
     const now = wall % 7200;
     // (Un saut d'horloge n'est pas un mouvement.)
     past.value = Math.abs(now - time.value) < 0.1 ? time.value : now;
@@ -494,10 +501,14 @@ export class Place {
     uStirred.value.copy(Math.abs(_stir.x - uStir.value.x) + Math.abs(_stir.z - uStir.value.z) < 0.5 ? uStir.value : _stir);
     uStir.value.copy(_stir);
     this.u.beat.value = stir?.beat ?? 0;
-    this.u.day.value = day;
+    this.u.day.value.setScalar(day);
+    if (hours) this.u.day.value.multiply(_tint.setRGB(...hours.sky));
+    this.u.night.value = hours?.night ?? 0;
+    this.u.lit.value = hours?.lit ?? 1;
+    this.u.rain.value = hours?.rain ?? 1;
     this.u.accent.value.copy(accent);
     this.u.pulse.value = pulse;
-    for (const [object, move] of this.movers) move(object, wall, energy, stir);
+    for (const [object, move] of this.movers) move(object, wall, energy, stir, hours);
   }
 
   dispose() {

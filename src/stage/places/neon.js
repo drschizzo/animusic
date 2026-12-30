@@ -2,7 +2,7 @@
 // fenêtres, enseignes en tubes, câbles tendus d'une façade à l'autre, et la brume rose de la ville.
 
 import * as THREE from 'three';
-import { cameraPosition, dot, exp, float, floor, fract, fwidth, length, max, min, mix, normalView, normalWorldGeometry, normalize, positionGeometry, positionViewDirection, positionWorld, pow, renderGroup, sign, sin, smoothstep, step, texture, uniform, uniformArray, uv, vec2, vec3, vertexColor } from 'three/tsl';
+import { attribute, cameraPosition, dot, exp, float, floor, fract, fwidth, length, max, min, mix, normalView, normalWorldGeometry, normalize, positionGeometry, positionViewDirection, positionWorld, pow, renderGroup, sign, sin, smoothstep, step, texture, uniform, uniformArray, uv, vec2, vec3, vertexColor } from 'three/tsl';
 import { mat } from '../../render/materials.js';
 import { concrete } from '../../render/bakery.js';
 import { asphalt as asphaltMap, onGround, onSides, rain } from '../../render/reliefs.js';
@@ -10,7 +10,7 @@ import { cavity, wear } from '../../render/skins.js';
 import { nodes } from '../../render/gpu.js';
 import { softBox } from '../../views/machineKit.js';
 import { mergeGeometries } from '../../views/merge.js';
-import { Place, dice, fuse, noise, paint, shower, time, tube } from './kit.js';
+import { Place, dice, fuse, limp, noise, paint, shower, time, tube } from './kit.js';
 
 const { recipe, bumped, embossed } = nodes;
 const PINK = 0xff2f8e;
@@ -24,6 +24,9 @@ const LAMPS = 14;
 const lampAt = Array.from({ length: LAMPS }, () => new THREE.Vector4());
 const lampHue = Array.from({ length: LAMPS }, () => new THREE.Vector3());
 const lampDay = uniform(1);
+// (Au module, pas au lieu : lus par des recettes que toutes les visites se partagent.)
+const awake = uniform(1); // part des fenêtres et des enseignes allumées
+const pouring = uniform(1); // la pluie
 const [lampAts, lampHues] = [uniformArray(lampAt).setGroup(renderGroup), uniformArray(lampHue).setGroup(renderGroup)];
 
 /**
@@ -48,7 +51,7 @@ const mirrored = (ruffle) => {
 
 // Portrait des enseignes, vues de face, pour les flaques : un tableau tendu dans le plan des façades (voir `reflect`).
 const MIRROR = { w: 3072, h: 512 };
-const mirror = { map: null, box: uniform(new THREE.Vector4(0, 0, 1, 1)), depth: uniform(-5), gain: uniform(18) };
+const mirror = { map: null, box: uniform(new THREE.Vector4(0, 0, 1, 1)), depth: uniform(-5), gain: uniform(18), share: uniform(1) };
 const mirrorTexture = () => {
   if (mirror.map) return mirror.map;
   const canvas = document.createElement('canvas');
@@ -105,7 +108,7 @@ const doubled = (ruffle, calm) => {
   const taps = [[-1, 0.12], [-0.5, 0.22], [0, 0.32], [0.5, 0.22], [1, 0.12]];
   for (const [k, w] of taps) sum = sum.add(texture(mirrorTexture(), vec2(x, y.add(smear.mul(k)).div(mirror.box.w))).level(mix(float(3.6), float(0.8), calm)).rgb.mul(w));
   const inside = step(0, y).mul(smoothstep(mirror.box.w, mirror.box.w.mul(0.92), y)).mul(step(out.z, -0.02)).mul(smoothstep(0.5, 0.42, x.sub(0.5).abs()));
-  return sum.mul(inside).mul(pow(max(eye.y.add(1), 0), 5).mul(0.9).add(0.06)).mul(lampDay);
+  return sum.mul(inside).mul(pow(max(eye.y.add(1), 0), 5).mul(0.9).add(0.06)).mul(lampDay).mul(mirror.share);
 };
 
 /** Bitume : granulats, fissures ; les flaques prennent les creux, et la pluie y fait des ronds. */
@@ -131,7 +134,7 @@ function asphalt() {
       return sin(x.sub(front).mul(90)).mul(smoothstep(0.05, 0, x.sub(front).abs())).mul(age.oneMinus());
     };
     const seen = smoothstep(0.03, 0.006, max(fwidth(p.x), fwidth(p.y)));
-    const rings = drops(0.55, 0).add(drops(0.83, 5)).mul(wet).mul(seen);
+    const rings = drops(0.55, 0).add(drops(0.83, 5)).mul(wet).mul(seen).mul(pouring);
     // Passage piéton : une peinture épaisse, usée jusqu'aux cailloux, devant la scène.
     const lane = smoothstep(0.46, 0.44, fract(p.x.div(1.5)).sub(0.5).abs().mul(2)).mul(step(9, p.y)).mul(step(p.y, 12.4)).mul(smoothstep(0.42, 0.5, mid.r.add(a.h.sub(0.5).mul(-0.35)))).mul(0.8);
     const stone = mix(vec3(0.007, 0.007, 0.009), mix(vec3(0.022, 0.023, 0.027), vec3(0.075, 0.07, 0.068), a.a), a.b.oneMinus());
@@ -152,7 +155,7 @@ function asphalt() {
  * Façades : des fenêtres case par case, éteintes ou habitées, chacune sa lampe et son store.
  * Couleur de sommet : r = part des fenêtres allumées, g = chaleur, b = tirage de l'immeuble.
  */
-function facade(day) {
+function facade({ day }) {
   const m = nodes.physical({ color: 0xffffff, roughness: 0.5, metalness: 0.1 });
   const r = recipe('place:facade', () => {
     const n = normalWorldGeometry;
@@ -181,7 +184,7 @@ function facade(day) {
     // Embrasure : 14 cm d'épaisseur de mur, que l'on voit de biais.
     const inner = f.add(r2.mul(0.14).div(size)).toVar();
     const reveal = smoothstep(W, W.sub(0.015), inner.x.abs()).mul(smoothstep(H, H.sub(0.01), inner.y.abs())).toVar();
-    const lit = step(h(1), b.r).toVar();
+    const lit = step(h(1), b.r.mul(awake.mul(0.6).add(0.4))).toVar();
     const store = step(f.y, mix(float(-0.33), float(0.4), h(4)).mul(step(0.45, h(5))).add(step(h(5), 0.45).mul(0.4)));
     const mullion = smoothstep(0.012, float(0.02).add(px), inner.x.abs()).mul(0.75).add(0.25);
     const bulb = vec3(h(6).sub(0.5).mul(0.8), 0.75, 1.1);
@@ -227,22 +230,30 @@ const masonry = () =>
     };
   });
 
+/** Allumée ? Chaque enseigne a son tour (`limp` : 0, toujours ; 1, la dernière) ; elle bégaie une seconde en prenant. */
+const alight = (lit) => {
+  const since = lit.sub(attribute('limp', 'float')).toVar();
+  const stutter = step(0.45, fract(sin(floor(time.mul(19)).add(attribute('limp', 'float').mul(311))).mul(43758.5)));
+  return smoothstep(0, 0.004, since).mul(mix(stutter, float(1), smoothstep(0.006, 0.014, since)));
+};
+const turn = (g, lot) => limp(g, () => lot);
+
 /** Tubes de néon : couleur de sommet = gaz ; le cœur blanchit. Ils grésillent à peine. */
-function gas(day, accent) {
+function gas({ day, accent, lit }) {
   const m = nodes.basic({ fog: true });
   const c = vertexColor().rgb;
   const buzz = sin(time.mul(47).add(positionWorld.x)).mul(0.03).add(0.97);
-  m.colorNode = c.mul(2.1).add(accent.mul(0.12)).add(0.18).mul(buzz).mul(day);
+  m.colorNode = c.mul(2.1).add(accent.mul(0.12)).add(0.18).mul(buzz).mul(day).mul(alight(lit));
   return m;
 }
 
 /** Lumière que les enseignes jettent sur leur mur : un halo par enseigne, à la couleur de son gaz. */
-function spill(day) {
+function spill({ day, lit }) {
   const m = nodes.basic({ fog: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
   const d = uv().sub(0.5).mul(2);
   const soft = pow(max(float(1).sub(length(d)), 0), 2.2);
   const wall = texture(concrete(), positionWorld.xy.div(3.1)).r;
-  m.colorNode = vertexColor().rgb.mul(soft).mul(wall.mul(0.9).add(0.35)).mul(0.5).mul(day);
+  m.colorNode = vertexColor().rgb.mul(soft).mul(wall.mul(0.9).add(0.35)).mul(0.5).mul(day).mul(alight(lit));
   return m;
 }
 
@@ -263,24 +274,32 @@ const SIGNS = {
 export class Neon extends Place {
   constructor() {
     super('néon');
+    this.puddled = [];
     this.floor = asphalt();
   }
 
   update(o) {
     super.update(o);
+    const lit = this.u.lit.value;
     lampDay.value = o.day;
+    awake.value = lit;
+    pouring.value = this.u.rain.value;
+    mirror.share.value = Math.min(1, 0.15 + 0.85 * lit);
+    this.puddled.forEach((l, i) => l && lampHue[i].set(l.c.r, l.c.g, l.c.b).multiplyScalar(lit > l.lot ? l.power : 0));
   }
 
   build({ film, half, rose }) {
     const d = dice(37);
     const { span, front, tall } = this;
-    const { day, accent, pulse } = this.u;
+    const { day, accent, pulse, night, rain: pour } = this.u;
     // --- Ciel de ville : nuit violette, nuages bas éclairés d'en dessous.
     this.sky((dir) => {
       const up = dir.y.clamp(0, 1);
       const cloud = texture(concrete(), dir.xz.div(up.add(0.22)).mul(0.16).add(time.mul(0.0012))).a;
       const smog = mix(vec3(0.2, 0.035, 0.15), vec3(0.025, 0.09, 0.22), smoothstep(-0.5, 0.6, dir.x));
-      return mix(smog, accent, 0.15).mul(pow(up.oneMinus(), 5).mul(0.62)).add(mix(vec3(0.008, 0.007, 0.024), vec3(0.075, 0.03, 0.1), smoothstep(0.35, 0.8, cloud).mul(up.oneMinus()))).mul(day);
+      return mix(smog, accent, 0.15).mul(pow(up.oneMinus(), 5).mul(0.62)).add(mix(vec3(0.008, 0.007, 0.024), vec3(0.075, 0.03, 0.1), smoothstep(0.35, 0.8, cloud).mul(up.oneMinus())))
+        // L'aube : elle pâlit d'abord au ras des toits, rose, puis bleue plus haut ; les nuages s'y découpent.
+        .add(mix(vec3(0.5, 0.22, 0.2), vec3(0.1, 0.15, 0.3), smoothstep(0.02, 0.4, up)).mul(pow(up.oneMinus(), 1.3).mul(2.6)).mul(cloud.mul(-0.55).add(1)).mul(night)).mul(day);
     });
 
     // --- Immeubles : deux îlots de part et d'autre d'une avenue, la ville derrière.
@@ -339,7 +358,7 @@ export class Neon extends Place {
     // L'avenue file vers le fond, bordée d'immeubles de plus en plus hauts.
     for (const s of [-1, 1]) for (let k = 0; k < 6; k++) tower(s * (avenue + 4.5 - k * 0.12), 15 + k * 9, 8, tall * d.range(1.2, 2.2) + k * 2, 8, 0.3, 0.55);
     for (let u = -span; u < span; u += d.range(7, 12)) if (Math.abs(u) > avenue + 5) tower(u, d.range(20, 40), d.range(7, 11), d.range(1.8, 3.8) * tall, 10, d.range(0.12, 0.3), d.range(0.2, 0.7));
-    this.add(fuse(blocks), facade(day), { cast: false, name: 'immeubles' });
+    this.add(fuse(blocks), facade(this.u), { cast: false, name: 'immeubles' });
     this.add(fuse(stone), masonry(), { cast: true, name: 'modénature' });
     this.add(fuse(stairs), mat.gunmetal(), { cast: true, name: 'escaliers de secours' });
 
@@ -369,35 +388,40 @@ export class Neon extends Place {
       // Le bord de l'auvent et la corniche du toit sont soulignés d'un tube.
       const hex = shade[k % 4];
       gases.push(line([[-w * 0.47, 0, 0], [w * 0.47, 0, 0]], hex, 0.035).applyMatrix4(this.spot(u, 3.2, depth - 1.4)));
-      if (k % 3 !== 2) gases.push(line([[-w * 0.49, 0, 0], [w * 0.49, 0, 0]], shade[(k + 1) % 4], 0.04).applyMatrix4(this.spot(u, h - 0.1, depth - 0.12)));
+      if (k % 3 !== 2) gases.push(turn(line([[-w * 0.49, 0, 0], [w * 0.49, 0, 0]], shade[(k + 1) % 4], 0.04), 0.4 + 0.55 * noise(k * 5.3, 2)).applyMatrix4(this.spot(u, h - 0.1, depth - 0.12)));
     });
 
     // --- Enseignes : un panneau noir, son cadre, ses tubes, deux bras au mur.
     const names = Object.keys(SIGNS);
     const halos = [];
     const lamps = [];
-    const shine = (m, hex, size, power) => lamps.push({ at: [m.elements[12], m.elements[13], m.elements[14]], c: new THREE.Color(hex), size, power });
-    const sign = (name, u, y, depth, s, turn = 0) => {
-      const m = this.spot(u, y, depth, { yaw: turn, scale: s });
+    const shine = (m, hex, size, power, lot) => lamps.push({ lot, at: [m.elements[12], m.elements[13], m.elements[14]], c: new THREE.Color(hex), size, power });
+    // (Les plus en vue sont déjà allumées au début ; les autres prennent une à une jusqu'au sommet.)
+    let nth = 0;
+    const lotOf = () => (nth++ % 5 < 2 ? 0 : 0.42 + 0.56 * noise(nth * 3.7, 5));
+    const sign = (name, u, y, depth, s) => {
+      const lot = lotOf();
+      const m = this.spot(u, y, depth, { scale: s });
       const put = (g) => g.applyMatrix4(m);
       gear.push(put(softBox(3.1, 2.9, 0.12, 0.04).translate(0, 0, -0.16)));
       for (const x of [-1, 1]) gear.push(put(softBox(0.09, 0.09, 0.7, 0.02).translate(x, 0.8, -0.5)), put(softBox(0.09, 0.09, 0.7, 0.02).translate(x, -0.8, -0.5)));
-      shine(m, SIGNS[name][0][0], 1.6 * s, 1);
-      halos.push(paint(new THREE.PlaneGeometry(9.5, 9), SIGNS[name][0][0]).translate(0, 0, -0.5).applyMatrix4(m));
-      for (const [hex, pts] of SIGNS[name]) gases.push(put(line(pts.map(([x, yy]) => [x, yy, 0]), hex)));
+      shine(m, SIGNS[name][0][0], 1.6 * s, 1, lot);
+      halos.push(turn(paint(new THREE.PlaneGeometry(9.5, 9), SIGNS[name][0][0]), lot).translate(0, 0, -0.5).applyMatrix4(m));
+      for (const [hex, pts] of SIGNS[name]) gases.push(turn(put(line(pts.map(([x, yy]) => [x, yy, 0]), hex)), lot));
     };
     // Enseignes verticales, en drapeau : des barres empilées, lues de l'avenue.
     const banner = (u, y, depth, h, hexes) => {
+      const lot = lotOf();
       const m = this.spot(u, y, depth);
       gear.push(softBox(1.15, h, 0.22, 0.05).applyMatrix4(m));
-      shine(m, hexes[0], 0.9, 0.9);
-      halos.push(paint(new THREE.PlaneGeometry(6, h * 1.7), hexes[0]).translate(0, 0, -0.45).applyMatrix4(m));
-      gases.push(line([[-0.5, -h / 2 + 0.1, 0.14], [0.5, -h / 2 + 0.1, 0.14], [0.5, h / 2 - 0.1, 0.14], [-0.5, h / 2 - 0.1, 0.14], [-0.5, -h / 2 + 0.1, 0.14]], hexes[0], 0.03).applyMatrix4(m));
+      shine(m, hexes[0], 0.9, 0.9, lot);
+      halos.push(turn(paint(new THREE.PlaneGeometry(6, h * 1.7), hexes[0]), lot).translate(0, 0, -0.45).applyMatrix4(m));
+      gases.push(turn(line([[-0.5, -h / 2 + 0.1, 0.14], [0.5, -h / 2 + 0.1, 0.14], [0.5, h / 2 - 0.1, 0.14], [-0.5, h / 2 - 0.1, 0.14], [-0.5, -h / 2 + 0.1, 0.14]], hexes[0], 0.03), lot).applyMatrix4(m));
       const n = Math.floor(h / 0.85);
       for (let i = 0; i < n; i++) {
         const c = h / 2 - 0.55 - i * 0.82;
         const pts = [arc(0, c, 0.24, 0, TAU, 14), [[-0.28, c - 0.2], [0, c + 0.24], [0.28, c - 0.2]], [[-0.28, c + 0.2], [0.28, c + 0.2], [-0.28, c - 0.2], [0.28, c - 0.2]], [[-0.28, c], [0.28, c]]][Math.floor(noise(i * 7.7, u) * 4) % 4];
-        gases.push(line(pts.map(([x, yy]) => [x, yy, 0.15]), hexes[1 + (i % (hexes.length - 1))], 0.032).applyMatrix4(m));
+        gases.push(turn(line(pts.map(([x, yy]) => [x, yy, 0.15]), hexes[1 + (i % (hexes.length - 1))], 0.032), lot).applyMatrix4(m));
       }
     };
     roofs.forEach(([u, h, depth, w], k) => {
@@ -412,7 +436,7 @@ export class Neon extends Place {
     // Dans les flaques : les plus proches de la scène d'abord.
     lamps.sort((a, b) => Math.hypot(a.at[0], a.at[2]) - Math.hypot(b.at[0], b.at[2]));
     lampHue.forEach((hue, i) => {
-      const l = lamps[i];
+      const l = (this.puddled[i] = lamps[i]);
       if (!l) return hue.setScalar(0);
       lampAt[i].set(...l.at, l.size);
       hue.set(l.c.r, l.c.g, l.c.b).multiplyScalar(l.power);
@@ -440,8 +464,8 @@ export class Neon extends Place {
       }
     this.add(fuse(gear), iron, { cast: true, name: 'ferronnerie' });
     reflect(gases, { wide: film ? 46 : span, high: tall + 14 });
-    this.add(fuse(gases), gas(day, accent), { receive: false, name: 'enseignes' });
-    this.add(mergeGeometries(halos), spill(day), { receive: false, name: 'halos' });
+    this.add(fuse(gases), gas(this.u), { receive: false, name: 'enseignes' });
+    this.add(mergeGeometries(halos), spill(this.u), { receive: false, name: 'halos' });
 
     // Un cercle de lumière au-dessus de l'avenue, qui bat avec la grosse caisse. (Avec la rosace, c'est elle.)
     if (!film && !rose) {
@@ -494,7 +518,7 @@ export class Neon extends Place {
         posts.push(fuse(lid).translate(x, 0.006, z));
       }
       this.add(fuse(posts), mat.gunmetal(), { name: 'bornes' });
-      this.add(fuse(rings), gas(day, accent), { receive: false, name: 'liserés' });
+      this.add(fuse(rings), gas(this.u), { receive: false, name: 'liserés' });
       this.many(new THREE.IcosahedronGeometry(1, 1).scale(1, 0.6, 0.8), mat.castIron(), this.near(e, 260, { low: true, scale: [0.008, 0.03] }));
       const flyer = new THREE.PlaneGeometry(0.21, 0.297, 6, 8).rotateX(-Math.PI / 2);
       const q = flyer.attributes.position;
@@ -510,7 +534,7 @@ export class Neon extends Place {
       drops.push({ x: p.x, z: p.z, size: d.range(0.7, 1.3) });
     }
     const streak = fuse([new THREE.PlaneGeometry(0.012, 0.75), new THREE.PlaneGeometry(0.012, 0.75).rotateY(Math.PI / 2)]);
-    const water = nodes.effect({}, () => mix(vec3(0.5, 0.65, 1), accent, 0.3).mul(smoothstep(0.375, 0, positionGeometry.y.abs())).mul(0.2).mul(day).toVec4(1), { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const water = nodes.effect({}, () => mix(vec3(0.5, 0.65, 1), accent, 0.3).mul(smoothstep(0.375, 0, positionGeometry.y.abs())).mul(0.2).mul(day).mul(pour).toVec4(1), { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     this.add(shower(streak, water, drops, { high: tall + 16, speed: -17, vary: 0.15 }), null, { receive: false, name: 'pluie' });
   }
 }

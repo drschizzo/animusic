@@ -3,13 +3,13 @@
 // Tout tient à quelque chose : une languette au sol, ou un fil qui monte au cintre.
 
 import * as THREE from 'three';
-import { atan, dot, float, floor, fract, fwidth, max, mix, positionWorld, sin, smoothstep, texture, vec2, vec3 } from 'three/tsl';
+import { atan, attribute, dot, float, floor, fract, fwidth, max, mix, positionWorld, sin, smoothstep, texture, vec2, vec3 } from 'three/tsl';
 import { mat } from '../../render/materials.js';
 import { concrete, surface } from '../../render/bakery.js';
 import { onGround, pulp } from '../../render/reliefs.js';
 import { cavity } from '../../render/skins.js';
 import { nodes } from '../../render/gpu.js';
-import { Place, dice, flock, fuse, noise, paint, shower, smooth } from './kit.js';
+import { Place, dice, flock, fuse, limp, noise, paint, shower, smooth, time } from './kit.js';
 
 const { recipe, bumped, embossed } = nodes;
 
@@ -103,16 +103,26 @@ function tree(d, kind, hex) {
 }
 
 /** Maison : murs, pignon, toit plié, fenêtres. */
-function house(d, wall, roof) {
+function house(d, wall, roof, panes) {
   const [w, h] = [d.range(1.1, 1.7), d.range(1.1, 2)];
   const list = [paint(new THREE.BoxGeometry(w, h, 1.1).translate(0, h / 2, 0), wall)];
   const gable = new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(-w / 2, 0), new THREE.Vector2(w / 2, 0), new THREE.Vector2(0, w * 0.55)]), { depth: 1.1, bevelEnabled: false }).translate(0, h, -0.55);
   list.push(paint(gable, wall));
   const len = Math.hypot(w / 2, w * 0.55) + 0.16;
   for (const s of [-1, 1]) list.push(paint(new THREE.BoxGeometry(len, 0.06, 1.35).rotateZ(-s * Math.atan2(w * 0.55, w / 2)).translate((s * w) / 4 + s * 0.04, h + w * 0.275 + 0.03, 0), roof));
-  for (const x of [-0.28, 0.28]) list.push(paint(new THREE.BoxGeometry(0.24, 0.34, 0.05).translate(x * w, h * 0.62, 0.56), 0x35507c), paint(new THREE.BoxGeometry(0.32, 0.42, 0.03).translate(x * w, h * 0.62, 0.55), RIM));
+  for (const x of [-0.28, 0.28]) panes.push(limp(new THREE.BoxGeometry(0.24, 0.34, 0.05).translate(x * w, h * 0.62, 0.56), () => 0)), list.push(paint(new THREE.BoxGeometry(0.32, 0.42, 0.03).translate(x * w, h * 0.62, 0.55), RIM));
   list.push(paint(new THREE.BoxGeometry(0.28, 0.5, 0.05).translate(0, 0.25, 0.56), roof));
   return fuse(list);
+}
+
+/** Fenêtres des maisons : du papier bleu, le jour ; le soir une lampe s'allume derrière, l'une après l'autre (`limp` : son tour). */
+function windows(lit) {
+  const m = nodes.standard({ color: 0x35507c, roughness: 0.95, metalness: 0 });
+  const lot = attribute('limp', 'float');
+  const on = smoothstep(lot, lot.add(0.012), lit);
+  const flame = sin(time.mul(7).add(lot.mul(90))).mul(sin(time.mul(4.3).add(lot.mul(50)))).mul(0.06).add(0.94);
+  m.emissiveNode = mix(vec3(1, 0.36, 0.07), vec3(1, 0.5, 0.15), fract(lot.mul(17))).mul(on).mul(flame).mul(1.9);
+  return m;
 }
 
 /** Oiseau plié : corps, tête, deux ailes. Il regarde vers +z. */
@@ -143,16 +153,18 @@ export class Papier extends Place {
   build({ film, wallR }) {
     const d = dice(23);
     const { span, front, tall } = this;
-    const { day, accent, sun } = this.u;
+    const { day, accent, sun, night, lit } = this.u;
     const loft = tall + 22; // le cintre, hors champ : les fils y montent
     // --- Le ciel : une feuille dégradée, et les rayons du soleil découpés dedans.
     this.sky((dir) => {
       const up = dir.y.clamp(-0.2, 1);
       const base = mix(mix(vec3(0.93, 0.8, 0.62), vec3(0.6, 0.8, 0.79), smoothstep(0.0, 0.34, up)), vec3(0.27, 0.56, 0.66), smoothstep(0.25, 0.95, up));
+      // Le soir, il reste de la braise à l'horizon.
+      const ember = mix(vec3(1), vec3(2.2, 1.15, 0.62), smoothstep(0.4, 0.02, up).mul(night));
       const from = vec2(dir.x.sub(0.16), up.sub(0.3));
       const beams = smoothstep(-0.05, 0.05, sin(atan(from.x, from.y).mul(14))).mul(0.055);
       const grain = texture(surface(), vec2(atan(dir.x, dir.z.negate()).mul(5), up.mul(7))).a.mul(0.05).add(0.97);
-      return mix(base.add(beams.mul(smoothstep(1.4, 0.2, max(from.x.abs(), from.y.abs())))), accent, 0.06).mul(grain).mul(day).mul(sun.y.mul(0).add(0.74));
+      return mix(base.add(beams.mul(smoothstep(1.4, 0.2, max(from.x.abs(), from.y.abs())))), accent, 0.06).mul(ember).mul(grain).mul(day).mul(sun.y.mul(0).add(0.74));
     });
 
     // --- Collines, de la plus proche (la plus soutenue) à la plus lointaine (presque le ciel).
@@ -182,16 +194,23 @@ export class Papier extends Place {
       return true;
     };
     const town = [];
+    const lights = [];
     for (const [centre, n] of [[-front * 0.52, 7], [front * 0.6, 8], [-span * 0.62, 6], [span * 0.55, 6]])
       for (let i = 0; i < n; i++) {
         const [depth, profile] = tops[1 + (i % 2)];
         const u = centre + (i - n / 2) * 1.75;
         const scale = d.range(0.9, 1.35);
-        const home = house(d, d.pick([0xf6ead2, 0xf4c878, 0xe9b8a4, 0xbfdcd8]), d.pick([0xd9543a, 0x2f78a8, 0x7a62b0, 0xe08a3c]));
+        let panes;
+        const home = house(d, d.pick([0xf6ead2, 0xf4c878, 0xe9b8a4, 0xbfdcd8]), d.pick([0xd9543a, 0x2f78a8, 0x7a62b0, 0xe08a3c]), (panes = []));
         home.computeBoundingBox(); // (débords du toit compris)
-        if (free(u, depth + 0.5, Math.hypot(home.boundingBox.max.x, home.boundingBox.max.z) * scale)) town.push(home.applyMatrix4(this.spot(u, profile(u) - 0.55, depth + 0.5, { yaw: d.range(-0.25, 0.25), scale })));
+        if (free(u, depth + 0.5, Math.hypot(home.boundingBox.max.x, home.boundingBox.max.z) * scale)) {
+          const stand = this.spot(u, profile(u) - 0.55, depth + 0.5, { yaw: d.range(-0.25, 0.25), scale });
+          town.push(home.applyMatrix4(stand));
+          panes.forEach((g, k) => lights.push(limp(g, () => 0.05 + 0.9 * noise(lights.length * 7.3 + k, i * 1.9)).applyMatrix4(stand)));
+        }
       }
     this.add(fuse(town), painted(), { cast: true, name: 'villages' });
+    this.add(fuse(lights), windows(lit), { name: 'fenêtres' });
     const greens = [0x2f7d6a, 0x4a9c6c, 0xe08a3c, 0xd9543a, 0xe8b440];
     const woods = greens.map(() => []);
     for (let n = 0; n < greens.length * 26; n++) {
@@ -224,7 +243,13 @@ export class Papier extends Place {
     this.add(face, null, { cast: true, name: 'soleil' });
     this.move(rays[0], (o, t) => (o.rotation.z = t * 0.05));
     this.move(rays[1], (o, t) => (o.rotation.z = -t * 0.035));
+    // Il est monté et descendu par ses fils : bas le matin et le soir, derrière les collines.
+    const own = threads.length;
     for (const x of [-1.6, 1.6]) string(sunAt, x, 1.9);
+    const line = this.add(fuse(threads.splice(own)), nodes.standard({ color: 0xf4ead6, roughness: 1 }), { receive: false, name: 'fils' });
+    const low = (o, base) => (_, t, energy, stir, hours) => (o.position.y = base + (hours?.rise ?? 0) * 0.72);
+    this.move(face, low(face, sunAt.y));
+    this.move(line, low(line, 0));
 
     const hang = (g, u, y, depth, { swing = 0.03, scale = 1, lines = [0], top = 0, name = 'mobile' } = {}) => {
       const m = this.spot(u, y, depth, { scale });

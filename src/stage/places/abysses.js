@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { cos, float, materialColor, dot, max, mix, normalView, positionGeometry, positionViewDirection, positionWorld, pow, sin, smoothstep, texture, vec2, vec3, vertexColor, fwidth } from 'three/tsl';
+import { step, cos, float, materialColor, dot, max, mix, normalView, positionGeometry, positionViewDirection, positionWorld, pow, sin, smoothstep, texture, vec2, vec3, vec4, vertexColor, fwidth } from 'three/tsl';
 import { mat } from '../../render/materials.js';
 import { caustics, concrete } from '../../render/bakery.js';
 import { cirripeds, crust, grains, onGround, onSides } from '../../render/reliefs.js';
@@ -235,7 +235,10 @@ export class Abysses extends Place {
   build({ film, wallR }) {
     const d = dice(11);
     const { span, front, tall } = this;
-    const { day, sun } = this.u;
+    const { sun, night } = this.u;
+    // Le soir, la chair des coraux et des algues garde une lueur à elle.
+    const day = this.u.day;
+    const living = day.add(vec3(0.05, 0.3, 0.36).mul(night));
     // --- L'eau : d'un bleu d'encre au fond à la lumière de la surface, et le soleil brisé au-dessus.
     this.sky((dir) => {
       const up = dir.y.clamp(-1, 1);
@@ -282,7 +285,7 @@ export class Abysses extends Place {
       [table(dice(13), palette.table), 0.12],
       [brain(palette.brain), 0.12],
     ];
-    const coral = flesh(day, { side: THREE.DoubleSide });
+    const coral = flesh(living, { side: THREE.DoubleSide });
     const placed = species.map(() => []);
     for (const [u, y, depth, size] of reef) {
       let k = 0;
@@ -428,7 +431,7 @@ export class Abysses extends Place {
     this.many(amphora, mat.enamel(0xb06a4a), pots, { cast: true });
 
     // --- Varech : des forêts sur les côtés, quelques pieds derrière la machine.
-    const weed = flesh(day, { glow: 0.5, side: THREE.DoubleSide });
+    const weed = flesh(living, { glow: 0.5, side: THREE.DoubleSide });
     sway(weed, { reach: 1.3, speed: 0.55, stir: 2.6 });
     const plants = [];
     const stand = (u, depth, h) => plants.push(kelp(d, h).rotateY(d.range(0, 6)).translate(u, dune(u, depth) - 0.1, -depth));
@@ -511,7 +514,7 @@ export class Abysses extends Place {
         b.deleteAttribute('normal');
         blades.push(limp(paint(b, (x, y) => (y > h * 0.6 ? 0x8ea23a : 0x4a6424)), (x, y) => Math.min(1, y)));
       }
-      const grass = sway(flesh(day, { glow: 0.3, side: THREE.DoubleSide }), { reach: 0.35, speed: 0.8, tall: 1, stir: 0.5 });
+      const grass = sway(flesh(living, { glow: 0.3, side: THREE.DoubleSide }), { reach: 0.35, speed: 0.8, tall: 1, stir: 0.5 });
       this.many(fuse(blades), grass, [...this.near(e, 95, { scale: [0.7, 1.5] }), ...this.near(e, 60, { low: true, scale: [0.18, 0.42] }), ...this.near(e, 30, { mid: true, scale: [0.25, 0.5] })], { cast: true });
       this.many(species[3][0], coral, [...this.near(e, 7, { scale: [0.8, 1.2] }), ...this.near(e, 7, { mid: true, scale: [0.16, 0.34] })]);
       this.many(species[0][0], coral, [...this.near(e, 7, { scale: [0.7, 1.1] }), ...this.near(e, 6, { mid: true, scale: [0.16, 0.32] })]);
@@ -528,8 +531,12 @@ export class Abysses extends Place {
     const film_ = nodes.effect({}, () => vec3(0.6, 0.95, 1).mul(facing().oneMinus().pow(2.2).mul(0.9).add(facing().pow(18).mul(0.6)).add(0.04)).mul(day).toVec4(1), { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
     this.add(shower(new THREE.SphereGeometry(1, 10, 8), film_, pearls, { high: tall + 14, speed: 1.1, drift: 0.12 }), null, { receive: false, name: 'bulles' });
     // Neige marine : ce qui tombe sans fin de la surface, devant la machine comme derrière. C'est elle qui dit qu'il y a de l'eau.
-    const flake = nodes.effect({}, () => vec3(0.42, 0.6, 0.56).mul(facing().pow(1.5)).mul(0.8).mul(day).toVec4(1), { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+    // La nuit, un grain sur six s'allume : du plancton, qui répond aux temps forts.
+    const flake = nodes.effect({}, () => vec4(0), { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
     this.add(suspended(new THREE.IcosahedronGeometry(1, 1).scale(1, 0.7, 0.85), flake, 4000, { box: 11, size: [0.0025, 0.008], fall: 0.035, drift: 0.12, stir: 0.35 }), null, { receive: false, name: 'neige marine' });
+    const lot = flake.userData.lot;
+    const awake = step(0.83, lot).mul(sin(time.mul(1.3).add(lot.mul(400))).mul(0.5).add(0.5)).mul(this.u.beat.mul(2).add(0.7)).mul(night);
+    flake.outputNode = vec3(0.42, 0.6, 0.56).mul(facing().pow(1.5)).mul(0.8).mul(day).add(vec3(0.08, 0.9, 1).mul(awake).mul(2.4)).toVec4(1);
     const lean = this.o.sun;
     shafts(this, Array.from({ length: 13 }, (_, i) => {
       const p = new THREE.Vector3().setFromMatrixPosition(this.spot(((i - 6) / 6) * front * 1.25 + d.range(-2, 2), 0, d.range(1.5, 12)));
