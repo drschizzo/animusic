@@ -255,6 +255,9 @@ export class Cranes {
   }
 
   update(t, clock, dt, heard) {
+    // Le dragon passe : elles tournent sur leur fil pour le suivre, et battent des ailes quand il est tout près.
+    const past = (this._past ??= [0, 0, 0]);
+    const here = heard.omen?.where(t, past) ?? 0;
     this.all.forEach((one, i) => {
       const { c, r, lift, lag, size } = one;
       // Hissée d'un coup, elle rebondit au bout de son fil, puis on la laisse redescendre.
@@ -278,7 +281,11 @@ export class Cranes {
       const x = c[0] + a;
       const y = c[1] + aloft + lift * up_ + 0.045 * beatNow + 0.03 * Math.sin(clock * 0.53 + r[4] * TAU);
       const z = c[2] + b;
-      const yaw = (r[5] < 0.5 ? -1 : 1) * (Math.PI / 2 - 0.55 * r[6]) + 0.5 * Math.sin(clock * 0.27 + r[7] * TAU) + 0.6 * swing;
+      const own = (r[5] < 0.5 ? -1 : 1) * (Math.PI / 2 - 0.55 * r[6]) + 0.5 * Math.sin(clock * 0.27 + r[7] * TAU) + 0.6 * swing;
+      const close = here * (1 - ease(clamp((Math.hypot(past[0] - x, past[1] - y, past[2] - z) - 2) / 4, 0, 1)));
+      flap = Math.max(flap, 0.7 * close);
+      const off = Math.atan2(past[0] - x, past[2] - z) - own;
+      const yaw = own + 0.85 * here * Math.atan2(Math.sin(off), Math.cos(off));
       const pitch = 0.1 + 0.3 * up_ * Math.exp(-flap);
       way.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
       this.herd.place(i, x, y, z, size, way, -a * 0.8, up.set(0, 1, 0));

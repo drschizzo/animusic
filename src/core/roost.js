@@ -137,7 +137,11 @@ export function planRoost(perches, count, frights, span, next, clear = () => tru
     const [scene, before] = [scenes[k], scenes[k - 1]];
     const due = (i) => cast.coming(perches[i].of, scene.start) - 2; // (pas sur ce qui sonne tout de suite)
     const there = all.filter((one) => scene.seen.has(one.on));
-    const places = [...scene.seen].filter(([i]) => perches[i].of === undefined || due(i) > 0).map(([i, w]) => [w * (0.5 + next()), i]).sort((a, b) => b[0] - a[0]);
+    const places = [...scene.seen].filter(([i]) => perches[i].of === undefined || due(i) > 0).map(([i, w]) => {
+      // (De préférence à côté de quelqu'un : ils se tiennent compagnie.)
+      const beside = there.some((q) => { const d = Math.hypot(...perches[i].at.map((v, j) => v - perches[q.on].at[j])); return d > o.apart && d < 1.3; });
+      return [w * (0.5 + next()) * (beside ? 2.4 : 1), i];
+    }).sort((a, b) => b[0] - a[0]);
     let missing = o.each - there.length;
     for (const [, i] of places) {
       if (missing <= 0) break;
@@ -152,6 +156,7 @@ export function planRoost(perches, count, frights, span, next, clear = () => tru
       one.legs.push({ t0, t1: t0 + dur, from: one.on, to: i, path, scared: false, wild: next() });
       one.on = i;
       one.free = t0 + dur + o.rest;
+      there.push(one);
       missing--;
     }
   };

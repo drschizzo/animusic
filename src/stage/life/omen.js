@@ -5,13 +5,14 @@ import * as THREE from 'three';
 import { cameraPosition, max, mod, positionGeometry, smoothstep, vec2, vec3 } from 'three/tsl';
 import { omenAt } from '../../core/event.js';
 import { FILMING, framing } from '../../core/filming.js';
-import { clamp, lerp } from '../../core/util.js';
+import { clamp, lerp, smoothstep as smooth } from '../../core/util.js';
 import { nodes } from '../../render/gpu.js';
 import { dice } from '../places/kit.js';
 import { HALL } from '../workshop.js';
 import { thread } from './crane.js';
 import { dragonSkin, flutter, headGeometry, ringGeometry } from './dragon.js';
 import { Falling } from './falling.js';
+import { Fry } from './fry.js';
 import { Herd } from './herd.js';
 import { cruise, dressWhale, LONG } from './whale.js';
 
@@ -42,7 +43,8 @@ export class Omen {
     if (world === 'abysses') {
       this.whale = new Herd(1, cruise);
       dressWhale(this.whale);
-      this.herds.push(this.whale);
+      this.fry = new Fry();
+      this.herds.push(this.whale, this.fry.herd);
     } else if (world === 'papier') {
       this.body = new Herd(RINGS, flutter);
       this.body.part(ringGeometry(), dragonSkin(this.body), { name: 'dragon' });
@@ -124,10 +126,11 @@ export class Omen {
       best = { a: [-side * this.half, this.crest + 4, this.front + 4], b: [side * this.half, this.crest + 4, this.front + 4] };
     }
     this.route = best;
+    this.fry?.stage(event, { at: (t, out) => this.path(this.along(t), out), dir: new THREE.Vector3(best.b[0] - best.a[0], 0, best.b[2] - best.a[2]).normalize(), long: WHALE.long }, (x, y, z, r) => y > 0.4 && this.air.clear(x, y, z, r));
   }
 
-  hide() {
-    for (const h of this.herds) for (let i = 0; i < h.count; i++) h.now[i * 4].set(0, -50, 0, 0);
+  hide(gone = false) {
+    for (const h of this.herds) if (!gone || h !== this.fry?.herd) for (let i = 0; i < h.count; i++) h.now[i * 4].set(0, -50, 0, 0);
   }
 
   /** Trajet : x parcourt [0, 1] d'un bord du cadre à l'autre, et continue au-delà en prenant de la hauteur. */
@@ -180,8 +183,9 @@ export class Omen {
   update(t) {
     if (this.rain) this.rain.update(t, this.light.rain);
     if (!this.herds.length) return;
+    this.fry?.update(t);
     const { event, route } = this;
-    if (!route || t < event.start - 7 || t > event.end + 7) return this.hide();
+    if (!route || t < event.start - 7 || t > event.end + 7) return this.hide(true);
     const x = this.along(t);
     const span = Math.hypot(...route.b.map((v, k) => v - route.a[k]));
     if (this.whale) {
@@ -227,6 +231,15 @@ export class Omen {
     this.head.a(0).set(0.3, t * 5, 0, 0);
     this.head.b(0).set(0.5, 0, 0, 0);
     this.rod(DRAGON.rods - 1, p0, size * 0.55);
+  }
+
+  /** Où passe la baleine, ou la tête du dragon, à l'instant t : écrit `out` et rend sa présence (0..1). */
+  where(t, out) {
+    const { event, route } = this;
+    if (!route || t < event.start - 4 || t > event.end + 4) return 0;
+    this.path(this.along(t), p0);
+    p0.toArray(out);
+    return smooth(clamp((t - event.start + 4) / 2, 0, 1)) * smooth(clamp((event.end + 4 - t) / 2, 0, 1));
   }
 
   /** Le fil qui le porte, jusqu'au cintre. */

@@ -254,9 +254,10 @@ export const SPARROW = {
   seed: 53,
   bend: perchAndFly,
   options: { startle: [0.02, 0.34], tour: [2.1, 4], hop: [1.1, 2], idle: [9, 24], out: [0.7, 1.7], up: [0.5, 1.9], body: 0.2, apart: 0.38, bold: 0.1 },
+  bond: 'birds',
   reach: 0.12, // (m) du perchoir au bout de la queue, à peu près
   dress,
-  pose(herd, one, i, s, { clock, dt, heard, perch }) {
+  pose(herd, one, i, s, { bond, clock, dt, heard, perch }) {
     const { r } = one;
     const { air } = s;
     // Vol de moineau : une rafale de battements, puis les ailes fermées une fraction de seconde — il ondule.
@@ -271,16 +272,23 @@ export const SPARROW = {
     const look = (jerk(i, clock, 1.5 + r[2], 1) - 0.5) * 2.1;
     const tilt = (jerk(i, clock, 1.1 + r[3] * 0.7, 2) - 0.5) * 0.75;
     const side = r[7] < 0.5 ? -1 : 1;
+    // Ce qu'il regarde : la bille qui frappe près de lui, ou celui qui l'appelle (core/bonds.js).
+    const seeing = bond.look * (1 - air);
+    const [ex, ey, ez] = [bond.eye[0] - s.x, bond.eye[1] - s.y - 0.1, bond.eye[2] - s.z];
+    const toward = Math.atan2(ex, ez);
+    const wrap = (v) => Math.atan2(Math.sin(v), Math.cos(v));
     const { hush = 0 } = heard; // (la dernière note : tous immobiles, la tête droite, ils écoutent)
-    const headYaw = (1 - 0.92 * hush) * lerp(lerp(look, side * 2.1 + 0.15 * Math.sin(clock * 21), preen), 0, air);
-    const headPitch = lerp(lerp(tilt + 0.18 * alert, -0.75 + 0.1 * Math.sin(clock * 21), preen), 0.05, air);
+    const headYaw = (1 - 0.92 * hush) * lerp(lerp(look, side * 2.1 + 0.15 * Math.sin(clock * 21), preen), 0, air) * (1 - seeing) + seeing * clamp(wrap(toward - (one.yaw ?? toward)), -1.9, 1.9);
+    const calm = lerp(lerp(tilt + 0.18 * alert, -0.75 + 0.1 * Math.sin(clock * 21), preen), 0.05, air);
+    const headPitch = lerp(calm, clamp(Math.atan2(ey, Math.hypot(ex, ez)), -0.7, 0.9), seeing) + 0.4 * bond.call;
     // Il sautille sur place, change de côté.
     const x = clock * (0.23 + 0.14 * r[4]) + r[5] * 5;
     const k = Math.floor(x);
     const hop = air > 0 || (heard.hush ?? 0) > 0.5 ? 0 : clamp((x - k) / 0.055, 0, 1);
     const turnTo = (n) => side * (0.35 + 1.15 * lot(i, n, 5)) * (lot(i, n, 6) < 0.3 ? -1 : 1);
     const { out } = perch[s.perch]; // (il regarde vers le vide, de trois quarts)
-    const rest = Math.atan2(out[0], out[1]) + lerp(turnTo(k - 1), turnTo(k), ease(hop));
+    const own = Math.atan2(out[0], out[1]) + lerp(turnTo(k - 1), turnTo(k), ease(hop));
+    const rest = own + 0.6 * seeing * wrap(toward - own); // (le corps suit à demi)
     const speed = Math.hypot(s.vx, s.vz);
     const want = air > 0.05 && speed > 0.05 && s.until > 0.18 ? Math.atan2(s.vx, s.vz) : rest;
     one.yaw ??= want;
@@ -292,8 +300,8 @@ export const SPARROW = {
     way.set(Math.sin(one.yaw), 0, Math.cos(one.yaw));
     herd.place(i, s.x, s.y + wave + 0.032 * 4 * hop * (1 - hop) - 0.0004, s.z, size, way, air * clamp(-Math.atan2(Math.sin(want - one.yaw), Math.cos(want - one.yaw)) * 0.8, -0.7, 0.7), up.set(0, 1, 0));
     const wings = Math.max(burst, 0) * clamp(Math.min(s.since / 0.07, 40), 0, 1) * (air > 0 ? 1 : 0);
-    const upright = lerp(0.3 + 0.2 * r[0] + 0.16 * alert - 0.3 * preen, climb * 0.7 + 0.12, air) + flare * 0.65;
+    const upright = lerp(0.3 + 0.2 * r[0] + 0.16 * alert - 0.3 * preen * (1 - seeing) + 0.3 * bond.call, climb * 0.7 + 0.12, air) + flare * 0.65;
     herd.a(i).set(wings, stroke, headYaw, headPitch);
-    herd.b(i).set(upright, air, 0.1 * Math.max(0, Math.sin(clock * 1.3 + r[1] * TAU)) ** 8 * 3 - 0.16 * flare + 0.08 * alert, 0);
+    herd.b(i).set(upright, air, 0.1 * Math.max(0, Math.sin(clock * 1.3 + r[1] * TAU)) ** 8 * 3 - 0.16 * flare + 0.08 * alert - 0.3 * bond.call, 0);
   },
 };

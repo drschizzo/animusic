@@ -75,6 +75,7 @@ export class Life {
     [this.wall, this.t] = [wall, t];
     heard.hush = this.cast.hush(t);
     for (const h of this.herds) h.begin();
+    heard.omen = this.omen;
     this.kind.update(t, wall, jump ? 0 : dt, heard);
     this.motes.update(t, heard);
     this.omen.update(t);

@@ -1,7 +1,9 @@
 // Une troupe ailée, posée sur la machine : elle s'envole aux accents, tourne dans l'air libre et revient (core/roost.js).
 
+import { bondAt, planBonds } from '../../core/bonds.js';
 import { covers, FILMING, framing } from '../../core/filming.js';
 import { planRoost, roostAt } from '../../core/roost.js';
+import { strikesOf } from '../../core/shots.js';
 import { dice } from '../places/kit.js';
 import { Herd } from './herd.js';
 import { findPerches } from './perches.js';
@@ -24,7 +26,7 @@ export class Roost {
   /** La troupe connaît les plans du réalisateur : il y a presque toujours quelqu'un à l'image, jamais devant l'instrument. */
   film(shots, see) {
     const { count, seed, options } = this.species;
-    const { plan, span, air, cast, spots, drum } = this.o;
+    const { plan, span, air, cast, spots, drum, ensemble, last } = this.o;
     const subjects = drum ? [...spots, { face: drum }] : spots;
     const always = drum ? [spots.length] : [];
     const scenes = shots.filter((s) => s.end - s.start > 0.8).map(({ start, end }) => {
@@ -48,13 +50,15 @@ export class Roost {
     const d = dice(seed);
     this.all = planRoost(this.perches, count, plan.frights, span, d.next, (x, y, z, r) => air.clear(x, y, z, r), options, cast, scenes);
     this.all.forEach((one) => Object.assign(one, { r: Array.from({ length: 8 }, () => d.next()), yaw: null, state: {} }));
+    const strikes = ensemble.instruments.flatMap((_, k) => strikesOf(ensemble, k)).sort((a, b) => a.time - b.time);
+    this.bonds = planBonds({ all: this.all, perches: this.perches, scenes, strikes, last, kind: this.species.bond });
   }
 
   update(t, clock, dt, heard) {
     this.all.forEach((one, i) => {
       const s = roostAt(one, this.perches, t, one.state);
       if (s.gone) this.herd.now[i * 4].set(0, -50, 0, 0);
-      else this.species.pose(this.herd, one, i, s, { t, clock, dt, heard, perch: this.perches });
+      else this.species.pose(this.herd, one, i, s, { t, bond: bondAt(this.bonds, i, t, (one.bond ??= {})), clock, dt, heard, perch: this.perches });
     });
   }
 }

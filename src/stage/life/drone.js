@@ -230,7 +230,11 @@ export class Drones {
         const w = ((s.playing ?? s.level ?? 0) + (soon < 1.6 ? 1.4 : 0) + (k === one.subject ? 0.35 : 0)) / (1 + Math.hypot(s.center.x - p[0], (s.center.y - p[1]) * 1.4) / 3);
         if (w > worth) [best, worth] = [k, w];
       });
+      if (best !== one.subject) one.since = t;
       one.subject = best;
+      // Par deux : quand le premier a trouvé, le second le rejoint un instant après, et leurs faisceaux se croisent.
+      const mate = i % 2 ? this.all[i - 1] : null;
+      if (mate && mate.subject != null && t - (mate.since ?? t) > 0.6 && t - (mate.since ?? t) < 5 && Math.abs(spots[mate.subject].center.x - p[0]) < 7) best = mate.subject;
       // Son projecteur s'allume quand vient son tour, au fil des entrées ; il s'enfle à l'annonce, et baisse s'il n'y a rien à voir.
       const on = clamp((t - one.lit) / 0.5, 0, 1);
       const eager = best !== null ? Math.max(clamp(1.6 * (spots[best].playing ?? 0), 0, 1), this.cast.coming(best, t) < 1.6 ? 1.35 : 0) : 0;

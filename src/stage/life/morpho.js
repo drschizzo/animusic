@@ -161,10 +161,11 @@ export const MORPHO = {
   count: 38,
   seed: 41,
   bend: flutter,
-  options: { tour: [3.2, 6.4], hop: [2.2, 4.4], idle: [5, 15], out: [0.5, 1.2], up: [0.5, 1.7], body: 0.15 },
+  options: { tour: [3.2, 6.4], hop: [2.2, 4.4], idle: [5, 15], out: [0.5, 1.2], up: [0.5, 1.7], body: 0.15, each: 7 },
+  bond: 'wave',
   room: 0.1, // (m) air libre autour des ailes, quand il est posé
   dress: (herd) => herd.part(morphoGeometry(), wingSkin(herd), { name: 'morphos' }),
-  pose(herd, one, i, s, { clock, dt, heard, perch }) {
+  pose(herd, one, i, s, { bond, clock, dt, heard, perch }) {
     const { r } = one;
     const { air } = s;
     // Vol papillonnant : il tressaute à chaque coup d'aile et ne va jamais droit.
@@ -180,7 +181,7 @@ export const MORPHO = {
     // Posé : les ailes dressées, brunes ; de loin en loin elles s'ouvrent, et c'est un éclair bleu ; la battue du morceau les fait frémir ; juste avant l'envol, elles s'écartent.
     const slow = 0.5 + 0.5 * Math.sin(clock * (0.55 + 0.5 * r[0]) + r[1] * TAU);
     // (La dernière note : toutes les ailes s'ouvrent ensemble, et ne bougent plus.)
-    const open = lerp(Math.max(ease(clamp(slow * 3.4 - 2.35, 0, 1)), 0.4 * (heard.stir?.beat ?? 0)), 1, heard.hush ?? 0);
+    const open = lerp(Math.max(ease(clamp(slow * 3.4 - 2.35, 0, 1)), 0.4 * (heard.stir?.beat ?? 0), bond.call), 1, heard.hush ?? 0);
     const still = lerp(1.38, 0.16 + 0.25 * r[2], open);
     const wing = lerp(still, stroke, air);
     const { out } = perch[s.perch];

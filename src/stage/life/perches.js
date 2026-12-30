@@ -120,7 +120,8 @@ export function findPerches(o) {
       const y = tops[1];
       if (!Number.isFinite(y) || tops.some((v) => Math.abs(v - y) > slope)) return false;
       if (!o.air.clear(x, y + 0.08, z, 0.25, 2)) return false; // (une file de billes au ras des pattes)
-      if (o.room && ![-1, 0, 1].every((k) => o.air.clear(x + out[1] * k * o.room, y + o.room + 0.03, z - out[0] * k * o.room, o.room * 0.8))) return false;
+      // (Assez haut pour que la planche qui le porte ne compte pas pour un obstacle.)
+      if (o.room && ![-1, 0, 1].every((k) => o.air.clear(x + out[1] * k * o.room, y + o.room + 0.09, z - out[0] * k * o.room, o.room * 0.8))) return false;
       // (Il pivote sur ses pattes : de la place pour la queue et le bec, de tous les côtés.)
       if (o.reach) for (let k = 0; k < 8; k++) if (!o.air.clear(x + Math.cos(k * 0.785) * o.reach, y + 0.21, z + Math.sin(k * 0.785) * o.reach, 0.06)) return false;
       return o.air.clear(x + out[0] * 0.03, y + 0.21, z + out[1] * 0.03, 0.1) && o.air.clear(x + out[0] * 0.4, y + 0.25, z + out[1] * 0.4, 0.1);
