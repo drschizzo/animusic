@@ -84,6 +84,7 @@ export class Mascot {
           if (!(d > 1.9 && d < 13 && Math.abs(u) < 0.84 && Math.abs(v) < 0.8)) return;
           const [, up] = c.project([x, y + tall * 1.12, z]);
           const [, low] = c.project([x, y, z]);
+          if (low < -0.96 || up > 0.98) return; // (en pied : jamais coupé par le bord)
           const half = (up - low) * 0.36 * (9 / 16) + 0.012;
           if (views[n].some(([hu, hv, hd]) => hd > d - 0.2 && Math.abs(hu - u) < half && hv > low - 0.02 && hv < up + 0.02)) return;
           near = Math.min(near, d);

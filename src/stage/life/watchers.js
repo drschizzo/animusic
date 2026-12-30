@@ -14,7 +14,7 @@ import { mat } from '../../render/materials.js';
 import { wear } from '../../render/skins.js';
 import { foxGeometry, foxSkin } from './fox.js';
 import { assemble, rigged } from './herd.js';
-import { ball, block, carve, limb, melt, sculpt } from './sculpt.js';
+import { ball, block, carve, hypot, limb, melt, sculpt } from './sculpt.js';
 
 const { PI } = Math;
 const TAU = PI * 2;
@@ -221,7 +221,7 @@ function helmet(herd) {
 const STONE = 0.13;
 function idol() {
   const drum = (x, y, z) => {
-    const r = Math.hypot(x, z);
+    const r = hypot(x, z);
     let d = Math.max(r - 0.135, Math.abs(y - 0.06) - 0.06);
     d = melt(d, Math.max(r - 0.155, Math.abs(y - 0.018) - 0.018), 0.012);
     d = carve(d, Math.max(Math.abs(r - 0.137) - 0.007, Math.abs(y - 0.094) - 0.005), 0.006);
@@ -243,7 +243,7 @@ function idol() {
     d = melt(d, ball(x, y, z, [0.066, 0.112, 0.066], [0.036, 0.03, 0.026]), 0.024); // pommette
     d = carve(d, ball(x, y, z, [0.052, 0.156, 0.108], [0.034, 0.021, 0.021]), 0.01); // orbite
     // L'œil en amande, bombé, sous sa paupière : pas de pupille, un regard de statue.
-    const lid = Math.hypot((x - 0.052) / 0.028, (y - 0.1545 + 0.09 * (x - 0.052)) / 0.0135);
+    const lid = hypot((x - 0.052) / 0.028, (y - 0.1545 + 0.09 * (x - 0.052)) / 0.0135);
     d = melt(d, ball(x, y, z, [0.052, 0.1545, 0.0785], [0.029, 0.0155, 0.0195]), 0.002);
     d = carve(d, Math.max(Math.abs(lid - 0.8) * 0.0135 - 0.0013, 0.06 - z), 0.0025);
     // Lèvres épaisses, les coins tombants.
@@ -251,17 +251,20 @@ function idol() {
     d = melt(d, limb(x, y, z, [0, 0.056, 0.095], [0.036, 0.056, 0.074], 0.0145, 0.009), 0.005);
     d = carve(d, limb(x, y, z, [0, 0.0695, 0.116], [0.05, 0.06, 0.088], 0.0036, 0.0028), 0.003);
     // Ornements d'oreille : un disque percé, son pendant.
-    d = melt(d, Math.max(Math.hypot(y - 0.13, z - 0.004) - 0.041, Math.abs(x - 0.116) - 0.013), 0.005);
-    d = carve(d, Math.max(Math.abs(Math.hypot(y - 0.13, z - 0.004) - 0.029) - 0.0024, 0.121 - x), 0.003);
-    d = carve(d, Math.max(Math.hypot(y - 0.13, z - 0.004) - 0.014, 0.119 - x), 0.004);
+    d = melt(d, Math.max(hypot(y - 0.13, z - 0.004) - 0.041, Math.abs(x - 0.116) - 0.013), 0.005);
+    d = carve(d, Math.max(Math.abs(hypot(y - 0.13, z - 0.004) - 0.029) - 0.0024, 0.121 - x), 0.003);
+    d = carve(d, Math.max(hypot(y - 0.13, z - 0.004) - 0.014, 0.119 - x), 0.004);
     d = melt(d, block(x, y, z, [0.114, 0.062, 0.004], [0.01, 0.032, 0.014], 0.005), 0.005);
     // Glyphes du bandeau, et le bandeau lui-même cerné de deux filets.
     const u = ((x + 0.021) % 0.042) - 0.021;
     d = carve(d, Math.max(Math.abs(Math.max(Math.abs(u), Math.abs(y - 0.232)) - 0.0125) - 0.0022, 0.098 - z), 0.0025);
-    d = carve(d, Math.max(Math.hypot(u, y - 0.232) - 0.0045, 0.098 - z), 0.0025);
+    d = carve(d, Math.max(hypot(u, y - 0.232) - 0.0045, 0.098 - z), 0.0025);
     return d + 0.0007 * Math.sin(x0 * 91 + y * 43) * Math.sin(y * 87 - z * 79);
   };
-  return [{ name: 'pierre', geometry: assemble([on(0, sculpt(drum, [-0.17, -0.012, -0.17], [0.17, 0.14, 0.17], 0.0058)), on(4, sculpt(face, [-0.15, -0.03, -0.15], [0.15, 0.32, 0.15], 0.0043))]), material: mat.shell() }];
+  // (Une pierre plus sourde que celle des socles : en plein soleil, le visage garde son modelé.)
+  const weathered = mat.shell();
+  weathered.color.multiplyScalar(0.55);
+  return [{ name: 'pierre', geometry: assemble([on(0, sculpt(drum, [-0.17, -0.012, -0.17], [0.17, 0.14, 0.17], 0.0058)), on(4, sculpt(face, [-0.15, -0.03, -0.15], [0.15, 0.32, 0.15], 0.0043))]), material: weathered }];
 }
 
 // --- La caméra de surveillance : platine vissée, rotule motorisée, caisson et casquette, couronne de diodes autour de l'objectif.

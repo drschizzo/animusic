@@ -3,7 +3,9 @@
 
 import * as THREE from 'three';
 
-const { abs, hypot, max, min, sqrt } = Math;
+const { abs, max, min, sqrt } = Math;
+/** (Math.hypot est dix fois plus lent, et l'on mesure des centaines de milliers de points.) */
+export const hypot = (x, y, z = 0) => sqrt(x * x + y * y + z * z);
 
 /** Union fondue sur `k` (m) ; creux : `carve`. */
 export const melt = (a, b, k) => {
@@ -13,19 +15,19 @@ export const melt = (a, b, k) => {
 export const carve = (a, b, k) => -melt(-a, b, k);
 
 export const ball = (x, y, z, c, r) => {
-  const [px, py, pz] = [(x - c[0]) / r[0], (y - c[1]) / r[1], (z - c[2]) / r[2]];
+  const px = (x - c[0]) / r[0], py = (y - c[1]) / r[1], pz = (z - c[2]) / r[2];
   const k0 = hypot(px, py, pz);
   const k1 = hypot(px / r[0], py / r[1], pz / r[2]);
   return k1 < 1e-9 ? -min(...r) : (k0 * (k0 - 1)) / k1;
 };
 /** Bâton de `a` à `b`, épais de `ra` puis `rb`. */
 export const limb = (x, y, z, a, b, ra, rb) => {
-  const [dx, dy, dz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
   const t = max(0, min(1, ((x - a[0]) * dx + (y - a[1]) * dy + (z - a[2]) * dz) / (dx * dx + dy * dy + dz * dz)));
   return hypot(x - a[0] - dx * t, y - a[1] - dy * t, z - a[2] - dz * t) - ra - (rb - ra) * t;
 };
 export const block = (x, y, z, c, h, r) => {
-  const [qx, qy, qz] = [abs(x - c[0]) - h[0] + r, abs(y - c[1]) - h[1] + r, abs(z - c[2]) - h[2] + r];
+  const qx = abs(x - c[0]) - h[0] + r, qy = abs(y - c[1]) - h[1] + r, qz = abs(z - c[2]) - h[2] + r;
   return hypot(max(qx, 0), max(qy, 0), max(qz, 0)) + min(max(qx, qy, qz), 0) - r;
 };
 
@@ -36,12 +38,12 @@ export function sculpt(field, low, high, cell, { flat = false } = {}) {
   const D = new Float32Array(n[0] * n[1] * n[2]);
   // Par blocs : loin de la surface, une seule mesure suffit.
   const B = 5;
-  const reach = B * cell * 1.05;
+  const reach = 5.2 * cell; // (du milieu d'un bloc à son coin : 3,5 mailles)
   for (let k = 0; k < n[2]; k += B)
     for (let j = 0; j < n[1]; j += B)
       for (let i = 0; i < n[0]; i += B) {
         const mid = field(low[0] + (i + 2) * cell, low[1] + (j + 2) * cell, low[2] + (k + 2) * cell);
-        const far = abs(mid) > reach * 1.6;
+        const far = abs(mid) > reach;
         for (let c = k; c < min(k + B, n[2]); c++) for (let b = j; b < min(j + B, n[1]); b++) for (let a = i; a < min(i + B, n[0]); a++) D[id(a, b, c)] = far ? mid : field(low[0] + a * cell, low[1] + b * cell, low[2] + c * cell);
       }
   const at = new Int32Array(D.length).fill(-1);
