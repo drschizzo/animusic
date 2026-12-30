@@ -13,6 +13,7 @@ import { DEFAULT_THEME, moodFor, moodGain, theme, withTheme } from '../core/them
 // face et par niveau) : la sonde de reflets le refait toutes les six images.
 import { SlicedPMREMGenerator as PMREM } from '../render/vendor/three-advanced-techniques/rendering/environment-lighting/SlicedPMREMGenerator.js';
 import { softCylinder, softTorus, CHUNK } from '../views/machineKit.js';
+import { Life } from './life/life.js';
 import { BAYS, HALL, Workshop } from './workshop.js';
 import { PLACES } from './places/index.js';
 import { caustics, leaves } from '../render/bakery.js';
@@ -718,6 +719,9 @@ export class Environment {
     this.place?.dispose();
     this.place = PLACES[t.world] ? new PLACES[t.world]() : null;
     if (this.place) this.root.add(this.place.group);
+    this.life?.dispose();
+    this.life = new Life(t.world);
+    this.root.add(this.life.group);
     this.floor.mesh.material = this.place?.floor ?? this.floor.material;
     const { pattern, size = 4, share = 0 } = t.film?.cookie ?? {};
     // (Cuite ici pour toutes les ambiances : la brume s'en sert aussi, et cuite pendant une image elle sort noire, pour de bon.)
@@ -1070,11 +1074,11 @@ export class Environment {
 
   /**
    * @param wall temps réel (s) : balayage lent des projecteurs, dérive des poussières
-   * @param pulse battue du morceau (0..1, grosse caisse) : les lumières respirent avec elle
+   * @param pulse battue du morceau (0..1, grosse caisse) : les lumières respirent avec elle ; `stir` : ce que le lieu entend (core/stir.js)
    * @param show niveaux de la conduite lumière (voir show.js) : allumage, montées, coups de
    *   lumière, extinction ; sans conduite, tout est allumé
    */
-  update(wall, pulse = 0, mood = null, spots = [], show = null) {
+  update(wall, pulse = 0, mood = null, spots = [], show = null, stir = null) {
     const lit = show ?? FULL_POWER;
     const scale = (name) => atScale(name, this.wide);
     const R = this.radius;
@@ -1257,7 +1261,7 @@ export class Environment {
     const day = (this.daylight = (0.3 + 0.7 * lit.base) * (1 - 0.95 * (lit.night ?? 0)));
     this.air = (this.filmed ? this.shot : this.salle).air ?? this.shot.air ?? null; // voir postfxNodes.setAir
     this.scene.fog.color.lerp(this._tmpColor, 0.07).multiplyScalar(day);
-    this.place.update({ wall, day, accent: this._tmpColor, pulse, energy });
+    this.place.update({ wall, day, accent: this._tmpColor, pulse, energy, stir });
   }
 
   /** Montre ou efface ce qui surplombe le plateau (mode éditeur, vu d'en haut) : pont, gril, conque. */

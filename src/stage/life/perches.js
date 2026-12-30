@@ -1,0 +1,86 @@
+// Où se poser : le bord des consoles de la machine unique, celui des estrades de l'orchestre. La hauteur est lue sur les pièces
+// montées elles-mêmes : des pattes posées touchent vraiment le bois.
+
+const STEP = 0.23; // (m) entre deux places
+const BUCKET = 0.5;
+
+/** Lignes où chercher : { a: [x, z], b: [x, z], y, out: [x, z] } */
+function railsOf({ ensemble }) {
+  const { tower } = ensemble;
+  if (tower) {
+    const bays = tower.bays.filter((b) => !b.deck.kit);
+    // (Le longeron de devant n'est pas partout au même ras : plusieurs lignes, la première qui porte est la bonne.)
+    const front = bays.flatMap(({ deck: d, y }, line) => [-0.01, 0.02, -0.045, -0.08].map((e) => ({ line, a: [d.x0 + 0.15, d.z1 + e], b: [d.x1 - 0.15, d.z1 + e], y, out: [0, 1] })));
+    // Les planches de la charpente, quand leur chant avant est dégagé.
+    const boards = tower.frame.boards
+      .filter(({ c, size }) => size[0] > 0.8 && c[2] + size[2] / 2 > 0.3 && c[1] > 1)
+      .map(({ c, size }) => ({ a: [c[0] - size[0] / 2 + 0.12, c[2] + size[2] / 2 - 0.05], b: [c[0] + size[0] / 2 - 0.12, c[2] + size[2] / 2 - 0.05], y: c[1] + size[1] / 2, out: [0, 1] }));
+    return [...front, ...boards];
+  }
+  return ensemble.instruments
+    .filter((i) => i.footprint && i.riser > 0.25)
+    .flatMap((i) => {
+      const { center, yaw, halfW, halfD } = i.footprint;
+      const [f, r] = [[Math.sin(yaw), Math.cos(yaw)], [Math.cos(yaw), -Math.sin(yaw)]];
+      const p = (u, v) => [center[0] + r[0] * u + f[0] * v, center[1] + r[1] * u + f[1] * v];
+      // (Le plateau s'arrête 20 cm en retrait de la place réservée.)
+      return [0.26, 0.34, 0.45].map((e) => ({ line: i.key, a: p(-halfW + 0.35, halfD - e), b: p(halfW - 0.35, halfD - e), y: i.riser, out: f }));
+    });
+}
+
+/** @returns [{ at: [x, y, z], out, rail }] : places dégagées, avec de l'air au-dessus et devant */
+export function findPerches(o) {
+  const spots = [];
+  railsOf(o).forEach((r, k) => {
+    const rail = r.line ?? 100 + k;
+    const long = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]);
+    const n = Math.floor(long / STEP);
+    for (let i = 0; i <= n; i++) {
+      const s = n ? i / n : 0.5;
+      const [x, z] = [r.a[0] + (r.b[0] - r.a[0]) * s, r.a[1] + (r.b[1] - r.a[1]) * s];
+      spots.push({ x, z, y: r.y, out: r.out, rail, tops: [-Infinity, -Infinity, -Infinity] });
+    }
+  });
+  // Trois sondes par place (au milieu et de part et d'autre) : le dessus des pièces, à l'aplomb.
+  const buckets = new Map();
+  const probes = spots.flatMap((s) => [-0.045, 0, 0.045].map((d, k) => ({ s, k, x: s.x + s.out[1] * d, z: s.z - s.out[0] * d })));
+  for (const p of probes) {
+    const key = Math.floor(p.x / BUCKET) * 4096 + Math.floor(p.z / BUCKET);
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(p);
+  }
+  const T = o.triangles;
+  const minZ = Math.min(...probes.map((p) => p.z));
+  for (let i = 0; i + 8 < T.length; i += 9) {
+    const [az, bz, cz] = [T[i + 2], T[i + 5], T[i + 8]];
+    if (az < minZ && bz < minZ && cz < minZ) continue;
+    const [ax, bx, cx] = [T[i], T[i + 3], T[i + 6]];
+    const [x0, x1, z0, z1] = [Math.min(ax, bx, cx), Math.max(ax, bx, cx), Math.min(az, bz, cz), Math.max(az, bz, cz)];
+    if (!(x1 - x0 < 60 && z1 - z0 < 60)) continue;
+    const den = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
+    if (Math.abs(den) < 1e-10) continue;
+    for (let u = Math.floor(x0 / BUCKET); u <= Math.floor(x1 / BUCKET); u++)
+      for (let w = Math.floor(z0 / BUCKET); w <= Math.floor(z1 / BUCKET); w++) {
+        const list = buckets.get(u * 4096 + w);
+        if (!list) continue;
+        for (const p of list) {
+          if (p.x < x0 || p.x > x1 || p.z < z0 || p.z > z1) continue;
+          const g = ((p.x - ax) * (cz - az) - (cx - ax) * (p.z - az)) / den;
+          const h = ((bx - ax) * (p.z - az) - (p.x - ax) * (bz - az)) / den;
+          if (g < -1e-6 || h < -1e-6 || g + h > 1 + 1e-6) continue;
+          const y = T[i + 1] + g * (T[i + 4] - T[i + 1]) + h * (T[i + 7] - T[i + 1]);
+          if (y > p.s.y - 0.12 && y < p.s.y + 0.4 && y > p.s.tops[p.k]) p.s.tops[p.k] = y;
+        }
+      }
+  }
+  const kept = [];
+  return spots
+    .filter(({ x, z, out, tops }) => {
+      const y = tops[1];
+      if (!Number.isFinite(y) || tops.some((v) => Math.abs(v - y) > 0.006)) return false;
+      if (!o.air.clear(x, y + 0.08, z, 0.25, 2)) return false; // (une file de billes au ras des pattes)
+      return o.air.clear(x + out[0] * 0.03, y + 0.21, z + out[1] * 0.03, 0.1) && o.air.clear(x + out[0] * 0.4, y + 0.25, z + out[1] * 0.4, 0.1);
+    })
+    .map(({ x, z, out, rail, tops }) => ({ at: [x, tops[1], z], out, rail }))
+    .filter((p) => kept.every((q) => Math.hypot(q.at[0] - p.at[0], q.at[1] - p.at[1], q.at[2] - p.at[2]) > STEP * 0.8) && kept.push(p));
+}

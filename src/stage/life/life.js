@@ -1,0 +1,62 @@
+// Les habitants d'un lieu, ceux qu'on voit de près : devant la machine, entre elle et l'objectif, ou posés dessus. Ils vivent leur
+// vie, et la musique les surprend (core/stir.js). Une espèce par monde ; chacune a son fichier.
+//
+// Rien ne traverse rien : leurs places et leurs trajets sont cherchés dans l'air libre de la scène montée (core/openAir.js).
+
+import * as THREE from 'three';
+import { OpenAir } from '../../core/openAir.js';
+import { Cranes } from './crane.js';
+import { Drones } from './drone.js';
+import { MORPHO } from './morpho.js';
+import { Roost } from './roost.js';
+import { Shoal } from './shoal.js';
+import { SPARROW } from './sparrow.js';
+
+const KINDS = { abysses: () => new Shoal(), temple: () => new Roost(MORPHO), papier: () => new Cranes(), neon: () => new Drones(), atelier: () => new Roost(SPARROW) };
+
+export class Life {
+  constructor(world) {
+    this.group = new THREE.Group();
+    this.group.name = 'habitants';
+    this.kind = KINDS[world] ? KINDS[world]() : null;
+    /** Une espèce peut avoir plusieurs troupes (une grue et son fil). */
+    this.herds = this.kind ? (this.kind.herds ?? [this.kind.herd]) : [];
+    for (const h of this.herds) this.group.add(h.group);
+  }
+
+  /**
+   * Installe la troupe dans une scène montée.
+   * @param o { triangles (stage/solids.js), film, half, crest, front, stageR, rails, plan (planStir), span, balls(mark) : signale chaque endroit où passe une bille }
+   */
+  settle(o) {
+    if (!this.kind) return;
+    const wide = (o.film ? o.half : o.stageR) + 3;
+    const low = [-wide, 0, o.film ? o.front - 0.6 : -wide];
+    const high = [wide, o.crest + 4, o.film ? o.front + 5 : wide];
+    const air = new OpenAir(o.triangles, low, high);
+    o.balls((x, y, z) => air.mark(x, y, z));
+    this.kind.settle({ ...o, air });
+    this.ready = true;
+  }
+
+  /** Les plans du réalisateur : ceux qui filment le concert s'y placent. @param see (t) → pose de la caméra */
+  film(shots, see) {
+    if (this.ready) this.kind.film?.(shots, see);
+  }
+
+  /** @param t temps du morceau ; wall : temps réel ; heard { plan, stir, spots } */
+  update(t, wall, heard) {
+    if (!this.ready) return;
+    const dt = wall - (this.wall ?? wall);
+    const jump = Math.abs(t - (this.t ?? t)) > 0.25 || dt > 0.25 || dt < 0;
+    [this.wall, this.t] = [wall, t];
+    for (const h of this.herds) h.begin();
+    this.kind.update(t, wall, jump ? 0 : dt, heard);
+    for (const h of this.herds) h.end(jump);
+  }
+
+  dispose() {
+    this.group.removeFromParent();
+    for (const h of this.herds) h.dispose();
+  }
+}

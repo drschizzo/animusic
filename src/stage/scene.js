@@ -19,6 +19,7 @@ import { hitPulse } from '../models/drums.js';
 import { analyzeSong, deployAt, sectionAt } from '../core/sections.js';
 import { updateVoices, voiceOnsets } from '../core/voices.js';
 import { planShow, setFall, showAt } from '../core/show.js';
+import { planStir, stirAt } from '../core/stir.js';
 import { CascadeView } from '../views/cascadeView.js';
 import { solidTriangles } from './solids.js';
 import { homesOf } from '../models/cascade.js';
@@ -611,8 +612,9 @@ export class Stage {
       spots[instrument].center.set((x0 + x1) / 2, y + high * 0.5, lerp(deck.z0, deck.z1, 0.6));
       spots[instrument].z = spots[instrument].center.z;
       spots[instrument].size = Math.hypot(x1 - x0, high) / 2 + 0.6;
+      spots[instrument].face = [x0, y, x1, y + high, deck.z1 - 0.3];
     }
-    return { ...part, ensemble, content, pit, lamps, spots, song, showPlan, turns, kick, kickPiece: kick?.pieces.find((p) => p.name === 'kick'), voices: voiceOnsets(ensemble.instruments) };
+    return { ...part, ensemble, content, pit, lamps, spots, song, showPlan, stirPlan: planStir(ensemble, showPlan.drops), turns, kick, kickPiece: kick?.pieces.find((p) => p.name === 'kick'), voices: voiceOnsets(ensemble.instruments) };
   }
 
   /** Donne le plateau à un ensemble monté (voir mount). */
@@ -623,6 +625,7 @@ export class Stage {
     this.mood = sectionAt(this.song, 0);
     this.openPits(true);
     this.showTrails();
+    this.settleLife();
     // La colonne de lumière de la harpe laser s'arrête sous le gril (elle mesure 16 m).
     const base = new THREE.Vector3();
     for (const view of this.views) {
@@ -630,6 +633,54 @@ export class Stage {
       view.sky.getWorldPosition(base);
       view.sky.scale.y = Math.min(1, Math.max(0.1, (this.environment.grilY - 0.6 - base.y) / 16));
     }
+  }
+
+  /** Les habitants du lieu (stage/life/) trouvent leur place dans l'air libre de cette scène. */
+  settleLife() {
+    const { ensemble, showPlan, stirPlan, environment } = this;
+    const { life, facade, stageRadius } = environment;
+    if (!life?.kind) return;
+    const bays = ensemble.tower?.bays.filter((b) => !b.deck.kit) ?? [];
+    const d = ensemble.tower?.drum;
+    const drum = d ? [d.x - d.half, d.y - d.r, d.x + d.half, d.y + d.r, d.z + d.r] : null; // (le cylindre du cœur se regarde comme un instrument)
+    life.settle({
+      triangles: solidTriangles(this.content),
+      plan: stirPlan,
+      span: [ensemble.start - 4, showPlan.lastNote + 12],
+      film: Boolean(facade),
+      half: facade?.half ?? stageRadius,
+      crest: facade?.height ?? 7,
+      front: facade ? Math.max(...bays.map((b) => b.deck.z1)) : stageRadius,
+      stageR: stageRadius,
+      ensemble,
+      spots: this.spots,
+      faces: [...this.spots.map((s) => s.face), drum].filter(Boolean),
+      drum,
+      balls: (mark) => this.ballRoutes(mark),
+    });
+  }
+
+  /** Où passent les billes : le morceau parcouru par instants, réservoirs compris. */
+  ballRoutes(mark, samples = 170) {
+    const meshes = [];
+    this.content.traverse((o) => o.isInstancedMesh && o.geometry.attributes.instanceVelocity && meshes.push(o));
+    const { start } = this.ensemble;
+    const span = this.showPlan.lastNote - start;
+    const now = this.time ?? start;
+    for (let i = 0; i <= samples; i++) {
+      this.update(start + (span * i) / samples);
+      for (const o of meshes) {
+        const e = o.instanceMatrix.array;
+        const w = o.matrixWorld.elements;
+        const still = w[0] === 1 && w[5] === 1 && w[10] === 1;
+        for (let j = 0, k = 12; j < o.count; j++, k += 16) {
+          const [x, y, z] = [e[k], e[k + 1], e[k + 2]];
+          if (still) mark(x + w[12], y + w[13], z + w[14]);
+          else mark(w[0] * x + w[4] * y + w[8] * z + w[12], w[1] * x + w[5] * y + w[9] * z + w[13], w[2] * x + w[6] * y + w[10] * z + w[14]);
+        }
+      }
+    }
+    this.update(now);
   }
 
   /** Ouvre les tranchées du plancher, ou le rend d'un seul tenant (réseau escamoté). */
@@ -1078,7 +1129,8 @@ export class Stage {
     last.time = this.time;
     last.eye.copy(this.camera.position);
     this.environment.cut = !steady;
-    this.environment.update(wall, this.pulse, this.mood, this.spots, this.lights);
+    this.environment.update(wall, this.pulse, this.mood, this.spots, this.lights, this.stirPlan && stirAt(this.stirPlan, this.time, (this.stir ??= {})));
+    this.environment.life?.update(this.time, wall, { stir: this.stir, spots: this.spots });
     this.environment.roseShot = false; // (redit à chaque image par la caméra du réalisateur ; la caméra libre ne le dit pas)
     this.environment.followCamera(this.camera);
     this.post.setGrade?.(this.environment.grade);

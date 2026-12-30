@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mergeGeometries } from '../../views/merge.js';
-import { attribute, cameraPosition, cos, cross, float, instancedBufferAttribute, length, mod, normalLocal, normalize, positionGeometry, positionLocal, positionWorld, renderGroup, sin, smoothstep, transformNormalToView, uniform, varying, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cos, cross, float, fract, instancedBufferAttribute, length, mix, mod, normalLocal, normalize, positionGeometry, positionLocal, positionWorld, renderGroup, sin, smoothstep, transformNormalToView, uniform, varying, vec2, vec3 } from 'three/tsl';
 import { flocksOf, worthFlocks } from '../../render/herds.js';
 import { nodes } from '../../render/gpu.js';
 import { grained } from '../../views/grain.js';
@@ -169,42 +169,60 @@ export const at = (x, y, z, { yaw = 0, pitch = 0, roll = 0, scale = 1 } = {}) =>
 export const time = uniform(0).setGroup(renderGroup); // (commune à toute la scène : voir nodes.everywhere)
 const past = uniform(0).setGroup(renderGroup); // l'heure à l'image précédente : les vitesses en viennent (nodes.movedFrom)
 
-/** Balancement (courant, vent) : le pied tient, le bout suit. `limp` par sommet, ou la hauteur `tall` de la pièce instanciée. */
-export function sway(material, { reach = 0.4, speed = 0.8, tall = 0, wave = 0.35 } = {}) {
+// Ce que le lieu entend (core/stir.js), à cette image et à la précédente : dispersion, élan, houle près et loin de la scène.
+const uStir = uniform(new THREE.Vector4()).setGroup(renderGroup);
+const uStirred = uniform(new THREE.Vector4()).setGroup(renderGroup);
+const _stir = new THREE.Vector4();
+
+/** Balancement (courant, vent) : le pied tient, le bout suit. `limp` par sommet, ou la hauteur `tall` de la pièce instanciée ; `stir` (m) : ce que la musique le repousse, loin de la scène. */
+export function sway(material, { reach = 0.4, speed = 0.8, tall = 0, wave = 0.35, stir = 0 } = {}) {
   const w = tall ? positionGeometry.y.div(tall).clamp(0, 1) : attribute('limp', 'float');
   const p = positionLocal;
   const phase = p.x.mul(wave).add(p.z.mul(wave * 1.3)).sub(p.y.mul(tall ? 0.35 : 0.25));
-  const push = (clock) => {
+  const push = (clock, heard) => {
     const a = clock.mul(speed).add(phase);
-    return vec3(sin(a).add(sin(a.mul(2.3).add(1)).mul(0.3)), 0, cos(a.mul(0.83)).mul(0.6)).mul(reach).mul(w.mul(w));
+    let by = vec3(sin(a).add(sin(a.mul(2.3).add(1)).mul(0.3)), 0, cos(a.mul(0.83)).mul(0.6)).mul(reach);
+    if (stir) {
+      const far = length(p.xz);
+      by = by.add(vec3(p.x, 0, p.z).div(far.max(1)).mul(mix(heard.z, heard.w, smoothstep(6, 28, far))).mul(stir));
+    }
+    return by.mul(w.mul(w));
   };
-  material.positionNode = p.add(push(time));
-  material.userData.swing = reach * 1.5; // (m) au plus : le tri hors champ en tient compte
+  material.positionNode = p.add(push(time, uStir));
+  material.userData.swing = reach * 1.5 + stir; // (m) au plus : le tri hors champ en tient compte
   // (Ici `p` est déjà la position poussée : on lui retire ce qu'elle a bougé.)
-  return nodes.movedFrom(material, p.sub(push(time).sub(push(past))));
+  return nodes.movedFrom(material, p.sub(push(time, uStir).sub(push(past, uStirred))));
 }
 
 /**
  * Vol ou banc : chaque individu tourne autour d'un centre (ellipse, houle verticale), la tête en avant.
  * items : [{ center: [x, y, z], radius: [rx, ry, rz], speed (rad/s), phase, scale }] ; le modèle regarde vers +z.
  * `flap` : battement d'ailes (rad, autour de l'axe du corps) ; `wriggle` : nage (m, au bout de la queue).
+ * `flee` (m) : au sursaut de la musique, chacun file de son côté (plutôt vers le haut), puis revient ;
+ * `deep` : part de cette fuite vers le fond (négative : vers l'objectif, pour qui nage devant la scène).
  */
-export function flock(geometry, material, items, { flap = 0, beat = 9, wriggle = 0, glide = 0 } = {}) {
+export function flock(geometry, material, items, { flap = 0, beat = 9, wriggle = 0, glide = 0, flee = 0, deep = 1 } = {}) {
   const data = (n, f) => instancedBufferAttribute(new THREE.InstancedBufferAttribute(new Float32Array(items.flatMap(f)), n));
   const c = data(3, (o) => o.center);
   const r = data(3, (o) => o.radius);
   const k = data(3, (o) => [o.speed, o.phase, o.scale]);
-  const pose = (clock) => {
+  // Chacun son côté et son audace : le banc éclate en étoile au lieu de se déplacer d'un bloc. (Tirés de sa phase et de sa
+  // taille : une donnée de plus par poisson dépasserait les huit tampons permis, et rien ne serait dessiné.)
+  const lot = (n) => fract(sin(k.y.mul(127.1).add(k.z.mul(311.7)).add(n)).mul(4375.85));
+  const away = flee && vec3(lot(1).mul(2).sub(1), lot(2).mul(1.25).sub(0.35), lot(3).mul(-0.8).sub(0.1)).normalize().mul(lot(4).mul(0.65).add(0.35)).mul(vec3(1, 1, deep)).mul(flee).toVar();
+  const pose = (clock, heard) => {
     const a = k.y.add(clock.mul(k.x));
-    const at_ = vec3(cos(a).mul(r.x), sin(a.mul(2).add(k.y.mul(3))).mul(r.y), sin(a).mul(r.z)).add(c);
-    const way = normalize(vec3(sin(a).mul(r.x).negate(), cos(a.mul(2).add(k.y.mul(3))).mul(r.y).mul(1.2), cos(a).mul(r.z)).mul(k.x.sign()));
+    let at_ = vec3(cos(a).mul(r.x), sin(a.mul(2).add(k.y.mul(3))).mul(r.y), sin(a).mul(r.z)).add(c);
+    if (flee) at_ = at_.add(away.mul(heard.x));
+    let way = normalize(vec3(sin(a).mul(r.x).negate(), cos(a.mul(2).add(k.y.mul(3))).mul(r.y).mul(1.2), cos(a).mul(r.z)).mul(k.x.sign()));
+    if (flee) way = normalize(way.add(normalize(away).mul(heard.y.mul(2.5))));
     const side = normalize(cross(vec3(0, 1, 0), way));
     const up = cross(way, side);
     let p = positionGeometry;
     let n = normalLocal;
     if (wriggle) {
       const tail = smoothstep(0.3, -1, p.z);
-      p = p.add(vec3(sin(clock.mul(beat).add(k.y.mul(40)).add(p.z.mul(3))).mul(tail).mul(wriggle), 0, 0));
+      p = p.add(vec3(sin(clock.mul(beat).add(k.y.mul(40)).add(p.z.mul(3))).mul(tail).mul(flee ? heard.y.mul(1.2).add(1).mul(wriggle) : wriggle), 0, 0));
     }
     if (flap) {
       // Ailes : chaque sommet tourne autour de l'axe du corps, d'autant qu'il en est loin ; des battements, puis un vol plané.
@@ -218,10 +236,10 @@ export function flock(geometry, material, items, { flap = 0, beat = 9, wriggle =
     const turn = (v) => side.mul(v.x).add(up.mul(v.y)).add(way.mul(v.z));
     return { position: turn(p.mul(k.z)).add(at_), normal: turn(n) };
   };
-  const now = pose(time);
+  const now = pose(time, uStir);
   material.positionNode = now.position;
   if (material.isMeshStandardMaterial) material.normalNode = transformNormalToView(varying(now.normal));
-  nodes.movedFrom(material, pose(past).position);
+  nodes.movedFrom(material, pose(past, uStirred).position);
   const mesh = new THREE.InstancedMesh(geometry, material, items.length);
   const one = new THREE.Matrix4();
   for (let i = 0; i < items.length; i++) mesh.setMatrixAt(i, one);
@@ -265,8 +283,9 @@ export function shower(geometry, material, items, { low = 0, high = 20, speed = 
 /**
  * Ce qui flotte dans l'air ou dans l'eau, autour de l'objectif : `n` grains dans une boîte de côté `box` (m) qui suit la caméra ;
  * chacun garde sa place dans le monde et, sorti d'un côté, revient de l'autre, où il est trop petit pour qu'on le voie.
+ * `stir` (m) : ce que la musique le repousse, loin de la scène.
  */
-export function suspended(geometry, material, n, { box = 7, size = [0.003, 0.01], fall = 0.03, drift = 0.1 } = {}) {
+export function suspended(geometry, material, n, { box = 7, size = [0.003, 0.01], fall = 0.03, drift = 0.1, stir = 0 } = {}) {
   const d = dice(n + 17);
   const s = instancedBufferAttribute(new THREE.InstancedBufferAttribute(new Float32Array(Array.from({ length: n }, () => [d.next(), d.next(), d.next(), size[0] + (size[1] - size[0]) * d.next() ** 2.5]).flat()), 4));
   const wander = (clock) => {
@@ -277,8 +296,11 @@ export function suspended(geometry, material, n, { box = 7, size = [0.003, 0.01]
   const off = mod(home.sub(cameraPosition).add(box / 2), box).sub(box / 2);
   const edge = smoothstep(box / 2, box * 0.36, length(off)).mul(smoothstep(1.6, 3.2, length(off)));
   const p = positionGeometry.mul(s.w.mul(edge)).add(off).add(cameraPosition);
-  material.positionNode = p;
-  nodes.movedFrom(material, p.sub(wander(time).sub(wander(past))));
+  // (Chacun s'écarte un peu à sa façon : la nappe ne glisse pas d'un bloc.)
+  const swept = stir ? normalize(vec3(p.x, 4, p.z)).mul(s.x.add(0.5)).mul(stir) : null;
+  material.positionNode = swept ? p.add(swept.mul(uStir.z)) : p;
+  const before = p.sub(wander(time).sub(wander(past)));
+  nodes.movedFrom(material, swept ? before.add(swept.mul(uStirred.z)) : before);
   const mesh = new THREE.InstancedMesh(geometry, material, n);
   const one = new THREE.Matrix4();
   for (let i = 0; i < n; i++) mesh.setMatrixAt(i, one);
@@ -297,7 +319,7 @@ export class Place {
   constructor(name) {
     this.group = new THREE.Group();
     this.group.name = name;
-    this.u = { day: uniform(1), accent: uniform(new THREE.Color(1, 1, 1)), pulse: uniform(0), sun: uniform(new THREE.Vector3(0, 1, 0)) };
+    this.u = { day: uniform(1), accent: uniform(new THREE.Color(1, 1, 1)), pulse: uniform(0), beat: uniform(0), sun: uniform(new THREE.Vector3(0, 1, 0)) };
     this.movers = [];
   }
 
@@ -445,7 +467,7 @@ export class Place {
     return this.add(mesh, material, { cast, name });
   }
 
-  /** Pièce qui bouge d'un bloc : `move(objet, t)` à chaque image. */
+  /** Pièce qui bouge d'un bloc : `move(objet, t, intensité, écoute)` à chaque image (écoute : core/stir.js). */
   move(object, move) {
     this.movers.push([object, move]);
     return object;
@@ -462,15 +484,20 @@ export class Place {
     return dome;
   }
 
-  update({ wall, day, accent, pulse, energy }) {
+  update({ wall, day, accent, pulse, energy, stir }) {
     const now = wall % 7200;
     // (Un saut d'horloge n'est pas un mouvement.)
     past.value = Math.abs(now - time.value) < 0.1 ? time.value : now;
     time.value = now;
+    _stir.set(stir?.flee ?? 0, stir?.dash ?? 0, stir?.near ?? 0, stir?.far ?? 0);
+    // (Un saut dans le morceau non plus.)
+    uStirred.value.copy(Math.abs(_stir.x - uStir.value.x) + Math.abs(_stir.z - uStir.value.z) < 0.5 ? uStir.value : _stir);
+    uStir.value.copy(_stir);
+    this.u.beat.value = stir?.beat ?? 0;
     this.u.day.value = day;
     this.u.accent.value.copy(accent);
     this.u.pulse.value = pulse;
-    for (const [object, move] of this.movers) move(object, wall, energy);
+    for (const [object, move] of this.movers) move(object, wall, energy, stir);
   }
 
   dispose() {

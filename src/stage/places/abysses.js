@@ -429,7 +429,7 @@ export class Abysses extends Place {
 
     // --- Varech : des forêts sur les côtés, quelques pieds derrière la machine.
     const weed = flesh(day, { glow: 0.5, side: THREE.DoubleSide });
-    sway(weed, { reach: 1.3, speed: 0.55 });
+    sway(weed, { reach: 1.3, speed: 0.55, stir: 2.6 });
     const plants = [];
     const stand = (u, depth, h) => plants.push(kelp(d, h).rotateY(d.range(0, 6)).translate(u, dune(u, depth) - 0.1, -depth));
     for (let i = 0; i < 26; i++) stand(d.sign() * d.range(front * 0.62, span * 0.8), d.range(4, 15), d.range(6, tall + 7));
@@ -442,10 +442,10 @@ export class Abysses extends Place {
     const scales = (rough = 0.35) => nodes.physical({ color: 0xffffff, vertexColors: true, roughness: rough, metalness: 0.25, clearcoat: 0.6, clearcoatRoughness: 0.2, side: THREE.DoubleSide });
     const swim = (g, items, scale, o) => this.add(flock(g.scale(scale, scale, scale), scales(), items, o), null, { name: 'poissons' });
     // Trois espèces du large, chacune sa silhouette et sa taille : un banc serré d'argentés, des fusiliers bleus, quelques grosses carangues.
-    swim(fish(0x173a48, 0x8fb0ae, null, 0.3), shoal([4, tall + 3.5, back - 3], 110, [15, 1.4, 6], 0.11, 1.9), 0.13, { wriggle: 0.1, beat: 13 });
-    swim(fish(0x123f66, 0x5f93a6, 0x1a5a86, 0.36), shoal([-12, tall * 0.55, back - 6], 46, [12, 1.6, 5], -0.13, 2.2), 0.21, { wriggle: 0.16, beat: 10 });
-    swim(fish(0x22343a, 0x7f9896, null, 0.5), shoal([6, tall + 1.6, back - 7], 9, [17, 2.4, 6], 0.075, 3), 0.42, { wriggle: 0.2, beat: 6 });
-    swim(fish(0xffa22a, 0xffd87a, 0x28304a), [...shoal([-front * 0.7, 3.8, back + 2.5], 16, [2.6, 0.5, 1.8], 0.32, 0.8), ...shoal([front * 0.66, 4.6, back + 2.5], 18, [3, 0.6, 1.8], -0.28, 0.9)], 0.17, { wriggle: 0.09, beat: 9 });
+    swim(fish(0x173a48, 0x8fb0ae, null, 0.3), shoal([4, tall + 3.5, back - 3], 110, [15, 1.4, 6], 0.11, 1.9), 0.13, { wriggle: 0.1, beat: 13, flee: 5 });
+    swim(fish(0x123f66, 0x5f93a6, 0x1a5a86, 0.36), shoal([-12, tall * 0.55, back - 6], 46, [12, 1.6, 5], -0.13, 2.2), 0.21, { wriggle: 0.16, beat: 10, flee: 4.5 });
+    swim(fish(0x22343a, 0x7f9896, null, 0.5), shoal([6, tall + 1.6, back - 7], 9, [17, 2.4, 6], 0.075, 3), 0.42, { wriggle: 0.2, beat: 6, flee: 3 });
+    swim(fish(0xffa22a, 0xffd87a, 0x28304a), [...shoal([-front * 0.7, 3.8, back + 2.5], 16, [2.6, 0.5, 1.8], 0.32, 0.8), ...shoal([front * 0.66, 4.6, back + 2.5], 18, [3, 0.6, 1.8], -0.28, 0.9)], 0.17, { wriggle: 0.09, beat: 9, flee: 2.4 });
     // Une raie traverse, très haut, une fois par minute.
     // (Manta : ailes en faux, bord d'attaque bombé, bord de fuite creusé, deux cornes, le dos taché, le ventre clair.)
     const disc = new THREE.SphereGeometry(1, 40, 14);
@@ -475,15 +475,16 @@ export class Abysses extends Place {
     const jelly = nodes.effect({}, () => {
       const rim = facing().oneMinus().pow(1.7);
       const ribsOf = cos(positionGeometry.x.atan(positionGeometry.z).mul(8)).mul(0.5).add(0.5).mul(0.25);
-      return mix(vec3(0.5, 0.75, 1), this.u.accent, 0.55).mul(rim.mul(0.85).add(ribsOf.mul(0.35)).add(0.07)).mul(day).mul(this.u.pulse.mul(0.35).add(0.75)).toVec4(1);
+      return mix(vec3(0.5, 0.75, 1), this.u.accent, 0.55).mul(rim.mul(0.85).add(ribsOf.mul(0.35)).add(0.07)).mul(day).mul(this.u.pulse.max(this.u.beat).mul(0.55).add(0.7)).toVec4(1);
     }, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     for (let i = 0; i < 6; i++) {
       const m = new THREE.Mesh(jellies[[0, 1, 2, 0, 1, 2][i]], jelly);
       const [u, y, z] = [[-0.52, 0.95, 4], [0.45, 1.15, 5], [-0.28, 1.4, 8], [0.85, 0.7, 3.5], [-0.98, 0.75, 4], [0.12, 1.5, 9]][i];
       const home = new THREE.Vector3().setFromMatrixPosition(this.spot(u * front, y * tall, z));
       const s = [0.75, 1, 0.6, 0.85, 1.1, 0.7][i];
-      this.move(this.add(m, jelly, { receive: false, name: 'méduse' }), (o, t) => {
-        const k = Math.sin(t * 1.5 + i * 2);
+      this.move(this.add(m, jelly, { receive: false, name: 'méduse' }), (o, t, _, stir) => {
+        // Elle nage d'elle-même ; sur un temps appuyé, sa cloche se ferme davantage.
+        const k = Math.sin(t * 1.5 + i * 2) + 1.7 * (stir?.beat ?? 0);
         o.position.set(home.x + Math.sin(t * 0.09 + i) * 1.6, home.y + Math.sin(t * 0.14 + i * 3) * 1.3 + 0.12 * Math.sin(t * 1.5 + i * 2 - 1.2), home.z + Math.cos(t * 0.08 + i) * 1.1);
         o.scale.set(s * (1 - 0.1 * k), s * (1 + 0.12 * k), s * (1 - 0.1 * k));
         o.rotation.z = 0.14 * Math.sin(t * 0.2 + i);
@@ -510,7 +511,7 @@ export class Abysses extends Place {
         b.deleteAttribute('normal');
         blades.push(limp(paint(b, (x, y) => (y > h * 0.6 ? 0x8ea23a : 0x4a6424)), (x, y) => Math.min(1, y)));
       }
-      const grass = sway(flesh(day, { glow: 0.3, side: THREE.DoubleSide }), { reach: 0.35, speed: 0.8, tall: 1 });
+      const grass = sway(flesh(day, { glow: 0.3, side: THREE.DoubleSide }), { reach: 0.35, speed: 0.8, tall: 1, stir: 0.5 });
       this.many(fuse(blades), grass, [...this.near(e, 95, { scale: [0.7, 1.5] }), ...this.near(e, 60, { low: true, scale: [0.18, 0.42] }), ...this.near(e, 30, { mid: true, scale: [0.25, 0.5] })], { cast: true });
       this.many(species[3][0], coral, [...this.near(e, 7, { scale: [0.8, 1.2] }), ...this.near(e, 7, { mid: true, scale: [0.16, 0.34] })]);
       this.many(species[0][0], coral, [...this.near(e, 7, { scale: [0.7, 1.1] }), ...this.near(e, 6, { mid: true, scale: [0.16, 0.32] })]);
@@ -528,7 +529,7 @@ export class Abysses extends Place {
     this.add(shower(new THREE.SphereGeometry(1, 10, 8), film_, pearls, { high: tall + 14, speed: 1.1, drift: 0.12 }), null, { receive: false, name: 'bulles' });
     // Neige marine : ce qui tombe sans fin de la surface, devant la machine comme derrière. C'est elle qui dit qu'il y a de l'eau.
     const flake = nodes.effect({}, () => vec3(0.42, 0.6, 0.56).mul(facing().pow(1.5)).mul(0.8).mul(day).toVec4(1), { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-    this.add(suspended(new THREE.IcosahedronGeometry(1, 1).scale(1, 0.7, 0.85), flake, 4000, { box: 11, size: [0.0025, 0.008], fall: 0.035, drift: 0.12 }), null, { receive: false, name: 'neige marine' });
+    this.add(suspended(new THREE.IcosahedronGeometry(1, 1).scale(1, 0.7, 0.85), flake, 4000, { box: 11, size: [0.0025, 0.008], fall: 0.035, drift: 0.12, stir: 0.35 }), null, { receive: false, name: 'neige marine' });
     const lean = this.o.sun;
     shafts(this, Array.from({ length: 13 }, (_, i) => {
       const p = new THREE.Vector3().setFromMatrixPosition(this.spot(((i - 6) / 6) * front * 1.25 + d.range(-2, 2), 0, d.range(1.5, 12)));

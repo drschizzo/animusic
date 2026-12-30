@@ -158,6 +158,7 @@ async function revise({ report, check, rest }) {
   await stage.relay(built, trackColors(song), { onProgress: (f) => report(0.45 + 0.55 * f), check, rest });
   ensemble = built;
   shotPlan = plan;
+  stage.environment.life?.film(plan.shots, (t) => cameraAt(plan, t));
   pov = null;
   const at = player.currentTime();
   prepareSound(partsOf(song));
@@ -217,6 +218,7 @@ async function construct() {
     performance.mark('charge:fin');
     ensemble = built;
     shotPlan = plan;
+    stage.environment.life?.film(plan.shots, (t) => cameraAt(plan, t));
     pov = null;
     if (camMode === 'ball') setCamMode('director'); // (la bille d'un autre morceau)
     prepareSound(parts);
